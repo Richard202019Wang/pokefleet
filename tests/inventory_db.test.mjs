@@ -6,7 +6,7 @@ await import(autoUrl);
 
 const {
   replaceAccountSnapshot, getAccountPokemonPage, searchPokemonPage, clearInventoryIndex,
-} = await import('../PokeFleet/lib/inventory_db.js');
+} = await import('../extension/lib/inventory_db.js');
 
 let checks = 0;
 const eq = (actual, expected, label) => { assert.deepEqual(actual, expected, label); checks += 1; };
@@ -46,5 +46,13 @@ eq((await searchPokemonPage({ query: 'ptc_alpha' }, 3, 60)).rows.length, 5, 'fin
 eq((await searchPokemonPage({ speciesId: 25 }, 1, 60)).total, 67, 'species index spans accounts');
 eq((await searchPokemonPage({ locationCard: true }, 1, 60)).total, 8, 'location card filter');
 
-await clearInventoryIndex();
 console.log(`inventory DB pagination: ${checks} assertions passed`);
+
+const excluded = await searchPokemonPage({excludedCredentialIds:['1']},1,60);
+eq(excluded.total, 10, 'excluded account removed before pagination total');
+eq(excluded.rows.every(row=>row.credentialId==='2'),true,'excluded account has no results');
+const allExcluded = await searchPokemonPage({excludedCredentialIds:[1,2]},1,60);
+eq(allExcluded.total,0,'multiple numeric account exclusions');
+console.log('Account exclusion: 3 assertions passed');
+
+await clearInventoryIndex();

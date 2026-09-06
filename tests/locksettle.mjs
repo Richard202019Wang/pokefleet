@@ -33,9 +33,9 @@ globalThis.chrome = {
 };
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
-const fleet = await import(path.join(dir, '../PokeFleet/lib/fleet.js'));
-const keep = await import(path.join(dir, '../PokeFleet/lib/keep.js'));
-const { ApiError } = await import(path.join(dir, '../PokeFleet/lib/api.js'));
+const fleet = await import(path.join(dir, '../extension/lib/fleet.js'));
+const keep = await import(path.join(dir, '../extension/lib/keep.js'));
+const { ApiError } = await import(path.join(dir, '../extension/lib/api.js'));
 
 // ——— 假服务端 ———
 class FakeApi {
@@ -147,7 +147,7 @@ function makeDeps(api, logs) {
 
 async function reset(){store.clear();alarms.clear();}
 const creds=Array.from({length:20},(_,i)=>({id:100+i,label:String(i),auth_username:`u${i}`}));
-const L=await import('../PokeFleet/lib/operation_lock.js');
+const L=await import('../extension/lib/operation_lock.js');
 function baseCfg(o={}){return{anchorIds:[],anchorPlans:[],poolIds:[100,101],loops:1,batchSize:2,
  autoBatchSize:false,reserve:0,tether:false,onboardEnabled:false,taskTypes:['raider'],configSource:'server',
  activateConcurrency:4,quarantineAfter:99,skipCooldownMs:0,soakMs:1,earlyExit:true,batchGapMs:0,

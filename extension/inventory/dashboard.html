@@ -12,6 +12,7 @@
     <div class="top-actions">
       <span id="capture-state" class="muted">读取状态…</span>
       <button id="capture-online">更新当前在线账号</button>
+      <button id="capture-stop" class="ghost">停止采集</button>
       <button id="refresh-assets" class="ghost">刷新图片素材</button>
       <button id="theme" class="ghost" title="切换主题">◐</button>
     </div>
@@ -55,6 +56,14 @@
     </section>
 
     <section id="view-finder" class="view" hidden>
+      <details class="panel">
+        <summary>排除账号（仅影响搜索结果）</summary>
+        <p>勾选不想出现在 Smart Finder 中的账号，自动保存；取消勾选即可恢复。不会删除库存或改变轮换。</p>
+        <input id="exclude-query" type="search" placeholder="筛选账号名、游戏账号或 CID">
+        <span id="exclude-count" class="muted"></span>
+        <div id="exclude-list" style="max-height:240px;overflow:auto"></div>
+        <button id="exclude-clear" class="ghost">清空排除名单</button>
+      </details>
       <div class="filters finder-filters">
         <input id="finder-query" type="search" placeholder="宝可梦名称、编号、账号或 Location Card">
         <input id="finder-iv" type="number" min="0" max="100" placeholder="最低 IV">
@@ -130,11 +139,22 @@
         <p id="archive-state" class="muted" role="status">备份不包含密码或 Token；恢复不覆盖本地更新的数据。</p>
         <a href="help.html#wps" target="_blank">WPS 备份与恢复说明</a>
       </article>
-      <article class="panel">
+      <article class="panel capture-controls">
         <h2>后台采集节奏</h2>
-        <p>账号上线后自动排队，按顺序读取 Player、Pokémon 和 Inventory；不暂停正在执行的任务。</p>
-        <label>账号间隔（毫秒） <input id="capture-gap" type="number" min="250" max="60000" step="250"></label>
+        <label><input id="capture-auto" type="checkbox"> 轮换挂机时自动更新仓库</label>
+        <p>串行采集；普通操作优先，收队时取消剩余采集。服务异常时暂停采集，完整成功才覆盖快照。停止采集后需手动恢复。</p>
+        <button id="capture-resume" class="ghost">恢复自动采集</button>
+        <label>读取请求及账号间隔（毫秒） <input id="capture-gap" type="number" min="250" max="60000" step="250"></label>
         <button id="save-gap">保存间隔</button>
+      </article>
+      <article class="panel capture-controls">
+        <h2>仅采集仓库</h2>
+        <p>按账号管理页的序号范围上号、采集、下号。与轮换和批量会话操作互斥；沿用保留账号和严格清场规则。执行前请结束其他任务。</p>
+        <label>起始序号 <input id="capture-start" type="number" min="1" step="1" value="1"></label>
+        <label>结束序号 <input id="capture-end" type="number" min="1" step="1" value="1"></label>
+        <label>每批账号 <input id="capture-batch" type="number" min="1" max="100" step="1" value="1"></label>
+        <button id="capture-only">开始仅采集</button>
+        <p id="capture-only-state" class="muted" role="status"></p>
       </article>
     </section>
   </main>

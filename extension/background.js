@@ -428,7 +428,23 @@ function emit(payload) {
   chrome.runtime.sendMessage(payload).catch(() => {});
 }
 
-inventoryCapture.initInventoryCapture({ api, log, emit });
+inventoryCapture.initInventoryCapture({ api, log, emit, startHeartbeat, stopHeartbeat,
+  policy: async (item, standalone = false) => {
+    const current = await fleet.getRawFleet();
+    const operation = await operationLock.currentOperation();
+    if (operation && (operation.kind !== 'fleet' || operation.owner !== `fleet:${current?.id}`)) return { allow: false };
+    if (item.fleetId && (item.fleetId !== current?.id || item.batchNo !== current?.batchNo)) return { allow: false, drop: true };
+    if (current && (!['done', 'stopped'].includes(current.state) || (current.state === 'stopped' && !current.teardownDone))) {
+      const valid = ['running', 'waiting'].includes(current.state) && !current.authHalt
+        && (current.batch?.activated ?? []).includes(Number(item.id));
+      if (standalone) return { allow: valid && current.cfg.inventoryOnly && current.phase === 'dispatch' };
+      return { allow: valid && current.phase === 'soak' && current.soakUntil > Date.now(),
+        until: current.soakUntil, drop: (!!item.fleetId && current.phase !== 'soak') || (current.phase === 'soak' && !(current.batch?.activated ?? []).includes(Number(item.id))) };
+    }
+    return { allow: !standalone && !item.fleetId, drop: !!item.fleetId };
+  },
+});
+api.setActivityObserver(inventoryCapture.observeApiActivity);
 
 /**
  * 只有这五类会推通知告警。全量转发 500 条日志会被限速也没法看，
@@ -536,7 +552,10 @@ fleet.initFleet({
   pushState: (pf, extra) => { try { void notify.pushState(pf, extra); } catch { /* 不许影响业务 */ } },
   pushSummary: (level, title, desc, fields) => { try { void notify.pushMessage('summary', level, title, desc, fields); } catch { /* 同上 */ } },
   resetCard: () => { try { void notify.resetCard(); } catch { /* 同上 */ } },
-  queueInventoryCapture: (rows, source) => inventoryCapture.enqueueInventoryCapture(rows, source),
+  queueInventoryCapture: (rows, source, scope) => inventoryCapture.enqueueInventoryCapture(rows, source, scope),
+  captureStandalone: inventoryCapture.captureStandalone,
+  interruptInventoryCapture: inventoryCapture.interruptInventoryCapture,
+  onCaptureFleetState: inventoryCapture.onCaptureFleetState,
   runBatchCandy: (args) => batchCandy.runAccount(args),
 });
 
@@ -1636,7 +1655,42 @@ const handlers = {
     return inventoryCapture.setCaptureGap(gapMs);
   },
 
+  async configureInventoryCapture(args) { return inventoryCapture.configureCapture(args); },
+  async resumeInventoryCapture() { return inventoryCapture.resumeInventoryCapture(); },
+  async stopInventoryCapture() {
+    await inventoryCapture.stopInventoryCapture();
+    const current = await fleet.getRawFleet();
+    if (current?.cfg.inventoryOnly && !['done', 'stopped'].includes(current.state)) {
+      await fleet.stopFleet({ waitForCleanup: false });
+    }
+    return { stopped: true };
+  },
+  async startInventoryOnly({ start, end, batchSize = 1 }) {
+    start = Number(start); end = Number(end); batchSize = Number(batchSize);
+    if (![start, end, batchSize].every(Number.isInteger) || start < 1 || end < start || batchSize < 1 || batchSize > 100) {
+      throw new Error('请填写有效的账号序号范围及每批数量（1–100，运行时受会话上限限制）');
+    }
+    const busy = await operationLock.currentOperation();
+    if (busy) throw new Error(`当前正在执行「${busy.label || '会话操作'}」，请结束后再启动仅采集`);
+    await restoreToken();
+    const credentials = await api.listCredentials();
+    await keep.refreshFromCredentials(credentials);
+    const protectedIds = await keep.protectedIds();
+    const status = await api.sessionStatus();
+    const existing = (status?.sessions ?? []).filter(row => !protectedIds.has(Number(row.credential_id))
+      && !['offline', 'disconnected'].includes(String(row.status).toLowerCase()));
+    if (existing.length) throw new Error('仍有非保留账号在线，请先正常结束任务并下号，或使用「更新当前在线账号」');
+    const collator = new Intl.Collator('zh', { numeric: false, sensitivity: 'base' });
+    const ordered = [...credentials].sort((a, b) => collator.compare(String(a.label ?? ''), String(b.label ?? '')) || Number(a.id) - Number(b.id));
+    if (end > ordered.length) throw new Error(`结束序号超过账号总数 ${ordered.length}`);
+    const poolIds = ordered.slice(start - 1, end).map(row => Number(row.id));
+    await inventoryCapture.resumeInventoryCapture();
+    return fleet.startFleet({ inventoryOnly: true, poolIds,
+      autoBatchSize: false, batchSize, loops: 1, taskTypes: [], tether: false,
+      onboardEnabled: false, coordEnabled: false, specialResearchEnabled: false, candy: { enabled: false } });
+  },
   async captureOnlineInventory() {
+    await inventoryCapture.resumeInventoryCapture();
     await restoreToken();
     const [status, credentials] = await Promise.all([api.sessionStatus(), api.listCredentials()]);
     const online = new Set((status?.sessions ?? [])
@@ -2306,6 +2360,7 @@ const LONG_COMMANDS = new Set([
   'dispatchTask', 'stopTasks', 'importAccounts', 'retryFailed',
   'inventoryDriveAuthorize', 'inventoryDriveStart', 'inventoryDriveResume',
   'inventoryCandyPrepare', 'inventoryCandyUse', 'inventoryCandyAcknowledge',
+  'startInventoryOnly', 'stopInventoryCapture', 'captureOnlineInventory',
 ]);
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {

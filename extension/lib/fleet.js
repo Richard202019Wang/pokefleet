@@ -312,6 +312,7 @@ async function loadFleet() {
 
 async function saveFleet(fleet) {
   cache = fleet;
+  deps.onCaptureFleetState?.(fleet);
   await chrome.storage.local.set({ [FLEET_KEY]: fleet });
   const pf = publicFleet(fleet);
   deps.emit({ evt: 'fleet', fleet: pf });
@@ -590,6 +591,7 @@ function taskSummary(cfg) {
       ? [{ slot: 'primary', taskTypes: cfg.anchorTaskTypes }]
       : []);
   const parts = [];
+  if (cfg?.inventoryOnly) parts.push('仅采集仓库');
   if (cfg?.candy?.enabled) parts.push(cfg.candy.preview ? 'Candy 预览（不扣糖）' : '自动 Candy');
   if (cfg?.specialResearchEnabled) parts.push('Special Research 随机分支');
   if (cfg?.coordEnabled) parts.push('飞坐标');
@@ -605,7 +607,11 @@ function taskSummary(cfg) {
 
 function normalizeCfg(raw) {
   const cfg = { ...CFG_DEFAULTS, ...(raw ?? {}) };
-  cfg.candy = normalizeCandyConfig(raw?.candy);
+  cfg.inventoryOnly = raw?.inventoryOnly === true;
+  if (cfg.inventoryOnly) Object.assign(cfg, { taskTypes: [], anchorIds: [], anchorPlans: [], anchorTaskTypes: [],
+    leaderPlanEnabled: false, leaderTaskTypes: [], tether: false, onboardEnabled: false,
+    specialResearchEnabled: false, coordEnabled: false, soloEnabled: false, soloTaskTypes: [], leaderBundleEnabled: false });
+  cfg.candy = normalizeCandyConfig(cfg.inventoryOnly ? { enabled: false } : raw?.candy);
   cfg.poolIds = Array.isArray(cfg.poolIds) ? cfg.poolIds.map(Number).filter(Number.isFinite) : [];
   cfg.taskTypes = normalizeTaskList(cfg.taskTypes);
   const legacyLeaderBundle = cfg.leaderBundleEnabled === true;
@@ -753,7 +759,7 @@ async function prepareCfg(rawCfg, creds, protectedSet, pageName = '', configCach
   const leaderEnabled = cfg.tether && cfg.leaderPlanEnabled;
   const hasLeaderTasks = leaderEnabled && cfg.leaderTaskTypes.length > 0;
   if (!cfg.taskTypes.length && !hasLeaderTasks && !cfg.anchorPlans.length
-      && !cfg.coordEnabled && !cfg.specialResearchEnabled && !cfg.candy.enabled) {
+      && !cfg.coordEnabled && !cfg.specialResearchEnabled && !cfg.candy.enabled && !cfg.inventoryOnly) {
     throw new Error(`${prefix}至少选择一个任务类型，或开启坐标轮换 / Special Research / 自动 Candy`);
   }
   if (!cfg.taskTypes.length && cfg.anchorPlans.length && !cfg.anchorIds.length && !cfg.coordEnabled) {
@@ -1018,6 +1024,7 @@ export async function stopFleet({ waitForCleanup = true } = {}) {
   // ① 第一时间举旗。在飞的 phase 会在下一个 await 边界看到它并立刻退出，
   //    而不是把 206 秒的收队退避或 9 分钟的坐标巡游跑完。
   stopRequested = true;
+  deps.interruptInventoryCapture?.();
   try {
     // ② 再等在飞的 phase 收尾（现在它会很快结束）。这一步不能省：
     //    否则 runTeardown 会与正在跑的 activate 并发抢同一批号，
@@ -2808,17 +2815,39 @@ async function phaseDispatch(fleet) {
   }
 
   if (!hasPlannedTasks) {
-    if (deps.queueInventoryCapture && fleet.batch.activated?.length) {
-      const rows = fleet.batch.activated.map((id) => {
+    if (cfg.inventoryOnly) {
+      const done = new Set(fleet.batch.inventoryDone ?? []);
+      for (const id of fleet.batch.activated ?? []) {
+        if (done.has(id)) continue;
         const ref = accountRef(fleet, id);
-        return { id: ref.id, label: ref.label, auth_username: ref.username, account_status: ref.accountStatus, is_active: ref.isActive };
-      });
-      void deps.queueInventoryCapture(rows, 'fleet-online').catch(() => {});
+        let finished = false;
+        while (!finished) {
+          abortIfStopping();
+          try {
+            await deps.captureStandalone({ id, label: ref.label, auth_username: ref.username,
+              fleetId: fleet.id, batchNo: fleet.batchNo });
+            await deps.log('info', `✓ 仓库采集完成：${formatAccount(fleet, id)}`);
+            finished = true;
+          } catch (err) {
+            abortIfStopping();
+            if (err?.name === 'AbortError') { await delay(500); continue; }
+            const reason = deps.classifyFailure(err);
+            if (reason.infra || reason.temporary || reason.kind === 'auth') throw err;
+            await deps.log('warn', `仓库采集失败，保留旧快照：${formatAccount(fleet, id)}：${err?.message ?? err}`);
+            finished = true;
+          }
+        }
+        done.add(id);
+        fleet = { ...fleet, batch: { ...fleet.batch, inventoryDone: [...done] } };
+        if (!(await commitIfActive(fleet.id, fleet))) return;
+        return; // One account per phase step; persist progress before yielding.
+      }
     }
     // 这一批没有任何要派的任务。可能是纯飞坐标，也可能是纯 Special Research
     //（两者都不需要建 automation task）。文案要说准，否则你看着"纯飞坐标完成"
     // 会以为研究没跑。
     const doneWhat = [
+      cfg.inventoryOnly ? '仓库采集' : null,
       cfg.coordEnabled ? '飞坐标' : null,
       cfg.specialResearchEnabled ? 'Special Research 随机分支' : null,
       cfg.candy.enabled ? (cfg.candy.preview ? 'Candy 预览' : '自动 Candy') : null,
@@ -3027,6 +3056,8 @@ async function phaseDispatch(fleet) {
     message: `挂机中：${cur.batch.taskIds.length} 个任务在跑`,
   };
   await deps.log('info', `第 ${fleet.batchNo} 批派发完成：${cur.batch.taskIds.length} 个任务，挂机 ${formatMinutes(cfg.soakMs)} 分钟`);
+  const wakeAt = cfg.earlyExit ? Date.now() + Math.min(SOAK_POLL_MS, cfg.soakMs) : soakUntil;
+  if (!(await transition(fleet.id, next, wakeAt))) return;
   // 常规任务已经全部创建并读回后才启动仓库采集，避免只读同步和任务创建
   // 在同一秒争用站点 session。采集本身不参与本 phase 的等待。
   if (deps.queueInventoryCapture && cur.batch.activated?.length) {
@@ -3034,11 +3065,9 @@ async function phaseDispatch(fleet) {
       const ref = accountRef(cur, id);
       return { id: ref.id, label: ref.label, auth_username: ref.username, account_status: ref.accountStatus, is_active: ref.isActive };
     });
-    void deps.queueInventoryCapture(rows, 'fleet-running').catch(() => {});
+    void deps.queueInventoryCapture(rows, 'fleet-running', { fleetId: fleet.id, batchNo: fleet.batchNo }).catch(() => {});
   }
-  // earlyExit 关闭时直接睡到点，别空转唤醒 SW
-  const wakeAt = cfg.earlyExit ? Date.now() + Math.min(SOAK_POLL_MS, cfg.soakMs) : soakUntil;
-  await transition(fleet.id, next, wakeAt);
+
 }
 
 /**

@@ -59,6 +59,12 @@ export class ApiError extends Error {
 
 export class LpmApi {
   #token = null;
+  #activityObserver = null;
+
+  setActivityObserver(observer) { this.#activityObserver = observer; }
+  #notifyActivity(event) {
+    try { this.#activityObserver?.(event); } catch { /* Collection must never break API work. */ }
+  }
   #authRecoverer = null;
 
   setToken(token) {
@@ -90,6 +96,14 @@ export class LpmApi {
    * @param {AbortSignal} [options.signal]
    */
   async request(path, options = {}) {
+    if (options.backgroundRead) return this.#requestOnce(path, options);
+    this.#notifyActivity({ active: true });
+    try { return await this.#requestWithAuth(path, options); }
+    catch (error) { this.#notifyActivity({ error }); throw error; }
+    finally { this.#notifyActivity({ active: false }); }
+  }
+
+  async #requestWithAuth(path, options = {}) {
     try {
       return await this.#requestOnce(path, options);
     } catch (err) {
@@ -178,8 +192,8 @@ export class LpmApi {
   // ——— 凭据（游戏账号池） ———
 
   /** @returns {Promise<Array<{id,label,auth_provider,auth_username,is_active,account_status,last_lat,last_lon}>>} */
-  listCredentials() {
-    return this.request('/api/settings/credentials');
+  listCredentials(options = {}) {
+    return this.request('/api/settings/credentials', options);
   }
 
   /**
@@ -292,8 +306,8 @@ export class LpmApi {
   }
 
   /** 玩家档案。判断是否需要初始化就看这里的 name 与 team（team===0 表示没选队）。 */
-  getPlayer(credentialId) {
-    return this.request('/api/game/player', { credentialId });
+  getPlayer(credentialId, options = {}) {
+    return this.request('/api/game/player', { ...options, credentialId });
   }
 
   // Confirmed LPM payload: pokemon_id is a Pokédex species, not the 64-bit instance ID.
@@ -313,13 +327,13 @@ export class LpmApi {
    * 用同站点的 ?sync=true 端点主动拉取，才能拿到服务端当前真实的 quest_id、
    * branches 与 choice_index，避免拿固定活动 ID 猜。
    */
-  syncInventory(credentialId) {
-    return this.request('/api/game/inventory?sync=true', { credentialId });
+  syncInventory(credentialId, options = {}) {
+    return this.request('/api/game/inventory?sync=true', { ...options, credentialId });
   }
 
   /** 同步完整宝可梦仓库；只读，不会暂停或修改正在运行的 Automation。 */
-  syncPokemon(credentialId) {
-    return this.request('/api/game/pokemon?sync=true', { credentialId });
+  syncPokemon(credentialId, options = {}) {
+    return this.request('/api/game/pokemon?sync=true', { ...options, credentialId });
   }
 
   /**

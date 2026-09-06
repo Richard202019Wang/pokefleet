@@ -8,9 +8,9 @@ const check = (name, condition, detail = '') => {
 };
 
 console.log('\n【CON】轮换上号并发可配置');
-const html = fs.readFileSync('../PokeFleet/popup/popup.html', 'utf8');
-const popup = fs.readFileSync('../PokeFleet/popup/popup.js', 'utf8');
-const fleet = fs.readFileSync('../PokeFleet/lib/fleet.js', 'utf8');
+const html = fs.readFileSync(new URL('../extension/popup/popup.html', import.meta.url), 'utf8');
+const popup = fs.readFileSync(new URL('../extension/popup/popup.js', import.meta.url), 'utf8');
+const fleet = fs.readFileSync(new URL('../extension/lib/fleet.js', import.meta.url), 'utf8');
 
 check('轮换页提供最小为 1 的上号并发输入框且不写死 max=8',
   /id="fleet-login-concurrency"[^>]*value="3"[^>]*min="1"/.test(html)

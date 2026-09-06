@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 await import(process.env.FAKE_INDEXEDDB_AUTO_URL);
-const { normalizeInventorySnapshot, inventoryTraits, matchesPokemon } = await import('../PokeFleet/lib/inventory_normalize.js');
-const { resolveLocationCard } = await import('../PokeFleet/inventory/assets.js');
-const db = await import('../PokeFleet/lib/inventory_db.js');
-const { validateInventoryBackup } = await import('../PokeFleet/lib/inventory_backup_format.js');
+const { normalizeInventorySnapshot, inventoryTraits, matchesPokemon } = await import('../extension/lib/inventory_normalize.js');
+const { resolveLocationCard } = await import('../extension/inventory/assets.js');
+const db = await import('../extension/lib/inventory_db.js');
+const { validateInventoryBackup } = await import('../extension/lib/inventory_backup_format.js');
 let checks = 0;
 const eq = (a, b, label) => { assert.deepEqual(a, b, label); checks++; };
 const snap = (id, at, list = [{ pokemon_id: '12077148021617722407', pokedex_id: 412, pokemon_name: 'Burmy', size: 5, bread_mode: 2 }]) =>
@@ -73,7 +73,7 @@ globalThis.fetch=async(url, options={})=>{
   if(u.searchParams.get('alt')==='media')return Response.json(remote.get(u.pathname.split('/').pop()).value);
   return Response.json({files:[...remote.values()].map(({value,...meta})=>meta)});
 };
-const drive=await import('../PokeFleet/lib/inventory_drive.js');
+const drive=await import('../extension/lib/inventory_drive.js');
 await drive.saveDriveSettings({clientId:'test.apps.googleusercontent.com',auto:false});
 await drive.authorizeDrive(true);
 const finish=async()=>{for(let i=0;i<100;i++){

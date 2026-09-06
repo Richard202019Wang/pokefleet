@@ -4,9 +4,9 @@ globalThis.chrome={storage:{local:{
   set:async(o)=>{for(const[k,v]of Object.entries(o))store.set(k,JSON.parse(JSON.stringify(v)));},
   remove:async(ks)=>{for(const k of(Array.isArray(ks)?ks:[ks]))store.delete(k);}}},
   alarms:{create:async()=>{},get:async()=>null,clear:async()=>true,getAll:async()=>[]}};
-const fleet=await import('../PokeFleet/lib/fleet.js');
-const P=await import('../PokeFleet/lib/presets.js');
-const {ApiError}=await import('../PokeFleet/lib/api.js');
+const fleet=await import('../extension/lib/fleet.js');
+const P=await import('../extension/lib/presets.js');
+const {ApiError}=await import('../extension/lib/api.js');
 let pass=0,fail=0;
 const check=(n,c,d='')=>{c?(pass++,console.log('  ✓ '+n)):(fail++,console.log('  ✗ '+n+' '+d));};
 const creds=Array.from({length:10},(_,i)=>({id:100+i,label:String(i),auth_username:`u${i}`}));

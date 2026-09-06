@@ -143,6 +143,7 @@ export async function searchPokemon(filters = {}, limit = 200) {
 }
 
 export async function searchPokemonPage(filters = {}, page = 1, pageSize = 60) {
+  filters = { ...filters, excludedCredentialIds: new Set(Array.from(filters.excludedCredentialIds ?? [], String)) };
   const safePage = Math.max(1, Math.trunc(Number(page)) || 1);
   const safeSize = Math.min(200, Math.max(12, Math.trunc(Number(pageSize)) || 60));
   const offset = (safePage - 1) * safeSize;

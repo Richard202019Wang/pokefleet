@@ -270,6 +270,9 @@ export function inventoryTraits(mon) {
 }
 
 export function matchesPokemon(row, filters = {}) {
+  const excluded = filters.excludedCredentialIds;
+  if ((excluded instanceof Set ? excluded.has(String(row.credentialId))
+    : Array.isArray(excluded) && excluded.some(id => String(id) === String(row.credentialId)))) return false;
   const rawQuery = String(filters.query ?? '').trim().toLocaleLowerCase();
   // Exact shortcuts; other text remains an ordinary name/account search.
   const shortcuts = { 'shadow': { shadow: true }, '暗影': { shadow: true }, '4*': { perfect: true }, '4★': { perfect: true },

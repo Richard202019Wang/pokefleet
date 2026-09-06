@@ -1,138 +1,223 @@
-import { ApiError } from './api.js';
-import { delay } from './util.js';
 import { normalizeInventorySnapshot } from './inventory_normalize.js';
 import { replaceAccountSnapshot, backupSnapshot, inventoryStats } from './inventory_db.js';
 
 const QUEUE_KEY = 'pokefleet_inventory_capture_queue_v1';
+const STATS_KEY = 'pokefleet_inventory_capture_stats_v1';
+const BACKOFF_KEY = 'pokefleet_inventory_backoff_until_v1';
 const SETTINGS_KEY = 'pokefleet_inventory_capture_settings_v1';
 export const CAPTURE_ALARM = 'pokefleet_inventory_capture';
-const DEFAULT_GAP_MS = 1500;
-let deps = null;
-let running = false;
-let pendingKick = false;
-let queueMutation = Promise.resolve();
+let deps, running = false, generation = 0, controller = null;
+let serial = Promise.resolve(), foreground = 0, quietUntil = 0;
+let wakeTimer = null;
 let credentialCache = { at: 0, rows: [] };
+let currentId = null;
+async function recordResult(key) {
+  const got = await chrome.storage.local.get(STATS_KEY);
+  const stats = { completed: 0, failed: 0, ...(got[STATS_KEY] ?? {}) };
+  stats[key]++;
+  await chrome.storage.local.set({ [STATS_KEY]: stats });
+}
+const cancelled = () => new DOMException('采集已停止或让位于任务', 'AbortError');
+const infra = (err) => err?.transport || [0, 401, 403, 429].includes(Number(err?.status))
+  || Number(err?.status) >= 500 || err?.name === 'TimeoutError'
+  || /switching sessions too fast|temporar|unavailable|timeout|failed to fetch/i.test(String(err?.message ?? ''));
 
 export function initInventoryCapture(injected) { deps = injected; }
-
 async function settings() {
   const got = await chrome.storage.local.get(SETTINGS_KEY);
-  return { enabled: true, gapMs: DEFAULT_GAP_MS, ...(got[SETTINGS_KEY] ?? {}) };
+  return { enabled: true, paused: false, gapMs: 1500, ...(got[SETTINGS_KEY] ?? {}) };
 }
-
-export async function setCaptureGap(gapMs) {
-  const current = await settings();
-  const value = Math.max(250, Math.min(60_000, Number(gapMs) || DEFAULT_GAP_MS));
-  await chrome.storage.local.set({ [SETTINGS_KEY]: { ...current, gapMs: value } });
-  return { ...current, gapMs: value };
+export function interruptInventoryCapture() { controller?.abort(); }
+// Called synchronously before normal API work. It never delays foreground requests.
+function backoff() {
+  quietUntil = Math.max(quietUntil, Date.now() + 60_000);
+  void chrome.storage.local.set({ [BACKOFF_KEY]: quietUntil }).catch(() => {});
 }
-
+export function observeApiActivity(event) {
+  if (event.active === true) { foreground++; interruptInventoryCapture(); }
+  if (event.active === false) { foreground = Math.max(0, foreground - 1); quietUntil = Math.max(quietUntil, Date.now() + 1500); }
+  if (event.error && infra(event.error)) {
+    backoff();
+    interruptInventoryCapture();
+  }
+}
+export async function configureCapture({ enabled, gapMs } = {}) {
+  const cfg = await settings();
+  if (typeof enabled === 'boolean') cfg.enabled = enabled;
+  if (gapMs != null) cfg.gapMs = Math.max(250, Math.min(60_000, Number(gapMs) || 1500));
+  await chrome.storage.local.set({ [SETTINGS_KEY]: cfg });
+  if (!cfg.enabled) interruptInventoryCapture();
+  return cfg;
+}
+export const setCaptureGap = (gapMs) => configureCapture({ gapMs });
 async function readQueue() {
   const got = await chrome.storage.local.get(QUEUE_KEY);
   return Array.isArray(got[QUEUE_KEY]) ? got[QUEUE_KEY] : [];
 }
-
 function mutateQueue(fn) {
-  queueMutation = queueMutation.then(async () => {
-    const current = await readQueue();
-    const next = await fn(current);
+  const run = serial.then(async () => {
+    const next = await fn(await readQueue());
     await chrome.storage.local.set({ [QUEUE_KEY]: next });
     return next;
   });
-  return queueMutation;
+  serial = run.catch(() => {});
+  return run;
 }
-
-async function hydrateCredential(id, supplied = {}) {
-  if (supplied.label || supplied.auth_username) return { ...supplied, id };
-  if (Date.now() - credentialCache.at > 60_000) {
-    credentialCache = { at: Date.now(), rows: await deps.api.listCredentials() };
-  }
-  return credentialCache.rows.find((row) => Number(row.id) === Number(id)) ?? { id };
+async function wake(ms = 1500) {
+  clearTimeout(wakeTimer);
+  wakeTimer = setTimeout(() => { void processInventoryQueue().catch(() => {}); }, ms);
+  await chrome.alarms.create(CAPTURE_ALARM, { when: Date.now() + ms, persistAcrossSessions: true });
 }
-
-export async function enqueueInventoryCapture(credentials, source = 'online') {
+export async function stopInventoryCapture() {
+  generation++;
+  clearTimeout(wakeTimer);
+  interruptInventoryCapture();
   const cfg = await settings();
-  if (!cfg.enabled) return { queued: 0 };
-  const rows = (credentials ?? []).map((entry) => {
+  await chrome.storage.local.set({ [SETTINGS_KEY]: { ...cfg, paused: true } });
+  await mutateQueue(() => []);
+  await chrome.alarms.clear(CAPTURE_ALARM);
+  return { stopped: true };
+}
+export async function resumeInventoryCapture() {
+  const cfg = await settings();
+  await chrome.storage.local.set({ [SETTINGS_KEY]: { ...cfg, paused: false } });
+  await wake();
+}
+export async function enqueueInventoryCapture(credentials, source = 'online', scope = {}) {
+  const g = generation;
+  const cfg = await settings();
+  const manual = source === 'manual-online';
+  if (cfg.paused || (!manual && !cfg.enabled)) return { queued: 0, pending: (await readQueue()).length };
+  const rows = (credentials ?? []).map(entry => {
     const item = typeof entry === 'object' ? entry : { id: entry };
-    return { id: Number(item.id ?? item.credential_id), label: item.label ?? '', auth_username: item.auth_username ?? '', source, queuedAt: Date.now() };
-  }).filter((item) => Number.isFinite(item.id));
-  const next = await mutateQueue((current) => {
-    const map = new Map(current.map((item) => [Number(item.id), item]));
-    for (const item of rows) map.set(item.id, { ...map.get(item.id), ...item });
+    return { id: Number(item.id ?? item.credential_id), label: item.label ?? '', auth_username: item.auth_username ?? '',
+      account_status: item.account_status, is_active: item.is_active, source, fleetId: scope.fleetId, batchNo: scope.batchNo,
+      queuedAt: Date.now(), ticket: `${Date.now()}-${Math.random()}` };
+  }).filter(row => Number.isFinite(row.id));
+  const next = await mutateQueue(current => {
+    if (g !== generation) return current;
+    const map = new Map(current.map(row => [Number(row.id), row]));
+    for (const row of rows) map.set(row.id, row);
     return [...map.values()];
   });
-  await chrome.alarms.create(CAPTURE_ALARM, { when: Date.now() + 500, persistAcrossSessions: true });
-  if (running) pendingKick = true;
-  void processInventoryQueue();
-  return { queued: rows.length, pending: next.length };
+  await wake();
+  void processInventoryQueue().catch(() => {});
+  return { queued: g === generation ? rows.length : 0, pending: next.length };
 }
-
-function infrastructureError(err) {
-  const status = Number(err?.status);
-  return err?.transport === true || status === 0 || status === 401 || status === 403 || status === 429 || status >= 500
-    || /failed to fetch|switching sessions too fast|temporar|unavailable|timeout/i.test(String(err?.message ?? err));
+async function policy(item, standalone = false) {
+  const stored = await chrome.storage.local.get(BACKOFF_KEY);
+  quietUntil = Math.max(quietUntil, Number(stored[BACKOFF_KEY]) || 0);
+  if (foreground || Date.now() < quietUntil) return { allow: false };
+  return deps.policy ? deps.policy(item, standalone) : { allow: false };
 }
-
-async function captureOne(item) {
-  const credential = await hydrateCredential(item.id, item);
-  // Newly activated sessions can report online before the three read models are ready.
-  const readyWait = Math.max(0, Number(item.queuedAt) + 2000 - Date.now());
-  if (readyWait) await delay(readyWait);
-  const player = await deps.api.getPlayer(item.id);
-  const pokemon = await deps.api.syncPokemon(item.id);
-  const inventory = await deps.api.syncInventory(item.id);
-  const snapshot = normalizeInventorySnapshot({ credential, player, pokemon, inventory, capturedAt: Date.now() });
-  await replaceAccountSnapshot(snapshot);
-  await backupSnapshot(snapshot).catch(() => false);
-  return snapshot;
+async function guard(item, g, signal, standalone) {
+  if (signal.aborted || g !== generation) throw cancelled();
+  const cfg = await settings();
+  if (cfg.paused || (!standalone && item.source !== 'manual-online' && !cfg.enabled)) throw cancelled();
+  const decision = await policy(item, standalone);
+  if (!decision.allow || (decision.until && Date.now() >= decision.until)) throw cancelled();
+  if (signal.aborted || g !== generation || foreground || Date.now() < quietUntil) throw cancelled();
+  return decision;
 }
-
-export async function processInventoryQueue() {
-  if (running || !deps) return;
-  running = true;
-  let infrastructurePause = false;
+async function wait(ms, signal) {
+  if (signal.aborted) throw cancelled();
+  await new Promise((resolve, reject) => {
+    const abort = () => { clearTimeout(timer); reject(cancelled()); };
+    const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, ms);
+    signal.addEventListener('abort', abort, { once: true });
+  });
+}
+async function captureOne(item, standalone = false) {
+  const g = generation;
+  const own = new AbortController();
+  let timedOut = false;
+  controller = own; currentId = item.id;
   try {
     const cfg = await settings();
-    if (!cfg.enabled) return;
-    while (true) {
-      const queue = await readQueue();
-      const item = queue[0];
-      if (!item) break;
+    await wait(Math.max(0, (item.queuedAt || 0) + 2000 - Date.now()), own.signal);
+    const read = async (method) => {
+      const decision = await guard(item, g, own.signal, standalone);
+      const timeout = setTimeout(() => { timedOut = true; own.abort(); }, Math.min(15_000, decision.until ? Math.max(1, decision.until - Date.now()) : 15_000));
       try {
-        await captureOne(item);
-        await mutateQueue((current) => current.filter((row) => Number(row.id) !== Number(item.id)));
-        deps.emit?.({ evt: 'inventoryCaptured', credentialId: item.id });
-      } catch (err) {
-        if (err instanceof ApiError && err.noSession || Number(err?.status) === 412) {
-          // Offline is normal. Preserve previous successful snapshot and remove this attempt.
-          await mutateQueue((current) => current.filter((row) => Number(row.id) !== Number(item.id)));
-        } else if (infrastructureError(err)) {
-          infrastructurePause = true;
-          await chrome.alarms.create(CAPTURE_ALARM, { when: Date.now() + 60_000, persistAcrossSessions: true });
-          break;
-        } else {
-          // Payload/one-account failures must not block the whole queue or overwrite old data.
-          await mutateQueue((current) => current.filter((row) => Number(row.id) !== Number(item.id)));
-          await deps.log?.('warn', `仓库后台采集跳过账号 ${item.id}：${err?.message ?? err}`);
-        }
+        const options = { signal: own.signal, backgroundRead: true, noAuthRetry: true };
+        return await (method === 'listCredentials' ? deps.api.listCredentials(options) : deps.api[method](item.id, options));
       }
-      await delay(cfg.gapMs);
+      catch (error) { if (timedOut) throw new DOMException('仓库读取超时', 'TimeoutError'); throw error; }
+      finally { clearTimeout(timeout); }
+    };
+    let credential = item;
+    if (!item.label || !item.auth_username) {
+      if (Date.now() - credentialCache.at > 60_000) {
+        credentialCache = { at: Date.now(), rows: await read('listCredentials') };
+        await wait(cfg.gapMs, own.signal);
+      }
+      credential = credentialCache.rows.find(row => Number(row.id) === item.id) ?? item;
     }
+    const player = await read('getPlayer');
+    await wait(cfg.gapMs, own.signal);
+    const pokemon = await read('syncPokemon');
+    await wait(cfg.gapMs, own.signal);
+    const inventory = await read('syncInventory');
+    await guard(item, g, own.signal, standalone);
+    const snapshot = normalizeInventorySnapshot({ credential, player, pokemon, inventory, capturedAt: Date.now() });
+    await (deps.saveSnapshot ?? replaceAccountSnapshot)(snapshot);
+    await recordResult('completed');
+    // Local backup never holds up Fleet or the next foreground request.
+    void (deps.backup ?? backupSnapshot)(snapshot).catch(() => false);
+    deps.emit?.({ evt: 'inventoryCaptured', credentialId: item.id });
+    return snapshot;
   } finally {
-    running = false;
-    if (pendingKick && !infrastructurePause) {
-      pendingKick = false;
-      queueMicrotask(() => { void processInventoryQueue(); });
-    }
+    if (controller === own) { controller = null; currentId = null; }
   }
 }
-
-export async function captureStatus() {
-  const queue = await readQueue();
-  return { ...(await settings()), pending: queue.length, ...(await inventoryStats()) };
+const remove = item => mutateQueue(q => q.filter(row => row.ticket !== item.ticket));
+export async function processInventoryQueue() {
+  if (running || controller || !deps) return;
+  running = true;
+  let retryMs = 2000;
+  const hb = deps.startHeartbeat?.();
+  try {
+    const cfg = await settings();
+    if (cfg.paused) return;
+    // Process serially; every individual read rechecks priority and batch ownership.
+    while (true) {
+      const item = (await readQueue())[0];
+      if (!item || (await settings()).paused) break;
+      const decision = await policy(item);
+      if (decision.drop || (!cfg.enabled && item.source !== 'manual-online')) { await remove(item); continue; }
+      if (!decision.allow) break;
+      try { await captureOne(item); await remove(item); }
+      catch (err) {
+        if (err?.name === 'AbortError') break;
+        if (infra(err)) { backoff(); retryMs = 60_000; break; }
+        await recordResult('failed'); await remove(item);
+        await deps.log?.('warn', `仓库采集失败，保留旧快照：CID ${item.id}：${err?.message ?? err}`);
+      }
+      // Yield to the alarm after each account; avoids a tight background loop.
+      retryMs = cfg.gapMs; break;
+    }
+  } finally {
+    running = false; deps.stopHeartbeat?.(hb);
+    if (!(await settings()).paused && (await readQueue()).length) await wake(Math.max(retryMs, quietUntil - Date.now()));
+  }
 }
-
+// Only the exclusive inventory-only Fleet path awaits capture. Regular Fleet never does.
+export async function captureStandalone(item) {
+  if (controller) { interruptInventoryCapture(); throw cancelled(); }
+  if (!(await policy(item, true)).allow) throw cancelled();
+  return captureOne(item, true);
+}
+export function onCaptureFleetState(fleet) {
+  if (fleet?.phase !== 'soak' || !['running', 'waiting'].includes(fleet?.state)) interruptInventoryCapture();
+  void mutateQueue(q => q.filter(item => !item.fleetId ||
+    (item.fleetId === fleet?.id && item.batchNo === fleet?.batchNo && fleet.phase === 'soak' && ['running', 'waiting'].includes(fleet.state))))
+    .catch(() => {});
+}
+export async function captureStatus() {
+  const got = await chrome.storage.local.get(STATS_KEY);
+  return { ...(await settings()), pending: (await readQueue()).length, currentId, completed: 0, failed: 0, ...(got[STATS_KEY] ?? {}),
+    waiting: foreground > 0 || Date.now() < quietUntil, ...(await inventoryStats()) };
+}
 export async function restoreCaptureAlarm() {
-  if ((await readQueue()).length) await chrome.alarms.create(CAPTURE_ALARM, { when: Date.now() + 1000, persistAcrossSessions: true });
+  if (!(await settings()).paused && (await readQueue()).length) await wake();
 }

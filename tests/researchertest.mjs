@@ -1,6 +1,6 @@
 import {
   BASE, LpmApi, TASK_TYPES, TASK_LABELS, canonicalTaskType,
-} from '../PokeFleet/lib/api.js';
+} from '../extension/lib/api.js';
 
 let passed = 0;
 let failed = 0;

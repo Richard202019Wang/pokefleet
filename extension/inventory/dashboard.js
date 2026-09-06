@@ -10,6 +10,9 @@ const $ = (id) => document.getElementById(id);
 const PAGE_SIZE = 60;
 let accounts = [];
 let locationAssets = [];
+let excludedCredentialIds = [];
+const EXCLUDE_KEY = 'pokefleet_inventory_excluded_accounts_v1';
+let excludeSave = Promise.resolve();
 let finderPage = 1;
 let finderPages = 1;
 let accountDialogId = null;
@@ -355,6 +358,7 @@ function finderFilters(prefix = 'finder') {
   const query = field('query').value.trim();
   const exactDex = query.match(/^#(\d+)$/);
   return {
+    excludedCredentialIds: prefix === 'finder' ? excludedCredentialIds : [],
     query: exactDex ? '' : query,
     speciesId: exactDex ? Number(exactDex[1]) : null,
     minIv: field('iv').value, minCp: field('cp').value,
@@ -466,10 +470,12 @@ async function refresh() {
   $('health-count').textContent = rows.filter((row) => effectiveAccountHealth(row) === 'healthy').length.toLocaleString();
   if (status.ok) {
     $('queue-count').textContent = Number(status.data.pending || 0).toLocaleString();
-    $('capture-gap').value = status.data.gapMs ?? 1500;
-    $('capture-state').textContent = status.data.pending ? `后台待采集 ${status.data.pending}` : '后台采集空闲';
+    if (document.activeElement !== $('capture-gap')) $('capture-gap').value = status.data.gapMs ?? 1500;
+    $('capture-auto').checked = status.data.enabled !== false;
+    $('capture-state').textContent = status.data.paused ? '采集已停止' : `${status.data.currentId != null ? '正在采集 CID ' + status.data.currentId : status.data.waiting ? '采集等待任务/服务恢复' : '采集空闲'} · 待采 ${status.data.pending} · 累计成功 ${status.data.completed ?? 0} / 失败 ${status.data.failed ?? 0}`;
   }
   renderAccounts();
+  renderExclusions();
 }
 
 async function refreshBackupState() {
@@ -608,3 +614,68 @@ $('drive-restore').addEventListener('click', () => driveAction('inventoryDriveSt
 $('drive-resume').addEventListener('click', () => driveAction('inventoryDriveResume'));
 await refreshDrive(true);
 setInterval(() => { if (!$('view-backup').hidden && !driveBusy) { void refreshDrive(); void refresh(); } }, 5000);
+
+function renderExclusions() {
+  const q = $('exclude-query').value.trim().toLocaleLowerCase();
+  const excluded = new Set(excludedCredentialIds);
+  $('exclude-count').textContent = `已排除 ${excluded.size} 个账号`;
+  const list = $('exclude-list'); list.textContent = '';
+  const known = new Set();
+  for (const account of accounts) {
+    const id = String(account.credentialId); known.add(id);
+    const label = `${account.label || account.gameAccount || '账号'} · ${account.gameAccount || ''} · CID ${id}`;
+    if (q && !label.toLocaleLowerCase().includes(q)) continue;
+    const row = node('label'); row.style.display = 'block';
+    const check = node('input'); check.type = 'checkbox'; check.checked = excluded.has(id);
+    check.addEventListener('change', () => {
+      const next = new Set(excludedCredentialIds);
+      if (check.checked) next.add(id); else next.delete(id);
+      saveExclusions([...next]);
+    });
+    row.append(check, document.createTextNode(label)); list.append(row);
+  }
+  for (const id of excluded) if (!known.has(id) && (!q || id.includes(q))) {
+    const row = node('label'); row.style.display = 'block';
+    const check = node('input'); check.type = 'checkbox'; check.checked = true;
+    check.addEventListener('change', () => saveExclusions(excludedCredentialIds.filter(value => value !== id)));
+    row.append(check, document.createTextNode(`CID ${id}（当前无快照，仍保留排除）`)); list.append(row);
+  }
+}
+function saveExclusions(ids) {
+  excludedCredentialIds = ids;
+  excludeSave = excludeSave.catch(() => {}).then(() => chrome.storage.local.set({ [EXCLUDE_KEY]: ids }))
+    .catch(err => toast(`排除名单保存失败：${err.message}`));
+  renderExclusions(); void runFinder(1, { scroll: false });
+}
+$('exclude-query').addEventListener('input', renderExclusions);
+$('exclude-clear').addEventListener('click', () => saveExclusions([]));
+$('capture-auto').addEventListener('change', async () => {
+  const r = await send({ cmd: 'configureInventoryCapture', enabled: $('capture-auto').checked });
+  if (!r.ok) toast(r.error); await refresh();
+});
+$('capture-stop').addEventListener('click', async () => {
+  const r = await send({ cmd: 'stopInventoryCapture' });
+  toast(r.ok ? '已停止采集；仅采集作业如有账号在线，会继续安全收队' : r.error); await refresh();
+});
+$('capture-resume').addEventListener('click', async () => {
+  const r = await send({ cmd: 'resumeInventoryCapture' });
+  toast(r.ok ? '已恢复；自动模式将在后续挂机批次采集' : r.error); await refresh();
+});
+$('capture-only').addEventListener('click', async () => {
+  $('capture-only').disabled = true;
+  try {
+    const r = await send({ cmd: 'startInventoryOnly', start: Number($('capture-start').value), end: Number($('capture-end').value), batchSize: Number($('capture-batch').value) });
+    toast(r.ok ? '仅采集作业已启动，可在轮换页查看批次进度' : r.error);
+  } finally { $('capture-only').disabled = false; }
+});
+chrome.storage.local.get(EXCLUDE_KEY).then(got => {
+  excludedCredentialIds = Array.isArray(got[EXCLUDE_KEY]) ? got[EXCLUDE_KEY].map(String) : [];
+  renderExclusions();
+});
+chrome.runtime.onMessage.addListener(message => {
+  if (message?.evt === 'fleet') {
+    const f = message.fleet;
+    $('capture-only-state').textContent = f?.taskSummary?.includes('仅采集') ? `第 ${f.batchNo} 批 · ${f.state} · ${f.message || ''}` : '';
+  }
+});
+setInterval(() => { if (!document.hidden) void refresh().catch(() => {}); }, 5000);

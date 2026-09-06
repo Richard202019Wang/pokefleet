@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { createBatchCandy } from '../PokeFleet/lib/fleet_candy.js';
-import * as fleet from '../PokeFleet/lib/fleet.js';
-import * as keep from '../PokeFleet/lib/keep.js';
+import { createBatchCandy } from '../extension/lib/fleet_candy.js';
+import * as fleet from '../extension/lib/fleet.js';
+import * as keep from '../extension/lib/keep.js';
 let checks=0; const eq=(a,b,label)=>{assert.deepEqual(a,b,label);checks++;};
 const nativeSetTimeout=globalThis.setTimeout;const nativeNow=Date.now;let clock=Date.now();
 Date.now=()=>clock;

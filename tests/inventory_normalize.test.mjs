@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   normalizeInventorySnapshot, matchesPokemon, accountStorageState, effectiveAccountHealth,
-} from '../PokeFleet/lib/inventory_normalize.js';
+} from '../extension/lib/inventory_normalize.js';
 
 let checks = 0;
 const eq = (actual, expected, label) => { assert.deepEqual(actual, expected, label); checks += 1; };

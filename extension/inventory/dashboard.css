@@ -112,3 +112,7 @@ html[data-theme="dark"] .shiny { color:#fff0a1; }
   .topbar { align-items:flex-start; padding:10px 13px; }.top-actions { flex-wrap:wrap; justify-content:flex-end; }.hero { grid-template-columns:repeat(2,1fr); }.account-grid { grid-template-columns:1fr; } main { padding:13px; } #capture-state { display:none; }
   .app-dialog { inset:7px; height:calc(100dvh - 14px); border-radius:14px; }.dialog-shell { max-height:calc(100dvh - 14px); }.dialog-body { padding:12px; }.pokemon-detail-hero { grid-template-columns:1fr; padding:18px; }.pokemon-detail-art { max-height:230px; }
 }
+
+.capture-controls { grid-column: 1 / -1; }
+.capture-controls label { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 8px 16px 8px 0; }
+.capture-controls input[type="number"] { width: 110px; }

@@ -33,9 +33,9 @@ globalThis.chrome = {
 };
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
-const fleet = await import(path.join(dir, '../PokeFleet/lib/fleet.js'));
-const keep = await import(path.join(dir, '../PokeFleet/lib/keep.js'));
-const { ApiError } = await import(path.join(dir, '../PokeFleet/lib/api.js'));
+const fleet = await import(path.join(dir, '../extension/lib/fleet.js'));
+const keep = await import(path.join(dir, '../extension/lib/keep.js'));
+const { ApiError } = await import(path.join(dir, '../extension/lib/api.js'));
 
 // ——— 假服务端 ———
 class FakeApi {

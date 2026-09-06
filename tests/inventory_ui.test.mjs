@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { pokemonArtUrls, artworkCandidates, resolveLocationCard } from '../PokeFleet/inventory/assets.js';
+import { pokemonArtUrls, artworkCandidates, resolveLocationCard } from '../extension/inventory/assets.js';
 
 let checks = 0;
 const yes = (value, label) => { assert.ok(value, label); checks += 1; };
@@ -21,10 +21,10 @@ eq(resolveLocationCard({ locationCardId: 2026 }, assets), null, 'numeric LPM id 
 eq(resolveLocationCard({ locationCardAsset: 'lc_OsakaEvent2025_01' }, assets), 'osaka.png', 'exact asset key resolves');
 eq(resolveLocationCard({ locationCardName: 'Go Fest 2026 Chicago' }, assets), 'chicago.png', 'meaningful card name resolves');
 
-const html = fs.readFileSync(new URL('../PokeFleet/inventory/dashboard.html', import.meta.url), 'utf8');
-const js = fs.readFileSync(new URL('../PokeFleet/inventory/dashboard.js', import.meta.url), 'utf8');
-const css = fs.readFileSync(new URL('../PokeFleet/inventory/dashboard.css', import.meta.url), 'utf8');
-const manifest = JSON.parse(fs.readFileSync(new URL('../PokeFleet/manifest.json', import.meta.url), 'utf8'));
+const html = fs.readFileSync(new URL('../extension/inventory/dashboard.html', import.meta.url), 'utf8');
+const js = fs.readFileSync(new URL('../extension/inventory/dashboard.js', import.meta.url), 'utf8');
+const css = fs.readFileSync(new URL('../extension/inventory/dashboard.css', import.meta.url), 'utf8');
+const manifest = JSON.parse(fs.readFileSync(new URL('../extension/manifest.json', import.meta.url), 'utf8'));
 
 const ids = [...js.matchAll(/\$\('([^']+)'\)/g)].map((match) => match[1]);
 for (const id of new Set(ids)) yes(html.includes(`id="${id}"`), `dashboard id exists: ${id}`);
@@ -35,7 +35,7 @@ yes(js.includes('getAccountPokemonPage') && css.includes('.dialog-pager'), 'acco
 yes(css.includes('.app-dialog { position:fixed'), 'dialog is viewport fixed');
 yes(css.includes('--chip-text:#253653'), 'light chip text uses explicit dark color');
 yes(manifest.permissions.includes('unlimitedStorage'), 'extension has unlimitedStorage');
-eq(manifest.version, '1.11.6', 'manifest version');
+eq(manifest.version, '1.11.7', 'manifest version');
 yes(!js.includes('import('), 'dashboard has no runtime dynamic import');
 
 console.log(`inventory UI/assets: ${checks} assertions passed`);

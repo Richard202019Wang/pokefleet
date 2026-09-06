@@ -4,7 +4,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 const {chromium}=createRequire(import.meta.url)(process.env.CODEX_PRIMARY_RUNTIME_NODE_MODULES+'/playwright');
-const root=path.resolve(new URL('../PokeFleet',import.meta.url).pathname);
+const root=path.resolve(new URL('../extension',import.meta.url).pathname);
 const qa=path.resolve(new URL('../qa',import.meta.url).pathname);fs.mkdirSync(qa,{recursive:true});
 let checks=0;const eq=(a,b,label)=>{assert.deepEqual(a,b,label);checks++;};
 const testExports=`\nwindow.candyQA={captureFleetSnapshot,applyFleetSnapshot,collectCandyCfg,collectFleetConfig,buildRunnableCfg,fleetStart,

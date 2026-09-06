@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { normalizeCandyConfig as norm, validateCandyConfig, selectCandySpecies as select, candyAmount, parseCandySpecies, createBatchCandy, BATCH_CANDY_KEY } from '../PokeFleet/lib/fleet_candy.js';
-import { createInventoryActions } from '../PokeFleet/lib/inventory_actions.js';
-import { CANDY_INTENT_PREFIX, withCandyAccount } from '../PokeFleet/lib/candy_guard.js';
+import { normalizeCandyConfig as norm, validateCandyConfig, selectCandySpecies as select, candyAmount, parseCandySpecies, createBatchCandy, BATCH_CANDY_KEY } from '../extension/lib/fleet_candy.js';
+import { createInventoryActions } from '../extension/lib/inventory_actions.js';
+import { CANDY_INTENT_PREFIX, withCandyAccount } from '../extension/lib/candy_guard.js';
 let checks = 0;
 const eq = (a,b,label) => { assert.deepEqual(a,b,label); checks++; };
 const rejects = async (fn,re) => { await assert.rejects(fn,re); checks++; };
