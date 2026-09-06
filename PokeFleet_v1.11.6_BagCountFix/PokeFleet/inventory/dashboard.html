@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PokeFleet 仓库中心</title>
+  <link rel="stylesheet" href="dashboard.css">
+</head>
+<body>
+  <header class="topbar">
+    <div><span class="brand">Poke<b>Fleet</b></span><span class="subtitle">仓库中心</span></div>
+    <div class="top-actions">
+      <span id="capture-state" class="muted">读取状态…</span>
+      <button id="capture-online">更新当前在线账号</button>
+      <button id="refresh-assets" class="ghost">刷新图片素材</button>
+      <button id="theme" class="ghost" title="切换主题">◐</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div><strong id="account-count">0</strong><span>账号快照</span></div>
+      <div><strong id="pokemon-count">0</strong><span>宝可梦已索引</span></div>
+      <div><strong id="queue-count">0</strong><span>后台待采集</span></div>
+      <div><strong id="health-count">0</strong><span>Healthy</span></div>
+    </section>
+
+    <nav>
+      <button class="nav active" data-view="accounts">Account Health</button>
+      <button class="nav" data-view="finder">Smart Finder</button>
+      <button class="nav" data-view="backup">备份与存储</button>
+    </nav>
+
+    <section id="view-accounts" class="view">
+      <div class="filters">
+        <input id="account-query" type="search" placeholder="搜索 LPM 名称 / 游戏账号 / 训练师名 / ID">
+        <select id="health-filter">
+          <option value="">全部状态</option>
+          <option value="healthy">Healthy</option>
+          <option value="near-full">接近满仓</option>
+          <option value="full">已满仓</option>
+          <option value="overflow">已超容量</option>
+          <option value="warned">Warned</option>
+          <option value="suspended">Suspended</option>
+          <option value="banned">Banned</option>
+        </select>
+        <select id="capacity-filter">
+          <option value="">全部容量</option>
+          <option value="pokemon-full">宝可梦仓库 ≥ 95%</option>
+          <option value="item-full">道具背包 ≥ 95%</option>
+        </select>
+      </div>
+      <p id="account-result" class="muted"></p>
+      <div id="account-list" class="account-grid"></div>
+    </section>
+
+    <section id="view-finder" class="view" hidden>
+      <div class="filters finder-filters">
+        <input id="finder-query" type="search" placeholder="宝可梦名称、编号、账号或 Location Card">
+        <input id="finder-iv" type="number" min="0" max="100" placeholder="最低 IV">
+        <input id="finder-cp" type="number" min="0" placeholder="最低 CP">
+        <label><input id="finder-shiny" type="checkbox"> Shiny</label>
+        <label><input id="finder-shadow" type="checkbox"> Shadow 暗影</label>
+        <label><input id="finder-costume" type="checkbox"> Costume 装扮</label>
+        <label><input id="finder-perfect" type="checkbox"> 4★ · 15/15/15</label>
+        <label><input id="finder-dynamax" type="checkbox"> Dynamax</label>
+        <label><input id="finder-gmax" type="checkbox"> Gigantamax</label>
+        <label><input id="finder-emax" type="checkbox"> Eternamax</label>
+        <label><input id="finder-xxl" type="checkbox"> XXL</label>
+        <label><input id="finder-xxs" type="checkbox"> XXS</label>
+        <label><input id="finder-card" type="checkbox"> Location Card</label>
+        <label>PvP 联盟 <select id="finder-pvp"><option value="">不限</option><option value="gl">GL · 超级联盟</option><option value="ul">UL · 高级联盟</option><option value="either">GL 或 UL</option></select></label>
+        <label>排名前 <input id="finder-pvp-rank" type="number" min="1" step="1" value="100" aria-label="PvP 排名前 N"> 名</label>
+        <button id="finder-run">查找</button>
+      </div>
+      <p class="muted">同类多选匹配任一种，与 Shiny、Shadow、4★ 等条件同时满足。PvP 使用 LPM 返回的 IV 排名，目标可能是进化后的精灵；没有排名的数据不算匹配。</p>
+      <p id="assets-state" class="muted" role="status"></p>
+      <p id="schema-warning" class="muted" hidden></p>
+      <div class="result-row">
+        <p id="finder-result" class="muted">输入条件后查找，结果会自动分页。</p>
+        <div id="finder-pager" class="pager" hidden>
+          <button id="finder-prev" class="ghost">上一页</button>
+          <span id="finder-page">第 1 / 1 页</span>
+          <button id="finder-next" class="ghost">下一页</button>
+        </div>
+      </div>
+      <div id="pokemon-list" class="pokemon-grid"></div>
+    </section>
+
+    <section id="view-backup" class="view backup" hidden>
+      <article class="panel">
+        <h2>浏览器存储</h2>
+        <p>数据保存在本扩展的 IndexedDB，只保存每个账号最后一次完整成功快照。采集失败、离线或站点维护都不会覆盖旧数据。</p>
+        <p class="storage-ok">✓ 已启用扩展无限存储权限，无需再点“授予”。</p>
+        <p class="muted">删除扩展、清除扩展数据或更换浏览器资料仍会删除本地索引；重要数据请使用右侧文件夹增量备份。</p>
+        <button id="clear-index" class="danger">清空本地仓库索引</button>
+      </article>
+      <article class="panel">
+        <h2>文件夹增量备份</h2>
+        <p>选择一次备份位置后，每次成功采集会覆盖该账号自己的 JSON；不会保存 LPM Token 或密码。</p>
+        <p id="backup-state" class="muted">尚未选择文件夹</p>
+        <button id="choose-backup">选择备份文件夹</button>
+        <button id="backup-all">立即备份全部最新快照</button>
+        <button id="restore-backup">从 PokeFleetBackup 恢复</button>
+      </article>
+      <article class="panel">
+        <h2>Google Drive 备份与恢复</h2>
+        <p>保存到你的个人网盘应用备份区；不需要 Bridge，不上传 LPM 密码或 Token。重装后使用同一 Google 账号和 OAuth 客户端，即可恢复库存。备份区不会显示在普通网盘文件列表中。</p>
+        <p><a href="help.html#google" target="_blank">首次配置说明</a></p>
+        <label>OAuth 客户端 ID <input id="drive-client" type="text" placeholder="…apps.googleusercontent.com"></label>
+        <p class="muted">配置时复制此重定向地址：<code id="drive-redirect"></code></p>
+        <label><input id="drive-auto" type="checkbox"> 每 5 分钟检查并备份有更新的账号</label>
+        <div class="top-actions">
+          <button id="drive-save">保存配置</button>
+          <button id="drive-connect">连接 Google Drive</button>
+          <button id="drive-backup">立即备份到云端</button>
+          <button id="drive-restore">从云端恢复库存</button>
+          <button id="drive-resume">重试暂停的操作</button>
+        </div>
+        <p id="drive-state" class="muted" role="status">未配置</p>
+        <p class="muted">恢复只合并较新的有效快照；不删除本地账号，不影响轮换方案。首次使用请先完成一次备份，确认成功后再更新或重装扩展。</p>
+      </article>
+      <article class="panel">
+        <h2>WPS / 其他网盘备份</h2>
+        <p>生成完整库存 ZIP，上传到你的 WPS 个人云盘；数据丢失后下载原文件，再从这里恢复。每个账号只保存最新快照。</p>
+        <p class="muted">此方式由你上传、下载文件，不是 WPS API 自动直连。自动文件夹备份仍可用于已有的本地同步目录。</p>
+        <button id="archive-save">生成 WPS 备份包</button>
+        <button id="archive-restore">从下载的备份包恢复</button>
+        <input id="archive-file" type="file" accept=".zip,application/zip" hidden>
+        <p id="archive-state" class="muted" role="status">备份不包含密码或 Token；恢复不覆盖本地更新的数据。</p>
+        <a href="help.html#wps" target="_blank">WPS 备份与恢复说明</a>
+      </article>
+      <article class="panel">
+        <h2>后台采集节奏</h2>
+        <p>账号上线后自动排队，按顺序读取 Player、Pokémon 和 Inventory；不暂停正在执行的任务。</p>
+        <label>账号间隔（毫秒） <input id="capture-gap" type="number" min="250" max="60000" step="250"></label>
+        <button id="save-gap">保存间隔</button>
+      </article>
+    </section>
+  </main>
+
+  <dialog id="account-dialog" class="app-dialog">
+    <div class="dialog-shell">
+      <header class="dialog-toolbar">
+        <strong>账号最新仓库</strong>
+        <button id="dialog-close" class="dialog-close ghost">关闭</button>
+      </header>
+      <div id="dialog-body" class="dialog-body"></div>
+    </div>
+  </dialog>
+  <dialog id="pokemon-dialog" class="app-dialog pokemon-dialog">
+    <div class="dialog-shell">
+      <header class="dialog-toolbar">
+        <strong>宝可梦详情</strong>
+        <button id="pokemon-dialog-close" class="dialog-close ghost">关闭</button>
+      </header>
+      <div id="pokemon-detail-body" class="dialog-body"></div>
+    </div>
+  </dialog>
+  <div id="toast" role="status"></div>
+  <script type="module" src="dashboard.js"></script>
+</body>
+</html>

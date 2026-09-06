@@ -1,0 +1,549 @@
+/**
+ * 本地预设库 + 按号配置分配（§3）。
+ *
+ * 服务端每个 task_type 只存**一份全局配置**，做不到"每个号不同预设"，所以扩展本地存：
+ *   pokefleet_presets      —— {[id]: {id, name, taskType, config, source, updatedAt}}
+ *   pokefleet_assignments  —— {[credentialId]: {[taskType]: presetId}}
+ *
+ * bundle 来源（朋友插件导出，实测）：
+ *   {_lpm_manager_bundle:true, version, exported_at, tools:{task_type: config, ...}}
+ * 也兼容站点单条格式：
+ *   {_lpm_preset:true, task_type, name, config, exported_at}
+ */
+
+import { TASK_TYPES, canonicalTaskType } from './api.js';
+
+const PRESETS_KEY = 'pokefleet_presets';
+const ASSIGN_KEY = 'pokefleet_assignments';
+const PRESET_PAGES_KEY = 'pokefleet_preset_pages_v1';
+const PRESET_PAGES_VERSION = 1;
+const MAX_PRESET_PAGES = 50;
+
+// ——— 存储缓存（single-flight，与 jobs.js 同构，避免冷启动并发覆盖） ———
+
+let presetCache = null;
+let presetLoad = null;
+let assignCache = null;
+let assignLoad = null;
+
+async function loadPresets() {
+  if (presetCache) return presetCache;
+  if (!presetLoad) {
+    presetLoad = (async () => {
+      const got = await chrome.storage.local.get(PRESETS_KEY);
+      presetCache = got[PRESETS_KEY] ?? {};
+      let migrated = false;
+      const bundleKeys = new Map();
+      for (const [id, preset] of Object.entries(presetCache)) {
+        const next = canonicalTaskType(preset?.taskType);
+        if (preset && next && next !== preset.taskType) {
+          // 旧 Bundle 生成的预设名通常就是旧 task type；一并迁移，才能与新版条目去重。
+          if (preset.source === 'bundle' && preset.name === preset.taskType) preset.name = next;
+          preset.taskType = next;
+          migrated = true;
+        }
+        // 同一份新旧兼容 Bundle 可能同时带 autoclaim_quests 与 researcher。
+        // 旧实现把两条都归一化成 Researcher，最终自动冒出两个预设。
+        // 只清理 bundle 自动生成的同名同类型重复项，不碰用户手建的同名预设。
+        if (preset?.source === 'bundle') {
+          const key = `${preset.taskType}\x00${preset.name}`;
+          const oldId = bundleKeys.get(key);
+          if (oldId != null) {
+            const old = presetCache[oldId];
+            const keepCurrent = Number(preset.updatedAt ?? 0) >= Number(old?.updatedAt ?? 0);
+            delete presetCache[keepCurrent ? oldId : id];
+            if (keepCurrent) bundleKeys.set(key, id);
+            migrated = true;
+          } else {
+            bundleKeys.set(key, id);
+          }
+        }
+      }
+      if (migrated) await chrome.storage.local.set({ [PRESETS_KEY]: presetCache });
+      presetLoad = null;
+      return presetCache;
+    })();
+  }
+  return presetLoad;
+}
+
+async function persistPresets() {
+  await chrome.storage.local.set({ [PRESETS_KEY]: presetCache });
+}
+
+async function loadAssignments() {
+  if (assignCache) return assignCache;
+  if (!assignLoad) {
+    assignLoad = (async () => {
+      const got = await chrome.storage.local.get(ASSIGN_KEY);
+      assignCache = got[ASSIGN_KEY] ?? {};
+      let migrated = false;
+      for (const perAccount of Object.values(assignCache)) {
+        if (!perAccount || typeof perAccount !== 'object'
+            || !Object.prototype.hasOwnProperty.call(perAccount, 'autoclaim_quests')) continue;
+        if (!Object.prototype.hasOwnProperty.call(perAccount, 'researcher')) {
+          perAccount.researcher = perAccount.autoclaim_quests;
+        }
+        delete perAccount.autoclaim_quests;
+        migrated = true;
+      }
+      if (migrated) await chrome.storage.local.set({ [ASSIGN_KEY]: assignCache });
+      assignLoad = null;
+      return assignCache;
+    })();
+  }
+  return assignLoad;
+}
+
+async function persistAssignments() {
+  await chrome.storage.local.set({ [ASSIGN_KEY]: assignCache });
+}
+
+function newId() {
+  return `preset_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function clone(value) {
+  return value == null ? value : JSON.parse(JSON.stringify(value));
+}
+
+function migratePresetMap(value) {
+  const out = clone(value && typeof value === 'object' ? value : {});
+  for (const preset of Object.values(out)) {
+    if (preset && typeof preset === 'object') preset.taskType = canonicalTaskType(preset.taskType);
+  }
+  return out;
+}
+
+function migrateAssignmentMap(value) {
+  const out = clone(value && typeof value === 'object' ? value : {});
+  for (const perAccount of Object.values(out)) {
+    if (!perAccount || typeof perAccount !== 'object'
+        || !Object.prototype.hasOwnProperty.call(perAccount, 'autoclaim_quests')) continue;
+    if (!Object.prototype.hasOwnProperty.call(perAccount, 'researcher')) {
+      perAccount.researcher = perAccount.autoclaim_quests;
+    }
+    delete perAccount.autoclaim_quests;
+  }
+  return out;
+}
+
+async function loadPresetPages() {
+  const got = await chrome.storage.local.get(PRESET_PAGES_KEY);
+  const value = got[PRESET_PAGES_KEY];
+  return value && typeof value === 'object' ? value : {};
+}
+
+async function persistPresetPages(pages) {
+  await chrome.storage.local.set({ [PRESET_PAGES_KEY]: pages });
+}
+
+function newPageId() {
+  return `preset_page_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function pageMeta(page) {
+  const presetList = Object.values(migratePresetMap(page.presets)).map((preset) => ({
+    id: String(preset?.id ?? ''),
+    name: String(preset?.name ?? ''),
+    taskType: canonicalTaskType(preset?.taskType),
+  })).filter((preset) => preset.id);
+  return {
+    id: page.id,
+    name: page.name,
+    updatedAt: page.updatedAt,
+    presetCount: presetList.length,
+    assignmentCount: Object.keys(page.assignments ?? {}).length,
+    // 轮换页必须按“这一页”列出可选预设，不能继续拿当前全局库冒充。
+    // 只回传 id/name/taskType，不把可能很大的 config 送进 popup。
+    presets: presetList,
+  };
+}
+
+/** 保存的是整个“预设”页：全部本地预设 + 全部按号分配。 */
+export async function listPresetPages() {
+  const pages = await loadPresetPages();
+  return Object.values(pages).map(pageMeta).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+}
+
+export async function savePresetPage({ id = null, name } = {}) {
+  const cleanName = String(name ?? '').trim();
+  if (!cleanName) throw new Error('配置页名称不能为空');
+  const pages = await loadPresetPages();
+  const existing = id && pages[id] ? pages[id] : null;
+  if (!existing && Object.keys(pages).length >= MAX_PRESET_PAGES) {
+    throw new Error(`最多保存 ${MAX_PRESET_PAGES} 个预设配置页`);
+  }
+  const pageId = existing?.id ?? newPageId();
+  const page = {
+    id: pageId,
+    name: cleanName,
+    updatedAt: Date.now(),
+    presets: clone(await loadPresets()),
+    assignments: clone(await loadAssignments()),
+  };
+  pages[pageId] = page;
+  await persistPresetPages(pages);
+  return { ...pageMeta(page), replaced: Boolean(existing) };
+}
+
+/** 载入会完整替换当前预设与按号分配，因此 UI 必须先二次确认。 */
+export async function loadPresetPage(id) {
+  const pages = await loadPresetPages();
+  const page = pages[id];
+  if (!page) throw new Error('预设配置页不存在');
+  presetCache = migratePresetMap(page.presets);
+  assignCache = migrateAssignmentMap(page.assignments);
+  await chrome.storage.local.set({
+    [PRESETS_KEY]: presetCache,
+    [ASSIGN_KEY]: assignCache,
+  });
+  return pageMeta(page);
+}
+
+/**
+ * 只读取某个配置页的内容，**不替换当前生效的预设库**。
+ *
+ * loadPresetPage 是"切换"语义（会覆盖全局），共生多页各用一套时不能用它 ——
+ * 载入第 2 页就把第 1 页的覆盖了。这里提供纯读取版本，
+ * 让 startFleet 能在启动时按页解析、把配置烘焙进各页 cfg，
+ * 运行时就不再依赖"当前载入的是哪一套"。
+ */
+export async function readPresetPage(id) {
+  const pages = await loadPresetPages();
+  const page = pages[id];
+  if (!page) return null;
+  return {
+    id: page.id,
+    name: page.name,
+    presets: migratePresetMap(page.presets),
+    assignments: migrateAssignmentMap(page.assignments),
+  };
+}
+
+/**
+ * 用**指定配置页**里的预设解析一批任务配置，不碰全局预设库。
+ *
+ * @param {string} pageId       预设配置页 id；空则用当前全局库
+ * @param {number[]} credIds
+ * @param {string} taskType
+ * @param {object} opts         { presetId, useAssignments }
+ */
+export async function resolveFromPage(pageId, credIds, taskType, opts = {}) {
+  if (!pageId) {
+    const { presetId = null, ...rest } = opts;
+    if (!presetId) return resolveDispatchItems(credIds, taskType, rest);
+    // resolveDispatchItems 本身不认识 presetId。旧代码直接把 opts 传进去会静默得到
+    // null 配置，任务虽然启动了，实际却没用用户选的预设。
+    const current = await loadPresets();
+    const preset = current[presetId];
+    if (!preset) throw new Error(`当前预设库里找不到预设（id=${presetId}）`);
+    return resolveDispatchItems(credIds, taskType, {
+      ...rest,
+      config: clone(preset.config ?? null),
+      useAssignments: false,
+    });
+  }
+  const page = await readPresetPage(pageId);
+  if (!page) throw new Error(`预设配置页不存在（id=${pageId}），请在预设页重新保存一次`);
+
+  const { presetId = null, config = null, useAssignments = true } = opts;
+  const byId = page.presets ?? {};
+  const assigns = page.assignments ?? {};
+
+  // 调用方已经把 config 取好直传进来（bundle / 指定预设都走这条）
+  if (config !== null && config !== undefined) {
+    return credIds.map((id) => ({ id, config: clone(config) }));
+  }
+  // 显式给 presetId：从**本页**的预设里取
+  if (presetId) {
+    const pr = byId[presetId];
+    if (pr) return credIds.map((id) => ({ id, config: clone(pr.config ?? null) }));
+
+    // v1.9.5 以前的 UI 有一个串页错误：页面下拉选择 A，但任务预设下拉仍来自
+    // “当前载入”的 B，保存后就会得到 A 页面 + B 预设 ID 的不可能组合。
+    // 对旧方案做一次安全自愈：目标页里该任务类型只有一个预设时，答案唯一，直接采用。
+    // 如果有多个候选，绝不猜，仍明确报错让用户重新选择。
+    const sameType = Object.values(byId).filter(
+      (candidate) => canonicalTaskType(candidate?.taskType) === canonicalTaskType(taskType),
+    );
+    if (sameType.length === 1) {
+      return credIds.map((id) => ({ id, config: clone(sameType[0].config ?? null) }));
+    }
+    const suffix = sameType.length > 1
+      ? `；该任务类型有 ${sameType.length} 个候选，无法安全代选`
+      : '';
+    throw new Error(`配置页「${page.name}」里找不到预设（id=${presetId}）${suffix}`);
+  }
+  // 按号分配
+  if (useAssignments) {
+    return credIds.map((id) => {
+      const pid = assigns?.[String(id)]?.[taskType] ?? null;
+      const pr = pid ? byId[pid] : null;
+      return { id, config: pr ? clone(pr.config ?? null) : null };
+    });
+  }
+  return credIds.map((id) => ({ id, config: null }));
+}
+
+export async function deletePresetPage(id) {
+  const pages = await loadPresetPages();
+  if (!pages[id]) throw new Error('预设配置页不存在');
+  delete pages[id];
+  await persistPresetPages(pages);
+  return { ok: true };
+}
+
+export async function exportPresetPages(ids = null) {
+  const pages = await loadPresetPages();
+  const wanted = Array.isArray(ids) && ids.length ? new Set(ids) : null;
+  return {
+    _pokefleet_preset_pages: true,
+    version: PRESET_PAGES_VERSION,
+    exportedAt: Date.now(),
+    pages: Object.values(pages).filter((p) => !wanted || wanted.has(p.id)).map(clone),
+  };
+}
+
+export async function importPresetPages(data, overwrite = false) {
+  if (!data || data._pokefleet_preset_pages !== true || !Array.isArray(data.pages)) {
+    throw new Error('不是 PokeFleet 预设配置页导出文件');
+  }
+  const pages = await loadPresetPages();
+  let added = 0;
+  let replaced = 0;
+  for (const raw of data.pages) {
+    if (!raw || typeof raw !== 'object' || !String(raw.name ?? '').trim()) continue;
+    const sourceId = String(raw.id ?? '');
+    const exists = sourceId && pages[sourceId];
+    if (exists && !overwrite) continue;
+    if (!exists && Object.keys(pages).length >= MAX_PRESET_PAGES) break;
+    const id = sourceId || newPageId();
+    pages[id] = {
+      id,
+      name: String(raw.name).trim(),
+      updatedAt: Number(raw.updatedAt) || Date.now(),
+      presets: migratePresetMap(raw.presets),
+      assignments: migrateAssignmentMap(raw.assignments),
+    };
+    exists ? replaced++ : added++;
+  }
+  await persistPresetPages(pages);
+  return { added, replaced };
+}
+
+// ——— 预设 CRUD ———
+
+/** @returns {Promise<Array>} 按更新时间倒序 */
+export async function listPresets() {
+  const store = await loadPresets();
+  return Object.values(store).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+}
+
+/** 内部用：id → preset 的原始 map（dispatch 解析配置时按 id 直取）。 */
+export async function listPresetsMap() {
+  return loadPresets();
+}
+
+export async function savePreset(preset) {
+  if (!preset || typeof preset !== 'object') throw new Error('预设数据无效');
+  const name = String(preset.name ?? '').trim();
+  const taskType = canonicalTaskType(preset.taskType);
+  if (!name) throw new Error('预设名称不能为空');
+  if (!taskType) throw new Error('预设 taskType 不能为空');
+  if (!TASK_TYPES.includes(taskType)) throw new Error(`未知任务类型：${taskType}`);
+
+  const store = await loadPresets();
+  const id = preset.id && store[preset.id] ? preset.id : preset.id || newId();
+  const existing = store[id];
+  const saved = {
+    id,
+    name,
+    taskType,
+    config: preset.config ?? null,
+    source: existing?.source ?? preset.source ?? 'manual',
+    updatedAt: Date.now(),
+  };
+  store[id] = saved;
+  await persistPresets();
+  return { preset: saved };
+}
+
+export async function deletePreset(presetId) {
+  const store = await loadPresets();
+  if (!store[presetId]) throw new Error('预设不存在');
+  delete store[presetId];
+  await persistPresets();
+
+  // 连带清掉引用了这条预设的分配，避免悬空引用。
+  const asg = await loadAssignments();
+  let changed = false;
+  for (const cid of Object.keys(asg)) {
+    for (const tt of Object.keys(asg[cid])) {
+      if (asg[cid][tt] === presetId) {
+        delete asg[cid][tt];
+        changed = true;
+      }
+    }
+    if (!Object.keys(asg[cid]).length) delete asg[cid];
+  }
+  if (changed) await persistAssignments();
+  return { ok: true };
+}
+
+/**
+ * 只解析 bundle，不写入预设库。
+ * 大号独立 Bundle 使用这条纯解析路径，避免污染小号共用的预设库。
+ * @param {string|object} json bundle 文本或已解析对象
+ * @returns {Array<{name:string,taskType:string,config:object|null,source:string}>}
+ */
+export function parseBundleEntries(json) {
+  let data = json;
+  if (typeof json === 'string') {
+    try {
+      data = JSON.parse(json);
+    } catch (e) {
+      throw new Error(`bundle JSON 解析失败：${e.message}`);
+    }
+  }
+  if (!data || typeof data !== 'object') throw new Error('bundle 格式无效：不是一个对象');
+
+  /** @type {Array<{name:string,taskType:string,config:object|null,source:string}>} */
+  const entries = [];
+
+  if (data._lpm_manager_bundle) {
+    const tools = data.tools;
+    if (!tools || typeof tools !== 'object') throw new Error('bundle 缺少 tools 字段');
+    const selected = new Map();
+    for (const [rawTaskType, config] of Object.entries(tools)) {
+      if (config == null || typeof config !== 'object') continue;
+      const taskType = canonicalTaskType(rawTaskType);
+      const candidate = {
+        entry: { name: taskType, taskType, config, source: 'bundle' },
+        canonical: rawTaskType === taskType,
+      };
+      const previous = selected.get(taskType);
+      // 同时有旧 autoclaim_quests 和新 researcher 时，新键无条件优先，绝不导入两份。
+      if (!previous || candidate.canonical || !previous.canonical) selected.set(taskType, candidate);
+    }
+    entries.push(...[...selected.values()].map((x) => x.entry));
+    if (!entries.length) throw new Error('bundle 的 tools 为空，没有可导入的预设');
+  } else if (data._lpm_preset) {
+    const taskType = canonicalTaskType(data.task_type);
+    if (!taskType) throw new Error('_lpm_preset 缺少 task_type');
+    entries.push({ name: String(data.name || taskType), taskType, config: data.config ?? null, source: 'preset' });
+  } else {
+    throw new Error('无法识别的格式：既不是 _lpm_manager_bundle 也不是 _lpm_preset');
+  }
+
+  return entries;
+}
+
+/**
+ * 解析并导入 bundle 到共用预设库。解析失败一律抛明确错误，绝不静默吞掉。
+ * 主任务区和“预设”页沿用这条路径；大号独立 Bundle 不调用它。
+ * @param {string|object} json bundle 文本或已解析对象
+ */
+export async function importBundle(json) {
+  const entries = parseBundleEntries(json);
+
+  const store = await loadPresets();
+  // 同名同类型同来源的旧条目直接覆盖，不新建：
+  // ① 重复导入同一份 bundle 不该成倍堆出垃圾预设（实测点两次就有 16 条）；
+  // ② 必须复用旧 id —— pokefleet_assignments 是按 preset id 引用的，
+  //    换新 id 会让用户已经配好的按号分配全部悬空。
+  const keyOf = (p) => `${p.source}\x00${p.taskType}\x00${p.name}`;
+  const existingByKey = new Map(Object.values(store).map((p) => [keyOf(p), p]));
+
+  const created = [];
+  const updated = [];
+  const byTaskType = {};
+  for (const e of entries) {
+    const hit = existingByKey.get(keyOf(e));
+    const preset = {
+      id: hit?.id ?? newId(),
+      name: e.name,
+      taskType: e.taskType,
+      config: e.config,
+      source: e.source,
+      updatedAt: Date.now(),
+    };
+    store[preset.id] = preset;
+    (hit ? updated : created).push(preset);
+    byTaskType[e.taskType] = (byTaskType[e.taskType] ?? 0) + 1;
+  }
+  await persistPresets();
+  const all = [...created, ...updated];
+  return {
+    imported: all.length,
+    created: created.length,
+    updated: updated.length,
+    byTaskType,
+    presets: all,
+  };
+}
+
+// ——— dispatch 配置解析（每个号取各自 resolvedConfig，background 派发与轮换引擎共用一条链） ———
+
+/**
+ * 优先级：configByCredential[id] > 该号 assignments 里该 taskType 的预设 config > config > null。
+ *
+ * useAssignments=false 时跳过按号分配那一级 —— 轮换引擎的 configSource='preset'/'server'
+ * 语义是"显式指定，全员统一"，不能被单号的本地分配悄悄覆盖（SPEC §3.2 dispatch）。
+ *
+ * @param {number[]} credentialIds
+ * @param {string} taskType
+ * @param {{config?: object|null, configByCredential?: object|null, useAssignments?: boolean}} [opts]
+ * @returns {Promise<Array<{id: number, config: object|null}>>}
+ */
+export async function resolveDispatchItems(credentialIds, taskType, { config = null, configByCredential = null, useAssignments = true } = {}) {
+  const assignments = useAssignments ? await loadAssignments() : null;
+  const presetMap = useAssignments ? await loadPresets() : null;
+  const byCred = configByCredential ?? {};
+
+  return credentialIds.map((id) => {
+    if (Object.hasOwn(byCred, id) && byCred[id] != null) {
+      return { id, config: byCred[id] };
+    }
+    if (useAssignments) {
+      const presetId = assignments?.[String(id)]?.[taskType];
+      const preset = presetId ? presetMap[presetId] : null;
+      if (preset && preset.config != null) {
+        return { id, config: preset.config };
+      }
+    }
+    return { id, config: config ?? null };
+  });
+}
+
+// ——— 按号分配 ———
+
+/** @returns {Promise<object>} {[credentialId]: {[taskType]: presetId}} */
+export async function listAssignments() {
+  return loadAssignments();
+}
+
+export async function assignPreset(credentialId, taskType, presetId) {
+  if (credentialId == null) throw new Error('缺少 credentialId');
+  if (!taskType) throw new Error('缺少 taskType');
+  const asg = await loadAssignments();
+  const key = String(credentialId);
+
+  if (presetId == null) {
+    if (asg[key]) {
+      delete asg[key][taskType];
+      if (!Object.keys(asg[key]).length) delete asg[key];
+    }
+  } else {
+    const store = await loadPresets();
+    const preset = store[presetId];
+    if (!preset) throw new Error('预设不存在');
+    if (preset.taskType !== taskType) {
+      throw new Error(`预设类型不匹配：该预设是 ${preset.taskType}，不能分配到 ${taskType}`);
+    }
+    asg[key] = asg[key] ?? {};
+    asg[key][taskType] = presetId;
+  }
+  await persistAssignments();
+  return { ok: true };
+}

@@ -1,0 +1,306 @@
+/* PokeFleet v1.11 — LPM inventory payload normalizer.
+ * Keep this module free of Chrome/IndexedDB APIs so it can be unit tested.
+ */
+
+const POKEMON_KEYS = ['pokemon', 'pokemons', 'pokemon_data', 'pokemonData', 'storage_pokemon', 'inventory_pokemon'];
+const ITEM_KEYS = ['items', 'item', 'item_data', 'itemData', 'inventory_items'];
+
+const first = (obj, keys, fallback = null) => {
+  for (const key of keys) {
+    const value = obj?.[key];
+    if (value !== undefined && value !== null && value !== '') return value;
+  }
+  return fallback;
+};
+
+const numberOr = (value, fallback = null) => {
+  if (value === null || value === undefined || value === '') return fallback;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const bool = (value) => value === true || value === 1 || value === '1' || value === 'true';
+
+const capacityRatio = (current, max) => Number(max) > 0 && Number.isFinite(Number(current))
+  ? Number(current) / Number(max) : 0;
+
+export function accountStorageState(account = {}) {
+  const ratios = [
+    capacityRatio(account.pokemonCount, account.maxPokemonStorage),
+  ];
+  // Inventory sync includes resources that do not share the ordinary item-bag
+  // capacity. Only compare itemCount with maxItemStorage when the count came
+  // from an explicit total supplied by LPM. Older snapshots have no reliability
+  // marker and must therefore be treated as unknown instead of "overflow".
+  if (account.itemCountReliable === true) {
+    ratios.push(capacityRatio(account.itemCount, account.maxItemStorage));
+  }
+  if (ratios.some((ratio) => ratio > 1)) return 'overflow';
+  if (ratios.some((ratio) => ratio >= 1)) return 'full';
+  if (ratios.some((ratio) => ratio >= 0.95)) return 'near-full';
+  return 'healthy';
+}
+
+export function effectiveAccountHealth(account = {}) {
+  if (account.banned || account.health === 'banned') return 'banned';
+  if (account.suspended || account.health === 'suspended') return 'suspended';
+  if (account.warned || account.health === 'warned') return 'warned';
+  return accountStorageState(account);
+}
+
+function unwrap(payload) {
+  let value = payload;
+  for (let i = 0; i < 4; i += 1) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) break;
+    if (value.data && typeof value.data === 'object') value = value.data;
+    else if (value.inventory && typeof value.inventory === 'object') value = value.inventory;
+    else break;
+  }
+  return value ?? {};
+}
+
+function collectionAt(root, keys) {
+  if (Array.isArray(root)) return root;
+  const seen = new Set();
+  const queue = [root];
+  while (queue.length) {
+    const node = queue.shift();
+    if (!node || typeof node !== 'object' || seen.has(node)) continue;
+    seen.add(node);
+    for (const key of keys) {
+      const value = node[key];
+      if (Array.isArray(value)) return value;
+      if (value && typeof value === 'object') {
+        const rows = Object.values(value);
+        if (rows.length && rows.every((row) => row && typeof row === 'object')) return rows;
+      }
+    }
+    for (const value of Object.values(node)) {
+      if (value && typeof value === 'object') queue.push(value);
+    }
+  }
+  return [];
+}
+
+function locationCardOf(mon) {
+  const display = first(mon, ['pokemon_display', 'pokemonDisplay', 'display', 'display_data', 'displayData'], null);
+  const nested = first(mon, ['location_card', 'locationCard', 'location_card_data', 'locationCardData'],
+    first(display, ['location_card', 'locationCard', 'location_card_data', 'locationCardData'], null));
+  const id = first(mon, ['location_card_id', 'locationCardId', 'location_background_id', 'locationBackgroundId'],
+    first(display, ['location_card_id', 'locationCardId', 'location_background_id', 'locationBackgroundId'],
+      typeof nested === 'object' ? first(nested, ['id', 'location_card_id', 'locationCardId'], null) : nested));
+  const name = typeof nested === 'object'
+    ? first(nested, ['name', 'title', 'label', 'location_name', 'locationName'], null)
+    : first(mon, ['location_card_name', 'locationCardName', 'location_background_name'], null);
+  const asset = first(mon, [
+    'location_card_asset', 'locationCardAsset', 'location_card_asset_name', 'locationCardAssetName',
+    'location_background_asset', 'locationBackgroundAsset', 'location_card_url', 'locationCardUrl',
+  ], first(display, [
+    'location_card_asset', 'locationCardAsset', 'location_background_asset', 'locationBackgroundAsset',
+  ], typeof nested === 'object' ? first(nested, [
+    'asset', 'asset_name', 'assetName', 'image', 'image_url', 'imageUrl', 'key', 'template_id', 'templateId',
+  ], null) : null));
+  return {
+    id: id == null ? null : String(id),
+    name: name == null ? null : String(name),
+    asset: asset == null ? null : String(asset),
+  };
+}
+
+function speciesIdOf(mon) {
+  const direct = first(mon, [
+    'pokedex_id', 'pokedexId', 'pokedex_number', 'pokedexNumber',
+    'pokemon_number', 'pokemonNumber', 'dex_number', 'dexNumber', 'species_id', 'speciesId',
+  ], null);
+  const nested = first(mon, ['pokemon', 'species', 'pokemon_data', 'pokemonData'], null);
+  const nestedId = nested && typeof nested === 'object'
+    ? first(nested, ['pokemon_id', 'pokemonId', 'pokedex_id', 'pokedexId', 'number', 'species_id', 'speciesId', 'id'], null)
+    : (typeof nested === 'number' || /^\d+$/.test(String(nested ?? '')) ? nested : null);
+  const legacy = numberOr(first(mon, ['pokemon_id', 'pokemonId']), null);
+  const numeric = numberOr(direct, numberOr(nestedId, legacy > 0 && legacy < 10000 ? legacy : null));
+  if (numeric != null) return numeric;
+  const template = String(first(mon, ['template_id', 'templateId', 'pokemon_template_id', 'pokemonTemplateId'], ''));
+  const hit = template.match(/(?:^|[_-])(?:V|PM)?0*(\d{1,4})(?:[_-]|$)/i);
+  return hit ? numberOr(hit[1], null) : null;
+}
+
+function normalizePokemon(mon, credentialId, index) {
+  const card = locationCardOf(mon);
+  const speciesId = speciesIdOf(mon);
+  const instanceId = first(mon, ['id', 'pokemon_uid', 'pokemonUid', 'unique_id', 'uniqueId', 'pokemon_id_long'],
+    mon.pokedex_id != null || mon.pokedexId != null ? first(mon, ['pokemon_id', 'pokemonId']) : null);
+  const atk = numberOr(first(mon, ['individual_attack', 'individualAttack', 'iv_attack', 'attack_iv']), null);
+  const def = numberOr(first(mon, ['individual_defense', 'individualDefense', 'iv_defense', 'defense_iv']), null);
+  const sta = numberOr(first(mon, ['individual_stamina', 'individualStamina', 'iv_stamina', 'stamina_iv']), null);
+  const iv = numberOr(first(mon, ['iv', 'iv_percent', 'ivPercent', 'percentage']),
+    [atk, def, sta].every(Number.isFinite) ? ((atk + def + sta) / 45) * 100 : null);
+  const form = first(mon, ['form', 'form_id', 'formId'], null);
+  const costume = first(mon, ['costume', 'costume_id', 'costumeId'], null);
+  const keySuffix = instanceId ?? `${speciesId ?? 'unknown'}:${form ?? 0}:${costume ?? 0}:${index}`;
+  const name = String(first(mon, ['pokemon_name', 'pokemonName', 'name', 'display_name', 'displayName'], speciesId ? `#${speciesId}` : '未知宝可梦'));
+  return {
+    key: `${credentialId}:${String(keySuffix)}`,
+    credentialId: String(credentialId),
+    instanceId: instanceId == null ? null : String(instanceId),
+    speciesId,
+    name,
+    nameKey: name.toLocaleLowerCase(),
+    nickname: String(first(mon, ['nickname'], '')),
+    cp: numberOr(first(mon, ['cp', 'combat_power', 'combatPower']), null),
+    iv,
+    attackIv: atk,
+    defenseIv: def,
+    staminaIv: sta,
+    level: numberOr(first(mon, ['level', 'pokemon_level', 'pokemonLevel']), null),
+    shiny: bool(first(mon, ['shiny', 'is_shiny', 'isShiny'], false)) ? 1 : 0,
+    lucky: bool(first(mon, ['lucky', 'is_lucky', 'isLucky'], false)) ? 1 : 0,
+    favorite: bool(first(mon, ['favorite', 'is_favorite', 'isFavorite'], false)) ? 1 : 0,
+    shadow: bool(first(mon, ['shadow', 'is_shadow', 'isShadow'], false)) || Number(mon.alignment) === 1 ? 1 : 0,
+    purified: bool(first(mon, ['purified', 'is_purified', 'isPurified'], false)) || Number(mon.alignment) === 2 ? 1 : 0,
+    alignment: numberOr(mon.alignment, null),
+    pvpGreat: normalizePvp(first(mon, ['pvp_great', 'pvpGreat'])),
+    pvpUltra: normalizePvp(first(mon, ['pvp_ultra', 'pvpUltra'])),
+    pvpLittle: normalizePvp(first(mon, ['pvp_little', 'pvpLittle'])),
+    ...inventoryTraits(mon),
+    form: form == null ? null : String(form),
+    costume: costume == null ? null : String(costume),
+    gender: first(mon, ['gender'], null),
+    locationCardId: card.id,
+    locationCardName: card.name,
+    locationCardAsset: card.asset,
+    capturedAt: first(mon, ['captured_at', 'capturedAt', 'creation_time', 'creationTime'], null),
+  };
+}
+
+export function inventoryItemCounts(payload) {
+  const root = unwrap(payload);
+  const rows = collectionAt(root, ITEM_KEYS);
+  const map = {};
+  for (const row of rows) {
+    const id = numberOr(first(row, ['item_id', 'itemId', 'id']), null);
+    if (id == null) continue;
+    map[String(id)] = numberOr(first(row, ['count', 'quantity', 'amount']), 0);
+  }
+  return map;
+}
+
+export function normalizeInventorySnapshot({ credential, player, pokemon, inventory, capturedAt = Date.now() }) {
+  const credentialId = String(credential?.id ?? credential?.credential_id ?? credential?.credentialId ?? '');
+  if (!credentialId) throw new Error('缺少 credential id');
+  const p = unwrap(player);
+  const inv = unwrap(inventory);
+  const rawPokemon = collectionAt(unwrap(pokemon), POKEMON_KEYS);
+  const pokemons = rawPokemon.map((mon, index) => normalizePokemon(mon, credentialId, index));
+  const items = inventoryItemCounts(inventory);
+  const maxPokemon = numberOr(first(p, ['maxPokemonStorage', 'max_pokemon_storage', 'pokemon_storage_max', 'pokemonStorageMax']),
+    numberOr(first(inv, ['maxPokemonStorage', 'max_pokemon_storage']), null));
+  const pokemonCount = numberOr(first(p, ['pokemon_count', 'pokemonCount', 'currentPokemonStorage']), pokemons.length);
+  const maxItems = numberOr(first(p, ['maxItemStorage', 'max_item_storage', 'item_storage_max', 'itemStorageMax']),
+    numberOr(first(inv, ['maxItemStorage', 'max_item_storage']), null));
+  const explicitItemCount = numberOr(
+    first(p, ['total_items', 'totalItems', 'item_count', 'itemCount', 'current_item_storage', 'currentItemStorage'],
+      first(inv, ['total_items', 'totalItems', 'item_count', 'itemCount', 'current_item_storage', 'currentItemStorage'], null)),
+    null,
+  );
+  // Never derive bag usage by summing every Inventory row. That collection can
+  // contain currencies/resources which do not consume ordinary bag slots.
+  const itemCountReliable = explicitItemCount != null && explicitItemCount >= 0;
+  const itemCount = itemCountReliable ? explicitItemCount : null;
+  const team = numberOr(first(p, ['team', 'team_id', 'teamId']), 0);
+  const banned = bool(first(p, ['banned', 'is_banned', 'isBanned'], false));
+  const warned = bool(first(p, ['warn', 'warning', 'warned', 'was_warned'], false));
+  const suspended = bool(first(p, ['was_suspended', 'suspended', 'is_suspended', 'isSuspended'], false));
+  const account = {
+    credentialId,
+    label: String(credential?.label ?? ''),
+    gameAccount: String(credential?.auth_username ?? credential?.username ?? ''),
+    accountStatus: String(credential?.account_status ?? credential?.accountStatus ?? ''),
+    isActive: credential?.is_active ?? credential?.isActive ?? null,
+    playerName: String(first(p, ['name', 'player_name', 'playerName', 'username'], '')),
+    team,
+    level: numberOr(first(p, ['level', 'player_level', 'playerLevel']), null),
+    pokemonCount,
+    maxPokemonStorage: maxPokemon,
+    itemCount,
+    itemCountReliable,
+    maxItemStorage: maxItems,
+    rareCandy: Number(items['1301'] ?? 0),
+    rareCandyXl: Number(items['1302'] ?? 0),
+    health: 'healthy',
+    banned: banned ? 1 : 0,
+    warned: warned ? 1 : 0,
+    suspended: suspended ? 1 : 0,
+    capturedAt: Number(capturedAt),
+    pokemonIndexed: pokemons.length,
+  };
+  account.health = effectiveAccountHealth(account);
+  account.inventorySchema = 4;
+  return { version: 4, capturedAt: Number(capturedAt), account, pokemon: pokemons, items };
+}
+
+export function normalizePvp(value) {
+  if (!value || typeof value !== 'object' || !Number.isInteger(Number(value.rank)) || Number(value.rank) < 1) return null;
+  return { rank: Number(value.rank), speciesId: numberOr(value.pokemon, null), form: numberOr(value.form, null),
+    cp: numberOr(value.cp, null), level: numberOr(value.level, null),
+    percentage: numberOr(value.percentage, null), capped: bool(value.capped) };
+}
+
+export function isPerfectPokemon(row) {
+  if ([row.attackIv, row.defenseIv, row.staminaIv].every((n) => n != null && Number.isFinite(Number(n))))
+    return [row.attackIv, row.defenseIv, row.staminaIv].every((n) => Number(n) === 15);
+  return Number(row.iv) === 100;
+}
+
+export const formatIv = (value) => value != null && Number.isFinite(Number(value)) ? Number(value).toFixed(2) : '?';
+
+export const hasCostume = (row) => row.costume != null && !['', '0', 'none', 'normal', 'unset', 'costume_unset'].includes(String(row.costume).trim().toLowerCase());
+
+// Verified against LPM's PokeVault UI (2026-09-05), not inferred from species.
+export function inventoryTraits(mon) {
+  const size = numberOr(first(mon, ['size']), null);
+  const breadMode = numberOr(first(mon, ['bread_mode', 'breadMode']), null);
+  return {
+    size, breadMode,
+    dynamax: breadMode != null ? Number(breadMode === 1) : Number(bool(first(mon, ['dynamax', 'is_dynamax', 'isDynamax'], false))),
+    gigantamax: breadMode != null ? Number(breadMode === 2 || breadMode === 3) : Number(bool(first(mon, ['gigantamax', 'gmax', 'is_gigantamax', 'isGigantamax', 'is_gmax'], false))),
+    eternamax: Number(breadMode === 4),
+    xxl: size != null ? Number(size === 5) : Number(bool(first(mon, ['xxl', 'is_xxl', 'isXXL'], false))),
+    xxs: size != null ? Number(size === 1) : Number(bool(first(mon, ['xxs', 'is_xxs', 'isXXS'], false))),
+  };
+}
+
+export function matchesPokemon(row, filters = {}) {
+  const rawQuery = String(filters.query ?? '').trim().toLocaleLowerCase();
+  // Exact shortcuts; other text remains an ordinary name/account search.
+  const shortcuts = { 'shadow': { shadow: true }, '暗影': { shadow: true }, '4*': { perfect: true }, '4★': { perfect: true },
+    'costume': { costume: true }, '装扮': { costume: true }, '裝扮': { costume: true },
+    'gl': { pvpLeague: 'gl' }, 'ul': { pvpLeague: 'ul' }, 'xxl': { xxl: true }, 'xxs': { xxs: true },
+    'shiny': { shiny: true }, 'dynamax': { dynamax: true }, 'gigantamax': { gigantamax: true } };
+  const shortcut = shortcuts[rawQuery];
+  if (shortcut) filters = { ...filters, ...shortcut };
+  const q = shortcut ? '' : rawQuery;
+  if (q && ![
+    row.name, row.nickname, row.speciesId, row.credentialId, row.locationCardName, row.locationCardId,
+    row.locationCardAsset, row.account?.label, row.account?.gameAccount, row.account?.playerName,
+  ]
+    .some((v) => String(v ?? '').toLocaleLowerCase().includes(q))) return false;
+  if (filters.shiny && !row.shiny) return false;
+  if (filters.shadow && !row.shadow) return false;
+  if (filters.costume && !hasCostume(row)) return false;
+  if (filters.credentialId != null && String(row.credentialId) !== String(filters.credentialId)) return false;
+  if (Number(filters.speciesId) > 0 && Number(row.speciesId) !== Number(filters.speciesId)) return false;
+  if (filters.perfect && !isPerfectPokemon(row)) return false;
+  if (filters.pvpLeague) {
+    const selected = filters.pvpLeague === 'gl' ? [row.pvpGreat] : filters.pvpLeague === 'ul' ? [row.pvpUltra]
+      : filters.pvpLeague === 'either' ? [row.pvpGreat, row.pvpUltra] : [];
+    const limit = Number(filters.pvpMaxRank) > 0 ? Number(filters.pvpMaxRank) : Infinity;
+    if (!selected.some((p) => p && p.rank > 0 && p.rank <= limit && (!filters.pvpExcludeCapped || !p.capped))) return false;
+  }
+  if ((filters.dynamax || filters.gigantamax || filters.eternamax) &&
+      !(filters.dynamax && row.dynamax || filters.gigantamax && row.gigantamax || filters.eternamax && row.eternamax)) return false;
+  if ((filters.xxl || filters.xxs) && !(filters.xxl && row.xxl || filters.xxs && row.xxs)) return false;
+  if (filters.locationCard && !row.locationCardId && !row.locationCardName) return false;
+  if (Number.isFinite(Number(filters.minIv)) && filters.minIv !== '' && Number(row.iv ?? -1) < Number(filters.minIv)) return false;
+  if (Number.isFinite(Number(filters.minCp)) && filters.minCp !== '' && Number(row.cp ?? -1) < Number(filters.minCp)) return false;
+  return true;
+}

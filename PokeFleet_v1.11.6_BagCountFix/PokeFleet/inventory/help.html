@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>PokeFleet 备份与图片说明</title><link rel="stylesheet" href="dashboard.css"></head>
+<body><header class="topbar"><span class="brand">Poke<b>Fleet</b> · 使用说明</span><a href="dashboard.html">返回仓库中心</a></header>
+<main class="help-page">
+<h1>备份、恢复与图片素材</h1>
+<p>这份说明是 UTF-8 网页，可在 Chrome、Windows 和 macOS 直接阅读。库存备份不包含登录密码、Token、轮换方案或运行断点。</p>
+<nav><a href="#local">本地备份</a><a href="#google">Google Drive</a><a href="#wps">WPS 个人云盘</a><a href="#media">图片与 PvP</a><a href="#candy">使用 Candy</a></nav>
+<section id="local" class="panel"><h2>先备份，再更新</h2>
+<p>更新时尽量覆盖原扩展文件夹并在 chrome://extensions 点重新加载，不要先卸载。卸载扩展会删除它的本地数据；恢复需要事先成功生成的备份。</p>
+<p>文件夹备份：仓库中心 → 备份与存储 → 选择备份文件夹 → 立即备份全部最新快照。账号之后成功采集会增量写入自己的 JSON 文件。</p>
+<p>恢复时选择 PokeFleetBackup 或 accounts 文件夹。较新的有效快照才会合并，损坏文件会跳过，本地其他账号不会删除。Chrome 重启后文件夹权限可能需要重新授予。</p></section>
+<section id="google" class="panel"><h2>个人 Google Drive：首次配置</h2>
+<p>不需要服务器或 Bridge。首次需要在自己的 Google 项目里启用接口并创建 OAuth 客户端。不要填写客户端密钥。</p>
+<ol>
+<li>打开 <a href="https://console.cloud.google.com/" target="_blank" rel="noreferrer">Google Cloud 控制台</a>，创建或选择项目；这里是配置 Drive API，不是购买云存储服务器。</li>
+<li>在“API 和服务 → 库”启用 <b>Google Drive API</b>。</li>
+<li>在 Google Auth Platform 配置应用名称与联系邮箱。个人账号选择 External；处于 Testing 时，把自己的 Google 邮箱加入 Test users。</li>
+<li>创建 OAuth 客户端，类型选 <b>Web application</b>。</li>
+<li>回到仓库的“Google Drive 备份与恢复”区域，复制完整的重定向地址，把它加入 Google 客户端的 Authorized redirect URIs。末尾的 /drive 也要保留。</li>
+<li>复制客户端 ID（以 .apps.googleusercontent.com 结尾）到扩展，点“保存配置”，再点“连接 Google Drive”。在 Google 窗口里登录授权。</li>
+<li>点击“立即备份到云端”，等进度显示完成。需要自动备份时勾选每 5 分钟检查更新，并保存配置。</li>
+</ol>
+<h3>重装后如何恢复</h3><p>用原 Google 项目和客户端 ID、同一个 Google 账号重新授权，点“从云端恢复库存”。如果扩展 ID 变了，需要把新的重定向地址加入 Google 配置。请自己保留客户端 ID，别每次重装都创建新项目。</p>
+<p>备份在 Drive 的隐藏应用数据区，不出现在普通文件列表里。不要在 Drive“管理应用”中删除本应用数据。此入口恢复本功能创建的备份，不会扫描整个网盘。</p>
+<p>授权失效时会显示暂停提示，重新连接并点击重试即可。代码已做模拟测试，首次仍需用你自己的 Google 账号完成实际配置和验证。</p>
+</section>
+<section id="wps" class="panel"><h2>个人 WPS：备份包方式</h2>
+<p>适合 Google 不方便使用时保管库存。当前采用原文件上传与下载，不提供未经核实的 WPS API 自动直连。</p>
+<ol><li>点击“生成 WPS 备份包”，选择保存位置，等待完成。这会生成一个 ZIP，每个账号只保留最新库存。</li><li>在你的 WPS 个人云盘使用“上传文件”，上传这个原始 ZIP（不要解压后转换成在线表格）。若客户端限制 ZIP 上传，保留本地文件或使用支持原文件的网盘入口。</li><li>需要恢复时，从 WPS 下载原始 ZIP，回到 PokeFleet 点“从下载的备份包恢复”，选择下载的文件。</li></ol>
+<p>新旧有效快照会按采集时间合并，不会因为恢复备份而清空本地库存。Google Drive、WPS、本地磁盘均可保留备份副本。</p>
+<p>如果你的 WPS 客户端确实提供可同步的本地文件夹，也可以在文件夹增量备份中选择该目录，再由 WPS 客户端负责同步。没有本地同步目录时，用上面的 ZIP 方法。</p></section>
+<section id="media" class="panel"><h2>图片和筛选</h2>
+<p>图片优先采用你录屏中的 wwm-uicons 素材源，再尝试 LPM 自带目录。按图鉴、形态、装扮、性别、暗影、闪光的 UICONS 文件名匹配。缺少精确形态时会标注“近似图片”，网络加载失败与素材未收录分别提示。</p>
+<p>打开仓库页时每 15 分钟检查缓存，目录超过 24 小时会联网刷新；“刷新图片素材”按钮可立即强制刷新。只有来源发布了新素材且网络可访问，才能显示新增图片，不能保证未来所有图片都有素材。</p>
+<p>IV 显示两位小数，4★ 优先检查 15/15/15（旧数据没有三项 IV 时采用原始 100%），筛选不使用四舍五入后的数字。Shiny、Costume、Shadow、4★ 可以组合。打开单个账号，也有相同的筛选区，只搜索该账号，翻页保留条件。</p>
+<p>GL/UL 直接采用 LPM 的 pvp_great / pvp_ultra 返回结果。选择联盟并设置排名前 N，数字越小排名越靠前；这不是胜率或种族强度榜。目标可能是进化后的种类/形态，卡片与详情会显示目标图鉴 ID、CP、等级。未返回排名表示未知，不会当作低排名或自动补造。</p>
+<p>v1.11.2 及更早的快照未保存 PvP 数据，下一次正常成功采集会补齐。旧数据仍保留。更新图片本身无需重新登录账号。</p>
+<p>素材来源：<a href="https://icons.pogomap.fr/wwm-uicons/" target="_blank" rel="noreferrer">wwm-uicons</a>、LPM UICONS、PokeAPI sprites。精灵与游戏图像版权归各自权利人。</p></section>
+<section id="candy" class="panel"><h2>为指定账号的精灵兑换 Candy</h2>
+<ol><li>在账号仓库或 Smart Finder 中点开一只精灵。</li><li>在详情下方选择普通 Rare Candy 或 XL Rare Candy，点击“读取当前 Candy 余额”。</li><li>输入正整数数量，核对界面显示的账号、CID、精灵种类和糖果类型，再点“确认使用”。</li></ol>
+<p>接口兑换的是该种类的糖果，同种精灵共享，并非给这一只增加等级。使用实际在线账号的余额，旧仓库里的数字只供查看。账号离线时请通过原来的上号功能正常登录；Candy 入口不会自动上号、重登、切换焦点或停止任务。</p>
+<p>LPM 在团战进行中可能拒绝此动作，界面会显示原因。成功后刷新余额并排队更新完整库存。超时或连接中断时结果可能不确定，不会自动再次提交；先重新读取余额核对，再决定是否继续使用。</p>
+<p>普通道具 1301、XL 道具 1302、图鉴编号和数量的请求格式已与 LPM 前端核对。自动化验证使用模拟账号，未消耗你的游戏道具。</p></section>
+</main></body></html>

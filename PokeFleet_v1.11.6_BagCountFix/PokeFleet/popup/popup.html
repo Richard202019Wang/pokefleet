@@ -1,0 +1,1013 @@
+<!DOCTYPE html>
+<html data-theme="dark" lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>PokeFleet 控制台</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+
+  <header id="topbar">
+    <span id="app-title">Poke<b>Fleet</b></span>
+    <span id="user-info" class="muted"></span>
+    <span class="spacer"></span>
+    <span id="keep-chip" class="keep-chip" hidden title="保留账号：全程在线，不参与任何批量操作">
+      🔒 <span id="keep-count">0</span>
+    </span>
+    <button id="btn-theme" class="icon-btn" title="切换亮色 / 暗色">◐</button>
+    <button id="btn-diag" class="icon-btn" hidden title="诊断：重复账号 / 错误聚合 / 在线态对账">🩺</button>
+    <button id="btn-notify" class="icon-btn" hidden title="无人值守登录与通知设置">🛟</button>
+    <button id="btn-refresh" class="btn ghost" hidden>刷新</button>
+  </header>
+
+  <!-- 保留账号面板 -->
+  <div id="keep-panel" class="pop-panel" hidden>
+    <h4>🔒 保留账号</h4>
+    <p class="hint">
+      标记的账号<b>全程在线</b>，不会被下号、解编队、停任务或派任务，
+      也不参与轮换。任何批量操作都跳过它们。
+    </p>
+    <div id="keep-current" class="hint"></div>
+    <h4 style="margin-top:10px">按账号名保留</h4>
+    <p class="hint">
+      每行一个账号名或标签（匹配 Username 或 Label，不区分大小写）。<br>
+      按名字保留的号<b>即使被删除重建、ID 变了也依然受保护</b>，比钉图钉更牢靠。
+    </p>
+    <textarea id="keep-names" placeholder="apex20&#10;apex21"></textarea>
+    <div class="row">
+      <input type="checkbox" id="keep-auto-online">
+      <label for="keep-auto-online">掉线时自动补上线（每批开始前检查）</label>
+    </div>
+    <div class="status" id="keep-status"></div>
+    <div class="actions">
+      <button id="keep-cancel" class="btn ghost tiny">关闭</button>
+      <button id="keep-save" class="btn tiny">保存</button>
+    </div>
+  </div>
+
+  <!-- 名字对照面板 -->
+  <div id="profile-panel" class="pop-panel" hidden>
+    <h4>📇 账号名对照（LPM ↔ Pokemon GO）</h4>
+    <p class="hint">
+      CSV 会导出：<b>LPM 保存名称、Pokemon GO 训练师名、Pokemon GO 游戏账号</b>。<br>
+      游戏内训练师名<b>只能上号才能读</b>，所以要逐个「上号 → 读名字 → 下号」。<br>
+      这会占用会话槽位，因此<b>扫描期间不能同时跑轮换</b>（加账号不受影响）。<br>
+      可以随时暂停，下次点「继续」从断点接着扫，已经查到的不会重扫。
+    </p>
+
+    <div id="profile-progress" class="job-card" style="margin:8px 0">
+      <div id="profile-stat" class="muted">正在读取进度…</div>
+      <div class="job-bar"><i id="profile-bar" style="width:0"></i></div>
+    </div>
+
+    <div class="row">
+      <button id="profile-start" class="btn primary tiny" style="flex:1">开始扫描</button>
+      <button id="profile-stop" class="btn tiny danger" style="flex:1" hidden>暂停</button>
+    </div>
+    <div class="row">
+      <button id="profile-download" class="btn tiny" style="flex:1">导出 CSV</button>
+      <button id="profile-restart" class="btn ghost tiny" style="flex:1">重新开始</button>
+      <button id="profile-clear" class="btn ghost tiny danger" style="flex:1">清除进度</button>
+    </div>
+    <div class="status" id="profile-status"></div>
+    <div class="actions">
+      <button id="profile-close" class="btn ghost tiny">关闭</button>
+    </div>
+  </div>
+
+  <!-- 预约面板 -->
+  <div id="schedule-panel" class="pop-panel wide" hidden>
+    <h4>⏰ 预约启动</h4>
+    <p class="hint">
+      到点自动按指定方案启动。<b>抢占</b>模式会先正常停掉当前轮换（停任务 → 解编队 → 下号），
+      收干净了才启动新方案；收不干净就放弃这次预约并告警，绝不在脏状态上叠一个新轮换。
+    </p>
+    <div id="pending-box" hidden>
+      <h4 style="margin-top:0">⏸ 排队中（等当前轮换结束）</h4>
+      <div id="pending-list" class="sched-list"></div>
+      <div class="row" style="justify-content:flex-end">
+        <button id="pending-clear" class="btn ghost tiny danger">全部取消</button>
+      </div>
+      <hr style="border:0;border-top:1px solid var(--border);margin:10px 0">
+    </div>
+    <div id="schedule-list" class="sched-list"></div>
+    <h4 style="margin-top:10px">新增 / 修改</h4>
+    <div class="row">
+      <input type="text" id="sd-name" placeholder="预约名，例如 夜间刷任务" style="flex:1">
+    </div>
+    <div class="row">
+      <select id="sd-scheme" style="flex:1"></select>
+    </div>
+    <div class="row">
+      <input type="datetime-local" id="sd-at" style="flex:1">
+      <select id="sd-repeat">
+        <option value="none">只一次</option>
+        <option value="daily">每天</option>
+        <option value="weekly">每周</option>
+      </select>
+    </div>
+    <div class="row">
+      <input type="checkbox" id="sd-preempt" checked>
+      <label for="sd-preempt">抢占：到点就停掉当前任务去跑这个</label>
+    </div>
+    <input type="hidden" id="sd-id">
+    <div class="status" id="sd-status"></div>
+    <div class="actions">
+      <button id="sd-clear" class="btn ghost tiny">清空表单</button>
+      <button id="sd-cancel" class="btn ghost tiny">关闭</button>
+      <button id="sd-save" class="btn tiny">保存预约</button>
+    </div>
+  </div>
+
+  <!-- 诊断面板 -->
+  <div id="diag-panel" class="pop-panel wide" hidden>
+    <h4>🩺 诊断</h4>
+    <div id="diag-body" class="hint">点「刷新」开始检查…</div>
+    <div class="actions">
+      <button id="diag-export" class="btn ghost tiny">导出报告</button>
+      <button id="diag-cancel" class="btn ghost tiny">关闭</button>
+      <button id="diag-run" class="btn tiny">刷新</button>
+    </div>
+  </div>
+
+  <!-- 无人值守登录 + Discord / PushPlus 通知面板 -->
+  <div id="notify-panel" class="pop-panel notify-panel" hidden>
+    <h4>🛟 无人值守恢复与通知</h4>
+    <section class="notify-channel-box auth-recovery-box">
+      <div class="notify-channel-head">
+        <strong>自动登录与断点续跑</strong>
+        <label class="switch-line"><input type="checkbox" id="auth-enabled"> 启用</label>
+      </div>
+      <p class="hint">
+        Token 过期、其它设备挤下线、Chrome 或插件重启时自动重新登录；成功后复核在线账号、任务和当前阶段，再从冻结断点继续。
+      </p>
+      <label class="hint" for="auth-username">LPM 用户名</label>
+      <input type="text" id="auth-username" autocomplete="username" spellcheck="false">
+      <label class="hint" for="auth-password" style="margin-top:8px">LPM 密码</label>
+      <input type="password" id="auth-password" autocomplete="new-password" placeholder="留空表示保留已保存密码">
+      <p class="hint">密码经本机 AES-GCM 加密后仅存于此 Chrome，不进日志、通知、方案或导出文件。更换用户名时必须重新输入密码。</p>
+      <div class="notify-test-row">
+        <div class="status" id="auth-status"></div>
+        <button id="auth-test" class="btn ghost tiny">测试自动登录</button>
+        <button id="auth-save" class="btn tiny">保存</button>
+      </div>
+    </section>
+
+    <p class="hint">
+      两个通道分别开关，但共用现有通知内容：轮换状态、关键告警、批次/整体汇总和批量作业完成。
+      PushPlus Token 只保存在这台设备，不进入方案、共生页、日志或导出文件。
+    </p>
+    <label class="hint" for="nt-prefix">标题前缀（可留空，多台机器时用来区分）</label>
+    <input type="text" id="nt-prefix" placeholder="例如 主机A">
+
+    <section class="notify-channel-box">
+      <div class="notify-channel-head">
+        <strong>Discord</strong>
+        <label class="switch-line"><input type="checkbox" id="nt-enabled"> 启用</label>
+      </div>
+      <label class="hint" for="nt-url">Webhook 地址（频道设置 → 整合 → Webhook）</label>
+      <input type="url" id="nt-url" placeholder="https://discord.com/api/webhooks/...">
+      <label class="hint" for="nt-mention" style="margin-top:8px">告警时 @ 谁（Discord 数字 ID，可留空）</label>
+      <input type="text" id="nt-mention" placeholder="123456789012345678">
+      <div class="notify-options">
+        <label><input type="checkbox" id="nt-state"> 常驻状态卡</label>
+        <label><input type="checkbox" id="nt-alert"> 告警</label>
+        <label><input type="checkbox" id="nt-summary"> 轮次汇总</label>
+        <label><input type="checkbox" id="nt-job"> 批量作业完成</label>
+      </div>
+      <div class="notify-test-row">
+        <div class="status" id="nt-discord-status"></div>
+        <button id="nt-discord-test" class="btn ghost tiny">测试 Discord</button>
+      </div>
+    </section>
+
+    <section class="notify-channel-box pushplus-box">
+      <div class="notify-channel-head">
+        <strong>PushPlus（微信）</strong>
+        <label class="switch-line"><input type="checkbox" id="nt-pushplus-enabled"> 启用</label>
+      </div>
+      <label class="hint" for="nt-pushplus-token">用户 Token（仅本机保存；不要截图或发给别人）</label>
+      <input type="password" id="nt-pushplus-token" autocomplete="off" spellcheck="false" placeholder="在 PushPlus 个人中心复制新 Token">
+      <p class="hint">PushPlus 不能编辑旧消息，因此“状态卡”会转换为去重后的阶段状态通知，避免挂机轮询反复刷屏。</p>
+      <div class="notify-options">
+        <label><input type="checkbox" id="nt-pushplus-state"> 阶段状态</label>
+        <label><input type="checkbox" id="nt-pushplus-alert"> 告警</label>
+        <label><input type="checkbox" id="nt-pushplus-summary"> 轮次汇总</label>
+        <label><input type="checkbox" id="nt-pushplus-job"> 批量作业完成</label>
+      </div>
+      <div class="notify-test-row">
+        <div class="status" id="nt-pushplus-status"></div>
+        <button id="nt-pushplus-test" class="btn ghost tiny">测试 PushPlus</button>
+      </div>
+    </section>
+
+    <div class="status" id="nt-status"></div>
+    <div class="actions">
+      <button id="nt-cancel" class="btn ghost tiny">关闭</button>
+      <button id="nt-save" class="btn tiny">保存全部</button>
+    </div>
+  </div>
+
+  <!-- 载入视图 -->
+  <div id="view-loading" class="view">
+    <div class="muted">正在载入状态…</div>
+  </div>
+
+  <!-- 登录视图 -->
+  <div id="view-login" class="view" hidden>
+    <form id="login-form" class="login-card">
+      <h2>登录 LivePokemap</h2>
+      <p class="muted">使用 play.livepokemap.com 的站点账号登录</p>
+      <label>用户名
+        <input id="login-username" type="text" autocomplete="username" required>
+      </label>
+      <label>密码
+        <input id="login-password" type="password" autocomplete="current-password" required>
+      </label>
+      <label class="login-remember">
+        <input id="login-remember" type="checkbox" checked>
+        保存为本机无人值守登录，掉线后自动恢复并续跑
+      </label>
+      <div id="login-auth-status" class="status"></div>
+      <div id="login-error" class="err-text" hidden></div>
+      <button id="btn-login" type="submit" class="btn primary solid">登录</button>
+    </form>
+  </div>
+
+  <!-- 主视图 -->
+  <div id="view-main" class="view" hidden>
+
+    <nav id="tabs">
+      <button class="tab-btn active" data-tab="accounts">账号管理</button>
+      <button class="tab-btn" data-tab="inventory">仓库</button>
+      <button class="tab-btn" data-tab="import">批量导入</button>
+      <button class="tab-btn" data-tab="presets">预设</button>
+      <button class="tab-btn" data-tab="jobs">任务与日志 <span id="jobs-dot" hidden></span></button>
+      <button class="tab-btn" data-tab="fleet">轮换 <span id="fleet-dot" hidden></span></button>
+    </nav>
+
+    <!-- 确认条放在 tab 之外：账号管理与轮换共用，切 tab 时由 JS 收起 -->
+    <div id="confirm-bar" hidden>
+      <span id="confirm-text"></span>
+      <button id="btn-confirm-ok" class="btn tiny warn">仍然继续</button>
+      <button id="btn-confirm-cancel" class="btn tiny">取消</button>
+    </div>
+
+    <!-- Tab: 账号管理 -->
+    <section id="tab-accounts" class="tab">
+      <div class="toolbar">
+        <input id="search" type="search" placeholder="搜索 序号 / 用户名…" spellcheck="false">
+        <button id="btn-select-all" class="btn tiny" title="选中全部账号（含当前过滤结果之外的）">全选</button>
+        <button id="btn-select-filtered" class="btn tiny" title="把当前过滤结果加入选中">选中过滤结果</button>
+        <button id="btn-select-invert" class="btn tiny" title="仅反转当前过滤结果内的选中状态">反选</button>
+        <button id="btn-select-none" class="btn tiny" title="清空全部选中（含过滤外）">清空</button>
+        <span id="sel-count" class="muted">已选 0</span>
+      </div>
+
+      <div class="toolbar ops">
+        <button id="btn-activate" class="btn primary" disabled>批量上号</button>
+        <label class="inline-num" title="同时上号的并发数">并发
+          <input id="concurrency" type="number" value="4" min="1" max="16">
+        </label>
+        <button id="btn-deactivate" class="btn" disabled>批量下号</button>
+        <button id="btn-dispatch" class="btn" disabled>派发任务 ▾</button>
+        <button id="btn-stoptasks" class="btn danger" disabled>停止任务</button>
+      <button id="btn-export-names" class="btn ghost"
+                title="LPM 保存名称 ↔ Pokemon GO 训练师名 ↔ Pokemon GO 游戏账号">名字对照</button>
+        <button id="btn-killall" class="btn danger ghost"
+                title="把当前所有在线的号全部下线（保留账号与打团大号除外）。收队没退干净时用它清场。">全部下线</button>
+        <span class="spacer"></span>
+        <span id="session-quota" class="muted" title="当前在线会话 / 账户会话上限"></span>
+      </div>
+
+      <div id="dispatch-panel" hidden>
+        <div class="dp-row">
+          <label>任务类型
+            <select id="task-type"></select>
+          </label>
+          <span id="dispatch-target" class="muted"></span>
+          <span class="spacer"></span>
+          <button id="btn-dispatch-go" class="btn primary solid">确认派发</button>
+        </div>
+        <div class="dp-row dp-src">
+          <span class="muted">配置来源</span>
+          <label class="radio"><input type="radio" name="cfg-src" value="server" checked>服务端配置</label>
+          <label class="radio"><input type="radio" name="cfg-src" value="assigned">各号已分配预设</label>
+          <label class="radio"><input type="radio" name="cfg-src" value="preset">指定预设</label>
+          <label class="radio"><input type="radio" name="cfg-src" value="custom">自定义 JSON</label>
+        </div>
+        <div class="dp-row" id="dispatch-preset-row" hidden>
+          <label>预设
+            <select id="dispatch-preset"></select>
+          </label>
+        </div>
+        <div id="task-custom" hidden>
+          <textarea id="task-config" rows="4" spellcheck="false"
+            placeholder='{"example": true} — 将作为该次派发的配置'></textarea>
+          <div id="task-config-err" class="err-text" hidden></div>
+        </div>
+        <div id="dispatch-assigned-note" hidden></div>
+      </div>
+
+      <div id="vlist">
+        <div id="vlist-spacer"></div>
+        <div id="vlist-pool"></div>
+      </div>
+      <div id="list-empty" class="muted center" hidden>无匹配账号</div>
+
+      <div class="toolbar focus-bar">
+        <span>大号(focus)</span>
+        <select id="focus-select"></select>
+        <button id="btn-set-focus" class="btn tiny">设定</button>
+        <span class="muted">大号保持在线但不派任务</span>
+      </div>
+    </section>
+
+    <!-- Tab: 本地仓库索引 -->
+    <section id="tab-inventory" class="tab" hidden>
+      <div class="inventory-intro">
+        <div class="inventory-title">Account Health + Smart Finder</div>
+        <p class="muted">账号每次上线后在后台更新一次；只保留最后一次完整成功快照，不会暂停任务，也不会为了采集重新登录。</p>
+        <div class="inventory-stats">
+          <div><b id="inv-account-count">0</b><span>账号快照</span></div>
+          <div><b id="inv-pokemon-count">0</b><span>宝可梦索引</span></div>
+          <div><b id="inv-pending-count">0</b><span>后台待采集</span></div>
+        </div>
+        <label class="inline-num">账号采集间隔(ms)
+          <input id="inv-gap" type="number" value="1500" min="250" max="60000" step="250">
+        </label>
+        <div class="toolbar">
+          <button id="btn-inventory-open" class="btn primary solid">打开仓库中心</button>
+          <button id="btn-inventory-capture" class="btn">更新当前在线账号</button>
+          <button id="btn-inventory-gap" class="btn ghost">保存间隔</button>
+        </div>
+        <div id="inventory-status" class="status"></div>
+      </div>
+    </section>
+
+    <!-- Tab: 批量导入 -->
+    <section id="tab-import" class="tab" hidden>
+      <div class="import-grid">
+        <div class="import-left">
+          <textarea id="import-text" spellcheck="false"
+            placeholder="每行一个账号：账号 密码 序号&#10;分隔符支持空格 / Tab / 逗号 / 分号&#10;密码含分隔符时按「首段账号、末段纯数字序号、中间整段密码」解析&#10;&#10;例：&#10;trainer001 pa$$word 0001&#10;trainer002,hunter2,0002"></textarea>
+          <div class="toolbar">
+            <input id="import-file" type="file" accept=".xlsx,.xlsm,.csv,.tsv,.txt" hidden>
+            <button id="btn-import-file" class="btn tiny" title="Excel 直接读，也支持 CSV / TSV / TXT">导入表格…</button>
+            <label class="inline-num" title="站点硬性下限 60 秒，低于将按 60 秒执行">间隔(秒)
+              <input id="import-gap" type="number" value="90" min="60" max="3600">
+            </label>
+            <label class="inline-num" title="同一个账号最多试几次。加号失败率本来就高（上游繁忙、限速），一次不成就判死太浪费。每次重试同样等满限速间隔。">每号重试
+              <input id="import-attempts" type="number" value="3" min="1" max="10">
+            </label>
+            <span id="import-eta" class="muted"></span>
+            <span class="spacer"></span>
+            <button id="btn-import-start" class="btn primary solid" disabled>开始导入</button>
+          </div>
+          <div id="import-stats" class="muted"></div>
+          <div id="import-invalid" class="warn-text" hidden></div>
+        </div>
+        <div class="import-right">
+          <div class="toolbar">
+            <span>预览</span>
+            <span class="spacer"></span>
+            <label class="cb-label"><input id="import-showpw" type="checkbox">显示密码</label>
+          </div>
+          <div id="import-preview"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab: 预设 -->
+    <section id="tab-presets" class="tab" hidden>
+      <div class="section-head">预设配置页
+        <span class="spacer"></span>
+        <button id="preset-page-export" class="btn tiny">导出</button>
+        <button id="preset-page-import" class="btn tiny">导入</button>
+      </div>
+      <div class="toolbar preset-page-toolbar">
+        <select id="preset-page-select"><option value="">— 当前配置（未保存）—</option></select>
+        <button id="preset-page-load" class="btn tiny">载入</button>
+        <button id="preset-page-save" class="btn tiny primary">保存</button>
+        <button id="preset-page-saveas" class="btn tiny">另存为</button>
+        <button id="preset-page-delete" class="btn tiny danger">删除</button>
+        <input id="preset-page-file" type="file" accept=".json,application/json" hidden>
+      </div>
+      <div class="muted pad-x">每个配置页会一起保存全部本地预设和全部按号分配；载入时会完整还原这一页。</div>
+
+      <div class="section-head">导入 Bundle
+        <span class="spacer"></span>
+        <button id="btn-bundle-file" class="btn tiny">选择文件…</button>
+        <button id="btn-bundle-clip" class="btn tiny">从剪贴板粘贴</button>
+        <button id="btn-bundle-clear" class="btn tiny">清空</button>
+      </div>
+      <input id="bundle-file" type="file" accept=".json,application/json" hidden>
+      <textarea id="bundle-text" spellcheck="false"
+        placeholder="粘贴朋友插件导出的 _lpm_manager_bundle JSON，或站点单条 _lpm_preset JSON"></textarea>
+      <div class="toolbar bundle-actions">
+        <span id="bundle-result" class="muted"></span>
+        <span class="spacer"></span>
+        <button id="btn-bundle-import" class="btn primary">导入</button>
+      </div>
+      <div id="bundle-error" class="err-text pad-x" hidden></div>
+
+      <div class="section-head">本地预设
+        <span class="spacer"></span>
+        <button id="btn-preset-new" class="btn tiny">新建预设</button>
+      </div>
+      <div id="preset-editor" hidden>
+        <div id="preset-editor-head" class="muted"></div>
+        <label>名称
+          <input id="preset-name" type="text" spellcheck="false">
+        </label>
+        <label>任务类型
+          <select id="preset-task"></select>
+        </label>
+        <label>配置 JSON
+          <textarea id="preset-config" spellcheck="false"></textarea>
+        </label>
+        <div id="preset-err" class="err-text" hidden></div>
+        <div class="toolbar editor-actions">
+          <span class="spacer"></span>
+          <button id="btn-preset-cancel" class="btn tiny">取消</button>
+          <button id="btn-preset-save" class="btn tiny primary">保存</button>
+        </div>
+      </div>
+      <div id="preset-list"></div>
+
+      <div class="section-head">按号分配
+        <span class="spacer"></span>
+        <button id="btn-assign-clear" class="btn tiny danger"
+          title="清除当前选中账号的全部本地分配（不影响预设本身）">清除选中账号的分配</button>
+      </div>
+      <div id="assign-summary" class="muted"></div>
+    </section>
+
+    <!-- Tab: 任务与日志 -->
+    <section id="tab-jobs" class="tab" hidden>
+      <div class="section-head">任务进度</div>
+      <div id="jobs-list">
+        <div id="jobs-empty" class="muted center pad">暂无任务</div>
+      </div>
+      <div class="section-head">运行日志
+        <span class="spacer"></span>
+        <button id="btn-export-log" class="btn ghost tiny" title="导出全部日志为 txt 文件">导出</button>
+        <button id="btn-copy-log" class="btn ghost tiny" title="复制全部日志到剪贴板">复制</button>
+        <button id="btn-clear-log" class="btn tiny">清空</button>
+      </div>
+      <div id="log-view"></div>
+    </section>
+
+    <!-- Tab: 轮换 -->
+    <section id="tab-fleet" class="tab" hidden>
+      <div class="toolbar">
+        <span>保留账号</span>
+        <span id="fleet-keep-list" class="muted"></span>
+      </div>
+
+      <!-- 运行态面板：轮换在跑时置顶显示 -->
+      <div id="fleet-status" hidden>
+        <div class="dp-row">
+          <span id="fleet-st-badge" class="badge"></span>
+          <span id="fleet-st-phase" class="fleet-phase"></span>
+          <span id="fleet-st-msg" class="muted fleet-msg"></span>
+        </div>
+        <div class="fleet-grid">
+          <span>批次</span><span id="fleet-st-batch"></span>
+          <span>轮次</span><span id="fleet-st-loop"></span>
+          <span>池内进度</span><span id="fleet-st-cursor"></span>
+          <span>车头</span><span id="fleet-st-leader"></span>
+          <span>编队</span><span id="fleet-st-tether"></span>
+          <span>挂机倒计时</span><span id="fleet-st-soak"></span>
+          <span>共生任务页</span><span id="fleet-st-symbiosis">—</span>
+        </div>
+        <div id="fleet-st-stats" class="muted"></div>
+      </div>
+
+      <!-- 参数区 -->
+      <div id="fleet-form">
+        <div class="scheme-bar">
+          <span class="muted">方案</span>
+          <select id="scheme-select"><option value="">— 当前配置（未保存）—</option></select>
+          <button id="scheme-load" class="btn ghost tiny" title="把选中方案载入到下面的表单">载入</button>
+          <button id="scheme-save" class="btn tiny" title="把当前表单+全部共生页存成方案；同名会覆盖">保存</button>
+          <button id="scheme-saveas" class="btn ghost tiny" title="用新名字另存一份">另存</button>
+          <button id="scheme-del" class="btn ghost tiny danger" title="删除选中方案">删除</button>
+          <button id="scheme-default" class="btn ghost tiny" title="恢复内置默认配置；不会删除已保存方案">恢复默认</button>
+          <span id="scheme-status" class="muted" title=""></span>
+          <span class="spacer"></span>
+          <button id="scheme-export" class="btn ghost tiny" title="导出全部方案为 json 文件，换电脑/备份用">导出</button>
+          <button id="scheme-import" class="btn ghost tiny" title="从 json 文件导入方案">导入</button>
+          <input type="file" id="scheme-file" accept=".json,application/json" hidden>
+          <button id="btn-schedule" class="btn ghost tiny" title="定时预约启动">⏰ 预约</button>
+        </div>
+        <div id="fleet-symbiosis-box" class="fleet-sym-box">
+          <div class="section-head fleet-sub">共生任务页（按页顺序执行）</div>
+          <div class="dp-row">
+            <label class="cb-label" title="与 3.16.21 一样：当前页的全部批次跑完并清场，再进入下一页">
+              <input id="fleet-sym-enabled" type="checkbox">启用共生
+            </label>
+            <label class="inline-num">整体循环
+              <input id="fleet-sym-loops" type="number" value="1" min="1" max="99">
+            </label>
+            <label class="inline-num fleet-sym-name">当前页
+              <input id="fleet-sym-page-name" type="text" value="任务页 1" maxlength="40">
+            </label>
+            <button id="btn-fleet-sym-save" class="btn tiny">保存当前页</button>
+            <button id="btn-fleet-sym-add" class="btn tiny">新增页</button>
+            <button id="btn-fleet-sym-copy" class="btn tiny">复制页</button>
+            <button id="btn-fleet-sym-delete" class="btn tiny danger">删除页</button>
+          </div>
+          <div id="fleet-sym-pages" class="fleet-sym-pages"></div>
+          <div class="muted fleet-sym-hint">每个任务页独立保存账号范围、任务及顺序、预设、Tether 和时间参数；执行时整页跑完、严格清场，再切下一页。</div>
+        </div>
+
+        <div class="dp-row">
+          <label class="inline-num">每批数量
+            <input id="fleet-batch-size" type="number" value="20" min="1" max="100">
+          </label>
+          <label class="cb-label" title="每批开始前按真实 max_sessions − 在线保留号 − 预留 动态计算">
+            <input id="fleet-auto-size" type="checkbox" checked>智能批量
+          </label>
+          <span id="fleet-auto-info" class="muted"></span>
+          <label class="inline-num" title="同一批最多同时发起多少个账号登录；最大值自动等于当前 Apex 会话上限，只影响上号速度，不改变车头、Tether 和任务顺序">上号并发
+            <input id="fleet-login-concurrency" type="number" value="3" min="1" step="1">
+          </label>
+          <label class="inline-num" id="fleet-reserve-row">预留空位
+            <input id="fleet-reserve" type="number" value="0" min="0" max="20">
+          </label>
+        </div>
+        <div class="dp-row">
+          <label class="inline-num" title="支持小数分钟，例如 0.5 分钟等于 30 秒">挂机(分)
+            <input id="fleet-soak-min" type="number" value="15" min="0.5" max="720" step="0.1" inputmode="decimal">
+          </label>
+          <label class="inline-num">循环次数
+            <input id="fleet-loops" type="number" value="1" min="1" max="99">
+          </label>
+          <label class="inline-num">批间隔(秒)
+            <input id="fleet-gap-sec" type="number" value="0" min="0" max="3600" step="0.1" class="wide">
+          </label>
+          <label class="inline-num" title="冷却剩余超过此值的号本批跳过、顺延到下一批；0 = 不跳过">跳过冷却(分)
+            <input id="fleet-skip-cd" type="number" value="0" min="0" max="720">
+          </label>
+          <label class="inline-num" title="每启动这么多个号就停一下，避免一批号在几秒内全部启动完；0 = 不停">启动分组
+            <input id="fleet-dispatch-group" type="number" value="0" min="0" max="100">
+          </label>
+          <label class="inline-num" title="每组之间等待多少秒">组间隔(秒)
+            <input id="fleet-dispatch-gap" type="number" value="0" min="0" max="300" step="0.1" class="wide">
+          </label>
+          <label class="inline-num" title="支持小数，例如 0.5 表示 500 毫秒；从前一项任务经服务端确认后开始计时">任务间隔(秒)
+            <input id="fleet-task-gap" type="number" value="5" min="0" max="300" step="0.01" inputmode="decimal" class="wide">
+          </label>
+        </div>
+        <div class="dp-row">
+          <label class="cb-label" title="19 个 follower tether 到 1 个车头，只对车头派任务">
+            <input id="fleet-tether" type="checkbox" checked>车头模式
+          </label>
+          <label class="cb-label" title="轮询任务状态，全部完成就提前收队切下一批">
+            <input id="fleet-early-exit" type="checkbox" checked>提前收工
+          </label>
+        </div>
+
+        <div class="section-head fleet-sub">任务（可多选；用 ↑↓ 调整实际启动顺序；任务间隔用于观察验证）</div>
+        <div id="fleet-tasks" class="fleet-tasks"></div>
+
+        <div class="dp-row dp-src">
+          <span class="muted">配置来源</span>
+          <label class="radio"><input type="radio" name="fleet-cfg-src" value="server" checked>服务端配置</label>
+          <label class="radio"><input type="radio" name="fleet-cfg-src" value="assigned">各号已分配预设</label>
+          <label class="radio"><input type="radio" name="fleet-cfg-src" value="preset">指定预设</label>
+        </div>
+        <div id="fleet-preset-rows" hidden></div>
+
+        <div class="dp-row dp-src">
+          <span class="muted">预设配置页</span>
+          <select id="fleet-preset-page" style="flex:1;max-width:260px">
+            <option value="">— 用当前生效的那套 —</option>
+          </select>
+          <span id="fleet-preset-page-hint" class="muted"></span>
+        </div>
+
+        <div class="dp-row dp-src">
+          <span class="muted">批次失败后</span>
+          <label class="radio" title="停下等你处理。适合你在旁边盯着的时候">
+            <input type="radio" name="fleet-onfail" value="halt" checked>停下等人（保守）
+          </label>
+          <label class="radio" title="跳过这一批继续跑后面的。适合无人值守">
+            <input type="radio" name="fleet-onfail" value="skip">跳过继续（无人值守）
+          </label>
+          <label class="inline-num" title="同一批最多整体重做几次">重试
+            <input id="fleet-batch-attempts" type="number" value="3" min="1" max="10">
+          </label>
+        </div>
+        <div class="dp-row"><span id="fleet-onfail-hint" class="muted"></span></div>
+
+        <div class="dp-row">
+          <label class="cb-label" title="把这一批分成两组：多数号用上面的通用方案（其中 1 个当车头带其余跟随），另外几个用自己的方案独立跑">
+            <input type="checkbox" id="fleet-solo-on"> 小号互动模式（把这批分成两组，各用一套方案）
+          </label>
+        </div>
+        <div id="fleet-solo-box" class="window-box" hidden>
+          <div class="muted" style="margin-bottom:9px; line-height:1.7">
+            打开后，这一批会分成两组：<br>
+            · <b>第一组（多数）</b>——用<b>上面那套通用方案</b>。其中 1 个当车头，其余全部跟随它。<br>
+            · <b>第二组（独立小号）</b>——用<b>下面这套独立方案</b>。不编队、不跟车、绝不当车头，
+            并且在第一组之后才启动。<br>
+            例：一批 20 个 = 19 个用通用方案（1 车头 + 18 跟随）+ 1 个用独立方案。
+          </div>
+
+          <div class="dp-row dp-src">
+            <span class="muted">哪几个独立</span>
+            <label class="radio"><input type="radio" name="fleet-solo-pick" value="count" checked>每批取前几个</label>
+            <label class="inline-num"><input id="fleet-solo-count" type="number" value="1" min="1" max="50"> 个</label>
+            <label class="radio"><input type="radio" name="fleet-solo-pick" value="ids">指定账号</label>
+          </div>
+          <div class="dp-row" id="fleet-solo-ids-row" hidden>
+            <span class="muted">序号</span>
+            <input id="fleet-solo-ids" type="text" placeholder="按账号序号，逗号分隔，例如 931" style="flex:1">
+          </div>
+
+          <div class="anchor-plan-box" style="margin-top:10px">
+            <div class="anchor-plan-title">独立小号的方案</div>
+            <div class="muted anchor-plan-note">
+              只应用于上面挑出的独立小号。任务、顺序、配置来源都与通用方案分开保存。
+              导入 Bundle 只保存配置，不会自动勾任务或改顺序。
+            </div>
+
+            <div class="anchor-bundle-box">
+              <div class="dp-row">
+                <span class="muted">独立小号 Bundle</span><span class="spacer"></span>
+                <button id="btn-solo-bundle-file" type="button" class="btn tiny">选择文件…</button>
+                <button id="btn-solo-bundle-clip" type="button" class="btn tiny">粘贴</button>
+                <button id="btn-solo-bundle-clear" type="button" class="btn tiny">清空</button>
+              </div>
+              <input id="solo-bundle-file" type="file" accept=".json,application/json" hidden data-fleet-transient>
+              <textarea id="solo-bundle-text" class="anchor-bundle-text" spellcheck="false" data-fleet-transient
+                placeholder="粘贴独立小号使用的 _lpm_manager_bundle JSON"></textarea>
+              <div class="dp-row">
+                <span id="solo-bundle-result" class="muted"></span><span class="spacer"></span>
+                <button id="btn-solo-bundle-import" type="button" class="btn tiny primary">导入到独立小号</button>
+              </div>
+              <div id="solo-bundle-error" class="err-text" hidden></div>
+            </div>
+
+            <div class="dp-row"><span class="muted">独立小号的任务（用 ↑↓ 调顺序；不勾 = 沿用通用任务）</span></div>
+            <div id="fleet-solo-tasks" class="task-grid"></div>
+            <div class="dp-row dp-src">
+              <span class="muted">配置来源</span>
+              <label class="radio"><input type="radio" name="fleet-solo-src" value="bundle">独立 Bundle</label>
+              <label class="radio"><input type="radio" name="fleet-solo-src" value="inherit" checked>同通用方案</label>
+              <label class="radio"><input type="radio" name="fleet-solo-src" value="server">服务端</label>
+              <label class="radio"><input type="radio" name="fleet-solo-src" value="preset">指定预设</label>
+              <label class="radio"><input type="radio" name="fleet-solo-src" value="assigned">按号分配</label>
+            </div>
+            <div id="fleet-solo-presets" class="preset-rows"></div>
+          </div>
+
+          <div class="dp-row"><span id="fleet-solo-hint" class="muted"></span></div>
+          <div class="dp-row"><span id="fleet-solo-conflict" class="warn" hidden></span></div>
+        </div>
+
+        <div id="fleet-leader-plan-wrap">
+        <div class="dp-row">
+          <label class="cb-label" title="打开后车头使用自己的任务、顺序和配置；未打开时完全沿用上方小号通用方案">
+            <input id="fleet-leader-own" type="checkbox"> 车头用独立任务方案（车头模式）
+          </label>
+        </div>
+        <div id="fleet-leader-task-box" class="anchor-plan-grid single" hidden>
+          <section class="anchor-plan-box">
+            <div class="anchor-plan-title">车头独立方案</div>
+            <div class="muted anchor-plan-note">只应用于每批实际选出的 Tether 车头；任务、顺序和配置均独立保存，其他小号保留上方通用方案。导入 Bundle 只保存配置，不会自动勾选任务或改变顺序。</div>
+            <div class="anchor-bundle-box">
+              <div class="dp-row">
+                <span class="muted">车头 Bundle</span><span class="spacer"></span>
+                <button id="btn-leader-bundle-file" type="button" class="btn tiny">选择文件…</button>
+                <button id="btn-leader-bundle-clip" type="button" class="btn tiny">粘贴</button>
+                <button id="btn-leader-bundle-clear" type="button" class="btn tiny">清空</button>
+              </div>
+              <input id="leader-bundle-file" type="file" accept=".json,application/json" hidden data-fleet-transient>
+              <textarea id="leader-bundle-text" class="anchor-bundle-text" spellcheck="false" data-fleet-transient
+                placeholder="粘贴车头使用的 _lpm_manager_bundle JSON"></textarea>
+              <div class="toolbar">
+                <span id="leader-bundle-result" class="muted"></span><span class="spacer"></span>
+                <button id="btn-leader-bundle-import" type="button" class="btn tiny primary">导入到车头方案</button>
+              </div>
+              <div id="leader-bundle-error" class="err-text" hidden></div>
+            </div>
+            <div class="dp-row dp-src">
+              <span class="muted">配置来源</span>
+              <label class="radio"><input type="radio" name="fleet-leader-src" value="bundle">独立 Bundle</label>
+              <label class="radio"><input type="radio" name="fleet-leader-src" value="inherit" checked>同小号</label>
+              <label class="radio"><input type="radio" name="fleet-leader-src" value="server">服务端</label>
+              <label class="radio"><input type="radio" name="fleet-leader-src" value="preset">指定预设</label>
+              <label class="radio"><input type="radio" name="fleet-leader-src" value="assigned">按号分配</label>
+            </div>
+            <div class="dp-row"><span class="muted">车头任务（可多选，↑↓ 调整实际启动顺序）</span></div>
+            <div id="fleet-leader-tasks" class="task-grid"></div>
+            <div id="fleet-leader-presets" class="preset-rows"></div>
+            <div class="muted">关闭“车头模式”时这套方案自动忽略；车头模式运行时只有车头接收任务，跟随号不单独派任务。</div>
+          </section>
+        </div>
+        </div><!-- /fleet-leader-plan-wrap -->
+
+        <div class="dp-row dp-src">
+          <span class="muted">账号初始化</span>
+          <label class="cb-label"><input id="fleet-onboard" type="checkbox" checked>新号先选队/取名</label>
+          <label class="inline-num">队伍
+            <select id="fleet-onboard-team">
+              <option value="0" selected>随机</option>
+              <option value="1">Mystic 蓝</option>
+              <option value="2">Valor 红</option>
+              <option value="3">Instinct 黄</option>
+            </select>
+          </label>
+          <label class="inline-num">取名
+            <select id="fleet-onboard-name">
+              <option value="{rand}" selected>随机生成</option>
+              <option value="">不取名（只选队）</option>
+            </select>
+          </label>
+        </div>
+        <div id="fleet-onboard-hint-row" class="dp-row" hidden>
+          <span id="fleet-onboard-hint" class="muted"></span>
+        </div>
+        <div class="dp-row dp-src">
+          <span class="muted">Special Research</span>
+          <label class="cb-label" title="可以单独启动：不勾任何任务、只开这个，轮换就只做随机选分支然后收队"><input id="fleet-special-research" type="checkbox">随机选择分支</label>
+          <label class="inline-num" title="先按网页流程重新同步真实分支；只有真实分支提交仍返回 400 VALIDATION invalid research choice 时，保持当前登录并等待后重新同步一次；0 表示立即复查">失败复查等待(秒)
+            <input id="fleet-special-research-retry-sec" type="number" value="3" min="0" max="300" step="0.1" inputmode="decimal">
+          </label>
+          <label class="inline-num" title="逐个切换 Player Profile / Inventory 的最小间隔；太短可能触发 Switching sessions too fast，可按实际服务端情况调整">账号切换间隔(秒)
+            <input id="fleet-special-research-focus-gap-sec" type="number" value="1" min="0" max="30" step="0.1" inputmode="decimal">
+          </label>
+          <span id="fleet-sr-hint" class="muted"></span>
+          <span class="muted">采用智能补查：明确已选过立即跳过；整批稳定无分支只查一轮；只有出现可选分支或临时错误时才回头补查，无新增成功会提前结束。</span>
+        </div>
+
+        <section id="fleet-candy-addon" class="candy-addon">
+          <div class="candy-heading">
+            <label class="cb-label"><input id="fleet-candy-enabled" type="checkbox">🍬 当前批次自动 Candy · 独立附加功能</label>
+            <span id="fleet-candy-status" class="muted">已关闭，不影响原流程</span>
+          </div>
+          <div id="fleet-candy-settings" hidden>
+            <p class="muted">本批上号/初始化后、编队与派任务前运行；不必开启其他任务。仅处理本批账号，不处理保留号和主/副大号。每个账号只选择一个种类，普通和 XL 可投给同一种类。</p>
+            <div class="candy-topline">
+              <label>运行方式<select id="fleet-candy-mode"><option value="preview">只预览，不消耗任何 Candy</option><option value="execute">实际使用（不可撤销）</option></select></label>
+              <label>选择策略<select id="fleet-candy-strategy"><option value="priority_weighted">固定名单优先，没有则加权随机</option><option value="priority">仅固定名单，没有就跳过</option><option value="weighted">仅按权重随机</option><option value="highest">最高总权重优先，同分随机</option></select></label>
+            </div>
+            <div class="candy-topline">
+              <label>固定优先名单 · 按从左到右顺序<textarea id="fleet-candy-preferred" rows="2" placeholder="图鉴编号，例如 150,384,483；只选当前账号确实有的"></textarea></label>
+              <label>排除名单 · 优先级最高<textarea id="fleet-candy-excluded" rows="2" placeholder="不想投糖的图鉴编号，用逗号或换行分隔"></textarea></label>
+            </div>
+            <details open><summary>候选权重 · 数字由你决定</summary>
+              <p class="muted">权重 0 = 关闭这项。命中多项相加；同一种类按最佳单只计分，不因重复精灵多而增加概率。加权随机不是“最高分必选”；想严格按分数顺序用“最高总权重优先”。</p>
+              <div id="fleet-candy-weights" class="candy-weights"></div>
+            </details>
+            <div class="candy-topline candy-filters">
+              <label>最低 IV %（0 不限制）<input id="fleet-candy-min-iv" type="number" min="0" max="100" step="0.01" value="0"></label>
+              <label>GL 最大排名<input id="fleet-candy-gl-rank" type="number" min="1" max="4096" value="100"></label>
+              <label>UL 最大排名<input id="fleet-candy-ul-rank" type="number" min="1" max="4096" value="100"></label>
+              <label class="cb-label"><input id="fleet-candy-exclude-capped" type="checkbox" checked>排除 capped 的 PvP 排名</label>
+            </div>
+            <p class="muted">最低 IV 与排除名单也约束固定名单。GL/UL 仅使用 LPM 返回的排名，不自行猜测。糖果是种类/家族资源，不会强化或改变被选中的那一只精灵。</p>
+            <div class="candy-topline">
+              <fieldset><legend><label><input id="fleet-candy-regular-enabled" type="checkbox" checked> 普通 Rare Candy</label></legend>
+                <label>数量方式<select id="fleet-candy-regular-mode"><option value="fixed">每号固定数量</option><option value="percent">使用超出保留量部分的百分比</option><option value="excess">使用超出保留量部分</option></select></label>
+                <div class="candy-numbers">
+                  <label>数量 / 百分比<input id="fleet-candy-regular-amount" type="number" min="0" max="1000000" value="10"></label>
+                  <label>每号保留<input id="fleet-candy-regular-reserve" type="number" min="0" max="1000000" value="100"></label>
+                  <label>每号最多使用<input id="fleet-candy-regular-account-cap" type="number" min="1" max="1000000" value="50"></label>
+                  <label>整批总预算<input id="fleet-candy-regular-budget" type="number" min="1" max="1000000" value="200"></label>
+                </div>
+              </fieldset>
+              <fieldset><legend><label><input id="fleet-candy-xl-enabled" type="checkbox"> XL Rare Candy</label></legend>
+                <label>数量方式<select id="fleet-candy-xl-mode"><option value="fixed">每号固定数量</option><option value="percent">使用超出保留量部分的百分比</option><option value="excess">使用超出保留量部分</option></select></label>
+                <div class="candy-numbers">
+                  <label>数量 / 百分比<input id="fleet-candy-xl-amount" type="number" min="0" max="1000000" value="1"></label>
+                  <label>每号保留<input id="fleet-candy-xl-reserve" type="number" min="0" max="1000000" value="20"></label>
+                  <label>每号最多使用<input id="fleet-candy-xl-account-cap" type="number" min="1" max="1000000" value="5"></label>
+                  <label>整批总预算<input id="fleet-candy-xl-budget" type="number" min="1" max="1000000" value="20"></label>
+                </div>
+              </fieldset>
+            </div>
+            <div class="candy-topline">
+              <label>仅在道具背包达到此比例时运行（0 = 每批运行）<input id="fleet-candy-bag-threshold" type="number" min="0" max="100" value="0">%</label>
+              <label>账号处理间隔（秒）<input id="fleet-candy-gap-sec" type="number" min="0.25" max="60" step="0.25" value="1.5"></label>
+            </div>
+            <p id="fleet-candy-warning" class="candy-warning">预览只写日志，不提交兑换。确认规则后再切换到实际使用。</p>
+            <p class="muted">提交前重新读取在线状态和余额；团战拒绝不会重试或停止任务；超时/结果未知不会自动重扣。每批按冻结账号顺序分配预算，用完后余下账号跳过。新一轮、新共生页按该页设置重新计算；同批整体重试不重复使用。</p>
+          </div>
+        </section>
+
+        <div id="fleet-stamp-row" class="dp-row dp-src" hidden>
+          <span class="muted">集章</span>
+          <label class="cb-label"><input id="fleet-stamp-auto" type="checkbox" checked>自动挑未完成的</label>
+          <label class="radio"><input type="radio" name="fleet-stamp-scope" value="rewarded" checked>只领奖励没领完的</label>
+          <label class="radio"><input type="radio" name="fleet-stamp-scope" value="all">所有没盖满的</label>
+          <label class="cb-label"><input id="fleet-stamp-shiny" type="checkbox">只抓闪光</label>
+        </div>
+        <div id="fleet-stamp-pick-row" class="dp-row" hidden>
+          <span class="muted">指定集章</span>
+          <select id="fleet-stamp-rally"><option value="">— 自动挑（按上面的规则）—</option></select>
+          <button id="btn-stamp-refresh" class="btn tiny">拉取列表</button>
+        </div>
+        <div id="fleet-stamp-hint-row" class="dp-row" hidden>
+          <span id="fleet-stamp-hint" class="muted"></span>
+        </div>
+
+        <div class="dp-row">
+          <span class="muted">打团大号</span>
+          <div class="anchor-account-picker">
+            <span>主大号</span>
+            <input id="fleet-anchor-search-1" type="search" placeholder="搜标签 / Username / #序号"
+              autocomplete="off" spellcheck="false" data-fleet-transient="1">
+            <select id="fleet-anchor-1"></select>
+            <span id="fleet-anchor-search-info-1" class="muted"></span>
+          </div>
+          <div class="anchor-account-picker">
+            <span>副大号</span>
+            <input id="fleet-anchor-search-2" type="search" placeholder="搜标签 / Username / #序号"
+              autocomplete="off" spellcheck="false" data-fleet-transient="1">
+            <select id="fleet-anchor-2"></select>
+            <span id="fleet-anchor-search-info-2" class="muted"></span>
+          </div>
+        </div>
+        <div class="dp-row">
+          <span id="fleet-anchor-hint" class="muted">留空 = 不启用打团。大号常驻在线，不上下线、不编队；启动顺序：车头 → 大号2 → 大号1，收队反向。</span>
+        </div>
+
+        <div class="dp-row">
+          <label class="cb-label" title="打开后大号跑自己的任务清单和预设，小号跑小号那套 —— 这就是互动模式">
+            <input type="checkbox" id="fleet-anchor-own"> 大号用独立任务方案（互动模式）
+          </label>
+        </div>
+        <div id="fleet-anchor-task-box" class="anchor-plan-grid" hidden>
+          <section class="anchor-plan-box" data-anchor-slot="primary">
+            <div class="anchor-plan-title">主大号独立方案</div>
+            <div class="muted anchor-plan-note">只应用于上方选中的“主大号”，任务、顺序和 Bundle 均与副大号分开保存。导入 Bundle 只保存配置，不会自动勾选任务或改变顺序。</div>
+            <div class="anchor-bundle-box">
+              <div class="dp-row">
+                <span class="muted">主大号 Bundle</span><span class="spacer"></span>
+                <button id="btn-anchor-primary-bundle-file" type="button" class="btn tiny">选择文件…</button>
+                <button id="btn-anchor-primary-bundle-clip" type="button" class="btn tiny">粘贴</button>
+                <button id="btn-anchor-primary-bundle-clear" type="button" class="btn tiny">清空</button>
+              </div>
+              <input id="anchor-primary-bundle-file" type="file" accept=".json,application/json" hidden data-fleet-transient>
+              <textarea id="anchor-primary-bundle-text" class="anchor-bundle-text" spellcheck="false" data-fleet-transient
+                placeholder="粘贴主大号使用的 _lpm_manager_bundle JSON"></textarea>
+              <div class="toolbar">
+                <span id="anchor-primary-bundle-result" class="muted"></span><span class="spacer"></span>
+                <button id="btn-anchor-primary-bundle-import" type="button" class="btn tiny primary">导入到主大号</button>
+              </div>
+              <div id="anchor-primary-bundle-error" class="err-text" hidden></div>
+            </div>
+            <div class="dp-row dp-src">
+              <span class="muted">配置来源</span>
+              <label class="radio"><input type="radio" name="fleet-anchor-primary-src" value="bundle">独立 Bundle</label>
+              <label class="radio"><input type="radio" name="fleet-anchor-primary-src" value="inherit" checked>同小号</label>
+              <label class="radio"><input type="radio" name="fleet-anchor-primary-src" value="server">服务端</label>
+              <label class="radio"><input type="radio" name="fleet-anchor-primary-src" value="preset">指定预设</label>
+              <label class="radio"><input type="radio" name="fleet-anchor-primary-src" value="assigned">按号分配</label>
+            </div>
+            <div class="dp-row"><span class="muted">主大号任务（可多选，↑↓ 调顺序）</span></div>
+            <div id="fleet-anchor-primary-tasks" class="task-grid"></div>
+            <div id="fleet-anchor-primary-presets" class="preset-rows"></div>
+          </section>
+
+          <section class="anchor-plan-box" data-anchor-slot="secondary">
+            <div class="anchor-plan-title">副大号独立方案</div>
+            <div class="muted anchor-plan-note">只应用于上方选中的“副大号”，不会读取主大号 Bundle 或任务顺序。导入 Bundle 只保存配置，不会自动勾选任务或改变顺序。</div>
+            <div class="anchor-bundle-box">
+              <div class="dp-row">
+                <span class="muted">副大号 Bundle</span><span class="spacer"></span>
+                <button id="btn-anchor-secondary-bundle-file" type="button" class="btn tiny">选择文件…</button>
+                <button id="btn-anchor-secondary-bundle-clip" type="button" class="btn tiny">粘贴</button>
+                <button id="btn-anchor-secondary-bundle-clear" type="button" class="btn tiny">清空</button>
+              </div>
+              <input id="anchor-secondary-bundle-file" type="file" accept=".json,application/json" hidden data-fleet-transient>
+              <textarea id="anchor-secondary-bundle-text" class="anchor-bundle-text" spellcheck="false" data-fleet-transient
+                placeholder="粘贴副大号使用的 _lpm_manager_bundle JSON"></textarea>
+              <div class="toolbar">
+                <span id="anchor-secondary-bundle-result" class="muted"></span><span class="spacer"></span>
+                <button id="btn-anchor-secondary-bundle-import" type="button" class="btn tiny primary">导入到副大号</button>
+              </div>
+              <div id="anchor-secondary-bundle-error" class="err-text" hidden></div>
+            </div>
+            <div class="dp-row dp-src">
+              <span class="muted">配置来源</span>
+              <label class="radio"><input type="radio" name="fleet-anchor-secondary-src" value="bundle">独立 Bundle</label>
+              <label class="radio"><input type="radio" name="fleet-anchor-secondary-src" value="inherit" checked>同小号</label>
+              <label class="radio"><input type="radio" name="fleet-anchor-secondary-src" value="server">服务端</label>
+              <label class="radio"><input type="radio" name="fleet-anchor-secondary-src" value="preset">指定预设</label>
+              <label class="radio"><input type="radio" name="fleet-anchor-secondary-src" value="assigned">按号分配</label>
+            </div>
+            <div class="dp-row"><span class="muted">副大号任务（可多选，↑↓ 调顺序）</span></div>
+            <div id="fleet-anchor-secondary-tasks" class="task-grid"></div>
+            <div id="fleet-anchor-secondary-presets" class="preset-rows"></div>
+          </section>
+        </div>
+
+        <div class="dp-row">
+          <label class="cb-label" title="只在每小时的某几分钟开新批次。适合团战这类只在固定时间开的活动。">
+            <input type="checkbox" id="fleet-window-on"> 执行时段（按分钟限定）
+          </label>
+          <span id="fleet-window-summary" class="muted"></span>
+        </div>
+        <div id="fleet-window-box" class="window-box" hidden>
+          <div class="dp-row dp-src">
+            <span class="muted">方式</span>
+            <label class="radio"><input type="radio" name="fleet-window-mode" value="only" checked>只在这些时段跑</label>
+            <label class="radio"><input type="radio" name="fleet-window-mode" value="skip">这些时段暂停</label>
+            <label class="cb-label"><input type="checkbox" id="fleet-window-notify" checked> 开始/暂停时推通知</label>
+          </div>
+          <div class="dp-row">
+            <span class="muted">每小时</span>
+            <input type="text" id="fleet-window-input" placeholder="15-20, 35-45">
+            <span class="muted">分</span>
+          </div>
+          <div class="hour-strip" id="fleet-window-strip" title="一小时 60 分钟：蓝=运行，红=暂停，黄=当前分钟"></div>
+          <div class="hour-legend">
+            <span>:00</span><span class="spacer"></span><span>:15</span>
+            <span class="spacer"></span><span>:30</span><span class="spacer"></span>
+            <span>:45</span><span class="spacer"></span><span>:59</span>
+          </div>
+          <div class="dp-row"><span id="fleet-window-hint" class="muted"></span></div>
+          <div class="hint muted">
+            只在<b>开新批次前</b>判断。已经开跑的一批会完整跑完（含挂机时间），不会被中途掐断。<br>
+            支持跨小时，例如 <code>55-05</code> 表示第 55 分到下一小时第 5 分。
+          </div>
+        </div>
+
+        <div class="dp-row">
+          <label class="cb-label" title="每批派任务前，把本批全员（含车头与大号）一起送到指定坐标">
+            <input type="checkbox" id="fleet-coord-on"> 坐标轮换（整队一起飞）
+          </label>
+        </div>
+        <div id="fleet-coord-box" hidden>
+          <div class="dp-row dp-src">
+            <span class="muted">模式</span>
+            <label class="radio" title="每个号依次走完全部坐标，每站停留设定时间"><input type="radio" name="fleet-coord-mode" value="tour" checked>每号巡游全部坐标</label>
+            <label class="radio" title="本批全员只飞一个点，下一批换下一个"><input type="radio" name="fleet-coord-mode" value="per_batch">每批一个点</label>
+            <label class="radio"><input type="radio" name="fleet-coord-mode" value="per_loop">每轮一个点</label>
+            <label class="radio"><input type="radio" name="fleet-coord-mode" value="fixed">固定第一个</label>
+          </div>
+          <div class="dp-row dp-src" id="fleet-coord-order-row">
+            <span class="muted">巡游顺序</span>
+            <label class="radio" title="号A走完全部坐标，再轮到号B"><input type="radio" name="fleet-coord-order" value="by_account" checked>按号（A走完再B）</label>
+            <label class="radio" title="全部号飞坐标1，再全部飞坐标2"><input type="radio" name="fleet-coord-order" value="by_point">按点（全员到点1再到点2）</label>
+          </div>
+          <div class="dp-row">
+            <label class="inline-num" title="每个号飞到一个点之后停留多久。支持小数，例如 0.5">停留(秒)
+              <input id="fleet-coord-dwell" type="number" value="10" min="0.1" max="600" step="0.1" class="wide">
+            </label>
+            <label class="cb-label"><input type="checkbox" id="fleet-coord-scan" checked> 到点后扫描</label>
+            <span id="fleet-coord-eta" class="muted"></span>
+          </div>
+          <div class="dp-row"><span class="muted">坐标列表，每行一个：<code>纬度, 经度, 名字（可省）</code></span></div>
+          <textarea id="fleet-coord-points" class="coord-area"
+            placeholder="35.71006, 139.81070, 晴空塔&#10;35.65858, 139.74543, 东京塔"></textarea>
+          <div class="dp-row"><span id="fleet-coord-hint" class="muted"></span></div>
+        </div>
+
+        <div class="dp-row dp-src">
+          <span class="muted">账号池</span>
+          <label class="radio"><input type="radio" name="fleet-pool" value="all" checked>全部非保留账号</label>
+          <label class="radio">
+            <input type="radio" name="fleet-pool" value="selected">只用当前选中（<span id="fleet-pool-selected-n">0</span> 个）
+          </label>
+          <label class="radio"><input type="radio" name="fleet-pool" value="range">序号范围</label>
+        </div>
+
+        <div id="fleet-range-row" class="dp-row" hidden>
+          <label class="inline-num">从第 <input id="fleet-range-from" type="number" min="1" step="1" value="1"> 个</label>
+          <label class="inline-num">到第 <input id="fleet-range-to" type="number" min="1" step="1" value="20"> 个</label>
+          <span id="fleet-range-preview" class="muted"></span>
+        </div>
+        <div id="fleet-lookup-row" class="dp-row" hidden>
+          <span class="muted">查账号</span>
+          <input id="fleet-lookup-q" type="search" spellcheck="false"
+            placeholder="保存名称 EA1 / 账号 Edencake019 / 序号 #22">
+          <button id="btn-lookup-from" class="btn tiny" disabled>设为起始</button>
+          <button id="btn-lookup-to" class="btn tiny" disabled>设为结束</button>
+          <span id="fleet-lookup-result" class="muted">输入后自动查询</span>
+        </div>
+
+        <div class="toolbar fleet-actions">
+          <button id="btn-fleet-start" class="btn primary solid">启动轮换</button>
+          <button id="btn-fleet-stop" class="btn danger" disabled>停止轮换</button>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <footer id="statusbar" hidden>
+    <span id="status-jobs"></span>
+    <span id="status-log" class="muted"></span>
+  </footer>
+
+  <div id="toasts"></div>
+
+  <script src="popup.js" type="module"></script>
+</body>
+</html>

@@ -1,0 +1,512 @@
+/**
+ * LivePokéMap REST API 客户端。
+ *
+ * 鉴权模型（逆向自站点 bundle，见 LPM_API_逆向文档.md）：
+ *   Authorization: Bearer <JWT>          —— 用户级
+ *   X-Credential-ID: <credential_id>     —— 账号级路由，决定这次操作打在哪个游戏号上
+ *
+ * 响应统一包在 {success, data} 里；失败是 {success:false, error:{code,message}}，
+ * 注意 error 是对象而非字符串。
+ */
+
+import { delay } from './util.js';
+
+export const BASE = 'https://play.livepokemap.com';
+
+/** 号未上线时服务端返回的状态码；调用方据此触发 activate 后重试。 */
+export const HTTP_NO_SESSION = 412;
+
+/**
+ * 单次请求的兜底超时。加号请求实测最长 121s（服务端跑 PTC OAuth），
+ * 留足余量到 150s；其余快接口用同一上限做保护，避免网络挂死时永不返回。
+ */
+export const DEFAULT_TIMEOUT_MS = 150_000;
+
+export class ApiError extends Error {
+  constructor(message, { status, code } = {}) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
+
+  get noSession() {
+    // F19：200 + {success:false, error:{code:'NO_SESSION'}} 时状态码是 200，必须同时认 code。
+    if (this.status === HTTP_NO_SESSION || this.code === 'NO_SESSION') return true;
+    // 实测 createTask 对未上线的号回的是
+    //   409 {code:'TASK_ERROR', message:'no active game session for credential N — activate a session first'}
+    // 既不是 412 也不是 NO_SESSION。而 TASK_ERROR 这个 code 太泛（routing 缺 waypoints 也是它），
+    // 不能光看 code，必须连消息一起认，否则补上线重试永远不会触发。
+    return (this.code === 'SESSION_ERROR' || this.code === 'TASK_ERROR')
+      && /no active game session/i.test(this.message);
+  }
+
+  /** 上游 PTC 登录服务繁忙/超时 —— 可重试，不是我们的请求有问题。 */
+  get upstreamBusy() {
+    return /timed out|busy|temporarily blocking/i.test(this.message);
+  }
+
+  /** 站点错误模型的限速码（api-core.js LPMAPIError.isRateLimited 同款）。按 code 判，别用 message 正则。 */
+  get isRateLimited() {
+    return this.code === 'RATE_LIMITED' || this.status === 429;
+  }
+
+  /** 号身上还有 automation task 在跑时服务端拒绝 deactivate（SPEC §7.5，"下号残留"的根因）。 */
+  get automationActive() {
+    return this.code === 'automation_active';
+  }
+}
+
+export class LpmApi {
+  #token = null;
+  #authRecoverer = null;
+
+  setToken(token) {
+    this.#token = token;
+  }
+
+  getToken() {
+    return this.#token;
+  }
+
+  get hasToken() {
+    return Boolean(this.#token);
+  }
+
+  /**
+   * 注册一次性登录态恢复器。收到 401 时 request 会先让恢复器从已打开的 LPM
+   * 页面重新取得 token，再原请求重放一次。恢复器永远不接触账号密码。
+   */
+  setAuthRecoverer(recoverer) {
+    this.#authRecoverer = typeof recoverer === 'function' ? recoverer : null;
+  }
+
+  /**
+   * @param {string} path      形如 '/api/game/spin'
+   * @param {object} [options]
+   * @param {string} [options.method='GET']
+   * @param {any}    [options.body]          非 undefined 时 JSON 序列化
+   * @param {number} [options.credentialId]  写入 X-Credential-ID
+   * @param {AbortSignal} [options.signal]
+   */
+  async request(path, options = {}) {
+    try {
+      return await this.#requestOnce(path, options);
+    } catch (err) {
+      // 只认 401。403 很可能是真权限不足，刷新 token 也不会变，不能把页面白刷一遍。
+      // 登录接口自身也不走恢复，否则密码错误时会错误刷新站点页面。
+      if (options.noAuthRetry || !(err instanceof ApiError) || err.status !== 401
+          || path === '/api/auth/login' || !this.#authRecoverer) throw err;
+      const recovered = await this.#authRecoverer({
+        path,
+        status: err.status,
+        code: err.code,
+        failedToken: this.#token,
+      });
+      if (!recovered) throw err;
+      // 严格只重放一次。新 token 仍 401 就把真实错误交给上层暂停断点，避免刷新循环。
+      return this.#requestOnce(path, options);
+    }
+  }
+
+  async #requestOnce(path, { method = 'GET', body, credentialId, signal, skipAuth = false } = {}) {
+    const headers = {};
+    if (this.#token && !skipAuth) headers['Authorization'] = `Bearer ${this.#token}`;
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (credentialId != null) headers['X-Credential-ID'] = String(credentialId);
+
+    // 调用方给了 signal 就用它（加号请求会传 AbortSignal.timeout(150s)）；否则套一层兜底超时。
+    const effectiveSignal = signal ?? AbortSignal.timeout(DEFAULT_TIMEOUT_MS);
+
+    let res;
+    try {
+      res = await fetch(BASE + path, {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: effectiveSignal,
+      });
+    } catch (cause) {
+      // AbortSignal.timeout 触发的是 TimeoutError；手动 abort 是 AbortError。二者都原样抛出，
+      // 让调用方能把"请求被中断"和普通网络错误区分开（加号被中断=结果未知，不能盲目重试）。
+      if (cause?.name === 'AbortError' || cause?.name === 'TimeoutError') throw cause;
+      // fetch 抛 "Failed to fetch" 有好几种完全不同的成因：TCP reset、连接被拒、DNS 失败、
+      // CORS 预检失败、SW 在请求在飞时被回收。原来只留下 message，等于把唯一的诊断信息扔了。
+      // transport=true 让 classifyFailure 能把它和"账号有问题"区分开 —— 传输层故障
+      // 跟具体哪个号毫无关系，绝不能因此把号隔离出池。
+      const err = new ApiError(`网络错误: ${cause?.message ?? cause}`, { status: 0, code: 'NETWORK' });
+      err.transport = true;
+      err.causeName = cause?.name ?? null;
+      throw err;
+    }
+
+    let json = null;
+    try {
+      json = await res.json();
+    } catch {
+      /* 空响应体或非 JSON —— 交给下面的状态码判断 */
+    }
+
+    if (!res.ok || json?.success === false) {
+      const err = json?.error;
+      const message = (typeof err === 'string' ? err : err?.message) || `HTTP ${res.status}`;
+      throw new ApiError(message, { status: res.status, code: err?.code });
+    }
+
+    return json?.data !== undefined ? json.data : json;
+  }
+
+  // ——— 认证 ———
+
+  /** 登录并自动持有 token。 */
+  async login(username, password) {
+    const data = await this.request('/api/auth/login', {
+      method: 'POST',
+      body: { username, password },
+      // 被其它设备挤下线时内存里仍有旧 JWT。登录请求绝不能带这个失效的
+      // Authorization，否则部分网关会在读取账密前先按旧 JWT 拒绝。
+      skipAuth: true,
+    });
+    this.setToken(data.token);
+    return data;
+  }
+
+  getMe() {
+    return this.request('/api/auth/me');
+  }
+
+  // ——— 凭据（游戏账号池） ———
+
+  /** @returns {Promise<Array<{id,label,auth_provider,auth_username,is_active,account_status,last_lat,last_lon}>>} */
+  listCredentials() {
+    return this.request('/api/settings/credentials');
+  }
+
+  /**
+   * 新增 PTC 账号：服务端代跑 PTC OAuth，**同步阻塞 30–120 秒**。
+   * 上游繁忙时抛 ApiError（`upstreamBusy` 为 true），调用方应退避重试。
+   */
+  addPtcAccount({ username, password, label, savePassword = true, startLat, startLon }, signal) {
+    const body = { username, password, label, save_password: savePassword };
+    if (Number.isFinite(startLat) && Number.isFinite(startLon)) {
+      body.start_lat = startLat;
+      body.start_lon = startLon;
+    }
+    return this.request('/api/settings/credentials/ptc-auth/auto', { method: 'POST', body, signal });
+  }
+
+  renameCredential(id, label) {
+    return this.request(`/api/settings/credentials/${id}`, { method: 'PATCH', body: { label } });
+  }
+
+  deleteCredential(id) {
+    return this.request(`/api/settings/credentials/${id}`, { method: 'DELETE' });
+  }
+
+  // ——— 会话（上号 / 下号） ———
+
+  /** 上号。这是使用 X-Credential-ID 操作该号的**前置条件**，否则 game 接口回 412。 */
+  activate(credentialId) {
+    return this.request('/api/session/activate', {
+      method: 'POST',
+      body: { credential_id: credentialId },
+    });
+  }
+
+  /**
+   * 下号。
+   * ⚠ 不传 id 在服务端语义是「全部下线」，无法排除保留账号，
+   *   已被 lib/keep.js 的守卫禁用（installKeepGuard）。必须显式传 credential_id。
+   */
+  deactivate(credentialId) {
+    return this.request('/api/session/deactivate', {
+      method: 'POST',
+      body: credentialId != null ? { credential_id: credentialId } : {},
+    });
+  }
+
+  /** @returns {Promise<{focused_credential_id:number,max_sessions:number,sessions:Array}>} */
+  sessionStatus() {
+    return this.request('/api/session/status');
+  }
+
+  /** 设为界面焦点账号。纯 UI 概念，不影响其它号的操作权限。 */
+  focus(credentialId) {
+    return this.request('/api/session/focus', {
+      method: 'POST',
+      body: { credential_id: credentialId },
+    });
+  }
+
+  tether(leaderCredentialId, followerCredentialId) {
+    return this.request('/api/session/tether', {
+      method: 'POST',
+      body: { leader_credential_id: leaderCredentialId, follower_credential_id: followerCredentialId },
+    });
+  }
+
+  untether(followerCredentialId) {
+    return this.request('/api/session/untether', {
+      method: 'POST',
+      body: { follower_credential_id: followerCredentialId },
+    });
+  }
+
+  scheduleDisconnect(credentialId, hours) {
+    return this.request('/api/session/schedule-disconnect', {
+      method: 'POST',
+      body: { credential_id: credentialId, hours },
+    });
+  }
+
+  // ——— 自动化任务 ———
+
+  listTasks() {
+    return this.request('/api/automation/tasks');
+  }
+
+  /**
+   * 服务端已保存的每类任务配置，是 createTask 时 config 的默认来源。
+   *
+   * 有多个号在线时服务端**强制**要求指定是谁的配置，否则回
+   * 400 VALIDATION "credential_id required (multiple sessions active)"（实测）。
+   * 所以调用方必须给一个号，不传只在单会话时才碰巧能用。
+   */
+  async listConfigs(credentialId) {
+    const qs = credentialId != null ? `?credential_id=${credentialId}` : '';
+    const configs = await this.request(`/api/automation/configs${qs}`, { credentialId });
+    // 站点把旧 autoclaim_quests 更名为 researcher。旧服务端缓存或旧导出里
+    // 偶尔仍会出现老名字，在入口统一归一化，避免启动前误报“没有保存配置”。
+    return Array.isArray(configs)
+      ? configs.map((item) => ({ ...item, task_type: canonicalTaskType(item?.task_type) }))
+      : configs;
+  }
+
+  /** Researcher 在新版站点使用独立配置端点（保存动作，站点前端同款）。 */
+  saveResearcherConfig(config, credentialId) {
+    return this.request('/api/automation/config/researcher', {
+      method: 'PUT',
+      body: config ?? {},
+      credentialId,
+    });
+  }
+
+  /** 玩家档案。判断是否需要初始化就看这里的 name 与 team（team===0 表示没选队）。 */
+  getPlayer(credentialId) {
+    return this.request('/api/game/player', { credentialId });
+  }
+
+  // Confirmed LPM payload: pokemon_id is a Pokédex species, not the 64-bit instance ID.
+  useRareCandy(credentialId, speciesId, count, itemId = 1301) {
+    if (![1301, 1302].includes(itemId)) throw new Error('不支持的 Candy 道具');
+    return this.request('/api/game/use_rare_candy', {
+      method: 'POST', credentialId, noAuthRetry: true,
+      body: { item_id: itemId, pokemon_id: speciesId, count },
+    });
+  }
+
+  /**
+   * 强制同步该账号的完整 Inventory 状态。
+   *
+   * 站点 Player Profile 的 Special Research 不是从 /api/game/player 读取，
+   * 而是在焦点账号 state_sync 的 inventory.special_research 里取得。HTTP 侧
+   * 用同站点的 ?sync=true 端点主动拉取，才能拿到服务端当前真实的 quest_id、
+   * branches 与 choice_index，避免拿固定活动 ID 猜。
+   */
+  syncInventory(credentialId) {
+    return this.request('/api/game/inventory?sync=true', { credentialId });
+  }
+
+  /** 同步完整宝可梦仓库；只读，不会暂停或修改正在运行的 Automation。 */
+  syncPokemon(credentialId) {
+    return this.request('/api/game/pokemon?sync=true', { credentialId });
+  }
+
+  /**
+   * 账号初始化（站点 v1.17.24 新增）：一次调用完成教程、抓初始精灵、设队伍、领训练师名。
+   *
+   * @param {1|2|3} team      1=Mystic 2=Valor 3=Instinct
+   * @param {string} nickname 4–15 位字母数字；**只选队不改名时必须传空串**（站点前端同款行为）
+   * @returns {Promise<{team:number, codename_set?:boolean, name?:string}>}
+   *   设了名要看 codename_set（false = 名字被占用/非法，但队伍通常已设上）；
+   *   只选队则比对返回的 team 是否等于请求值。
+   */
+  onboard(credentialId, team, nickname = '') {
+    return this.request('/api/game/onboard', {
+      method: 'POST',
+      credentialId,
+      body: { team, nickname },
+    });
+  }
+
+  /**
+   * 选择当前 Special Research 分支。实测一次成功请求就已经完成选择；
+   * 再提交同一选项会返回 invalid research choice，所以这里只提供单次动作。
+   */
+  claimResearchStep(credentialId, questId, choiceIndex, subQuestId = '') {
+    return this.request('/api/game/claim_research_step', {
+      method: 'POST',
+      credentialId,
+      body: {
+        quest_id: questId,
+        sub_quest_id: subQuestId,
+        conclude: false,
+        choice_index: choiceIndex,
+      },
+    });
+  }
+
+  /**
+   * 当前可用的集章活动列表。
+   * 每条带**稳定字符串 id**（POKELID_COLLECTION / STAMP_RALLY_TOKYO_KOTO_2026 / admin_seoul …），
+   * 榜单每周增删都不会让已保存的引用错位——所以派 stamp_rally 一律按 id，绝不按列表序号。
+   * @returns {Promise<Array<{id,name,type,stop_count,stamped,progress,rewards_possible,rewards_claimed,expires_at_ms?}>>}
+   */
+  listStampRallies(credentialId) {
+    return this.request('/api/game/stamp_rallies', { credentialId });
+  }
+
+  /**
+   * 给某个号下发一个自动化任务。
+   * @param {string} type  见 TASK_TYPES
+   * @param {object|null} config  传 null 用服务端已存配置
+   */
+  createTask(credentialId, type, config = null) {
+    const body = { type: canonicalTaskType(type), credential_id: credentialId };
+    if (config) body.config = config;
+    return this.request('/api/automation/tasks', { method: 'POST', body, credentialId });
+  }
+
+  /**
+   * createTask 的健壮版：撞 412（号未上线）时补一次 activate + 1.5s 等待再重试一次。
+   * background 派发 worker 与轮换引擎 dispatch 阶段共用，别在调用方各写一份（F17 抽公共）。
+   */
+  async createTaskEnsured(credentialId, type, config = null) {
+    try {
+      return await this.createTask(credentialId, type, config);
+    } catch (err) {
+      if (!(err instanceof ApiError) || !err.noSession) throw err;
+      try {
+        await this.activate(credentialId);
+      } catch (e) {
+        throw new ApiError(`补上线失败（可能槽位已满）：${e?.message ?? e}`, { status: e?.status, code: e?.code });
+      }
+      await delay(1500);
+      return this.createTask(credentialId, type, config);
+    }
+  }
+
+  updateTask(taskId, patch) {
+    return this.request(`/api/automation/tasks/${taskId}`, { method: 'PATCH', body: patch });
+  }
+
+  /** 精细任务控制：只作用于该任务，不影响号的在线状态（区别于 deactivate 踢下线）。 */
+  pauseTask(taskId) {
+    return this.request(`/api/automation/tasks/${taskId}/pause`, { method: 'POST' });
+  }
+
+  resumeTask(taskId) {
+    return this.request(`/api/automation/tasks/${taskId}/resume`, { method: 'POST' });
+  }
+
+  stopTask(taskId) {
+    return this.request(`/api/automation/tasks/${taskId}/stop`, { method: 'POST' });
+  }
+
+  // ——— 游戏动作（均需该号已上线） ———
+
+  teleport(credentialId, lat, lon, scan = true) {
+    return this.request('/api/game/teleport', { method: 'POST', credentialId, body: { lat, lon, scan } });
+  }
+
+  move(credentialId, lat, lon) {
+    return this.request('/api/game/move', { method: 'POST', credentialId, body: { lat, lon } });
+  }
+
+  scan(credentialId, lat, lon, mode) {
+    return this.request('/api/game/scan', { method: 'POST', credentialId, body: { lat, lon, mode } });
+  }
+
+  forts(credentialId, lat, lon) {
+    return this.request('/api/game/forts', { method: 'POST', credentialId, body: { lat, lon } });
+  }
+
+  spin(credentialId, fortId, lat, lon) {
+    return this.request('/api/game/spin', { method: 'POST', credentialId, body: { fort_id: fortId, lat, lon } });
+  }
+
+  gameState(credentialId) {
+    return this.request(`/api/game/state?credential_id=${credentialId}`, { credentialId });
+  }
+}
+
+/**
+ * 任务终态集合（F12：补全 + 大小写归一后比较，避免误停/漏停）。
+ * stopTasks 与轮换 soak 的提前收工判断共用一份，别各自维护。
+ */
+export const TASK_TERMINAL_STATUSES = Object.freeze(new Set([
+  'completed', 'stopped', 'failed', 'cancelled', 'canceled', 'error',
+  'done', 'finished', 'success', 'aborted', 'expired',
+]));
+
+/** 站点前端下号前停任务用的过滤集合（SPEC §7.5 的 al 函数原样），teardown 同款口径。 */
+export const TASK_ACTIVE_STATUSES = Object.freeze(new Set(['running', 'paused', 'pending']));
+
+/**
+ * 会话在线判定白名单。必须整词比对，不能用子串包含 ——
+ * 'inactive' 里含 'active'、'token_expired' 里含 'ok'，子串匹配会把离线号判成在线。
+ * background 统计在线数与 popup 渲染小绿点共用这一份，别再各存一份。
+ */
+export const ONLINE_STATUSES = Object.freeze(new Set(['online', 'active', 'running', 'ready', 'ok']));
+
+/** 队伍编号 → 名称（站点同款映射，0 表示还没选队）。 */
+export const TEAM_NAMES = Object.freeze({ 0: '未选队', 1: 'Mystic 蓝', 2: 'Valor 红', 3: 'Instinct 黄' });
+
+/** 训练师名规则，与站点前端的校验完全一致：4–15 位字母数字。 */
+export const CODENAME_RE = /^[A-Za-z0-9]{4,15}$/;
+
+/** 需要初始化 = 没名字，或者还没选队。 */
+export function needsOnboard(player) {
+  return !player?.name || player?.team === 0;
+}
+
+/** 旧版任务名兼容：方案、Bundle、预设升级后自动迁移到 Researcher。 */
+export function canonicalTaskType(type) {
+  const value = String(type ?? '').trim();
+  return value === 'autoclaim_quests' ? 'researcher' : value;
+}
+
+/** 服务端支持的自动化任务类型（实测自 /api/automation/configs）。 */
+export const TASK_TYPES = Object.freeze([
+  'researcher',
+  'box_cleanup',
+  'buddy_manager',
+  'collector',
+  'friend_manager',
+  'incubator',
+  'item_cleanup',
+  'max_battler',
+  'mega_rotator',
+  'raider',
+  'routing',
+  'shadow_hunter',
+  // 集章。实测 POST /api/automation/tasks
+  // {type:'stamp_rally', credential_id, config:{rally_id, catch_only_shiny}}
+  'stamp_rally',
+]);
+
+export const TASK_LABELS = Object.freeze({
+  researcher: 'Researcher',
+  box_cleanup: '清理精灵 Box',
+  buddy_manager: '伙伴管理',
+  collector: '抓宝可梦 / 闪光猎人',
+  friend_manager: '好友送礼 / 开礼物',
+  incubator: '孵蛋',
+  item_cleanup: '清理背包道具',
+  max_battler: '极巨战',
+  mega_rotator: '超级进化轮换',
+  raider: '团战',
+  routing: '路线巡逻',
+  shadow_hunter: '火箭队暗影',
+  stamp_rally: '集章',
+});

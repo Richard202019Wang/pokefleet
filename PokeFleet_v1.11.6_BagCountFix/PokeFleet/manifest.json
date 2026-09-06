@@ -1,0 +1,50 @@
+{
+  "manifest_version": 3,
+  "name": "PokeFleet 控制台",
+  "version": "1.11.6",
+  "description": "多账号舰队批量指挥与本地仓库索引：分页 Smart Finder、容量健康状态、宝可梦详情与最新快照。直连 REST API。",
+  "minimum_chrome_version": "114",
+  "permissions": [
+    "storage",
+    "unlimitedStorage",
+    "alarms",
+    "clipboardRead",
+    "identity"
+  ],
+  "host_permissions": [
+    "https://play.livepokemap.com/*",
+    "https://discord.com/api/webhooks/*",
+    "https://www.pushplus.plus/*",
+    "https://api.github.com/*",
+    "https://raw.githubusercontent.com/*",
+    "https://cdn.jsdelivr.net/*",
+    "https://www.googleapis.com/*",
+    "https://icons.pogomap.fr/*"
+  ],
+  "action": {
+    "default_title": "PokeFleet 控制台",
+    "default_popup": "popup/popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://play.livepokemap.com/*"
+      ],
+      "js": [
+        "content/token_bridge.js"
+      ],
+      "run_at": "document_idle",
+      "world": "ISOLATED"
+    }
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

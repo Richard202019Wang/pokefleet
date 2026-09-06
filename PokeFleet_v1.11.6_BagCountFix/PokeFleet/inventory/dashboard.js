@@ -1,0 +1,610 @@
+import {
+  getAccounts, getAccountPokemonPage, searchPokemonPage, inventoryStats, clearInventoryIndex,
+  setBackupDirectory, getBackupDirectory, backupAll, restoreFromDirectory,
+} from '../lib/inventory_db.js';
+import { effectiveAccountHealth, isPerfectPokemon, formatIv, hasCostume } from '../lib/inventory_normalize.js';
+import { artworkCandidates, artworkStatus, loadLocationCardAssets, resolveLocationCard, locationCardUrls } from './assets.js';
+import { exportInventoryArchive, restoreInventoryArchive } from '../lib/inventory_archive.js';
+
+const $ = (id) => document.getElementById(id);
+const PAGE_SIZE = 60;
+let accounts = [];
+let locationAssets = [];
+let finderPage = 1;
+let finderPages = 1;
+let accountDialogId = null;
+let accountDialogPage = 1;
+let accountFilterControls = null;
+let accountSearchSequence = 0;
+let detailSequence = 0;
+
+function send(message) {
+  return new Promise((resolve) => chrome.runtime.sendMessage(message, (response) => {
+    if (chrome.runtime.lastError) resolve({ ok: false, error: chrome.runtime.lastError.message });
+    else resolve(response ?? { ok: false, error: '后台无响应' });
+  }));
+}
+
+function toast(text) {
+  $('toast').textContent = text;
+  $('toast').classList.add('show');
+  setTimeout(() => $('toast').classList.remove('show'), 3200);
+}
+
+const teamLabel = (team) => ({ 1: 'Team Blue', 2: 'Team Red', 3: 'Team Yellow' }[Number(team)] ?? 'Team Unknown');
+const timeLabel = (at) => at ? new Date(at).toLocaleString() : '从未更新';
+const usage = (current, max) => current != null && current !== '' && Number.isFinite(Number(current)) && Number(max) > 0
+  ? Math.round((Number(current) / Number(max)) * 100) : null;
+const healthLabel = (health) => ({
+  healthy: 'Healthy', 'near-full': '接近满仓', full: '已满仓', overflow: '已超容量',
+  warned: 'Warned', suspended: 'Suspended', banned: 'Banned',
+}[health] ?? health);
+
+function node(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text != null) el.textContent = text;
+  return el;
+}
+
+function chip(text, extra = '') { return node('span', `chip ${extra}`.trim(), text); }
+
+function locationCardArt(row) {
+  return resolveLocationCard(row, locationAssets);
+}
+
+function applyArtwork(img, row, fallback) {
+  const candidates = artworkCandidates(row);
+  const urls = candidates.map((c) => c.url);
+  const note = node('small', 'art-note');
+  note.hidden = true;
+  img.parentElement.append(note);
+  const annotate = () => {
+    const missing = candidates[index]?.missing ?? [];
+    note.hidden = !missing.length;
+    note.textContent = missing.length ? '近似图片' : '';
+    img.title = missing.length ? `${missing.join('、')}素材未完整匹配，显示可用的近似图片` : '已匹配对应素材';
+    note.title = img.title;
+  };
+  let index = 0;
+  const fail = () => {
+    index += 1;
+    if (index < urls.length) {
+      annotate();
+      img.src = urls[index];
+      return;
+    }
+    img.remove();
+    note.hidden = true;
+    fallback.hidden = false;
+  };
+  if (!urls.length) {
+    img.remove();
+    fallback.hidden = false;
+    return;
+  }
+  img.referrerPolicy = 'no-referrer';
+  img.addEventListener('error', fail);
+  annotate();
+  img.src = urls[0];
+}
+
+function applyBackdrop(container, row, missingLabel = null) {
+  const urls = locationCardUrls(row, locationAssets);
+  if (!urls.length) return;
+  let index = 0;
+  const image = node('img', 'card-backdrop');
+  image.alt = ''; image.loading = 'lazy'; image.referrerPolicy = 'no-referrer';
+  image.addEventListener('error', () => {
+    if (++index < urls.length) image.src = urls[index];
+    else { image.remove(); if (missingLabel) { missingLabel.textContent += ' · 图片加载失败'; missingLabel.title = '素材已收录，但本次网络未能加载；可点击刷新图片素材重试'; } }
+  });
+  image.src = urls[0]; container.prepend(image);
+}
+
+function pvpText(label, pvp, row) {
+  const target = pvp.speciesId && (pvp.speciesId !== row.speciesId || pvp.form && String(pvp.form) !== String(row.form))
+    ? ` → #${pvp.speciesId}${pvp.form ? ' / 形态 ' + pvp.form : ''}` : '';
+  return `${label} #${pvp.rank}${target}`;
+}
+
+function accountCard(account) {
+  const card = node('article', 'account-card');
+  const avatar = node('div', `avatar team-${account.team || 0}`);
+  const emblem = node('span', 'fleet-emblem');
+  // Static decorative crest; no account text is inserted as HTML.
+  emblem.innerHTML = '<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M32 4 55 14v18c0 13-12 22-23 29C21 54 9 45 9 32V14Z" fill="none" stroke="currentColor" stroke-width="2" opacity=".5"/><path d="m15 26 9 4-4 9 12-5 12 5-4-9 9-4-17-8Z" fill="currentColor" opacity=".18"/><circle cx="32" cy="30" r="13" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M19 30h8m10 0h8" stroke="currentColor" stroke-width="2.5"/><circle cx="32" cy="30" r="5" fill="currentColor"/><path d="m29 9 3-4 3 4-3 4Z" fill="currentColor"/></svg>';
+  const tag = String(account.gameAccount || account.label || account.credentialId).match(/\d+$/)?.[0]?.slice(-4) ?? String(account.credentialId).slice(-4);
+  avatar.append(emblem, node('span', 'avatar-code', tag));
+  avatar.title = `${teamLabel(account.team)} · CID ${account.credentialId}`;
+  const body = node('div');
+  const head = node('div', 'card-head');
+  head.append(node('h3', '', account.label || account.gameAccount || `账号 ${account.credentialId}`), node('span', 'cid', `CID ${account.credentialId}`));
+  body.append(head);
+  const health = effectiveAccountHealth(account);
+  const status = node('div', `health ${health}`, healthLabel(health));
+  status.append(node('span', 'muted', ` · ${account.accountStatus || '快照'} · ${account.playerName || '未知训练师名'}`));
+  body.append(status);
+  body.append(node('div', 'player', account.gameAccount || '未记录游戏账号'));
+  const meta = node('div', 'meta');
+  meta.append(chip(teamLabel(account.team)), chip(`🍬 ${account.rareCandy ?? 0}`), chip(`XL ${account.rareCandyXl ?? 0}`));
+  body.append(meta);
+  const pokePct = usage(account.pokemonCount, account.maxPokemonStorage);
+  const itemKnown = account.itemCountReliable === true && Number.isFinite(Number(account.itemCount));
+  const itemPct = itemKnown ? usage(account.itemCount, account.maxItemStorage) : null;
+  const storage = node('div', 'storage');
+  const poke = node('strong', pokePct >= 95 ? 'full' : '', `Pokémon ${account.pokemonCount ?? '?'} / ${account.maxPokemonStorage ?? '?'}`);
+  const item = node('strong', itemPct != null && itemPct >= 95 ? 'full' : '',
+    `道具 ${itemKnown ? account.itemCount : '?'} / ${account.maxItemStorage ?? '?'}`);
+  if (!itemKnown) item.title = 'LPM 本次没有返回真实道具背包占用量；不会把其他 Inventory 资源相加猜测';
+  storage.append(poke, document.createTextNode(' · '), item, node('div', 'muted', `${account.pokemonIndexed ?? 0} 只已索引 · ${timeLabel(account.capturedAt)}`));
+  body.append(storage);
+  card.append(avatar, body);
+  card.addEventListener('click', () => showAccount(account.credentialId, 1));
+  return card;
+}
+
+function renderAccounts() {
+  const q = $('account-query').value.trim().toLocaleLowerCase();
+  const health = $('health-filter').value;
+  const capacity = $('capacity-filter').value;
+  const rows = accounts.filter((account) => {
+    if (q && ![account.credentialId, account.label, account.gameAccount, account.playerName].some((value) => String(value ?? '').toLocaleLowerCase().includes(q))) return false;
+    if (health && effectiveAccountHealth(account) !== health) return false;
+    if (capacity === 'pokemon-full' && !(usage(account.pokemonCount, account.maxPokemonStorage) >= 95)) return false;
+    if (capacity === 'item-full' && !(account.itemCountReliable === true
+      && usage(account.itemCount, account.maxItemStorage) >= 95)) return false;
+    return true;
+  });
+  $('account-result').textContent = `${rows.length} 个匹配 · 点击账号查看最新仓库`;
+  const list = $('account-list');
+  list.textContent = '';
+  const frag = document.createDocumentFragment();
+  rows.forEach((row) => frag.append(accountCard(row)));
+  list.append(frag);
+}
+
+function pokemonCard(row) {
+  const cardArt = locationCardArt(row);
+  const hasLocationCard = Boolean(row.locationCardId || row.locationCardName || row.locationCardAsset);
+  const card = node('article', `pokemon-card${hasLocationCard ? ' has-card' : ''}`);
+  card.tabIndex = 0;
+  card.setAttribute('role', 'button');
+  card.setAttribute('aria-label', `查看 ${row.name || `#${row.speciesId ?? '?'}`} 详情`);
+
+  const artSlot = node('div', 'art-slot');
+  const art = node('img', 'pokemon-art');
+  art.alt = row.name || `#${row.speciesId ?? '?'}`;
+  art.loading = 'lazy';
+  const fallback = node('span', 'art-fallback', row.speciesId ? `#${row.speciesId}` : '?');
+  fallback.hidden = true;
+  artSlot.append(art, fallback);
+  applyArtwork(art, row, fallback);
+
+  const body = node('div', 'pokemon-copy');
+  body.append(node('h3', '', `${row.name || `#${row.speciesId ?? '?'}`} · CP ${row.cp ?? '?'}`));
+  body.append(node('div', 'pokemon-account', `${row.account?.label || row.account?.gameAccount || row.credentialId} · ${row.account?.playerName || ''}`));
+  const stats = node('div', 'stats');
+  if (row.iv != null) stats.append(chip(`IV ${formatIv(row.iv)}%`));
+  if (row.shiny) stats.append(chip('✦ Shiny', 'shiny'));
+  if (row.shadow) stats.append(chip('Shadow', 'shadow-badge'));
+  if (isPerfectPokemon(row)) stats.append(chip('4★', 'perfect-badge'));
+  for (const [label, pvp] of [['GL', row.pvpGreat], ['UL', row.pvpUltra]]) {
+    if (pvp) { const badge = chip(pvpText(label, pvp, row), 'pvp-badge'); badge.title = `LPM IV 排名 · 目标 CP ${pvp.cp ?? '?'} · 等级 ${pvp.level ?? '?'}${pvp.capped ? ' · capped' : ''}`; stats.append(badge); }
+  }
+  if (row.dynamax) stats.append(chip('Dynamax'));
+  if (row.gigantamax) stats.append(chip('Gigantamax'));
+  if (row.eternamax) stats.append(chip('Eternamax'));
+  if (row.xxl) stats.append(chip('XXL'));
+  if (row.xxs) stats.append(chip('XXS'));
+  if (hasCostume(row)) stats.append(chip(`Costume ${row.costume}`));
+  if (hasLocationCard) {
+    const badge = chip(row.locationCardName || `Location Card #${row.locationCardId}`, `location${cardArt ? '' : ' missing-art'}`);
+    if (!cardArt) { badge.title = 'LPM 当前素材索引没有该背卡图片，保留 ID 等待素材更新'; badge.textContent += ' · 素材缺失'; }
+    stats.append(badge);
+    applyBackdrop(card, row, badge);
+  }
+  body.append(stats);
+  card.append(artSlot, body);
+  const open = () => showPokemon(row);
+  card.addEventListener('click', open);
+  card.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); }
+  });
+  return card;
+}
+
+function pager(page, pages, onPage, extra = '') {
+  const wrap = node('div', `pager ${extra}`.trim());
+  const prev = node('button', 'ghost', '上一页');
+  const next = node('button', 'ghost', '下一页');
+  prev.disabled = page <= 1;
+  next.disabled = page >= pages;
+  prev.addEventListener('click', () => onPage(page - 1));
+  next.addEventListener('click', () => onPage(page + 1));
+  wrap.append(prev, node('span', '', `第 ${page.toLocaleString()} / ${pages.toLocaleString()} 页`), next);
+  return wrap;
+}
+
+function syncModalBodyState() {
+  document.body.classList.toggle('modal-open', document.querySelector('.app-dialog[open]') != null);
+}
+
+function openDialog(dialog) {
+  if (!dialog.open) dialog.showModal();
+  syncModalBodyState();
+}
+
+async function showAccount(id, page = 1) {
+  const newAccount = accountDialogId !== String(id);
+  accountDialogId = String(id);
+  accountDialogPage = Math.max(1, page);
+  const sequence = ++accountSearchSequence;
+  const dialog = $('account-dialog');
+  const body = $('dialog-body');
+  body.textContent = '';
+  body.append(node('p', 'muted', '正在读取这一页…'));
+  openDialog(dialog);
+  body.scrollTop = 0;
+  if (!accountFilterControls || newAccount) {
+    accountFilterControls = document.querySelector('.finder-filters').cloneNode(true);
+    accountFilterControls.classList.add('account-filters');
+    accountFilterControls.querySelectorAll('[id]').forEach((el) => { el.id = el.id.replace(/^finder-/, 'account-finder-'); });
+    accountFilterControls.querySelectorAll('input').forEach((el) => {
+      if (el.type === 'checkbox') el.checked = false;
+      else el.value = el.id.endsWith('pvp-rank') ? '100' : '';
+    });
+    accountFilterControls.querySelector('select').value = '';
+    accountFilterControls.querySelector('button').disabled = false;
+    accountFilterControls.querySelector('button').addEventListener('click', () => showAccount(accountDialogId, 1));
+    accountFilterControls.querySelector('input[type="search"]').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') void showAccount(accountDialogId, 1);
+    });
+  }
+  // The filter nodes stay attached while reading; values survive pagination.
+  body.prepend(accountFilterControls);
+  let snapshot, result;
+  try {
+    [snapshot, result] = await Promise.all([
+      getAccountPokemonPage(id, 1, 12),
+      searchPokemonPage({ ...finderFilters('account-finder'), credentialId: String(id) }, accountDialogPage, PAGE_SIZE),
+    ]);
+  } catch (error) {
+    if (sequence === accountSearchSequence) { body.textContent = ''; body.append(accountFilterControls, node('p', 'muted', `读取失败：${error.message}`)); }
+    return;
+  }
+  if (sequence !== accountSearchSequence) return;
+  if (!snapshot) { body.textContent = '该账号的快照已不存在，请更新仓库'; return; }
+  if (result.page > result.pages) return showAccount(id, result.pages);
+  body.textContent = '';
+  body.append(node('h2', '', `${snapshot.account.label || snapshot.account.gameAccount} · ${snapshot.account.playerName || '未知训练师名'}`));
+  body.append(node('p', 'muted', `CID ${id} · 库存 ${snapshot.total.toLocaleString()} 只 · 匹配 ${result.total.toLocaleString()} 只 · 更新于 ${timeLabel(snapshot.capturedAt)}`));
+  body.append(accountFilterControls);
+  if (Number(snapshot.account.inventorySchema ?? 1) < 3) body.append(node('p', 'muted', '旧版快照可能缺少 PvP 排名，下次成功采集后补齐。'));
+  const grid = node('div', 'pokemon-grid');
+  result.rows.forEach((row) => grid.append(pokemonCard(row)));
+  body.append(grid, pager(result.page, result.pages, (nextPage) => showAccount(id, nextPage), 'dialog-pager'));
+  body.scrollTop = 0;
+}
+
+function detailPair(list, name, value) {
+  if (value == null || value === '') return;
+  list.append(node('dt', '', name), node('dd', '', String(value)));
+}
+
+function showPokemon(row) {
+  const sequence = ++detailSequence;
+  const body = $('pokemon-detail-body');
+  body.textContent = '';
+  const hero = node('section', 'pokemon-detail-hero');
+  const cardArt = locationCardArt(row);
+  if (cardArt) applyBackdrop(hero, row);
+
+  const artSlot = node('div', 'detail-art-slot');
+  const art = node('img', 'pokemon-detail-art');
+  art.alt = row.name || `#${row.speciesId ?? '?'}`;
+  const fallback = node('span', 'art-fallback', row.speciesId ? `#${row.speciesId}` : '?');
+  fallback.hidden = true;
+  artSlot.append(art, fallback);
+  applyArtwork(art, row, fallback);
+
+  const copy = node('div', 'pokemon-detail-copy');
+  copy.append(node('h2', '', row.name || `#${row.speciesId ?? '?'}`));
+  copy.append(node('p', 'muted', `${row.account?.label || row.account?.gameAccount || row.credentialId} · ${row.account?.playerName || ''}`));
+  const badges = node('div', 'stats');
+  if (row.shiny) badges.append(chip('✦ Shiny', 'shiny'));
+  if (row.lucky) badges.append(chip('Lucky'));
+  if (row.shadow) badges.append(chip('Shadow'));
+  if (isPerfectPokemon(row)) badges.append(chip('4★'));
+  if (row.purified) badges.append(chip('Purified'));
+  if (row.dynamax) badges.append(chip('Dynamax'));
+  if (row.gigantamax) badges.append(chip('Gigantamax'));
+  if (row.eternamax) badges.append(chip('Eternamax'));
+  if (row.xxl) badges.append(chip('XXL'));
+  if (row.xxs) badges.append(chip('XXS'));
+  copy.append(badges);
+  const list = node('dl', 'detail-list');
+  detailPair(list, '图鉴编号', row.speciesId != null ? `#${row.speciesId}` : null);
+  detailPair(list, 'CP', row.cp);
+  detailPair(list, 'IV', row.iv != null ? `${formatIv(row.iv)}% (${row.attackIv ?? '?'}/${row.defenseIv ?? '?'}/${row.staminaIv ?? '?'})` : null);
+  for (const [label, pvp] of [['GL', row.pvpGreat], ['UL', row.pvpUltra]]) {
+    if (pvp) detailPair(list, label + ' · LPM IV 排名', `${pvpText(label, pvp, row)} · 目标 CP ${pvp.cp ?? '?'} · 等级 ${pvp.level ?? '?'}${pvp.capped ? ' · capped' : ''}`);
+  }
+  detailPair(list, '等级', row.level);
+  detailPair(list, '昵称', row.nickname);
+  detailPair(list, '形态', row.form);
+  detailPair(list, '装扮', row.costume);
+  detailPair(list, 'Location Card', row.locationCardName || (row.locationCardId ? `#${row.locationCardId}` : null));
+  detailPair(list, '素材键', row.locationCardAsset);
+  detailPair(list, '游戏账号', row.account?.gameAccount);
+  detailPair(list, '训练师名', row.account?.playerName);
+  detailPair(list, 'CID', row.credentialId);
+  detailPair(list, '实例 ID', row.instanceId);
+  copy.append(list);
+  if ((row.locationCardId || row.locationCardName || row.locationCardAsset) && !cardArt) {
+    copy.append(node('p', 'muted', '已保存背卡 ID；当前 LPM 素材索引尚未收录对应图片，素材更新后可自动匹配。'));
+  }
+  hero.append(artSlot, copy);
+  body.append(hero, candyPanel(row, sequence));
+  openDialog($('pokemon-dialog'));
+  body.scrollTop = 0;
+}
+
+function finderFilters(prefix = 'finder') {
+  const field = (name) => $(`${prefix}-${name}`);
+  const query = field('query').value.trim();
+  const exactDex = query.match(/^#(\d+)$/);
+  return {
+    query: exactDex ? '' : query,
+    speciesId: exactDex ? Number(exactDex[1]) : null,
+    minIv: field('iv').value, minCp: field('cp').value,
+    shiny: field('shiny').checked, shadow: field('shadow').checked, costume: field('costume').checked,
+    perfect: field('perfect').checked, pvpLeague: field('pvp').value, pvpMaxRank: field('pvp-rank').value,
+    dynamax: field('dynamax').checked, gigantamax: field('gmax').checked, eternamax: field('emax').checked,
+    xxl: field('xxl').checked, xxs: field('xxs').checked, locationCard: field('card').checked,
+  };
+}
+
+function candyPanel(row, sequence) {
+  const panel = node('section', 'panel candy-panel');
+  panel.append(node('h2', '', '使用 Rare Candy'), node('p', 'muted', '将普通 / XL 神奇糖果兑换为该种类的对应糖果，同种精灵共享。账号需在线，团战中由 LPM 限制使用。'));
+  const state = node('p', 'muted candy-state', '先读取该账号当前余额，再选择数量。');
+  state.setAttribute('role', 'status');
+  const amount = node('input'); amount.type = 'number'; amount.min = '1'; amount.step = '1'; amount.value = '1'; amount.disabled = true;
+  amount.setAttribute('aria-label', 'Rare Candy 使用数量');
+  const check = node('button', 'ghost', '读取当前 Candy 余额');
+  const kind = node('select'); kind.setAttribute('aria-label', 'Candy 类型');
+  for (const [id, label] of [[1301, '普通 Rare Candy'], [1302, 'XL Rare Candy']]) { const option = node('option', '', label); option.value = String(id); kind.append(option); }
+  const use = node('button', '', '确认使用'); use.disabled = true;
+  const acknowledge = node('button', 'ghost', '已人工核对，解除自动用糖锁'); acknowledge.hidden = true;
+  const review = node('p', 'candy-review');
+  const controls = node('div', 'top-actions'); controls.append(kind, check, amount, use);
+  panel.append(state, controls, review, acknowledge);
+  let intent = null, busy = false;
+  const validCount = () => Number.isSafeInteger(Number(amount.value)) && Number(amount.value) > 0 && Number(amount.value) <= (intent?.available ?? 0);
+  const reviewCount = () => {
+    acknowledge.hidden = !intent?.needsReview;
+    acknowledge.disabled = busy;
+    use.disabled = busy || !intent || !validCount();
+    review.textContent = intent ? `账号 ${row.account?.label || row.credentialId} / CID ${row.credentialId} → ${row.name}（#${intent.speciesId}），使用 ${amount.value || 0} 个 ${intent.itemId === 1302 ? 'XL' : '普通'} Rare Candy。` : '';
+  };
+  amount.addEventListener('input', reviewCount);
+  acknowledge.addEventListener('click', async () => {
+    if (busy || !intent?.needsReview) return;
+    busy = true; reviewCount();
+    const response = await send({ cmd: 'inventoryCandyAcknowledge', credentialId: row.credentialId, token: intent.token });
+    if (sequence !== detailSequence) return;
+    busy = false;
+    state.textContent = response.ok ? response.data.message : response.error;
+    if (response.ok) intent = null;
+    reviewCount();
+  });
+  kind.addEventListener('change', () => { intent = null; amount.disabled = true; reviewCount(); state.textContent = '已切换 Candy 类型，请重新读取余额。'; });
+  check.addEventListener('click', async () => {
+    if (busy) return;
+    busy = true; check.disabled = true; kind.disabled = true; use.disabled = true; intent = null; amount.disabled = true;
+    state.textContent = '正在读取在线状态和实际余额…';
+    const response = await send({ cmd: 'inventoryCandyPrepare', credentialId: row.credentialId, pokemonKey: row.key, itemId: Number(kind.value) });
+    busy = false; check.disabled = false; kind.disabled = false;
+    if (sequence !== detailSequence) return;
+    if (!response.ok) { state.textContent = response.error; reviewCount(); return; }
+    intent = response.data; amount.max = String(intent.available); amount.disabled = intent.available < 1;
+    if (!validCount()) amount.value = '1';
+    state.textContent = `当前可用：${intent.available} 个 ${intent.itemId === 1302 ? 'XL' : '普通'} Rare Candy。${intent.warning || ''}`;
+    reviewCount(); void refresh();
+  });
+  use.addEventListener('click', async () => {
+    if (busy || !intent || !validCount()) return;
+    busy = true; use.disabled = true; check.disabled = true; kind.disabled = true; amount.disabled = true;
+    state.textContent = '使用请求正在处理，请等待结果…';
+    const response = await send({ cmd: 'inventoryCandyUse', credentialId: row.credentialId, token: intent.token, count: Number(amount.value) });
+    intent = null; busy = false; check.disabled = false; kind.disabled = false;
+    if (sequence !== detailSequence) return;
+    state.textContent = response.ok ? `${response.data.message}${response.data.available != null ? ' 当前余额：' + response.data.available : ''}`
+      : `${response.error}。请重新读取余额核对结果。`;
+    reviewCount(); review.textContent = ''; void refresh();
+  });
+  return panel;
+}
+
+async function runFinder(page = 1, { scroll = true } = {}) {
+  const stale = (await getAccounts()).filter((a) => Number(a.inventorySchema ?? 1) < 3).length;
+  $('schema-warning').hidden = !stale;
+  $('schema-warning').textContent = `${stale} 个账号为旧版快照，可能缺少 PvP 或体型字段。下一次成功采集会补齐，现有库存保留。`;
+  finderPage = Math.max(1, page);
+  $('finder-result').textContent = '正在查找并统计全部匹配…';
+  $('finder-run').disabled = true;
+  try {
+    const result = await searchPokemonPage(finderFilters(), finderPage, PAGE_SIZE);
+    if (result.total && result.page > result.pages) return runFinder(result.pages);
+    finderPage = result.page;
+    finderPages = result.pages;
+    $('finder-result').textContent = `${result.total.toLocaleString()} 个匹配 · 本页 ${result.rows.length} 个`;
+    $('finder-pager').hidden = result.total === 0;
+    $('finder-page').textContent = `第 ${result.page.toLocaleString()} / ${result.pages.toLocaleString()} 页`;
+    $('finder-prev').disabled = result.page <= 1;
+    $('finder-next').disabled = result.page >= result.pages;
+    const list = $('pokemon-list');
+    list.textContent = '';
+    const frag = document.createDocumentFragment();
+    result.rows.forEach((row) => frag.append(pokemonCard(row)));
+    list.append(frag);
+    if (scroll) window.scrollTo({ top: document.querySelector('#view-finder').offsetTop - 70, behavior: 'smooth' });
+  } catch (err) {
+    $('finder-result').textContent = '查找失败，请重试';
+    toast(`查找失败：${err?.message ?? err}`);
+  } finally {
+    $('finder-run').disabled = false;
+  }
+}
+
+async function refresh() {
+  const [rows, stats, status] = await Promise.all([getAccounts(), inventoryStats(), send({ cmd: 'getInventoryOverview' })]);
+  accounts = rows;
+  $('account-count').textContent = stats.accounts.toLocaleString();
+  $('pokemon-count').textContent = stats.pokemon.toLocaleString();
+  $('health-count').textContent = rows.filter((row) => effectiveAccountHealth(row) === 'healthy').length.toLocaleString();
+  if (status.ok) {
+    $('queue-count').textContent = Number(status.data.pending || 0).toLocaleString();
+    $('capture-gap').value = status.data.gapMs ?? 1500;
+    $('capture-state').textContent = status.data.pending ? `后台待采集 ${status.data.pending}` : '后台采集空闲';
+  }
+  renderAccounts();
+}
+
+async function refreshBackupState() {
+  const handle = await getBackupDirectory();
+  let state = '尚未选择文件夹';
+  if (handle) {
+    const permission = await handle.queryPermission({ mode: 'readwrite' }).catch(() => 'prompt');
+    state = `${handle.name} · ${permission === 'granted' ? '自动增量备份已授权' : '下次备份时需重新授权'}`;
+  }
+  $('backup-state').textContent = state;
+}
+
+document.querySelectorAll('.nav').forEach((button) => button.addEventListener('click', () => {
+  document.querySelectorAll('.nav').forEach((item) => item.classList.toggle('active', item === button));
+  document.querySelectorAll('.view').forEach((view) => { view.hidden = view.id !== `view-${button.dataset.view}`; });
+}));
+['account-query', 'health-filter', 'capacity-filter'].forEach((id) => $(id).addEventListener('input', renderAccounts));
+$('finder-run').addEventListener('click', () => runFinder(1));
+$('finder-query').addEventListener('keydown', (event) => { if (event.key === 'Enter') void runFinder(1); });
+$('finder-prev').addEventListener('click', () => runFinder(finderPage - 1));
+$('finder-next').addEventListener('click', () => runFinder(finderPage + 1));
+$('dialog-close').addEventListener('click', () => $('account-dialog').close());
+$('pokemon-dialog-close').addEventListener('click', () => $('pokemon-dialog').close());
+document.querySelectorAll('.app-dialog').forEach((dialog) => {
+  dialog.addEventListener('close', syncModalBodyState);
+  dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close(); });
+});
+$('theme').addEventListener('click', () => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  localStorage.setItem('inventory-theme', next);
+  $('theme').textContent = next === 'dark' ? '☀' : '☾';
+  $('theme').title = next === 'dark' ? '切换到亮色主题' : '切换到深色主题';
+});
+$('capture-online').addEventListener('click', async (event) => {
+  event.currentTarget.disabled = true;
+  const response = await send({ cmd: 'captureOnlineInventory' });
+  toast(response.ok ? `已加入后台队列：${response.data.queued} 个在线账号` : response.error);
+  event.currentTarget.disabled = false;
+  await refresh();
+});
+$('choose-backup').addEventListener('click', async () => {
+  try { const handle = await showDirectoryPicker({ mode: 'readwrite' }); await setBackupDirectory(handle); toast('备份文件夹已保存'); await refreshBackupState(); }
+  catch (err) { if (err?.name !== 'AbortError') toast(`选择失败：${err?.message ?? err}`); }
+});
+$('backup-all').addEventListener('click', async () => { try { toast(`已备份 ${await backupAll({ requestPermission: true })} 个账号`); } catch (err) { toast(`备份失败：${err?.message ?? err}`); } });
+$('restore-backup').addEventListener('click', async () => {
+  try { const handle = await showDirectoryPicker({ mode: 'read' });
+    const result = await restoreFromDirectory(handle);
+    toast(`恢复 ${result.restored} 个账号；旧/相同快照跳过 ${result.skipped}，损坏 ${result.failed}`); await refresh(); }
+  catch (err) { if (err?.name !== 'AbortError') toast(`恢复失败：${err?.message ?? err}`); }
+});
+$('clear-index').addEventListener('click', async () => { if (confirm('确定清空所有本地仓库快照？备份文件不会删除。')) { await clearInventoryIndex(); await refresh(); } });
+$('save-gap').addEventListener('click', async () => { const response = await send({ cmd: 'setInventoryCaptureGap', gapMs: Number($('capture-gap').value) }); toast(response.ok ? `采集间隔已保存：${response.data.gapMs}ms` : response.error); });
+
+document.documentElement.dataset.theme = localStorage.getItem('inventory-theme') || 'dark';
+$('theme').textContent = document.documentElement.dataset.theme === 'dark' ? '☀' : '☾';
+chrome.runtime.onMessage.addListener((message) => { if (message?.evt === 'inventoryCaptured') void refresh(); });
+async function refreshAssets(force = false) {
+  $('refresh-assets').disabled = true;
+  try {
+    locationAssets = await loadLocationCardAssets({ force });
+    const state = artworkStatus();
+    $('assets-state').textContent = `素材目录检查：${timeLabel(state.checkedAt)} · ${state.errors.length ? '部分来源未连接，沿用缓存/内置索引' : 'wwm-uicons 与 LPM 索引已就绪'}。打开本页时每 15 分钟检查，目录缓存最长 24 小时。`;
+    if (!$('view-finder').hidden) await runFinder(finderPage, { scroll: false });
+    if (force) toast('已检查素材更新；仍缺失或加载失败的图片会明确标注');
+  } catch (error) { if (force) toast(`素材更新失败：${error.message}`); }
+  finally { $('refresh-assets').disabled = false; }
+}
+$('refresh-assets').addEventListener('click', () => refreshAssets(true));
+setInterval(() => { void refreshAssets(); }, 15 * 60000);
+
+let archiveBusy = false;
+const setArchiveBusy = (busy) => { archiveBusy = busy; $('archive-save').disabled = busy; $('archive-restore').disabled = busy; };
+$('archive-save').addEventListener('click', async () => {
+  if (archiveBusy) return;
+  setArchiveBusy(true);
+  try {
+    const handle = await showSaveFilePicker({ suggestedName: `PokeFleetBackup-${new Date().toISOString().slice(0, 10)}.zip`,
+      types: [{ description: 'PokeFleet 库存备份', accept: { 'application/zip': ['.zip'] } }] });
+    const writer = await handle.createWritable();
+    const count = await exportInventoryArchive(writer, (done, total) => { $('archive-state').textContent = `正在生成备份 ${done}/${total}…`; });
+    $('archive-state').textContent = `备份完成：${count} 个账号。请将 ${handle.name} 作为原文件上传 WPS；恢复时下载同一个 ZIP。`;
+  } catch (error) { if (error.name !== 'AbortError') $('archive-state').textContent = `备份未完成：${error.message}`; }
+  finally { setArchiveBusy(false); }
+});
+$('archive-restore').addEventListener('click', () => { if (!archiveBusy) $('archive-file').click(); });
+$('archive-file').addEventListener('change', async () => {
+  const file = $('archive-file').files[0];
+  if (!file || archiveBusy) return;
+  setArchiveBusy(true);
+  try {
+    const result = await restoreInventoryArchive(file, (r) => { $('archive-state').textContent = `正在恢复：成功 ${r.restored}，旧数据跳过 ${r.skipped}，无效 ${r.failed}`; });
+    $('archive-state').textContent = `恢复完成：成功 ${result.restored}，旧数据跳过 ${result.skipped}，无效 ${result.failed}`;
+    await refresh();
+  } catch (error) { $('archive-state').textContent = `恢复提示：${error.message}`; await refresh(); }
+  finally { $('archive-file').value = ''; setArchiveBusy(false); }
+});
+
+// A slow image host must not delay installing the Drive button handlers below.
+void refreshAssets();
+await Promise.all([refresh(), refreshBackupState()]);
+
+let driveBusy = false;
+async function refreshDrive(fill = false) {
+  const response = await send({ cmd: 'inventoryDriveStatus' });
+  if (!response.ok) { $('drive-state').textContent = response.error; return; }
+  const status = response.data;
+  if (fill) { $('drive-client').value = status.clientId; $('drive-auto').checked = status.auto; }
+  $('drive-redirect').textContent = status.redirectUrl;
+  const job = status.job;
+  $('drive-state').textContent = `${status.clientId ? (status.authorized ? '已授权' : '未授权或需续期') : '尚未配置'}${job ?
+    ` · ${job.mode === 'restore' ? '恢复' : '备份'}：${({ running: '进行中', done: '完成', paused: '已暂停' })[job.state]} ${job.cursor ?? 0}/${job.total ?? job.entries?.length ?? '?'} · 成功 ${job.saved ?? 0} / 跳过 ${job.skipped ?? 0} / 无效 ${job.failed ?? 0}${job.error ? ' · ' + job.error : ''}` : ''}`;
+  $('drive-resume').disabled = driveBusy || job?.state !== 'paused';
+}
+async function driveAction(cmd, extra = {}) {
+  if (driveBusy) return;
+  driveBusy = true;
+  const buttons = ['drive-save','drive-connect','drive-backup','drive-restore','drive-resume'];
+  buttons.forEach((id) => { $(id).disabled = true; });
+  try {
+    const response = await send({ cmd, ...extra });
+    if (!response.ok) throw new Error(response.error);
+    toast('操作已接受，进度显示在 Google Drive 区域');
+  } catch (error) { toast(error.message); }
+  finally {
+    driveBusy = false;
+    buttons.forEach((id) => { $(id).disabled = false; });
+    await refreshDrive();
+  }
+}
+$('drive-save').addEventListener('click', () => driveAction('inventoryDriveConfigure', { clientId: $('drive-client').value, auto: $('drive-auto').checked }));
+$('drive-connect').addEventListener('click', () => driveAction('inventoryDriveAuthorize'));
+$('drive-backup').addEventListener('click', () => driveAction('inventoryDriveStart', { mode: 'backup' }));
+$('drive-restore').addEventListener('click', () => driveAction('inventoryDriveStart', { mode: 'restore' }));
+$('drive-resume').addEventListener('click', () => driveAction('inventoryDriveResume'));
+await refreshDrive(true);
+setInterval(() => { if (!$('view-backup').hidden && !driveBusy) { void refreshDrive(); void refresh(); } }, 5000);
