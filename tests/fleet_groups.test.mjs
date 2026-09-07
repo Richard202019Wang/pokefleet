@@ -88,7 +88,7 @@ await test('simultaneous conflicting admission never starts both workers; all sy
   const result = await Promise.allSettled([groups.start('default', first), groups.start(b, cfg([3, 4]))]);
   assert.equal(result.filter(r => r.status === 'fulfilled').length, 1);
   assert.match(result.find(r => r.status === 'rejected').reason.message, /重叠/);
-  await groups.stopAll();
+  await Promise.all((await groups.raw()).map(row => groups.stop(row.id, { waitForCleanup: true })));
 });
 globalThis.setTimeout = realTimeout;
 
@@ -103,4 +103,41 @@ await test('stop while start is fetching credentials cancels admission before an
   await assert.rejects(start, /停止请求/);
   assert.equal(api.sessions.size, 0); assert.equal(await groups.instance().getRawFleet(), null);
   assert.equal(await lock.currentOperation(), null);
+});
+
+await test('parallel connection gates account for unowned online sessions without evicting or overbooking them', async () => {
+  for (const key of Object.keys(data)) delete data[key]; alarms.clear(); fleet.resetFleetCacheForTests(); keep.resetKeepCacheForTests();
+  const api = new Api(); api.max = 5;
+  await api.activate(9); await api.activate(10);
+  const groups = new FleetGroups(depsFor(api)); await groups.ready;
+  await groups.save({ id: 'default', name: 'A', slots: 2 }); const b = (await groups.save({ name: 'B', slots: 2 })).id;
+  await Promise.all([groups.start('default', cfg([1, 2])), groups.start(b, cfg([3, 4]))]);
+  const timer = globalThis.setTimeout; globalThis.setTimeout = (fn, ms, ...args) => realTimeout(fn, Math.min(ms, 2), ...args);
+  try {
+    await Promise.all([groups.instance().advanceFleet(), groups.instance(b).advanceFleet()]);
+    assert.ok((await groups.raw()).every(row => row.fleet.phase === 'soak'), JSON.stringify((await groups.raw()).map(row=>({state:row.fleet.state,phase:row.fleet.phase,message:row.fleet.message}))));
+    assert.equal(api.sessions.size, 5); assert.ok(api.sessions.has(9) && api.sessions.has(10));
+    await Promise.all([groups.stop('default', { waitForCleanup: true }), groups.stop(b, { waitForCleanup: true })]);
+    assert.deepEqual([...api.sessions.keys()], [9, 10]);
+  } finally { globalThis.setTimeout = timer; }
+});
+
+await test('a stopped group cannot activate later when its queued connection gate opens', async () => {
+  for (const key of Object.keys(data)) delete data[key]; alarms.clear(); fleet.resetFleetCacheForTests(); keep.resetKeepCacheForTests();
+  const api = new Api(), groups = new FleetGroups(depsFor(api)); await groups.ready;
+  await groups.save({ id: 'default', name: 'A', slots: 2 }); const b = (await groups.save({ name: 'B', slots: 2 })).id;
+  await Promise.all([groups.start('default', cfg([1, 2])), groups.start(b, cfg([3, 4]))]);
+  const status = api.sessionStatus.bind(api); let blocked = false, release, entered;
+  const gate = new Promise(r => entered = r);
+  api.sessionStatus = async () => { if (!blocked) { blocked = true; entered(); await new Promise(r => release = r); } return status(); };
+  const timer = globalThis.setTimeout; globalThis.setTimeout = (fn, ms, ...args) => realTimeout(fn, Math.min(ms, 2), ...args);
+  try {
+    const aAdvance = groups.instance().advanceFleet(); await gate;
+    const bAdvance = groups.instance(b).advanceFleet();
+    await new Promise(setImmediate); await groups.stop(b, { waitForCleanup: true });
+    release(); await Promise.all([aAdvance, bAdvance]);
+    assert.ok(!api.calls.some(([op, cid]) => op === 'activate' && [3, 4].includes(cid)));
+    assert.equal((await groups.instance(b).getRawFleet()).teardownDone, true);
+    await groups.stop('default', { waitForCleanup: true });
+  } finally { globalThis.setTimeout = timer; }
 });

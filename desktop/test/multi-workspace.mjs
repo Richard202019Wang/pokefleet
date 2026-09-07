@@ -83,7 +83,7 @@ try {
   await ui.waitForSelector('#desktop-space-list'); await ui.screenshot({ path: path.join(root, 'qa/multiple-lpm-spaces.png') });
   await ui.evaluate(() => pfDesktop.call('update.check')); await ui.evaluate(() => pfDesktop.call('update.download'));
   await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1 }); });
-  const refused = await ui.evaluate(() => pfDesktop.call('update.install')); assert.ok(/任务|轮换|运行|作业/.test(refused.message));
+  const refused = await ui.evaluate(() => pfDesktop.call('update.install')); console.log('Multi-LPM install gate:', refused); assert.equal(refused.phase, 'downloaded'); assert.ok(/轮换/.test(refused.message), refused.message);
   for (const profile of ['primary', space.id]) {
     await app.evaluate(async id => { await global.__pfTest.sendEngine({ cmd: 'stopInventoryCapture' }, undefined, id); await global.__pfTest.sendEngine({ cmd: 'stopAllFleets' }, undefined, id); }, profile);
     await until(async () => (await app.evaluate(id => global.__pfTest.sendEngine({ cmd: 'getAllFleets' }, undefined, id), profile)).data.every(row => row.fleet?.state === 'done' || row.fleet?.stopCleanup?.done), 'all groups cleaned');

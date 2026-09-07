@@ -1372,7 +1372,16 @@ async function runAdvance() {
         return;
       }
       switch (fleet.phase) {
-        case 'connect': await phaseConnect(fleet); break;
+        case 'connect': {
+          const epoch = stopEpoch;
+          const connect = async () => {
+            const current = await loadFleet();
+            if (epoch !== stopEpoch || current?.id !== fleet.id || TERMINAL.has(current.state)) return;
+            await phaseConnect(current);
+          };
+          await (deps.withSession ? deps.withSession(connect) : connect());
+          break;
+        }
         case 'await_window': await phaseAwaitWindow(fleet); break;
         case 'onboard': await phaseOnboard(fleet); break;
         case 'candy': await phaseCandy(fleet); break;

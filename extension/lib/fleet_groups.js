@@ -11,7 +11,7 @@ const serial = () => { let tail = Promise.resolve(); return fn => { const next =
 export class FleetGroups {
   constructor(deps) {
     this.deps = deps; this.instances = new Map([['default', singleFleet]]);
-    this.catalog = []; this.admissions = new Map(); this.change = serial(); this.focus = serial();
+    this.catalog = []; this.admissions = new Map(); this.change = serial(); this.focus = serial(); this.sessions = serial();
     this.ready = this.load();
     singleFleet.initFleet(this.wire('default'));
   }
@@ -49,6 +49,7 @@ export class FleetGroups {
         if (!(await this.raw()).some(row => needsCleanup(row.fleet))) return d.lock.releaseOperation(GROUP_OWNER);
       },
       withFocus: fn => this.focus(fn),
+      withSession: fn => scoped() ? this.sessions(fn) : fn(),
       pushState: (f, extra) => scoped() ? notifier.pushState(f, extra) : d.pushState?.(f, extra),
       pushSummary: (...args) => scoped() ? notifier.pushMessage('summary', ...args) : d.pushSummary?.(...args),
       resetCard: () => scoped() ? notifier.resetCard() : d.resetCard?.(),

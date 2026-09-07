@@ -115,12 +115,17 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
   scheduler=new DurableScheduler(store,async(profile,alarm)=>{const entry=engines.get(profile);if(!entry?.ready)return;entry.window.webContents.send('pf:event',{name:'alarm',args:[alarm]});});
   scheduler.start();blocker=powerSaveBlocker.start('prevent-app-suspension');
   async function assertUpdateIdle(){
+   // Check every saved worker before incidental UI reads or capture polling.
    for(const profile of engines.keys()){
-    const capture=await sendEngine({cmd:'getInventoryOverview'},undefined,profile);if(!capture.ok)throw new Error(capture.error||'无法确认库存采集状态');
     const data=store.get(profile,'local');
     const fleets=Object.entries(data).filter(([key])=>key==='pokefleet_fleet'||key.startsWith('pokefleet_fleet_group_')).map(([,value])=>value);
-    for(const fleet of fleets.length?fleets:[null])idleForUpdate({fleet,jobs:data.pokefleet_jobs,capture:capture.data,requests:network.active.size+pending.size});
+    for(const fleet of fleets.length?fleets:[null])idleForUpdate({fleet,jobs:data.pokefleet_jobs});
    }
+   for(const profile of engines.keys()){
+    const capture=await sendEngine({cmd:'getInventoryOverview'},undefined,profile);if(!capture.ok)throw new Error(capture.error||'无法确认库存采集状态');
+    idleForUpdate({capture:capture.data});
+   }
+   idleForUpdate({requests:network.active.size+pending.size});
   }
   function releaseUpdate(){if(!closingForUpdate)return;closingForUpdate=false;quitting=false;for(const [profile,entry] of engines)if(entry.ready)scheduler.enable(profile);}
   const fakeUpdates=TEST_MODE&&process.env.POKEFLEET_FAKE_UPDATES==='1';
