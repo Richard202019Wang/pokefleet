@@ -1,6 +1,9 @@
 name: Desktop build and verification
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths: ['desktop/**', 'extension/**', 'tests/**', '.github/workflows/desktop.yml']
   push:
     branches: [main]
     paths: ['desktop/**', 'extension/**', 'tests/**', '.github/workflows/desktop.yml']
