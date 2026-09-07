@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 OWNER = 'Richard202019Wang'
 REPOSITORY = OWNER + '/pokefleet-releases'
@@ -28,6 +29,42 @@ def publish(directory):
     login = gh('api', 'user', '--jq', '.login').stdout.strip()
     if login.lower() != OWNER.lower():
         raise RuntimeError('请使用 ' + OWNER + ' 的 GitHub 账号登录 gh auth login。')
+    if index.get('data_archives') and any(not (directory / 'assets' / name).is_file() for name in index['assets']):
+        for archive_name in index['data_archives']:
+            if pathlib.Path(archive_name).name != archive_name or '\\' in archive_name or not archive_name.endswith('.zip'):
+                raise RuntimeError('无效的配套文件名')
+            archive = next((p for p in (directory / archive_name, directory.parent / archive_name) if p.is_file()), None)
+            if archive is None:
+                raise RuntimeError('请将配套文件 ' + archive_name + ' 放到发布目录内或其上一级文件夹，再重新运行；无需解压配套文件。')
+            print('正在读取并校验配套安装文件。', flush=True)
+            (directory / 'assets').mkdir(exist_ok=True)
+            with zipfile.ZipFile(archive) as bundle:
+                for item in bundle.infolist():
+                    name = item.filename
+                    if pathlib.Path(name).name != name or '\\' in name or name not in index['assets']:
+                        raise RuntimeError('配套包包含无效文件：' + name)
+                    target = directory / 'assets' / name
+                    if target.is_file():
+                        continue  # every existing file is verified below
+                    expected = index['assets'][name]
+                    if item.file_size != expected['size']:
+                        raise RuntimeError('配套文件大小不匹配：' + name)
+                    temporary = None
+                    try:
+                        digest = hashlib.sha512()
+                        with bundle.open(item) as source, tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as output:
+                            temporary = pathlib.Path(output.name)
+                            for block in iter(lambda: source.read(1024 * 1024), b''):
+                                digest.update(block)
+                                output.write(block)
+                        if digest.hexdigest() != expected['sha512']:
+                            raise RuntimeError('配套文件校验失败：' + name)
+                        temporary.replace(target)
+                    finally:
+                        if temporary is not None:
+                            temporary.unlink(missing_ok=True)
+        if any(not (directory / 'assets' / name).is_file() for name in index['assets']):
+            raise RuntimeError('发布包或配套文件不完整，请重新下载两份文件；本包无需从临时构建下载。')
     if any(not (directory / 'assets' / name).is_file() for name in index['assets']):
         run = index['source_run']
         commit = index['source_commit']
@@ -109,6 +146,6 @@ def publish(directory):
 if __name__ == '__main__':
     try:
         publish(pathlib.Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else pathlib.Path(__file__).resolve().parent)
-    except (RuntimeError, OSError, ValueError, KeyError) as error:
+    except (RuntimeError, OSError, ValueError, KeyError, zipfile.BadZipFile) as error:
         print('尚未完成发布：' + str(error), file=sys.stderr)
         sys.exit(1)

@@ -5,6 +5,7 @@ import pathlib
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 spec=importlib.util.spec_from_file_location('publisher',pathlib.Path(__file__).with_name('publish-desktop-release.py'))
@@ -73,5 +74,28 @@ class PublicationTests(unittest.TestCase):
             return self.mock_gh(*args,**kwargs)
         with patch.object(publisher.shutil,'which',return_value='/test/gh'),patch.object(publisher,'gh',side_effect=download):publisher.publish(self.folder)
         self.assertEqual(self.calls[-1][:2],('release','edit'))
+
+    def companion(self, content=b'fixture', name=None):
+        self.index['data_archives']=['PokeFleet-Assets.zip']
+        (self.folder/'release-index.json').write_text(json.dumps(self.index))
+        (self.folder/'assets'/self.names[-1]).unlink()
+        with zipfile.ZipFile(self.folder/'PokeFleet-Assets.zip','w') as z:
+            z.writestr(name or self.names[-1], content)
+
+    def test_companion_bundle_publishes_without_ci_download(self):
+        self.companion()
+        with patch.object(publisher.shutil,'which',return_value='/test/gh'),patch.object(publisher,'gh',side_effect=self.mock_gh):publisher.publish(self.folder)
+        self.assertEqual(self.calls[-1][:2],('release','edit'))
+        self.assertEqual((self.folder/'assets'/self.names[-1]).read_bytes(),b'fixture')
+
+    def test_invalid_companion_never_writes_release(self):
+        for content,name,message in [(b'corrupt',None,'校验失败'),(b'fixture','../outside','无效文件')]:
+            with self.subTest(message=message):
+                (self.folder/'assets'/self.names[-1]).write_bytes(b'fixture')
+                self.companion(content,name)
+                with patch.object(publisher.shutil,'which',return_value='/test/gh'),patch.object(publisher,'gh',return_value=subprocess.CompletedProcess([],0,publisher.OWNER,'')) as gh:
+                    with self.assertRaisesRegex(RuntimeError,message):publisher.publish(self.folder)
+                    self.assertEqual(gh.call_count,1)
+                self.assertFalse((self.folder/'assets'/self.names[-1]).exists())
 
 if __name__=='__main__':unittest.main()
