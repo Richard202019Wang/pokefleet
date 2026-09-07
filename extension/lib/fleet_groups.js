@@ -31,7 +31,7 @@ export class FleetGroups {
   wire(id) {
     const d = this.deps;
     const name = () => this.catalog.find(g => g.id === id)?.name || '默认组';
-    const notifier = createNotifier({ suffix: `_group_${id}`, scope: name() });
+    const notifier = createNotifier({ suffix: `_group_${id}`, scope: name });
     const scoped = () => this.catalog.length > 0;
     return { ...d,
       log: (level, text) => d.log(level, scoped() ? `【${name()}】${text}` : text),

@@ -70,7 +70,10 @@ try {
   });
   // One engine crashes while the other LPM keeps its original task IDs.
   const original = await cmd(ui, 'getFleet'); await app.evaluate(() => global.__pfTest.crash('primary'));
-  await until(async () => (await app.evaluate(() => global.__pfTest.sendEngine({ cmd: 'getFleet', groupId: 'default' }, undefined, 'primary'))).ok, 'primary restart', 30000);
+  await until(async () => {
+    try { return (await app.evaluate(() => global.__pfTest.sendEngine({ cmd: 'getFleet', groupId: 'default' }, undefined, 'primary'))).ok; }
+    catch (error) { if (error.message.includes('此 LPM 引擎已重启')) return false; throw error; }
+  }, 'primary restart', 30000);
   assert.equal((await cmd(ui, 'getFleet')).id, original.id);
   await ui.evaluate(() => pfDesktop.call('profiles.select', { id: 'primary' })).catch(e => { if (!/destroyed|closed/.test(e.message)) throw e; });
   await ui.waitForURL('app://pokefleet/core/popup/popup.html?group=*');

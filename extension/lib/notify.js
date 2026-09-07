@@ -1,3 +1,56 @@
+function makeEnqueue(gapMs) {
+  const queue = [];
+  let draining = false;
+  // 距上次真正发送的时间。限速必须按"上次发出去是什么时候"算，
+  // 而不是"队列里两条之间隔多久" —— 后者在逐条慢慢入队时形同虚设：
+  // 每条进来时队列都是空的，于是每条都立刻发出去，一分钟能发几十条。
+  let lastSentAt = 0;
+  const drain = async () => {
+    draining = true;
+    try {
+      while (queue.length) {
+        const wait = lastSentAt + gapMs - Date.now();
+        if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+        // 等待期间队列可能被合并/追加，所以在这里才取任务，取到的一定是最新的
+        const item = queue.shift();
+        if (!item) break;
+        lastSentAt = Date.now();
+        try {
+          await item.run();
+        } catch {
+          // 通知失败绝不能写业务日志、抛给阶段机或阻断另一个通知通道。
+        }
+      }
+    } finally {
+      draining = false;
+      // finally 与新入队刚好交错时再补一次，避免队列里有任务却无人消费。
+      if (queue.length) void drain();
+    }
+  };
+  /**
+   * @param {Function} task
+   * @param {string|null} coalesceKey
+   *   给了这个键，队列里同键的旧任务会被**替换**而不是排队。
+   *   状态卡这类"只关心最新值"的消息必须用它 —— 12 秒间隔下，
+   *   一批 6 个阶段变化会排成 72 秒的队，等推完早就过时了，
+   *   而真正要紧的告警还堵在后面。合并之后队列里同类只留最新一条。
+   */
+  return (task, coalesceKey = null) => {
+    if (coalesceKey) {
+      const i = queue.findIndex((q) => q.key === coalesceKey);
+      if (i >= 0) { queue[i] = { key: coalesceKey, run: task }; if (!draining) void drain(); return; }
+      queue.push({ key: coalesceKey, run: task });
+    } else {
+      queue.push({ key: null, run: task });
+    }
+    if (!draining) void drain();
+  };
+}
+
+// One transport budget per LPM; scoped keys keep different group cards distinct.
+const sharedDiscord = makeEnqueue(400);
+const sharedPushPlus = makeEnqueue(12_000);
+
 export function createNotifier({ suffix = "", scope = "" } = {}) {
 /**
  * Discord + PushPlus 通知总闸。
@@ -135,56 +188,7 @@ function channelAllows(cfg, channel, kind) {
 
 // ——— 两条完全独立的发送队列 ———
 
-function makeEnqueue(gapMs) {
-  const queue = [];
-  let draining = false;
-  // 距上次真正发送的时间。限速必须按"上次发出去是什么时候"算，
-  // 而不是"队列里两条之间隔多久" —— 后者在逐条慢慢入队时形同虚设：
-  // 每条进来时队列都是空的，于是每条都立刻发出去，一分钟能发几十条。
-  let lastSentAt = 0;
-  const drain = async () => {
-    draining = true;
-    try {
-      while (queue.length) {
-        const wait = lastSentAt + gapMs - Date.now();
-        if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-        // 等待期间队列可能被合并/追加，所以在这里才取任务，取到的一定是最新的
-        const item = queue.shift();
-        if (!item) break;
-        lastSentAt = Date.now();
-        try {
-          await item.run();
-        } catch {
-          // 通知失败绝不能写业务日志、抛给阶段机或阻断另一个通知通道。
-        }
-      }
-    } finally {
-      draining = false;
-      // finally 与新入队刚好交错时再补一次，避免队列里有任务却无人消费。
-      if (queue.length) void drain();
-    }
-  };
-  /**
-   * @param {Function} task
-   * @param {string|null} coalesceKey
-   *   给了这个键，队列里同键的旧任务会被**替换**而不是排队。
-   *   状态卡这类"只关心最新值"的消息必须用它 —— 12 秒间隔下，
-   *   一批 6 个阶段变化会排成 72 秒的队，等推完早就过时了，
-   *   而真正要紧的告警还堵在后面。合并之后队列里同类只留最新一条。
-   */
-  return (task, coalesceKey = null) => {
-    if (coalesceKey) {
-      const i = queue.findIndex((q) => q.key === coalesceKey);
-      if (i >= 0) { queue[i] = { key: coalesceKey, run: task }; if (!draining) void drain(); return; }
-      queue.push({ key: coalesceKey, run: task });
-    } else {
-      queue.push({ key: null, run: task });
-    }
-    if (!draining) void drain();
-  };
-}
-
-const enqueueDiscord = makeEnqueue(400);
+const enqueueDiscord = (task, key) => sharedDiscord(task, key ? suffix + ':' + key : null);
 /**
  * PushPlus 免费额度是**每分钟 5 次**。原来固定 800ms 一条，高峰期（阶段快速变化时）
  * 会超额，服务端把多余的丢掉 —— 表现就是"有些通知收不到"，而且丢的往往是
@@ -193,7 +197,7 @@ const enqueueDiscord = makeEnqueue(400);
  * 12 秒 = 每分钟 5 条，正好卡在额度上。
  */
 const PUSHPLUS_MIN_GAP_MS = 12_000;
-const enqueuePushPlus = makeEnqueue(PUSHPLUS_MIN_GAP_MS);
+const enqueuePushPlus = (task, key) => sharedPushPlus(task, key ? suffix + ':' + key : null);
 
 /** Discord：带 429 退避，最多重试 3 次。 */
 async function postDiscord(url, body, method = 'POST') {
@@ -537,7 +541,9 @@ async function reservePushPlusState(f, extra) {
 
 async function pushState(publicFleet, extra = {}) {
   try {
-    const cfg = scope ? { ...(await load()), prefix: [scope, (await load()).prefix].filter(Boolean).join(" · ") } : await load();
+    const base = await load();
+    const label = typeof scope === "function" ? scope() : scope;
+    const cfg = label ? { ...base, prefix: [label, base.prefix].filter(Boolean).join(" · ") } : base;
     if (!publicFleet) return;
     const embed = buildStateEmbed(publicFleet, extra);
     embed.title = withPrefix(cfg, embed.title);
@@ -581,7 +587,9 @@ async function pushState(publicFleet, extra = {}) {
  */
 async function pushMessage(kind, level, title, description, fields = []) {
   try {
-    const cfg = scope ? { ...(await load()), prefix: [scope, (await load()).prefix].filter(Boolean).join(" · ") } : await load();
+    const base = await load();
+    const label = typeof scope === "function" ? scope() : scope;
+    const cfg = label ? { ...base, prefix: [label, base.prefix].filter(Boolean).join(" · ") } : base;
     const embed = buildMessageEmbed(level, withPrefix(cfg, title), description, fields);
 
     if (discordReady(cfg) && channelAllows(cfg, 'discord', kind)) {

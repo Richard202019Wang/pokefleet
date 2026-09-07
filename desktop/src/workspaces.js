@@ -4,7 +4,7 @@ const call = async (cmd, args = {}) => {
   return reply.data;
 };
 const node = (tag, text, cls) => { const el = document.createElement(tag); if (text != null) el.textContent = text; if (cls) el.className = cls; return el; };
-const stateText = f => !f ? '未启动' : f.state === 'stopped' && !f.stopCleanup?.done ? '正在收队' : ({ running: '运行中', waiting: '等待中', stopped: '已停止', done: '已完成', error: '需处理' })[f.state] || f.state;
+const stateText = f => !f ? '未启动' : f.phase === 'soak' && ['running', 'waiting'].includes(f.state) ? '挂机中' : f.state === 'stopped' && !f.stopCleanup?.done ? '正在收队' : ({ running: '运行中', waiting: '等待中', stopped: '已停止', done: '已完成', error: '需处理' })[f.state] || f.state;
 const busy = f => !!f && f.state !== 'done' && !(f.state === 'stopped' && f.stopCleanup?.done);
 
 export function installWorkspaces(sidebar, page) {

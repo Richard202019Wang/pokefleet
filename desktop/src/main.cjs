@@ -60,7 +60,7 @@ function showWorkspace(page='core/popup/popup.html',profile=profiles.active,grou
    contexts.set(owner,{profile,role:'ui'});
    await consoleWindow.loadURL(target);workspacePage=target;
   }
-  profiles.select(profile);selectedGroups.set(profile,group);
+  profiles.select(profile);selectedGroups.set(profile,group);store.set(profile,'desktop',{selectedGroup:group});
   if(!engines.has(profile))startEngine(profile);
   consoleWindow.show();consoleWindow.focus();
  };
@@ -98,6 +98,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
   const crypto=TEST_MODE?{encryptString:s=>Buffer.from(s),decryptString:b=>b.toString()}:safeStorage;
   store=new ProfileStore(path.join(app.getPath('userData'),'pokefleet.sqlite'),crypto);
   profiles=new Profiles(store);
+  for(const row of profiles.rows){const id=store.get(row.id,'desktop','selectedGroup').selectedGroup;const catalog=store.get(row.id,'local','pokefleet_groups_v1').pokefleet_groups_v1??[];selectedGroups.set(row.id,catalog.some(g=>g.id===id)?id:'default');}
   oauth=new GoogleOAuth(store,url=>shell.openExternal(url));backup=new LocalBackup(store);
   files=new DesktopFiles(dialog,owner=>profiles.identity(contexts.get(owner)?.profile));
   const portable=await import(pathToFileURL(path.join(root,'core/lib/portable_settings.js')).href);
