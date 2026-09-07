@@ -94,8 +94,15 @@ try{
  await app.evaluate(({dialog},p)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[p]});},folder);
  await inventory.locator('#restore-backup').click();await poll(inventory,async()=>!!await (await import('../lib/inventory_db.js')).getAccountSnapshot('1'));
  await app.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:1});});
- const failedInstall=await ui.evaluate(()=>pfDesktop.call('update.install'));
- assert.equal(failedInstall.phase,'error');assert.ok(failedInstall.message.includes('QA installer failure'));
+ await ui.evaluate(()=>chrome.runtime.sendMessage({cmd:'stopInventoryCapture'}));
+ let failedInstall;
+ for(let attempt=0;attempt<40;attempt++){
+  failedInstall=await ui.evaluate(()=>pfDesktop.call('update.install'));
+  if(failedInstall.phase==='error'||!failedInstall.message.includes('请求正在处理'))break;
+  await new Promise(r=>setTimeout(r,250));
+ }
+ console.log('Update install result:',failedInstall);
+ assert.equal(failedInstall.phase,'error',failedInstall.message);assert.ok(failedInstall.message.includes('QA installer failure'));
  assert.equal((await ui.evaluate(()=>chrome.runtime.sendMessage({cmd:'getFleet'}))).ok,true);
  const configPath=path.join(data,'config.json');await app.evaluate(({dialog},p)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:p});},configPath);
  await ui.evaluate(()=>pfDesktop.call('settings.export'));const config=JSON.parse(fs.readFileSync(configPath));assert.equal(config.format,'PokeFleetSettings');assert.equal(config.settings.pokefleet_auth_vault_v1,undefined);

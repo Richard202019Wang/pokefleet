@@ -31,9 +31,10 @@ test('check deadline is visible and late events cannot turn a timeout into succe
 test('active work or failed idle check preserves downloaded update and releases install lock',async()=>{
  let released=0;const {service:s,updater:u}=setup({prepareInstall:async()=>{throw new Error('轮换运行中');},releaseInstall:()=>released++});
  await s.check();await s.download();await s.install();assert.equal(s.snapshot().phase,'downloaded');assert.match(s.snapshot().message,/轮换/);assert.equal(u.installs,undefined);assert.equal(released,1);
- s.prepareInstall=async()=>false;await s.install();assert.equal(u.installs,undefined);s.prepareInstall=async()=>{};await s.install();u.emit('error',new Error('install failed'));assert.equal(released,2);assert.equal(s.snapshot().phase,'error');
+ s.prepareInstall=async()=>false;assert.equal((await s.install()).busy,false);assert.equal(u.installs,undefined);s.prepareInstall=async()=>{};await s.install();u.emit('error',new Error('install failed'));assert.equal(released,2);assert.equal(s.snapshot().phase,'error');
 });
 test('idle check handles persisted job map, cleanup, capture and outstanding requests',()=>{
  for(const state of [{fleet:{state:'running'}},{fleet:{state:'stopped',stopCleanup:{done:false}}},{jobs:{one:{state:'waiting'}}},{jobs:{one:{state:'running'}}},{capture:{currentId:1}},{capture:{pending:1,paused:false}},{requests:1}])assert.throws(()=>idleForUpdate(state));
- idleForUpdate({fleet:{state:'stopped',stopCleanup:{done:true}},jobs:{one:{state:'done'}},capture:{pending:1,paused:true},requests:0});idleForUpdate({});
+ idleForUpdate({fleet:{state:'stopped',teardownDone:true},jobs:{one:{state:'done'}},capture:{pending:1,paused:true},requests:0});
+ idleForUpdate({fleet:{state:'stopped',stopCleanup:{done:true}}});idleForUpdate({});
 });

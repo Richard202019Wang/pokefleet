@@ -9,7 +9,8 @@ function updateSupport({packaged,platform,config={}}){
  return '';
 }
 function idleForUpdate({fleet,jobs,capture,requests}){
- if(fleet&&!(fleet.state==='done'||(fleet.state==='stopped'&&fleet.stopCleanup?.done===true)))throw new Error('请先停止轮换并等待收队完成，再重启安装。');
+ // Persisted Fleet stores teardownDone; stopCleanup is its public UI projection.
+ if(fleet&&!(fleet.state==='done'||(fleet.state==='stopped'&&(fleet.teardownDone===true||fleet.stopCleanup?.done===true))))throw new Error('请先停止轮换并等待收队完成，再重启安装。');
  if(Object.values(jobs??{}).some(j=>['running','waiting','paused'].includes(j.state)))throw new Error('还有独立作业，请先在任务页结束作业。');
  if(capture?.currentId||(capture?.pending>0&&!capture?.paused))throw new Error('库存采集尚未结束，请先停止采集。');
  if(requests)throw new Error('还有请求正在处理，请稍后再重启安装。');
@@ -76,9 +77,10 @@ class UpdateService extends EventEmitter{
   if(!this.state.canInstall||this.state.phase!=='downloaded')throw new Error('安装包尚未下载完成。');
   this.operation='install';
   try{
-   if(await this.prepareInstall()===false)return this.snapshot();
-   this.installing=true;this.set({phase:'installing',message:'正在重启并安装更新…'});
-   this.beginInstall();this.updater.quitAndInstall(false,true);
+   if(await this.prepareInstall()!==false){
+    this.installing=true;this.set({phase:'installing',message:'正在重启并安装更新…'});
+    this.beginInstall();this.updater.quitAndInstall(false,true);
+   }
   }catch(e){this.installing=false;this.releaseInstall();this.set({phase:'downloaded',message:e.message});}
   finally{this.operation=null;this.emit('change',this.snapshot());}
   return this.snapshot();
