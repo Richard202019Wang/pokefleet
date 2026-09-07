@@ -30,3 +30,5 @@
 Node 回归包含实际 electron-updater 读取本机测试源、下载、拒绝 SHA-512 错误及重试；不执行测试安装包。状态测试覆盖并发、超时、迟到事件、未配置渠道、未签名 Mac、运行中拒绝安装与安装失败恢复。原生 Electron smoke 覆盖设置页按钮、下载完成提示、运行中保护和模拟安装失败后的可用性。真实 GitHub Release 跨版本安装和 Mac 签名升级仍需配置渠道/证书后验证，不能用模拟测试代替。
 
 官方参考：https://www.electron.build/docs/features/auto-update/ 。本项目锁定 6.8.9，使用 autoInstallOnAppQuit=false；不混用 v7 的 autoInstallEvent 接口。
+
+验证记录：19 项桌面测试、24 组核心回归通过；Windows/macOS 原生 smoke 和打包通过 [CI 34150267835](https://github.com/Richard202019Wang/pokefleet/actions/runs/34150267835)。运行验证版本 ccef3025c045e3c998a8037cefad943d40a464ee；之后仅调整侧栏提示按钮的 CSS 与文档。原生测试发现并修正了原始 Fleet 的 teardownDone 与界面 stopCleanup.done 字段差异，以及取消安装后返回旧 busy 状态的问题。截图检查完成。普通 CI 包仅作构建验证，尚未配置真实更新渠道；未作为自动更新首版发布。
