@@ -10,6 +10,10 @@ let app;
 const launch = () => electron.launch({ executablePath: require('electron'), args: [...(process.platform === 'linux' ? ['--no-sandbox', '--disable-gpu'] : []), root],
   env: { ...process.env, POKEFLEET_TEST_MODE: '1', POKEFLEET_FAKE_API: '1', POKEFLEET_FAKE_UPDATES: '1', POKEFLEET_MULTI_QA: '1', POKEFLEET_TEST_DATA: data }, timeout: 30000 });
 const cmd = async (page, cmd, args = {}) => { const r = await page.evaluate(msg => chrome.runtime.sendMessage(msg), { cmd, ...args }); assert.equal(r.ok, true, r.error); return r.data; };
+const engineCmd = async (profile, cmd) => {
+  const r = await app.evaluate((_, { profile, cmd }) => global.__pfTest.sendEngine({ cmd }, undefined, profile), { profile, cmd });
+  assert.equal(r.ok, true, `${profile}/${cmd}: ${r.error}`); return r.data;
+};
 const until = async (fn, message, timeout = 45000) => { const end = Date.now() + timeout; while (Date.now() < end) { if (await fn()) return; await new Promise(r => setTimeout(r, 300)); } throw new Error(message); };
 const config = ids => ({ poolIds: ids, autoBatchSize: true, batchSize: 2, loops: 1, tether: true, onboardEnabled: false, specialResearchEnabled: false, coordEnabled: false,
   taskTypes: ['raider'], taskGapMs: 0, soakMs: 600000, earlyExit: false, battleFinish: { mode: 'timer' } });
@@ -69,8 +73,11 @@ try {
     await db.replaceAccountSnapshot({ account: { credentialId: '1', label: 'Second LPM', capturedAt: Date.now(), schemaVersion: 3 }, pokemon: [], inventory: [] });
   });
   // One engine crashes while the other LPM keeps its original task IDs.
-  const original = await cmd(ui, 'getFleet'); await app.evaluate(() => global.__pfTest.crash('primary'));
+  const original = await cmd(ui, 'getFleet');
+  const oldEngineId = await app.evaluate(() => global.__pfTest.getEngine('primary').id);
+  await app.evaluate(() => global.__pfTest.crash('primary'));
   await until(async () => {
+    if (await app.evaluate((_, oldId) => global.__pfTest.getEngine('primary').id === oldId, oldEngineId)) return false;
     try { return (await app.evaluate(() => global.__pfTest.sendEngine({ cmd: 'getFleet', groupId: 'default' }, undefined, 'primary'))).ok; }
     catch (error) { if (error.message.includes('此 LPM 引擎已重启')) return false; throw error; }
   }, 'primary restart', 30000);
@@ -85,8 +92,8 @@ try {
   await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1 }); });
   const refused = await ui.evaluate(() => pfDesktop.call('update.install')); console.log('Multi-LPM install gate:', refused); assert.equal(refused.phase, 'downloaded'); assert.ok(/轮换/.test(refused.message), refused.message);
   for (const profile of ['primary', space.id]) {
-    await app.evaluate(async id => { await global.__pfTest.sendEngine({ cmd: 'stopInventoryCapture' }, undefined, id); await global.__pfTest.sendEngine({ cmd: 'stopAllFleets' }, undefined, id); }, profile);
-    await until(async () => (await app.evaluate(id => global.__pfTest.sendEngine({ cmd: 'getAllFleets' }, undefined, id), profile)).data.every(row => row.fleet?.state === 'done' || row.fleet?.stopCleanup?.done), 'all groups cleaned');
+    await engineCmd(profile, 'stopInventoryCapture'); await engineCmd(profile, 'stopAllFleets');
+    await until(async () => (await engineCmd(profile, 'getAllFleets')).every(row => row.fleet?.state === 'done' || row.fleet?.stopCleanup?.done), 'all groups cleaned');
   }
   assert.deepEqual(errors, []);
   await quit(); app = await launch(); await app.firstWindow();
