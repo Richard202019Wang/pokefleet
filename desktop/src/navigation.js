@@ -2,6 +2,7 @@ import './renderer-adapter.js';
 import { installWorkspaces } from './workspaces.js';
 
 const page = document.body.dataset.desktopPage;
+const detachedInventory = new URL(location.href).searchParams.get('detached') === 'inventory';
 const icons = {
   console: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   inventory: '<path d="m3 7 9-4 9 4v10l-9 4-9-4Z"/><path d="m3 7 9 4 9-4M12 11v10M7.5 5l9 4"/>',
@@ -49,6 +50,12 @@ if (page === 'settings') {
     const theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'; document.documentElement.dataset.theme = theme; await chrome.storage.local.set({ pokefleet_theme: theme });
   });
 }
+const separate = document.createElement('button');
+separate.id = 'desktop-inventory-window'; separate.type = 'button'; separate.className = 'desktop-separate-window';
+separate.textContent = detachedInventory ? '返回控制台' : '独立打开仓库 ↗';
+separate.title = detachedInventory ? '打开此 LPM 的控制台，保留本仓库窗口' : '与控制台并排查看；重复点击会回到已打开的仓库';
+sidebar.querySelector('.desktop-navigation').after(separate);
+separate.addEventListener('click', () => (detachedInventory ? pfDesktop.open('console') : pfDesktop.call('inventory.openWindow')).catch(error => { document.querySelector('#desktop-engine-state').textContent = error.message; }));
 installWorkspaces(sidebar, page);
 
 async function refreshDesktopStatus() {

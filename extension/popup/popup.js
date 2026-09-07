@@ -5198,15 +5198,15 @@ function renderFleetStamp() {
   // 关掉自动挑选后引擎根本不读 rally_id，下拉留着能点只会误导
   $('fleet-stamp-rally').disabled = !auto;
   $('btn-stamp-refresh').disabled = !auto;
-  // 点名了具体活动，自动挑的范围开关就没意义了
-  for (const r of document.querySelectorAll('input[name="fleet-stamp-scope"]')) r.disabled = !auto || !!pinned;
+  // 完成目标也适用于指定活动及预设活动。
+  for (const r of document.querySelectorAll('input[name="fleet-stamp-scope"]')) r.disabled = false;
   const scope = document.querySelector('input[name="fleet-stamp-scope"]:checked')?.value ?? 'rewarded';
   $('fleet-stamp-hint').textContent = !auto
-    ? '关闭自动挑选后，集章会用下面「配置来源」里那份写死的 config（需自带 rally_id）。'
+    ? '使用「配置来源」里的活动（需自带 rally_id），按上方目标判断完成；Timer 是运行上限。'
     : pinned
-      ? '已点名指定集章：每个号都只做这一个，做完就不再往下接。适合专攻 Poké Lid（475 站）这类长期收集。'
+      ? '仅执行指定活动，按上方目标完成后收队；要盖满所有站点，请选择「所有没盖满的」。Timer 是运行上限。'
       : (scope === 'rewarded'
-        ? '每次派发前拉该号的集章列表，挑一个「奖励还没领完」的去做，站点少的优先。每周新出的活动会自动被接上，不用改配置。'
+        ? '每次派发前拉该号的集章列表，挑一个「奖励还没领完」的去做，站点少的优先。奖励领完后接下一个，无活动则正常换批；Timer 仅作上限。'
         : '挑一个「还没盖满」的去做，站点少的优先 —— 所以 Poké Lid(475)、LEGO(213) 这类会排在队尾，想专攻请在下面点名。');
 }
 

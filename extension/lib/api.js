@@ -395,8 +395,8 @@ export class LpmApi {
    * 榜单每周增删都不会让已保存的引用错位——所以派 stamp_rally 一律按 id，绝不按列表序号。
    * @returns {Promise<Array<{id,name,type,stop_count,stamped,progress,rewards_possible,rewards_claimed,expires_at_ms?}>>}
    */
-  listStampRallies(credentialId) {
-    return this.request('/api/game/stamp_rallies', { credentialId });
+  listStampRallies(credentialId, { timeoutMs = 10000 } = {}) {
+    return this.request('/api/game/stamp_rallies', { credentialId, timeoutMs });
   }
 
   /**

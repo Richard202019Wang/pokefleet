@@ -12,6 +12,9 @@ export function installWorkspaces(sidebar, page) {
   const label = node('label', 'LPM 账号'); label.htmlFor = 'desktop-space-select';
   const select = node('select'); select.id = 'desktop-space-select'; select.setAttribute('aria-label', '切换 LPM 账号');
   const manage = node('button', '管理账号'); manage.type = 'button';
+  if (new URL(location.href).searchParams.get('detached') === 'inventory') {
+    select.disabled = true; label.textContent = '此仓库所属 LPM'; manage.hidden = true;
+  }
   box.append(label, select, manage); sidebar.querySelector('.desktop-navigation').after(box);
   select.addEventListener('change', () => pfDesktop.call('profiles.select', { id: select.value }).catch(showError));
   manage.addEventListener('click', () => pfDesktop.open('settings').catch(showError));

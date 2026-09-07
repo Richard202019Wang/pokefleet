@@ -57,7 +57,7 @@ try{
  await verifySecondaryLayout(app,settingsWindow,path.join(root,'qa'),'settings');
  assert.ok((await settingsWindow.locator('#installed-version').textContent()).includes(status.version));
  await settingsWindow.locator('#update-check').click();
- await settingsWindow.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('0.2.1'));
+ await settingsWindow.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('0.2.2'));
  assert.equal(await settingsWindow.locator('#update-download').isVisible(),true);
  await settingsWindow.locator('#update-download').click();
  await settingsWindow.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('下载完成'));
@@ -70,6 +70,21 @@ try{
  for(let i=0;i<3;i++)await ui.locator('.desktop-navigation [data-open="console"]').click();
  assert.equal(await ui.evaluate(()=>globalThis.workspaceSentinel),123);
 
+ // An explicitly detached inventory keeps the console alive and reuses its window.
+ const detachedOpened=app.waitForEvent('window');
+ await ui.locator('#desktop-inventory-window').click();
+ const detached=await detachedOpened;await detached.waitForURL('**/dashboard.html?detached=inventory');
+ await detached.waitForSelector('#finder-run',{state:'attached'});
+ assert.equal(await ui.evaluate(()=>globalThis.workspaceSentinel),123);
+ assert.equal((await app.windows()).length,3);
+ for(let i=0;i<3;i++)await ui.locator('#desktop-inventory-window').click();
+ assert.equal((await app.windows()).length,3,'repeat opens focus the existing warehouse');
+ assert.equal(await detached.locator('#desktop-space-select').isDisabled(),true);
+ await ui.evaluate(()=>chrome.storage.local.set({qaDetached:71}));
+ assert.equal(await detached.evaluate(async()=>(await chrome.storage.local.get('qaDetached')).qaDetached),71);
+ await detached.screenshot({path:path.join(root,'qa/warehouse-independent.png')});
+ await detached.close();assert.equal((await app.windows()).length,2);
+ assert.equal(await ui.evaluate(()=>globalThis.workspaceSentinel),123);
  const candy=await ui.evaluate(()=>chrome.runtime.sendMessage({cmd:'inventoryCandyPrepare',credentialId:1}));assert.equal(candy.ok,false);
  let engine=(await app.windows()).find(w=>w.url().includes('engine.html'));
  const run=await ui.evaluate(()=>chrome.runtime.sendMessage({cmd:'startFleet',cfg:{poolIds:[1],batchSize:1,autoBatchSize:false,loops:1,tether:false,onboardEnabled:false,specialResearchEnabled:false,coordEnabled:false,taskTypes:['raider'],taskGapMs:0,soakMs:600000,earlyExit:false,battleFinish:{mode:'timer'}}}));assert.equal(run.ok,true,run.error);
@@ -139,7 +154,7 @@ try{
  console.log('Full application restart: SQLite settings and inventory retained PASS');
  if(process.platform==='darwin'){
   await reopened.locator('.desktop-navigation [data-open="settings"]').click();await reopened.waitForURL('**/desktop.html');
-  await reopened.locator('#update-check').click();await reopened.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('0.2.1'));
+  await reopened.locator('#update-check').click();await reopened.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('0.2.2'));
   await reopened.locator('#update-download').click();await reopened.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('下载完成'));
   assert.equal(await reopened.locator('#update-install').isVisible(),false);
   assert.equal(await reopened.locator('#update-open').isVisible(),true);

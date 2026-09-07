@@ -15,6 +15,7 @@ const TEST_MODE=!app.isPackaged&&process.env.POKEFLEET_TEST_MODE==='1';
 app.setName('PokeFleet Desktop');
 if(TEST_MODE&&process.env.POKEFLEET_TEST_DATA)app.setPath('userData',process.env.POKEFLEET_TEST_DATA);
 let store,profiles,scheduler,consoleWindow,quitting=false,blocker,oauth,backup,tray,quitBusy=false,closingForCleanup=false,closingForUpdate=false,files,updates,navigation=Promise.resolve(),workspacePage;
+const inventoryWindows=new Map();
 const contexts=new Map(),pending=new Map(),engines=new Map(),backupTimers=new Map();let sequence=0;
 const selectedGroups=new Map();
 const allReady=()=>[...engines.values()].every(entry=>entry.ready);
@@ -65,6 +66,17 @@ function showWorkspace(page='core/popup/popup.html',profile=profiles.active,grou
   consoleWindow.show();consoleWindow.focus();
  };
  const request=navigation.then(run);navigation=request.catch(error=>{console.error('Workspace navigation failed:',error.message);});return request;
+}
+function showInventoryWindow(profile){
+ profiles.get(profile);
+ let w=inventoryWindows.get(profile);
+ if(!w||w.isDestroyed()){
+  w=secureWindow('ui','core/inventory/dashboard.html?detached=inventory',true,profile);
+  inventoryWindows.set(profile,w);
+  w.on('closed',()=>{if(inventoryWindows.get(profile)===w)inventoryWindows.delete(profile);});
+ }
+ w.setTitle('PokeFleet 仓库 · '+profiles.get(profile).name);
+ if(w.isMinimized())w.restore();w.show();w.focus();
 }
 function showConsole(){return showWorkspace();}
 function startEngine(profile=profiles.active){
@@ -194,6 +206,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
     try{const r=await network.request(c.owner,c.role,args);success=r.status>=200&&r.status<300&&(!login||!!JSON.parse(new TextDecoder().decode(r.body)).token);return r;}finally{finish?.(success);}
 
    }
+   if(method==='inventory.openWindow'){if(c.role!=='ui')throw new Error('请从工作空间打开仓库');return showInventoryWindow(p);}
    if(method==='open'){if(args.page==='console')return showWorkspace('core/popup/popup.html',p,c.group);if(args.page==='settings')return showWorkspace('desktop.html',p,c.group);
     return openURL(args.url??profiles.origin(p)+'/core/inventory/dashboard.html',p);}
    if(method==='oauth'){
