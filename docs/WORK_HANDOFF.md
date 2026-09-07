@@ -4,10 +4,18 @@ User: Richard. Continue the earlier desktop migration, repair silent Fleet hangs
 
 The original four desktop migration stages were already complete at 92d9c8f. This task reproduced lost safety wakeups and maintenance HTML incorrectly accepted as success. During work, main advanced to b10e167, d6aa0f7 and the documentation-only fc591dc. All have been integrated; none of their fixes or release records were discarded. The fc591dc documentation integration does not change the tested runtime or installers.
 
-Current review branch: codex/lpm-recovery-v1.11.11 (the historical branch name is retained). Final versions: extension 1.11.12, Desktop 0.1.2. Implementation head: b6ee9f22d4a7963e2557abc0861249b5dc7bfbfb. PR: https://github.com/Richard202019Wang/pokefleet/pull/1 .
+Current review branch: codex/lpm-recovery-v1.11.11 (the historical branch name is retained). Current versions: extension 1.11.12, Desktop 0.1.3. UI implementation head: 358875b5f133016d097e1644e504cb5e325db766; recovery baseline: b6ee9f22d4a7963e2557abc0861249b5dc7bfbfb. PR: https://github.com/Richard202019Wang/pokefleet/pull/1 .
 
 24 core scripts and 12 desktop adapter tests pass. Native Windows/macOS CI: https://github.com/Richard202019Wang/pokefleet/actions/runs/34139394299 . Both native jobs completed successfully, including signing and packaging. Package checksums are recorded in DESKTOP_RELEASE_0.1.2.md. Deliverables: extension ZIP, Windows Setup EXE, macOS Intel/Apple Silicon DMGs, and the Chinese ReadMe.
 
 Approval state: automatic review rejected moving main directly to this task's new commit because the exact direct-to-main change lacked explicit approval. Subsequent work used the isolated branch and draft PR. Do not route around that rejection or retry a main update unless Richard explicitly approves this concrete PR. Main received b10e167/d6aa0f7 independently; those updates were observed, not made by this task.
 
 No live LPM login, game action, candy consumption or real notification was performed. User-device validation of the real LPM and personal cloud/OS credentials remains necessary. Fixed-capacity multi-group mode is still deferred; do not add it implicitly.
+
+## Latest: Desktop UI 0.1.3
+
+Richard next reported that the app occupied only the upper-left area and asked to improve the UI and explain software updates. The fixed 780×600 html/body rules and stylesheet ordering were confirmed as the layout cause. Desktop-only full-viewport sizing, sidebar navigation, centered login, responsive Fleet parameter groups and consistent settings are complete. The core remains extension 1.11.12. Application identity, data paths, storage schema and business logic were preserved. Updates are manual in-place replacement; instructions and version display are built into Settings.
+
+Implementation: 358875b5f133016d097e1644e504cb5e325db766, tree 4b340726b74da2463af36601e3d1733670b375cd. Both Windows/macOS native jobs passed at https://github.com/Richard202019Wang/pokefleet/actions/runs/34147105045 (CI merge 85a3473ef11bc1a486aa529dcb841046643d377a has the identical source tree). 24 core scripts and 12 desktop adapter tests pass, plus native layout/rendering checks and existing workflow, restart and data-retention smoke tests. Light/dark and narrow/wide screenshots were inspected. Installers, previews and the Chinese update guide are delivered separately; checksums and exact scope are in DESKTOP_RELEASE_0.1.3.md.
+
+The user deferred other topics; they did not approve the previous main merge. Keep work in the existing review branch/PR and do not retry main until explicitly approved. The immediate UI/update task is complete.

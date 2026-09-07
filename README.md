@@ -15,7 +15,7 @@ Do not commit account exports, backups, tokens, credentials, database files, or 
 
 ## Current work
 
-The desktop runtime reuses the extension business core and provides native storage, scheduling, IPC, OAuth and backup adapters. See [migration and usage](docs/DESKTOP_MIGRATION.md), [verified progress](docs/DESKTOP_PROGRESS.md), and [Desktop 0.1.2 delivery](docs/DESKTOP_RELEASE_0.1.2.md). Native Windows/macOS CI exercises real Electron windows with a mock backend and builds installation packages. This is a desktop test build; real LPM accounts, OS credential-store permissions and personal cloud authorization still require acceptance on the user's device.
+The desktop runtime reuses the extension business core and provides native storage, scheduling, IPC, OAuth and backup adapters. See [migration and usage](docs/DESKTOP_MIGRATION.md), [verified progress](docs/DESKTOP_PROGRESS.md), and [Desktop 0.1.3 delivery](docs/DESKTOP_RELEASE_0.1.3.md). Native Windows/macOS CI exercises real Electron windows with a mock backend and builds installation packages. This is a desktop test build; real LPM accounts, OS credential-store permissions and personal cloud authorization still require acceptance on the user's device.
 
 ## v1.11.7
 
@@ -27,6 +27,6 @@ Whole-batch Raid/Max status monitoring with optional count/percentage thresholds
 
 ## Version delivery
 
-Latest: extension v1.11.12 / desktop 0.1.2 integrates all current main recovery fixes, preserves in-flight safety wakeups, and bounds battle reads and desktop cancellation. See [release notes](extension/UPDATE_v1.11.12.md) and [validation](docs/VALIDATION_v1.11.12.md).
+Latest: extension v1.11.12 / desktop 0.1.3 integrates all current main recovery fixes, preserves in-flight safety wakeups, and bounds battle reads and desktop cancellation. Desktop 0.1.3 adds a full-window workspace, responsive navigation, centered login and in-app manual update instructions. See [desktop update notes](docs/DESKTOP_RELEASE_0.1.3.md), [core release notes](extension/UPDATE_v1.11.12.md) and [validation](docs/VALIDATION_v1.11.12.md).
 
 For each completed and verified version, commit the source, regression tests and release notes to this repository, and provide Richard with the commit link and the separately delivered installation ZIP. This is the owner's standing preference; do not commit ZIPs or account data.
