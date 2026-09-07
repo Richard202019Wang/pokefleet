@@ -15,7 +15,7 @@ async function quitApplication(){
  if(request.status==='rejected'&&!/Execution context was destroyed|Target.*closed/i.test(request.reason.message))throw request.reason;
  await app.close();app=null;
 }
-const launch=()=>electron.launch({executablePath:require('electron'),args:[...(process.platform==='linux'?['--no-sandbox','--no-zygote','--disable-gpu']:[]),root],env:{...process.env,DISPLAY:process.env.POKEFLEET_XVFB?'127.0.0.1:'+display:process.env.DISPLAY,POKEFLEET_TEST_MODE:'1',POKEFLEET_FAKE_API:'1',POKEFLEET_FAKE_UPDATES:'1',POKEFLEET_TEST_DATA:data},timeout:30000});
+const launch=(manualDmg=false)=>electron.launch({executablePath:require('electron'),args:[...(process.platform==='linux'?['--no-sandbox','--no-zygote','--disable-gpu']:[]),root],env:{...process.env,DISPLAY:process.env.POKEFLEET_XVFB?'127.0.0.1:'+display:process.env.DISPLAY,POKEFLEET_TEST_MODE:'1',POKEFLEET_FAKE_API:'1',POKEFLEET_FAKE_UPDATES:'1',POKEFLEET_FAKE_DMG:manualDmg?'1':'0',POKEFLEET_TEST_DATA:data},timeout:30000});
 try{
  if(process.env.POKEFLEET_XVFB){x=spawn(process.env.POKEFLEET_XVFB,[':'+display,'-screen','0','1600x1000x24','-listen','tcp','-nolisten','unix','-nolisten','local','-ac'],{env:{...process.env,LD_LIBRARY_PATH:'/tmp/pokefleet-xvfb/usr/lib/x86_64-linux-gnu'},stdio:['ignore','ignore','pipe']});x.stderr.on('data',d=>fs.appendFileSync(path.join(root,'qa/xvfb.log'),d));await new Promise(r=>setTimeout(r,1000));}
  app=await launch();
@@ -39,24 +39,37 @@ try{
  await verifyConsoleLayout(app,ui,path.join(root,'qa'));
  await ui.evaluate(()=>chrome.storage.local.set({qa:42}));await ui.reload();assert.equal(await ui.evaluate(async()=>(await chrome.storage.local.get('qa')).qa),42);
  const blocked=await ui.evaluate(async()=>{try{await pfDesktop.fetch({id:'test',url:'https://play.livepokemap.com/api/auth/login',method:'POST',body:'{}'});return false;}catch{return true;}});assert.equal(blocked,true);
- await ui.evaluate(()=>pfDesktop.open('inventory'));
- await new Promise(r=>setTimeout(r,700));const inventory=(await app.windows()).find(w=>w.url().includes('dashboard.html'));assert.ok(inventory);
- await inventory.waitForSelector('#finder-run',{state:'attached'});assert.equal(await inventory.evaluate(()=>location.origin),await ui.evaluate(()=>location.origin));
+ const workspaceId=await app.evaluate(()=>global.__pfTest.getConsole().id);
+ async function navigate(name){
+  await ui.locator(`.desktop-navigation [data-open="${name}"]`).click();
+  await ui.waitForURL(name==='console'?'**/popup.html':name==='settings'?'**/desktop.html':'**/dashboard.html');
+  await ui.waitForFunction(()=>typeof globalThis.pfDesktopBeforeNavigate==='function');
+  if(name==='console')await ui.waitForFunction(()=>document.querySelector('#view-main')?.hidden===false);
+  assert.equal(await app.evaluate(()=>global.__pfTest.getConsole().id),workspaceId);
+  assert.equal((await app.windows()).length,2,'one workspace window plus hidden engine only');
+ }
+ await ui.locator('[data-tab="fleet"]').click();await ui.locator('#fleet-soak-min').fill('13');
+ await navigate('inventory');const inventory=ui;
+ await inventory.waitForSelector('#finder-run',{state:'attached'});
  await verifySecondaryLayout(app,inventory,path.join(root,'qa'),'warehouse');
- const settingsOpened=app.waitForEvent('window');
- await ui.evaluate(()=>pfDesktop.open('settings'));
- const settingsWindow=await settingsOpened;await settingsWindow.waitForURL('**/desktop.html');
+ await navigate('settings');const settingsWindow=ui;
  assert.ok(settingsWindow);await settingsWindow.waitForSelector('#installed-version');
  await verifySecondaryLayout(app,settingsWindow,path.join(root,'qa'),'settings');
  assert.ok((await settingsWindow.locator('#installed-version').textContent()).includes(status.version));
  await settingsWindow.locator('#update-check').click();
- await settingsWindow.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('0.1.5'));
+ await settingsWindow.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('0.1.6'));
  assert.equal(await settingsWindow.locator('#update-download').isVisible(),true);
  await settingsWindow.locator('#update-download').click();
  await settingsWindow.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('下载完成'));
  assert.equal(await settingsWindow.locator('#update-install').isVisible(),true);
  await settingsWindow.screenshot({path:path.join(root,'qa/settings-update-downloaded.png')});
- await settingsWindow.close();
+ await navigate('console');
+ assert.equal(await ui.locator('#fleet-soak-min').inputValue(),'13');
+ assert.equal(await ui.locator('[data-tab="fleet"]').getAttribute('class').then(c=>c.includes('active')),true);
+ await ui.evaluate(()=>globalThis.workspaceSentinel=123);
+ for(let i=0;i<3;i++)await ui.locator('.desktop-navigation [data-open="console"]').click();
+ assert.equal(await ui.evaluate(()=>globalThis.workspaceSentinel),123);
+
  const candy=await ui.evaluate(()=>chrome.runtime.sendMessage({cmd:'inventoryCandyPrepare',credentialId:1}));assert.equal(candy.ok,false);
  let engine=(await app.windows()).find(w=>w.url().includes('engine.html'));
  const run=await ui.evaluate(()=>chrome.runtime.sendMessage({cmd:'startFleet',cfg:{poolIds:[1],batchSize:1,autoBatchSize:false,loops:1,tether:false,onboardEnabled:false,specialResearchEnabled:false,coordEnabled:false,taskTypes:['raider'],taskGapMs:0,soakMs:600000,earlyExit:false,battleFinish:{mode:'timer'}}}));assert.equal(run.ok,true,run.error);
@@ -64,6 +77,8 @@ try{
  const blockedUpdate=await ui.evaluate(()=>pfDesktop.call('update.install'));
  assert.equal(blockedUpdate.phase,'downloaded');assert.ok(blockedUpdate.message.includes('轮换'));
  const beforeCrash=(await ui.evaluate(()=>chrome.runtime.sendMessage({cmd:'getFleet'}))).data;
+ await navigate('inventory');await navigate('settings');await navigate('console');
+ assert.equal((await ui.evaluate(()=>chrome.runtime.sendMessage({cmd:'getFleet'}))).data.id,beforeCrash.id);
  console.log('Checkpoint before crash:',beforeCrash.phase,beforeCrash.batch.taskCount);
  await app.evaluate(()=>global.__pfTest.crash());
  await new Promise(r=>setTimeout(r,3500));
@@ -75,6 +90,7 @@ try{
  const stopped=await ui.evaluate(()=>chrome.runtime.sendMessage({cmd:'stopFleet'}));assert.equal(stopped.ok,true,stopped.error);
  await poll(ui,async()=> (await chrome.runtime.sendMessage({cmd:'getFleet'})).data?.stopCleanup?.done===true);
  await engine.evaluate(async()=>{const m=await import('./core/lib/inventory_db.js'.replace('./core','../core'));await m.replaceAccountSnapshot({account:{credentialId:'1',label:'Desktop QA',capturedAt:Date.now()},pokemon:[{key:'1:123',credentialId:'1',speciesId:25,instanceId:'123',name:'Pikachu',nameKey:'pikachu',cp:200,iv:100,shiny:1}],items:{}});});
+ await navigate('inventory');
  assert.equal(await inventory.evaluate(async()=>{const m=await import('../lib/inventory_db.js');return (await m.getAccountSnapshot('1')).pokemon.length;}),1);
  await inventory.locator('[data-view="finder"]').click();await inventory.locator('#finder-run').click();await inventory.screenshot({path:path.join(root,'qa/desktop-inventory.png')});
  const backupPath=path.join(data,'test-backup');fs.mkdirSync(backupPath);
@@ -110,15 +126,25 @@ try{
  await app.evaluate(({dialog},p)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[p]});},configPath);
  const restored=await ui.evaluate(()=>pfDesktop.call('settings.import'));assert.ok(restored.count>=1);
  assert.equal(await ui.evaluate(async()=>(await chrome.storage.local.get('pokefleet_theme')).pokefleet_theme),'light');
+ await navigate('console');
  await app.evaluate(()=>global.__pfTest.getConsole().close());
  assert.equal(await app.evaluate(()=>global.__pfTest.getEngine().isDestroyed()),false);
  await app.evaluate(()=>global.__pfTest.showConsole());
  console.log('Electron smoke: login, REST dispatch, crash checkpoint recovery, full cleanup, shared IndexedDB, Finder, native JSON/ZIP backup/restore, configuration import, IPC rejection and hidden-engine lifetime PASS');
  await quitApplication();
- app=await launch();await app.firstWindow();const reopened=(await app.windows()).find(w=>w.url().includes('popup.html'));
+ app=await launch(process.platform==='darwin');await app.firstWindow();const reopened=(await app.windows()).find(w=>w.url().includes('popup.html'));
  await poll(reopened,async()=> (await pfDesktop.call('desktop.status')).ready);
  assert.equal(await reopened.evaluate(async()=>(await chrome.storage.local.get('qa')).qa),42);
  assert.equal(await reopened.evaluate(async()=> (await (await import('../lib/inventory_db.js')).getAccountSnapshot('1')).pokemon.length),1);
  console.log('Full application restart: SQLite settings and inventory retained PASS');
+ if(process.platform==='darwin'){
+  await reopened.locator('.desktop-navigation [data-open="settings"]').click();await reopened.waitForURL('**/desktop.html');
+  await reopened.locator('#update-check').click();await reopened.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('0.1.6'));
+  await reopened.locator('#update-download').click();await reopened.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('下载完成'));
+  assert.equal(await reopened.locator('#update-install').isVisible(),false);
+  assert.equal(await reopened.locator('#update-open').isVisible(),true);
+  await reopened.screenshot({path:path.join(root,'qa/settings-mac-dmg.png')});
+ }
+
  await quitApplication();
 }catch(error){console.error(error);throw error;}finally{if(app)app.process().kill('SIGKILL');x?.kill();}

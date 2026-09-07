@@ -5,11 +5,16 @@ on:
       release_repository:
         description: 'Approved public binary repository (owner/name; never the private source repo)'
         required: true
+        default: 'Richard202019Wang/pokefleet-releases'
         type: string
       include_macos:
-        description: 'Build Developer ID signed and notarized macOS updates (requires signing secrets)'
+        description: 'Build macOS DMG and ZIP for both architectures'
         type: boolean
         default: true
+      mac_signed:
+        description: 'Optional: use Developer ID signing and notarization (otherwise manual DMG install)'
+        type: boolean
+        default: false
       publish:
         description: 'Publish to installed apps now (false creates a reviewable draft release)'
         type: boolean
@@ -61,8 +66,14 @@ jobs:
       - name: Build Windows installer and update manifest
         if: runner.os == 'Windows'
         run: npx electron-builder --config electron-builder.cjs --win nsis zip --x64 --publish never
+      - name: Build macOS DMGs for manual installation (no Apple account needed)
+        if: runner.os == 'macOS' && inputs.include_macos && !inputs.mac_signed
+        run: |
+          npx electron-builder --config electron-builder.cjs --mac dmg zip --x64 --arm64 --publish never
+          codesign --verify --deep --strict "dist/mac/PokeFleet Desktop.app"
+          codesign --verify --deep --strict "dist/mac-arm64/PokeFleet Desktop.app"
       - name: Build signed and notarized macOS installers and update manifest
-        if: runner.os == 'macOS' && inputs.include_macos
+        if: runner.os == 'macOS' && inputs.include_macos && inputs.mac_signed
         env:
           POKEFLEET_MAC_SIGNED: '1'
           CSC_LINK: ${{ secrets.MAC_CSC_LINK }}

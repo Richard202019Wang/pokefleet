@@ -15,7 +15,7 @@ Do not commit account exports, backups, tokens, credentials, database files, or 
 
 ## Current work
 
-Desktop 0.1.4 adds in-app updates. The release channel and Mac signing are not yet provisioned; see [setup and delivery limits](docs/DESKTOP_UPDATES.md).
+Desktop 0.1.5 adds a single workspace window and certificate-free Mac DMG downloads. Public release publication is still required; see [setup and delivery limits](docs/DESKTOP_UPDATES.md).
 
 The desktop runtime reuses the extension business core and provides native storage, scheduling, IPC, OAuth and backup adapters. See [migration and usage](docs/DESKTOP_MIGRATION.md), [verified progress](docs/DESKTOP_PROGRESS.md), and [Desktop 0.1.3 delivery](docs/DESKTOP_RELEASE_0.1.3.md). Native Windows/macOS CI exercises real Electron windows with a mock backend and builds installation packages. This is a desktop test build; real LPM accounts, OS credential-store permissions and personal cloud authorization still require acceptance on the user's device.
 

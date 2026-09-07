@@ -14,6 +14,7 @@ function verifyRelease(directory,version,includeMac){
   if(!info.files.some(f=>f.url.endsWith(name==='latest.yml'?'.exe':'.zip')))throw new Error(`Missing installable asset: ${name}`);
   if(name==='latest-mac.yml'&&!info.files.some(f=>/arm64.*\.zip$/.test(f.url)))throw new Error('Missing Apple Silicon update ZIP');
   if(name==='latest-mac.yml'&&!info.files.some(f=>!/arm64/.test(f.url)&&f.url.endsWith('.zip')))throw new Error('Missing Intel update ZIP');
+  if(name==='latest-mac.yml')for(const arm of [true,false])if(!info.files.some(f=>f.url.endsWith('.dmg')&&/arm64/.test(f.url)===arm))throw new Error('Missing architecture-specific DMG');
  }
  return manifests;
 }

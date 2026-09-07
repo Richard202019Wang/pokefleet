@@ -61,7 +61,24 @@ sidebar.querySelector('.desktop-sidebar-bottom').prepend(updateNotice);
 updateNotice.addEventListener('click',()=>pfDesktop.open('settings'));
 function showUpdateNotice(s){
  updateNotice.hidden=!s.version;
- updateNotice.textContent=s.phase==='downloaded'?'更新已下载 · 重启安装':s.phase==='downloading'?`更新下载中 ${Math.floor(s.percent)}%`:`新版本 ${s.version}`;
+ updateNotice.textContent=s.phase==='downloaded'?(s.manualInstall?'更新已下载 · 打开 DMG':'更新已下载 · 重启安装'):s.phase==='downloading'?`更新下载中 ${Math.floor(s.percent)}%`:`新版本 ${s.version}`;
 }
 pfDesktop.on.addListener(event=>{if(event.type==='update')showUpdateNotice(event.state);});
 pfDesktop.call('update.status').then(showUpdateNotice).catch(()=>{});
+
+// Persist the active section and allow the core's 300 ms form save to finish
+// before main navigates this same window. Storage IPC is a final write barrier.
+globalThis.pfDesktopBeforeNavigate=async()=>{
+ if(page==='console')sessionStorage.setItem('pf-desktop-console-tab',document.querySelector('.tab-btn.active')?.dataset.tab||'accounts');
+ document.activeElement?.blur?.();
+ await new Promise(resolve=>setTimeout(resolve,350));
+ await chrome.storage.local.get('pokefleet_fleet_form');
+};
+if(page==='console'){
+ const selected=sessionStorage.getItem('pf-desktop-console-tab');
+ if(['accounts','inventory','import','presets','jobs','fleet'].includes(selected)){
+  const restore=()=>{if(document.querySelector('#view-main')?.hidden===false){document.querySelector(`[data-tab="${selected}"]`)?.click();observer.disconnect();clearTimeout(timer);}};
+  const observer=new MutationObserver(restore);observer.observe(document.querySelector('#view-main'),{attributes:true,attributeFilter:['hidden']});
+  const timer=setTimeout(()=>observer.disconnect(),30000);restore();
+ }
+}

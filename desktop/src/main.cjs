@@ -6,13 +6,14 @@ const {GoogleOAuth,SCOPE}=require('./oauth.cjs');const {LocalBackup,atomicJSON}=
 const {stopAndWait}=require('./shutdown.cjs');
 const {DesktopFiles}=require('./files.cjs');
 const {UpdateService,idleForUpdate}=require('./updater.cjs');
+const {DmgUpdater}=require('./dmg-updater.cjs');
 protocol.registerSchemesAsPrivileged([{scheme:'app',privileges:{standard:true,secure:true,supportFetchAPI:true,stream:true}}]);
 const root=path.resolve(__dirname,'..');const PROFILE='primary';
 const coreVersion=JSON.parse(fs.readFileSync(path.join(root,'core','manifest.json'),'utf8')).version;
 const TEST_MODE=!app.isPackaged&&process.env.POKEFLEET_TEST_MODE==='1';
 app.setName('PokeFleet Desktop');
 if(TEST_MODE&&process.env.POKEFLEET_TEST_DATA)app.setPath('userData',process.env.POKEFLEET_TEST_DATA);
-let store,scheduler,engine,consoleWindow,quitting=false,restarts=0,ready=false,blocker,oauth,backup,backupTimer,tray,quitBusy=false,closingForCleanup=false,closingForUpdate=false,files,updates;
+let store,scheduler,engine,consoleWindow,quitting=false,restarts=0,ready=false,blocker,oauth,backup,backupTimer,tray,quitBusy=false,closingForCleanup=false,closingForUpdate=false,files,updates,navigation=Promise.resolve(),workspacePage;
 const contexts=new Map(),pending=new Map();let sequence=0;
 const network=new NetworkGateway();
 if(TEST_MODE&&process.env.POKEFLEET_FAKE_API){network.fetcher=require('../test/fake-api.cjs').fetch;}
@@ -35,13 +36,25 @@ function secureWindow(role,page,show=true) {
 }
 function openURL(url) {
  const u=new URL(url);
- if(u.protocol==='app:'&&u.host==='pokefleet'){if(u.pathname.startsWith('/core/inventory/')||u.pathname==='/desktop.html')secureWindow('ui',u.pathname.slice(1)+u.search+u.hash);return;}
+ if(u.protocol==='app:'&&u.host==='pokefleet'){if(u.pathname==='/core/inventory/dashboard.html'||u.pathname==='/desktop.html')return showWorkspace(u.pathname.slice(1)+u.search+u.hash);return;}
  if(u.protocol==='https:')shell.openExternal(url);
 }
-function showConsole(){if(!consoleWindow||consoleWindow.isDestroyed()){
- consoleWindow=secureWindow('ui','core/popup/popup.html');
- consoleWindow.on('close',e=>{if(!quitting){e.preventDefault();consoleWindow.hide();}});
- }consoleWindow.show();consoleWindow.focus();}
+function showWorkspace(page='core/popup/popup.html'){
+ const run=async()=>{
+  if(!consoleWindow||consoleWindow.isDestroyed()){
+   consoleWindow=secureWindow('ui',page);workspacePage=page;
+   consoleWindow.on('close',e=>{if(!quitting){e.preventDefault();consoleWindow.hide();}});
+  }else if(workspacePage!==page){
+   await consoleWindow.webContents.executeJavaScript('globalThis.pfDesktopBeforeNavigate?.()');
+   const owner=consoleWindow.webContents.id;
+   await files?.closeOwner(owner);
+   await consoleWindow.loadURL('app://pokefleet/'+page);workspacePage=page;
+  }
+  consoleWindow.show();consoleWindow.focus();
+ };
+ const request=navigation.then(run);navigation=request.catch(error=>{console.error('Workspace navigation failed:',error.message);});return request;
+}
+function showConsole(){return showWorkspace();}
 function startEngine(){ready=false;engine=secureWindow('engine','engine.html',false);
  engine.webContents.on('render-process-gone',()=>{ready=false;failPending();if(quitting)return;
   if(restarts++<3)setTimeout(()=>{engine.destroy();startEngine();},3000);
@@ -91,8 +104,13 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
   }
   function releaseUpdate(){if(!closingForUpdate)return;closingForUpdate=false;quitting=false;if(ready)scheduler.enable(PROFILE);}
   const fakeUpdates=TEST_MODE&&process.env.POKEFLEET_FAKE_UPDATES==='1';
-  updates=new UpdateService({updater:fakeUpdates?new (require('../test/fake-updater.cjs'))():TEST_MODE?null:require('electron-updater').autoUpdater,packaged:fakeUpdates||app.isPackaged,platform:process.platform,
-   config:fakeUpdates?{repository:'qa/releases',macSigned:true}:require('../package.json').pokefleetUpdates,version:app.getVersion(),logFile:path.join(app.getPath('userData'),'logs','updater.log'),
+  const updateConfig=require('../package.json').pokefleetUpdates??{};
+  updates=new UpdateService({updater:fakeUpdates?new (require('../test/fake-updater.cjs'))():TEST_MODE?null:process.platform==='darwin'&&updateConfig.macSigned!==true?new DmgUpdater():require('electron-updater').autoUpdater,packaged:fakeUpdates||app.isPackaged,platform:process.platform,
+   config:fakeUpdates?{repository:'qa/releases',macSigned:process.env.POKEFLEET_FAKE_DMG!=='1'}:updateConfig,version:app.getVersion(),logFile:path.join(app.getPath('userData'),'logs','updater.log'),
+   openInstaller:async file=>{
+    if(!file||path.extname(file).toLowerCase()!=='.dmg'||!fs.existsSync(file))throw new Error('下载的 DMG 已被移动或删除，请重新检查下载。');
+    const error=await shell.openPath(file);if(error)throw new Error(error);
+   },
    prepareInstall:async()=>{
     if(quitBusy||closingForCleanup||!ready)throw new Error('后台尚未就绪或正在退出，请稍后再试。');
     await assertUpdateIdle();
@@ -112,6 +130,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
     if(method==='update.check')return updates.check();
     if(method==='update.download')return updates.download();
     if(method==='update.install')return updates.install();
+    if(method==='update.open')return updates.openDownloaded();
     throw new Error('Unknown update method');
    }
    if(closingForUpdate&&(method==='fetch'||(c.role==='ui'&&!['desktop.status','platform','storage.get','open'].includes(method))))throw new Error('正在准备安装更新，请稍候。');
@@ -140,8 +159,8 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
     if(login&&r.status>=200&&r.status<300&&username)store.set(p,'desktop',{identity:username});
     return r;
    }
-   if(method==='open'){if(args.page==='console'){showConsole();return;}if(args.page==='settings'){secureWindow('ui','desktop.html');return;}
-    openURL(args.url??'app://pokefleet/core/inventory/dashboard.html');return;}
+   if(method==='open'){if(args.page==='console')return showConsole();if(args.page==='settings')return showWorkspace('desktop.html');
+    return openURL(args.url??'app://pokefleet/core/inventory/dashboard.html');}
    if(method==='oauth'){
     if(c.role!=='engine')throw new Error('请从仓库中心连接 Google Drive');
     const u=new URL(args.url);if(u.origin!=='https://accounts.google.com'||u.searchParams.get('scope')!==SCOPE)throw new Error('无效的 Google 授权请求');
@@ -168,7 +187,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
      const r=await dialog.showSaveDialog({title:'导出桌面配置',defaultPath:'PokeFleetSettings.json',filters:[{name:'PokeFleet 配置',extensions:['json']}]});
      if(r.canceled)return false;await atomicJSON(r.filePath,value);return true;}
     const f=store.get(p,'local','pokefleet_fleet').pokefleet_fleet,jobs=store.get(p,'local','pokefleet_jobs').pokefleet_jobs??[];
-    if((f&&(['running','waiting'].includes(f.state)||(f.state==='stopped'&&!f.teardownDone)))||jobs.some(j=>j.state==='running'))throw new Error('请先停止所有轮换和作业后导入配置');
+    if((f&&(['running','waiting'].includes(f.state)||(f.state==='stopped'&&!f.teardownDone)))||Object.values(jobs).some(j=>['running','waiting'].includes(j.state)))throw new Error('请先停止所有轮换和作业后导入配置');
     const r=await dialog.showOpenDialog({title:'导入插件/桌面配置',properties:['openFile'],filters:[{name:'PokeFleet 配置',extensions:['json']}]});if(r.canceled)return false;
     const st=await fs.promises.stat(r.filePaths[0]);if(st.size>32*1024*1024)throw new Error('配置文件超过 32MB；库存请从仓库恢复 ZIP');
     const values=portable.importPortableSettings(JSON.parse(await fs.promises.readFile(r.filePaths[0],'utf8')));
@@ -181,9 +200,9 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
   });
   ipcMain.on('pf:response',(e,{id,value})=>{try{if(verify(e).role!=='engine')return;const p=pending.get(id);if(p){pending.delete(id);clearTimeout(p.timer);p.resolve(value);}}catch{}});
   ipcMain.on('pf:abort',(e,id)=>{try{verify(e);network.abort(e.sender.id,id);}catch{}});
-  Menu.setApplicationMenu(Menu.buildFromTemplate([{label:'PokeFleet',submenu:[{label:'控制台',click:showConsole},{label:'仓库中心',click:()=>secureWindow('ui','core/inventory/dashboard.html')},{label:'桌面设置与迁移',click:()=>secureWindow('ui','desktop.html')},{type:'separator'},{label:'退出…',click:()=>quitSafely()}]},{role:'editMenu'},{role:'viewMenu'},{role:'windowMenu'}]));
-  if(!TEST_MODE){tray=new Tray(nativeImage.createFromPath(path.join(root,'core/icons/icon128.png')).resize({width:20,height:20}));tray.setToolTip('PokeFleet Desktop');tray.setContextMenu(Menu.buildFromTemplate([{label:'打开控制台',click:showConsole},{label:'仓库中心',click:()=>secureWindow('ui','core/inventory/dashboard.html')},{label:'退出…',click:()=>quitSafely()}]));tray.on('double-click',showConsole);}
-  startEngine();showConsole();updates.start();
+  Menu.setApplicationMenu(Menu.buildFromTemplate([{label:'PokeFleet',submenu:[{label:'控制台',click:showConsole},{label:'仓库中心',click:()=>showWorkspace('core/inventory/dashboard.html')},{label:'桌面设置与迁移',click:()=>showWorkspace('desktop.html')},{type:'separator'},{label:'退出…',click:()=>quitSafely()}]},{role:'editMenu'},{role:'viewMenu'},{role:'windowMenu'}]));
+  if(!TEST_MODE){tray=new Tray(nativeImage.createFromPath(path.join(root,'core/icons/icon128.png')).resize({width:20,height:20}));tray.setToolTip('PokeFleet Desktop');tray.setContextMenu(Menu.buildFromTemplate([{label:'打开控制台',click:showConsole},{label:'仓库中心',click:()=>showWorkspace('core/inventory/dashboard.html')},{label:'退出…',click:()=>quitSafely()}]));tray.on('double-click',showConsole);}
+  startEngine();await showConsole();updates.start();
   if(TEST_MODE)global.__pfTest={sendEngine,store,showConsole,getEngine:()=>engine,getConsole:()=>consoleWindow,
     quit:()=>{quitting=true;app.quit();},crash:()=>engine.webContents.forcefullyCrashRenderer()};
  }).catch(e=>{console.error('PokeFleet startup failed:',e);if(!TEST_MODE)dialog.showErrorBox('PokeFleet 启动失败',e.message);quitting=true;app.quit();});

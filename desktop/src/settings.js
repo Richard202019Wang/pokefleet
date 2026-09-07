@@ -5,11 +5,12 @@ function showUpdate(s){
  document.querySelector('#update-checked').textContent=s.lastCheckedAt?`最近检查：${new Date(s.lastCheckedAt).toLocaleString()}`:'';
  const progress=document.querySelector('#update-progress');progress.hidden=s.phase!=='downloading';progress.value=s.percent;
  const check=document.querySelector('#update-check');check.disabled=!s.enabled||s.busy||['downloaded','installing'].includes(s.phase);
- const download=document.querySelector('#update-download');download.hidden=!s.version||!['available','error'].includes(s.phase);download.disabled=!s.canInstall||s.busy;
- const install=document.querySelector('#update-install');install.hidden=!['downloaded','installing'].includes(s.phase);install.disabled=s.busy||s.phase==='installing';
+ const download=document.querySelector('#update-download');download.hidden=!s.version||!['available','error'].includes(s.phase);download.disabled=!s.canDownload||s.busy;
+ const install=document.querySelector('#update-install');install.hidden=s.manualInstall||!['downloaded','installing'].includes(s.phase);install.disabled=s.busy||s.phase==='installing';
+ const open=document.querySelector('#update-open');open.hidden=!s.manualInstall||s.phase!=='downloaded';open.disabled=s.busy;
 }
 pfDesktop.on.addListener(event=>{if(event.type==='update')showUpdate(event.state);});
-for(const name of ['check','download','install'])document.querySelector('#update-'+name).addEventListener('click',async e=>{
+for(const name of ['check','download','install','open'])document.querySelector('#update-'+name).addEventListener('click',async e=>{
  e.currentTarget.disabled=true;
  try{showUpdate(await pfDesktop.call('update.'+name));}catch(error){showUpdate(await pfDesktop.call('update.status'));document.querySelector('#update-state').textContent=error.message;}
 });

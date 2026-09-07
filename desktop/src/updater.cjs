@@ -18,18 +18,18 @@ function idleForUpdate({fleet,jobs,capture,requests}){
 // Only the main process owns the provider and installer. Renderer input never
 // chooses a feed, download URL, token or file to execute.
 class UpdateService extends EventEmitter{
- constructor({updater,packaged,platform,config={},version,logFile,prepareInstall=async()=>{},releaseInstall=()=>{},beginInstall=()=>{},checkTimeoutMs=90000,downloadTimeoutMs=30*60*1000}){
-  super();Object.assign(this,{updater,prepareInstall,releaseInstall,beginInstall,logFile,checkTimeoutMs,downloadTimeoutMs});
+ constructor({updater,packaged,platform,config={},version,logFile,prepareInstall=async()=>{},releaseInstall=()=>{},beginInstall=()=>{},openInstaller=async()=>{},checkTimeoutMs=90000,downloadTimeoutMs=30*60*1000}){
+  super();Object.assign(this,{updater,prepareInstall,releaseInstall,beginInstall,openInstaller,logFile,checkTimeoutMs,downloadTimeoutMs});
   const reason=updateSupport({packaged,platform,config});
   this.state={phase:reason?'disabled':'idle',message:reason||'启动后自动检查更新，也可手动检查。',currentVersion:version,version:null,percent:0,lastCheckedAt:null,
-   enabled:!reason,canInstall:!reason&&(platform!=='darwin'||config.macSigned===true),installHint:platform==='darwin'&&config.macSigned!==true?'此 Mac 安装包尚未使用正式签名，暂不能自动安装更新。':''};
+   enabled:!reason,canDownload:!reason,manualInstall:platform==='darwin'&&config.macSigned!==true,canInstall:!reason&&(platform!=='darwin'||config.macSigned===true),installHint:platform==='darwin'&&config.macSigned!==true?'下载 DMG 后，先结束任务并退出 PokeFleet，再将新版拖入“应用程序”替换。':''};
   if(!updater||reason)return;
   updater.autoDownload=false;updater.autoInstallOnAppQuit=false;updater.allowPrerelease=false;updater.allowDowngrade=false;updater.disableWebInstaller=true;
   updater.logger={info:m=>this.log(m),warn:m=>this.log(m),error:m=>this.log(m),debug:()=>{}};
   updater.on('update-available',info=>{if(this.operation==='check'&&!this.expired)this.set({phase:'available',version:info.version,message:`发现新版本 ${info.version}`,percent:0});});
   updater.on('update-not-available',()=>{if(this.operation==='check'&&!this.expired)this.set({phase:'current',version:null,message:'当前已是最新版本。',percent:0});});
   updater.on('download-progress',p=>{if(this.operation==='download'&&!this.expired)this.set({phase:'downloading',percent:Math.max(0,Math.min(100,Number(p.percent)||0)),message:'正在下载安装包…'},false);});
-  updater.on('update-downloaded',info=>{if(this.operation==='download'&&!this.expired)this.set({phase:'downloaded',version:info.version,percent:100,message:'下载完成，结束任务后可重启安装。'});});
+  updater.on('update-downloaded',info=>{if(this.operation==='download'&&!this.expired)this.set({phase:'downloaded',version:info.version,percent:100,message:this.state.manualInstall?'DMG 下载完成，点击打开安装包。':'下载完成，结束任务后可重启安装。'});});
   updater.on('error',e=>{if(!this.expired)this.fail(e);});
  }
  snapshot(){return {...this.state,busy:!!this.operation};}
@@ -65,11 +65,16 @@ class UpdateService extends EventEmitter{
  }
  async download(){
   if(this.operation)return this.snapshot();
-  if(!this.state.canInstall)throw new Error(this.state.installHint||this.state.message);
+  if(!this.state.canDownload)throw new Error(this.state.message);
   if(!this.state.version||!['available','error'].includes(this.state.phase))throw new Error('请先检查新版本。');
   const {CancellationToken}=require('builder-util-runtime');this.cancellation=new CancellationToken();
   this.set({phase:'downloading',message:'正在下载安装包…',percent:0});
   await this.run('download',()=>this.updater.downloadUpdate(this.cancellation));
+  return this.snapshot();
+ }
+ async openDownloaded(){
+  if(this.operation||this.state.phase!=='downloaded'||!this.state.manualInstall)throw new Error('DMG 安装包尚未下载完成。');
+  try{await this.openInstaller(this.updater.dmgPath);}catch(error){this.fail(error);}
   return this.snapshot();
  }
  async install(){

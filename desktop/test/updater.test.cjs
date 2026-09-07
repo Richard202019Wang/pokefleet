@@ -13,9 +13,9 @@ test('checks do not download or install; verified download waits for explicit in
  const progress=[];s.on('change',state=>progress.push(state.percent));await s.download();assert.ok(progress.includes(42));assert.equal(s.snapshot().phase,'downloaded');assert.equal(u.installs,undefined);
  await s.check();assert.equal(u.checks,1);await s.install();assert.equal(prepared,1);assert.equal(begun,1);assert.equal(u.installs,1);assert.deepEqual(u.installArgs,[false,true]);
 });
-test('missing feed/dev builds cannot check, unsigned Mac can discover but cannot install',async()=>{
+test('missing feed/dev builds cannot check, unsigned Mac downloads a DMG for manual installation',async()=>{
  for(const options of [{packaged:false},{config:{}},{platform:'linux'}]){const {service:s,updater:u}=setup(options);await s.check();assert.equal(s.snapshot().phase,'disabled');assert.equal(u.checks,undefined);await assert.rejects(s.download());}
- const {service:s,updater:u}=setup({platform:'darwin'});await s.check();assert.equal(s.snapshot().phase,'available');await assert.rejects(s.download(),/正式签名/);assert.equal(u.downloads,undefined);
+ const {service:s,updater:u}=setup({platform:'darwin'});await s.check();assert.equal(s.snapshot().phase,'available');await s.download();assert.equal(u.downloads,1);assert.equal(s.snapshot().manualInstall,true);await assert.rejects(s.install());let opened;s.openInstaller=async file=>{opened=file;};u.dmgPath='/cached/update.dmg';await s.openDownloaded();assert.equal(opened,u.dmgPath);assert.equal(u.installs,undefined);
 });
 test('error without throw becomes visible and download can retry; no duplicate downloads',async()=>{
  const {service:s,updater:u}=setup();await s.check();let release;u.downloadUpdate=()=>new Promise(resolve=>{release=resolve;});
