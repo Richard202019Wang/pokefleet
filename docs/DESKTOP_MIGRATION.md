@@ -47,8 +47,8 @@ Google API 自动备份继续从仓库控制。桌面程序需要 **Desktop app*
 
 ## 验证范围
 
-已通过 12 项桌面适配器测试及原业务核心的 24 个 Node 回归脚本。在 Linux、本次 Windows 和 macOS 的 CI 环境中运行了真实 Electron 窗口联调：模拟 LPM 登录、REST 派发、收队、引擎崩溃恢复、关闭窗口后后台继续、配置导入，以及真实 IndexedDB 和本地 JSON/ZIP 备份恢复；完整退出并重新启动后也检查了配置与库存仍在。
+当前 0.1.2 已通过 12 项桌面适配器测试及业务核心的 24 个 Node 回归脚本。在本次 Windows 和 macOS 的 CI 环境中运行了真实 Electron 窗口联调：模拟 LPM 登录、REST 派发、收队、引擎崩溃恢复、关闭窗口后后台继续、配置导入，以及真实 IndexedDB 和本地 JSON/ZIP 备份恢复；完整退出并重新启动后也检查了配置与库存仍在。早期 0.1.0 另在 Linux 完成过窗口联调。
 
 Windows x64 安装器与 ZIP、macOS Intel 和 Apple Silicon 的 DMG/ZIP 均由对应系统的 GitHub Actions 构建；两个 Mac 应用通过 ad-hoc 签名检查。此签名不等同于 Apple Developer 公证；首次打开如被系统拦截，可在系统设置的“隐私与安全性”中允许该应用。Windows 包未配置商业代码签名，首次启动可能出现系统提示。
 
-测试使用模拟 LPM 和测试密钥，未验证你的真实账号、系统钥匙串权限、扣糖结果或个人云盘。Google 授权的 PKCE、state、scope 与刷新路径使用模拟 Token 服务验证；个人 Google 授权、WPS 客户端云端同步和首次实站小批运行仍需在你的设备上验收。它是首个桌面测试版，不应把自动化通过理解为所有实站场景都已验证。
+测试使用模拟 LPM 和测试密钥，未验证你的真实账号、系统钥匙串权限、扣糖结果或个人云盘。Google 授权的 PKCE、state、scope 与刷新路径使用模拟 Token 服务验证；个人 Google 授权、WPS 客户端云端同步和首次实站小批运行仍需在你的设备上验收。它仍是桌面测试版，不应把自动化通过理解为所有实站场景都已验证。

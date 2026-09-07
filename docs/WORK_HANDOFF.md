@@ -2,7 +2,7 @@
 
 User: Richard. Continue the earlier desktop migration, repair silent Fleet hangs during LPM updates, and save completed stages to GitHub.
 
-The original four desktop migration stages were already complete at 92d9c8f. This task reproduced lost safety wakeups and maintenance HTML incorrectly accepted as success. During work, main advanced to b10e167 and d6aa0f7. Both have been integrated; none of their fixes were discarded.
+The original four desktop migration stages were already complete at 92d9c8f. This task reproduced lost safety wakeups and maintenance HTML incorrectly accepted as success. During work, main advanced to b10e167, d6aa0f7 and the documentation-only fc591dc. All have been integrated; none of their fixes or release records were discarded. The fc591dc documentation integration does not change the tested runtime or installers.
 
 Current review branch: codex/lpm-recovery-v1.11.11 (the historical branch name is retained). Final versions: extension 1.11.12, Desktop 0.1.2. Implementation head: b6ee9f22d4a7963e2557abc0861249b5dc7bfbfb. PR: https://github.com/Richard202019Wang/pokefleet/pull/1 .
 
