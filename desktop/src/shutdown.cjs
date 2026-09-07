@@ -1,0 +1,17 @@
+'use strict';
+const settled=f=>!f||f.state==='done'||(f.state==='stopped'&&f.stopCleanup?.done===true);
+async function stopAndWait(send,{timeoutMs=300000,clock=Date.now,delay=ms=>new Promise(r=>setTimeout(r,ms))}={}){
+ const state=await send({cmd:'getState'});
+ if(!state.ok)throw new Error(state.error||'无法确认当前作业');
+ if(state.data.jobs?.some(j=>['running','waiting'].includes(j.state)))throw new Error('还有独立作业运行，请先在任务页停止作业，再退出');
+ const stop=await send({cmd:'stopInventoryCapture'});if(!stop.ok)throw new Error(stop.error);
+ const result=await send({cmd:'stopFleet'});if(!result.ok)throw new Error(result.error);
+ const deadline=clock()+timeoutMs;
+ for(;;){
+  const current=await send({cmd:'getFleet'});if(!current.ok)throw new Error(current.error);
+  if(settled(current.data))return;
+  if(clock()>=deadline)throw new Error('收队尚未确认完成，程序继续运行。请查看收队日志后再退出');
+  await delay(1000);
+ }
+}
+module.exports={settled,stopAndWait};

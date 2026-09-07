@@ -6,6 +6,12 @@
 
 源码仍以扩展目录为核心真源，桌面构建自动复制，不手工维护两套 Fleet/Candy/Research 代码。此阶段是工程检查点，尚不能声称全部功能经过桌面验证。
 
-后续阶段：桌面核心联调；设置/迁移/备份与桌面 Google OAuth；跨平台构建和验证。
+## 阶段二：核心桌面联调
+
+已通过实际 Electron 窗口联调（模拟 LPM）：登录、REST 上号与派发、完整收队、强制崩溃后的原批次断点恢复、窗口关闭后任务引擎存活、仓库 IndexedDB 跨窗口访问、Finder 页面及 IPC 权限拒绝。桌面请求适配支持 JSON、二进制及 multipart，不自动重放扣糖请求。
+
+原业务核心的 21 个 Node 回归脚本全部通过；修正一个遗留测试写死旧版本号的问题。迁移/备份代码已接入，继续验证恢复流程与跨平台打包。
+
+后续阶段：迁移/备份完整流程；跨平台构建和交付验证。
 
 设计参考：[Electron context isolation](https://www.electronjs.org/docs/latest/tutorial/context-isolation)、[session partition](https://www.electronjs.org/docs/latest/api/session)、[safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage)、[custom protocol](https://www.electronjs.org/docs/latest/api/protocol)。

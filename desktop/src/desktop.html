@@ -1,1 +1,13 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>PokeFleet 桌面设置</title><link rel="stylesheet" href="desktop.css"></head><body><nav class="desktop-nav"><b>PokeFleet Desktop</b><button data-open="console">控制台</button><button data-open="inventory">仓库</button></nav><main style="padding:32px;max-width:960px;margin:auto"><h1>桌面设置与数据迁移</h1><p id="status">读取桌面状态…</p><p>任务引擎在后台运行，关闭控制台窗口不会停止轮换。使用应用菜单退出。</p><p>每个 LPM 空间保留独立存储与会话；当前版本开放单个空间、单组运行。</p></main><script type="module" src="navigation.js"></script><script type="module" src="settings.js"></script></body></html>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>PokeFleet 桌面设置</title><link rel="stylesheet" href="desktop.css"></head><body>
+<nav class="desktop-nav"><b>PokeFleet Desktop</b><button data-open="console">控制台</button><button data-open="inventory">仓库</button></nav>
+<main class="settings"><h1>桌面设置与数据迁移</h1><p id="status">读取桌面状态…</p><p id="message" role="status" aria-live="polite"></p>
+<section><h2>运行与数据</h2><p>任务引擎在后台运行，关闭控制台窗口不会停止轮换。使用应用菜单退出。电脑休眠或关机期间不能继续操作。</p><p>当前开放单个 LPM 空间、单组运行；仓库与配置绑定该 LPM 登录账号。</p><p id="identity"></p><p id="data-path"></p></section>
+<section><h2>从插件迁移 / 恢复配置</h2><ol><li>停止插件中的轮换并完成收队。</li><li>在插件“桌面迁移”页面导出配置；仓库中另行导出库存 ZIP。</li><li>在这里导入配置，重新登录同一个 LPM 账号，重新配置 Discord 通知。</li><li>打开桌面仓库的“备份与存储”，恢复库存 ZIP。确认配置后再启用预约。</li></ol>
+<button id="import">导入配置</button><button id="export">导出配置</button><button data-open="inventory">打开仓库恢复库存</button><p>便携配置不包含登录密码、Token、运行中任务或通知密钥。导入的预约默认关闭。</p></section>
+<section><h2>本地 / WPS 自动备份</h2><p>选择一个本地目录，或 WPS / Google Drive 客户端实际同步到云端的文件夹。每次成功采集后只更新该账号最新库存；配置变化也会更新备份。桌面应用写入本地目录，云端同步由对应客户端完成。</p>
+<button id="folder">选择自动备份文件夹</button><button id="backup-all">立即备份已有库存</button><button id="backup-off">关闭自动文件备份</button><p id="backup-state"></p><p id="backup-path"></p>
+<p>恢复时在仓库选择这里显示的账号备份目录；配置文件名为 PokeFleetSettings.json。Google Drive API 备份继续在仓库中管理。</p></section>
+<section><h2>个人 Google Drive 桌面授权</h2><p>在 Google Cloud Console 启用 Drive API，创建 <b>Desktop app</b> 类型的 OAuth 客户端。把 Client ID 填入仓库“Google Drive”设置；若下载的客户端配置包含 client_secret，在下方填写一次。</p>
+<label>Desktop client_secret <input id="google-secret" type="password" autocomplete="off" placeholder="本机加密保存，留空不显示已存内容"></label><button id="save-secret">保存客户端设置</button><p id="google-state"></p>
+<p>连接时会打开系统浏览器。只在授权期间使用临时本机回调端口，完成后关闭；无需另装 Bridge 或常驻本地服务。授权成功后可自动续期，授权被撤销或过期时需再次连接。</p><button data-open="inventory">进入仓库连接 Google Drive</button></section>
+</main><script type="module" src="navigation.js"></script><script type="module" src="settings.js"></script></body></html>

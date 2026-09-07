@@ -35,7 +35,7 @@ yes(js.includes('getAccountPokemonPage') && css.includes('.dialog-pager'), 'acco
 yes(css.includes('.app-dialog { position:fixed'), 'dialog is viewport fixed');
 yes(css.includes('--chip-text:#253653'), 'light chip text uses explicit dark color');
 yes(manifest.permissions.includes('unlimitedStorage'), 'extension has unlimitedStorage');
-eq(manifest.version, '1.11.7', 'manifest version');
+yes(/^\d+\.\d+\.\d+(?:\.\d+)?$/.test(manifest.version), 'valid extension version');
 yes(!js.includes('import('), 'dashboard has no runtime dynamic import');
 
 console.log(`inventory UI/assets: ${checks} assertions passed`);

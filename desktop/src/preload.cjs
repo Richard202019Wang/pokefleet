@@ -12,7 +12,7 @@ ipcRenderer.on('pf:command',(_e,{id,message,sender})=>{
   if(!handled&&!answered)respond({ok:false,error:'未知桌面命令'});
 });
 const storage=area=>({get:keys=>call('storage.get',{area,keys}),set:values=>call('storage.set',{area,values}),remove:keys=>call('storage.remove',{area,keys})});
-contextBridge.exposeInMainWorld('chrome',{
+contextBridge.exposeInMainWorld('pfChrome',{
  storage:{local:storage('local'),session:storage('session')},
  runtime:{getURL:p=>'app://pokefleet/core/'+p.replace(/^\//,''),getPlatformInfo:()=>call('platform'),
   sendMessage:(message,cb)=>callback(call('message',message),cb),onMessage:event('message'),onInstalled:event('installed'),onStartup:event('startup')},

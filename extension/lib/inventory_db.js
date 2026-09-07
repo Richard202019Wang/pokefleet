@@ -286,6 +286,7 @@ async function permitted(handle, write = false, request = false) {
 }
 
 export async function backupSnapshot(snapshot, { requestPermission = false } = {}) {
+  if (globalThis.pfDesktop?.call) return globalThis.pfDesktop.call('backup.snapshot', snapshot);
   const root = await getBackupDirectory();
   if (!(await permitted(root, true, requestPermission))) return false;
   const folder = await root.getDirectoryHandle('PokeFleetBackup', { create: true });
