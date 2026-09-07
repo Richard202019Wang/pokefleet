@@ -4,7 +4,7 @@ Private automation and inventory-management project.
 
 ## Repository layout
 
-- `extension/` — Chrome extension source (current extension: v1.11.8; migration baseline: v1.11.6)
+- `extension/` — Chrome extension source (current extension: v1.11.9; migration baseline: v1.11.6)
 - `tests/` — regression tests for the extension core
 - `docs/` — validation notes and migration decisions
 - `desktop/` — planned Electron desktop-app workspace
@@ -26,5 +26,7 @@ Task-priority background inventory capture, independent capture controls, invent
 Whole-batch Raid/Max status monitoring with optional count/percentage thresholds, optional timeout, confirmation and observation mode. Smart Finder can search only selected accounts while preserving exclusions. See [release notes](extension/UPDATE_v1.11.8.md) and [validation](docs/VALIDATION_v1.11.8.md).
 
 ## Version delivery
+
+Latest: v1.11.9 adds optional ongoing-battle protection after the completion threshold and Discord battle tracking. See [release notes](extension/UPDATE_v1.11.9.md).
 
 For each completed and verified version, commit the source, regression tests and release notes to this repository, and provide Richard with the commit link and the separately delivered installation ZIP. This is the owner's standing preference; do not commit ZIPs or account data.

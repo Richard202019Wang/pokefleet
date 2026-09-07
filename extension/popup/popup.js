@@ -4292,6 +4292,7 @@ function renderFleet() {
   const bp = f.battleProgress;
   if (bp) {
     $('fleet-battle-progress-title').textContent = `${bp.observeOnly ? '仅观察 · ' : ''}战斗已满足 ${bp.done}/${bp.total}（门槛 ${bp.required}）· 进行中 ${bp.active} · 未知 ${bp.unknown} · 异常 ${bp.errors}`;
+    $('fleet-battle-progress-title').textContent += `${bp.waitingForBattle ? ` · 等待 ${bp.battling} 个战斗中账号，${bp.uncertain} 个状态待确认` : ''} · 已检查 ${bp.checkCount ?? 0} 次 · 最近成功 ${bp.lastSuccessAt ? new Date(bp.lastSuccessAt).toLocaleTimeString() : '尚未读取'}`;
     const rows = $('fleet-battle-progress-rows'); rows.textContent = '';
     const states = { done: '已满足', active: '进行中', unknown: '未知', error: '异常' };
     for (const row of bp.rows ?? []) {
@@ -4578,6 +4579,7 @@ function collectBattleFinish() {
     pollMs: (+$('fleet-battle-poll').value || 15) * 1000,
     confirmMs: (+$('fleet-battle-confirm').value || 3) * 1000,
     observeOnly: $('fleet-battle-observe').checked,
+    waitForBattle: $('fleet-battle-wait').checked,
   };
 }
 

@@ -88,6 +88,18 @@ try {
   eq(f.batchNo,2,'next short batch starts');eq(f.batch.battleMonitor.summary.required,1,'tail count clamped to actual 1');
   h.pause([4]);await tick();f=await tick();eq(f.state,'done','short tail can finish');
 
+  h=await setup({battleFinish:{mode:'status',waitForBattle:true,timeoutEnabled:false,thresholdEnabled:true,thresholdValue:2}});
+  h.pause([1,2]);await tick();f=await tick();
+  eq(f.phase,'soak','threshold cannot stop remaining battle');
+  eq(f.batch.battleMonitor.summary.battling,1,'one remaining battle tracked');
+  h.pause([3],'Rejoining battle (1)...');f=await tick();eq(f.phase,'soak','rejoining battle protected');
+  h.pause([3],'In lobby (0 players) — waiting...');f=await tick();eq(f.phase,'soak','battle ended still requires fresh confirmation');
+  fleet.resetFleetCacheForTests();f=await tick();eq(f.state,'done','waiting follower permits confirmed threshold cleanup after restart');
+  eq([...h.sessions.keys()].sort((a,b)=>a-b),[9,10],'guard preserves anchors and keep');
+
+  h=await setup({battleFinish:{mode:'status',waitForBattle:true,timeoutEnabled:true,timeoutMs:30000,thresholdEnabled:true,thresholdValue:2}});
+  h.pause([1,2]);await tick();f=await tick();eq(f.state,'done','hard deadline overrides battle guard');
+
   h=await setup();h.pause([1,2,3]);await tick();
   const follower=h.tasks.find(t=>t.credential_id===3&&t.type==='raider');h.tasks.splice(h.tasks.indexOf(follower),1);
   f=await tick();eq(f.batch.battleMonitor.summary.unknown,1,'record rolling out invalidates completion');eq(f.phase,'soak','missing follower cannot end unbounded wait');

@@ -3093,6 +3093,8 @@ async function phaseDispatch(fleet) {
     : cfg.earlyExit ? Date.now() + Math.min(SOAK_POLL_MS, cfg.soakMs) : soakUntil;
   if (cur.batch.battleMonitor) {
     const monitor = evaluateBattleBatch(cur.batch, [], battle);
+    monitor.summary.checkCount = 0;
+    monitor.summary.lastSuccessAt = null;
     cur = { ...cur, batch: { ...cur.batch, battleMonitor: { ...monitor, nextCheckAt: wakeAt } } };
   }
   const next = {
@@ -3300,15 +3302,15 @@ async function phaseBattleSoak(fleet) {
   if (remaining() <= 0) return finish('达到等待时间上限');
   if (monitor.summary.confirmed && !cfg.observeOnly) return finish(`${battleProgressText(monitor.summary)}，复核通过`);
   const delayMs = readError ? Math.min(300000, Math.max(30000, cfg.pollMs) * 2 ** (monitor.failures - 1))
-    : monitor.summary.qualifies && !monitor.summary.confirmed ? cfg.confirmMs : cfg.pollMs;
+    : monitor.summary.ready && !monitor.summary.confirmed ? cfg.confirmMs : cfg.pollMs;
   const nextCheckAt = Date.now() + Math.min(delayMs, remaining());
   monitor = { ...monitor, nextCheckAt };
-  const signature = summary => summary && [summary.done, summary.total, summary.unknown, summary.errors, summary.confirmed].join(':');
+  const signature = summary => summary && [summary.done, summary.total, summary.unknown, summary.errors, summary.confirmed, summary.battling, summary.waitingForBattle].join(':');
   if (signature(old.summary) !== signature(monitor.summary) || (readError && monitor.failures === 1)) {
     await deps.log(readError ? 'warn' : 'info', `${battleProgressText(monitor.summary)}${readError ? `；${readError}，退避后重查` : ''}`);
   }
   await transition(fleet.id, { ...fleet, batch: { ...fleet.batch, battleMonitor: monitor }, state: 'waiting',
-    message: `${cfg.observeOnly ? '仅观察 · ' : ''}${battleProgressText(monitor.summary)}${monitor.summary.qualifies && !monitor.summary.confirmed ? ' · 等待复核' : ''}` }, nextCheckAt);
+    message: `${cfg.observeOnly ? '仅观察 · ' : ''}${battleProgressText(monitor.summary)}${monitor.summary.ready && !monitor.summary.confirmed ? ' · 等待复核' : ''}` }, nextCheckAt);
 }
 
 /**

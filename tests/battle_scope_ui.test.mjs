@@ -41,6 +41,7 @@ try {
   await page.locator('[data-tab="fleet"]').click();
   eq(await page.locator('#fleet-battle-mode').inputValue(),'timer','old default Timer');
   await page.locator('#fleet-battle-mode').selectOption('status');
+  await page.locator('#fleet-battle-wait').check();
   await page.locator('#fleet-battle-timeout').uncheck();await page.locator('#fleet-battle-threshold').check();
   await page.locator('#fleet-battle-value').fill('16');
   const snapshot=await page.evaluate(()=>battleQA.captureFleetSnapshot());
@@ -49,6 +50,7 @@ try {
   await page.evaluate(s=>battleQA.applyFleetSnapshot(s),snapshot);
   eq((await page.evaluate(()=>battleQA.collectBattleFinish())).timeoutEnabled,false,'no timeout restored');
   eq((await page.evaluate(()=>battleQA.collectBattleFinish())).thresholdValue,16,'count restored');
+  eq((await page.evaluate(()=>battleQA.collectBattleFinish())).waitForBattle,true,'battle guard restored');
   await page.evaluate(()=>{
     for(const input of document.querySelectorAll('#fleet-tasks input'))input.checked=input.value==='raider';
     document.querySelector('#fleet-range-to').value='3';

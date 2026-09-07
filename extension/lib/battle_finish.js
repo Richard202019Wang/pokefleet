@@ -14,6 +14,7 @@ export function normalizeBattleFinish(raw = {}) {
     pollMs: integer(raw?.pollMs, 5000, 300_000, 15_000),
     confirmMs: integer(raw?.confirmMs, 1000, 60_000, 3000),
     observeOnly: raw?.observeOnly === true,
+    waitForBattle: raw?.waitForBattle === true,
   };
 }
 
@@ -74,23 +75,31 @@ export function evaluateBattleBatch(batch, tasks, cfg, now = Date.now(), readErr
     return { ...target, taskId: String(task.id), ...classifyBattleTask(task, monitor.type) };
   });
   const done = rows.filter(r => r.state === 'done').length;
+  const battling = rows.filter(r => r.state === 'active' && /^(battle in progress\.{0,3}|rejoining battle \(\d+\)\.{0,3})$/i.test(String(r.reason).trim())).length;
+  const uncertain = rows.filter(r => r.state === 'unknown' || r.state === 'error').length;
   const required = battleThreshold(rows.length, cfg);
   const qualifies = required > 0 && done >= required;
+  const ready = qualifies && (!cfg.waitForBattle || (battling === 0 && uncertain === 0));
   const previousDone = new Map((monitor?.summary?.rows ?? []).filter(r => r.state === 'done').map(r => [String(r.cid), String(r.taskId)]));
   const stableDone = rows.filter(r => r.state === 'done' && previousDone.get(String(r.cid)) === String(r.taskId)).length;
-  const candidateSince = qualifies ? (monitor?.candidateSince ?? now) : null;
-  const confirmed = qualifies && stableDone >= required && monitor?.candidateSince != null
+  const candidateSince = ready ? (monitor?.candidateSince ?? now) : null;
+  const confirmed = ready && stableDone >= required && monitor?.candidateSince != null
     && now - monitor.candidateSince >= cfg.confirmMs;
   // If the qualifying set changed, begin a fresh confirmation window.
-  const since = qualifies && monitor?.candidateSince != null && stableDone < required ? now : candidateSince;
+  const since = ready && monitor?.candidateSince != null && stableDone < required ? now : candidateSince;
   const summary = { type: monitor?.type, total: rows.length, done, required,
     active: rows.filter(r => r.state === 'active').length,
     unknown: rows.filter(r => r.state === 'unknown').length,
     errors: rows.filter(r => r.state === 'error').length,
-    rows, checkedAt: now, qualifies, confirmed, observeOnly: cfg.observeOnly };
+    rows, checkedAt: now, qualifies, ready, confirmed, battling, uncertain,
+    waitingForBattle: cfg.waitForBattle && qualifies && !ready,
+    checkCount: (monitor?.summary?.checkCount ?? 0) + 1,
+    lastSuccessAt: readError ? monitor?.summary?.lastSuccessAt ?? null : now,
+    observeOnly: cfg.observeOnly };
   return { ...monitor, bindings, candidateSince: since, summary };
 }
 
 export function battleProgressText(summary) {
-  return `战斗状态：已满足 ${summary.done}/${summary.total}（门槛 ${summary.required}）· 进行中 ${summary.active} · 未知 ${summary.unknown} · 异常 ${summary.errors}`;
+  return `战斗状态：已满足 ${summary.done}/${summary.total}（门槛 ${summary.required}）· 进行中 ${summary.active} · 未知 ${summary.unknown} · 异常 ${summary.errors}`
+    + (summary.waitingForBattle ? ` · 等待收尾：${summary.battling} 个战斗中，${summary.uncertain} 个状态待确认` : '');
 }

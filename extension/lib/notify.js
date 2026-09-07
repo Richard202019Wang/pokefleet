@@ -372,7 +372,7 @@ function expandWideField(field) {
   }));
 }
 
-function buildStateEmbed(f, extra = {}) {
+export function buildStateEmbed(f, extra = {}) {
   const st = f.state ?? 'idle';
   const color = st === 'error' ? COLOR.error
     : st === 'done' ? COLOR.ok
@@ -415,7 +415,21 @@ function buildStateEmbed(f, extra = {}) {
   if (f.batch?.leaderDisplay || f.batch?.leaderId) {
     fields.push({ name: '车头', value: String(f.batch.leaderDisplay ?? f.batch.leaderId), inline: false });
   }
-  fields.push(...accountFields(f.batch?.accounts, f.batch?.size ?? 0));
+  if (f.battleProgress) {
+    const bp = f.battleProgress;
+    fields.push({name:'战斗追踪',value:`${bp.observeOnly ? '仅观察 · ' : ''}已满足 ${bp.done}/${bp.total} · 门槛 ${bp.required}\n战斗中 ${bp.battling ?? 0} · 未知 ${bp.unknown} · 异常 ${bp.errors}\n${bp.waitingForBattle ? '达到门槛，等待战斗收尾／状态确认' : bp.confirmed ? '复核通过' : '继续监控'}\n已检查 ${bp.checkCount ?? 0} 次 · 最近成功：${bp.lastSuccessAt ? new Date(bp.lastSuccessAt).toISOString() : '尚未读取'}\n${f.phase === 'soak' && bp.nextCheckAt ? `计划下次：${new Date(bp.nextCheckAt).toISOString()}` : '本批已离开等待阶段'}`,inline:false});
+    const lines = (bp.rows ?? []).map(r => `${String(r.display ?? `CID ${r.cid}`).slice(0,70)} · ${String(r.reason ?? r.state).slice(0,90)}`);
+    let chunks = 0, chunk = '', included = 0;
+    for (const line of lines) {
+      if (chunk.length + line.length + 1 > 950) {
+        fields.push({name:'逐号状态',value:chunk,inline:false});chunk='';
+        if (++chunks >= 3) break;
+      }
+      chunk += `${line}\n`;included++;
+    }
+    if (chunk) fields.push({name:'逐号状态',value:chunk,inline:false});
+    if (included < lines.length) fields.push({name:'更多账号',value:`还有 ${lines.length-included} 个账号，完整状态请在插件中查看。`,inline:false});
+  } else fields.push(...accountFields(f.batch?.accounts, f.batch?.size ?? 0));
 
   if (f.symbiosis?.enabled) {
     fields.push({
@@ -539,7 +553,7 @@ export async function pushState(publicFleet, extra = {}) {
           const j = await res.json();
           if (j?.id) await setCardId(j.id);
         } catch { /* 下次重新建卡，不影响业务 */ }
-      });
+      }, 'state');
     }
 
     if (pushplusReady(cfg)

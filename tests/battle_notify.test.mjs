@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import {buildStateEmbed} from '../extension/lib/notify.js';
+const f={phase:'soak',state:'waiting',message:'等待收尾',batch:{size:20},battleProgress:{done:18,total:20,required:18,battling:1,unknown:0,errors:0,waitingForBattle:true,checkCount:12,lastSuccessAt:1700000000000,nextCheckAt:1700000005000,rows:Array.from({length:20},(_,i)=>({cid:i,display:'Account'+i,reason:i===19?'Battle in progress...':'Paused'}))}};
+const e=buildStateEmbed(f),text=JSON.stringify(e);
+assert.ok(text.includes('18/20'));assert.ok(text.includes('等待战斗收尾'));assert.ok(text.includes('12 次'));assert.ok(text.includes('Battle in progress'));assert.ok(text.includes('Account19'));
+assert.ok(e.fields.every(f=>f.value.length<=1024));
+f.battleProgress.rows=Array.from({length:100},(_,i)=>({cid:i,display:'x'.repeat(150),reason:'a'.repeat(500)}));
+const large=buildStateEmbed(f);assert.ok(large.fields.some(f=>f.name==='更多账号'));
+assert.ok(large.fields.reduce((n,f)=>n+f.name.length+f.value.length,0)<5500);
+console.log('Battle Discord card: 8 assertions passed');
