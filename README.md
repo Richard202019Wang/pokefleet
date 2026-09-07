@@ -4,7 +4,7 @@ Private automation and inventory-management project.
 
 ## Repository layout
 
-- `extension/` — Chrome extension source (current extension: v1.11.9; migration baseline: v1.11.6)
+- `extension/` — Chrome extension source (current extension: v1.11.10; migration baseline: v1.11.6)
 - `tests/` — regression tests for the extension core
 - `docs/` — validation notes and migration decisions
 - `desktop/` — planned Electron desktop-app workspace
@@ -27,6 +27,6 @@ Whole-batch Raid/Max status monitoring with optional count/percentage thresholds
 
 ## Version delivery
 
-Latest: v1.11.9 adds optional ongoing-battle protection after the completion threshold and Discord battle tracking. See [release notes](extension/UPDATE_v1.11.9.md).
+Latest: v1.11.10 pauses batch timers outside execution windows while tasks and status monitoring continue, and adds optional prelogin with a persistent wait-before-dispatch phase. See [release notes](extension/UPDATE_v1.11.10.md) and [validation](docs/VALIDATION_v1.11.10.md).
 
 For each completed and verified version, commit the source, regression tests and release notes to this repository, and provide Richard with the commit link and the separately delivered installation ZIP. This is the owner's standing preference; do not commit ZIPs or account data.

@@ -157,6 +157,7 @@ const CFG_DEFAULTS = {
   // 执行时段：只在每小时的某几分钟跑（团战场景），或反过来避开某几分钟。
   // 只在批次边界生效 —— 进行中的批照常跑完，含完整挂机时间。
   windowEnabled: false,
+  windowPrelogin: false,
   windowMode: 'only',   // only=只在窗口内跑 | skip=窗口内暂停
   windows: [],          // [{start, end}] 每小时的第几分钟
   windowNotify: true,   // 开窗/关窗时推通知
@@ -418,6 +419,8 @@ export function publicFleet(fleet) {
       activatedCount: fleet.batch.activated.length,
     },
     soakUntil: fleet.soakUntil,
+    soakClock: fleet.soakClock ?? null,
+    preloginUntil: fleet.preloginUntil ?? null,
     battleProgress: fleet.batch.battleMonitor?.summary ? {
       ...fleet.batch.battleMonitor.summary,
       nextCheckAt: fleet.batch.battleMonitor.nextCheckAt ?? null,
@@ -1317,8 +1320,16 @@ async function runAdvance() {
       await deps.renewOperation?.(fleetOperationOwner(fleet));
       // 安全 alarm 先行：本 phase 内 SW 被杀，靠它从当前 phase 续跑（各 phase 均可安全重入）
       await chrome.alarms.create(FLEET_ALARM, { when: Date.now() + SAFETY_MS, persistAcrossSessions: true });
+      // Login/initialization may finish after a window closes. Hold before the
+      // next initialization/dispatch phase, but never interrupt partial dispatch.
+      if (['onboard', 'candy', 'tether', 'dispatch'].includes(fleet.phase)
+        && !fleet.batch.taskIds.length && !timewin.checkWindow(fleet.cfg).allowed) {
+        await holdForWindow(fleet, fleet.phase);
+        return;
+      }
       switch (fleet.phase) {
         case 'connect': await phaseConnect(fleet); break;
+        case 'await_window': await phaseAwaitWindow(fleet); break;
         case 'onboard': await phaseOnboard(fleet); break;
         case 'candy': await phaseCandy(fleet); break;
         case 'tether': await phaseTether(fleet); break;
@@ -1511,12 +1522,10 @@ async function phaseConnect(fleet) {
   const cfg = fleet.cfg;
 
   // ——— 执行时段闸门 ———
-  // 只在这里拦（新一批开始前），绝不打断进行中的批次：
-  // 一批号已经上线、任务已经派出去了，中途掐掉只会留下一堆退不掉的号。
-  // 窗口关闭时当前批照常跑完（含完整挂机时间），下一批才等。
+  // 默认等待允许时段；可选预登录只绕过上号闸门，后续阶段仍等待开工。
   {
     const gate = timewin.checkWindow(cfg);
-    if (!gate.allowed) {
+    if (!gate.allowed && !(cfg.windowPrelogin && !cfg.inventoryOnly)) {
       const waitMs = gate.until ? Math.max(5_000, gate.until - Date.now()) : 60_000;
       const openAt = gate.until ? new Date(gate.until).toLocaleTimeString('zh-CN', { hour12: false }) : '未知';
       // 只在"刚从可运行变成暂停"时记一次日志和推一次通知，否则每次唤醒都刷屏
@@ -1540,7 +1549,7 @@ async function phaseConnect(fleet) {
       }, Date.now() + Math.min(waitMs, 15 * 60_000));
       return;
     }
-    if (fleet.windowPaused) {
+    if (fleet.windowPaused && gate.allowed) {
       const closeAt = gate.until ? new Date(gate.until).toLocaleTimeString('zh-CN', { hour12: false }) : '—';
       await deps.log('info', `▶ 执行时段：已进入允许时段，恢复轮换（本时段到 ${closeAt}）`);
       if (cfg.windowNotify) {
@@ -1556,9 +1565,10 @@ async function phaseConnect(fleet) {
     }
   }
 
+
   // 互动模式每一批都从干净的大号任务状态开始。首批尤其重要：大号可能在用户
   // 启动 PokeFleet 前已手动跑着旧任务；不先 Stop 并确认终态就会与本批叠任务。
-  if (cfg.anchorIds.length) {
+  if (cfg.anchorIds.length && timewin.checkWindow(cfg).allowed) {
     await stopAnchorsSerial(fleet, {
       context: `第 ${Array.isArray(fleet.forcedBatchIds) && fleet.forcedBatchIds.length ? fleet.batchNo : fleet.batchNo + 1} 批启动前`,
       timeoutMs: 90_000,
@@ -1761,6 +1771,8 @@ async function phaseConnect(fleet) {
   };
   await deps.log('info', `第 ${pre.batchNo} 批固定账号（整体尝试 ${fleet.batchAttempt ?? 1}/${cfg.batchAttempts}，${formatAccountRange(fleet, candidates)}，共 ${candidates.length} 个）：${formatAccounts(fleet, candidates)}`);
   if (!(await commitIfActive(fleet.id, pre))) return;
+  const prelogging = !timewin.checkWindow(cfg).allowed;
+  if (prelogging) await windowEvent(pre, '休息期间预登录', `开始上号 ${candidates.length} 个；只验证在线，不初始化、不编队、不派任务。`);
 
   // 已在线的号直接算上线成功，不重复 activate：重复 activate 可能回错，
   // 而那个错会累加 quarantine 把好号永久隔离掉。
@@ -1788,6 +1800,7 @@ async function phaseConnect(fleet) {
   const sortResult = async (id, r) => {
     if (r.ok) {
       activated.push(id);
+      if (prelogging) await deps.log('info', `预登录进度 ${activated.length}/${candidates.length}：${formatAccount(pre, id)} 已上号`);
       delete quarantine[id]; // 连续失败计数：成功一次即清零
       return;
     }
@@ -1843,6 +1856,9 @@ async function phaseConnect(fleet) {
 
   const base = { ...pre, cursor, deferred, quarantine, stats, netRetries: 0 };
 
+  if (prelogging && activated.length !== candidates.length) await windowEvent(pre, '预登录未完整',
+    `成功 ${activated.length}/${candidates.length}；按现有失败重试和严格清场规则处理，不提前派发。`);
+
   if (cfg.strictBatch && activated.length !== candidates.length) {
     const missing = candidates.filter((id) => !activated.includes(id));
     await failCurrentBatch({
@@ -1894,6 +1910,9 @@ async function phaseConnect(fleet) {
   const next = {
     ...base,
     forcedBatchIds: [],
+    soakClock: null,
+    soakUntil: null,
+    preloginUntil: null,
     stats: nextStats,
     batch: { ...pre.batch, activated, leaderId, soloIds: soloThisBatch, activatedAt: Date.now() },
     // 初始化排在编队/派任务之前：没选队的号跑什么任务都是白跑
@@ -1903,7 +1922,79 @@ async function phaseConnect(fleet) {
     message: `第 ${pre.batchNo} 批：上号成功 ${activated.length}/${candidates.length}`,
   };
   await deps.log('info', `第 ${pre.batchNo} 批上号完成：${activated.length}/${candidates.length}；固定账号：${formatAccounts(fleet, activated)}`);
+  if (!timewin.checkWindow(cfg).allowed) {
+    await holdForWindow(next, next.phase);
+    return;
+  }
   await transition(fleet.id, next);
+}
+
+async function windowEvent(fleet, title, message) {
+  await deps.log('info', `第 ${fleet.batchNo} 批 · ${title}：${message}`);
+  if (fleet.cfg.windowNotify) deps.pushSummary?.('info', title, `第 ${fleet.batchNo} 批：${message}`);
+}
+
+function windowTime(at) {
+  return at ? new Date(at).toLocaleTimeString('zh-CN', { hour12: false }) : '等待允许时段';
+}
+
+async function holdForWindow(fleet, resumePhase) {
+  const gate = timewin.checkWindow(fleet.cfg);
+  const message = `已上号 ${fleet.batch.activated.length} 个，${windowTime(gate.until)} 再初始化和派发任务；不判断旧任务完成状态`;
+  await windowEvent(fleet, '预登录完成，等待开工', message);
+  await transition(fleet.id, { ...fleet, phase: 'await_window', state: 'waiting',
+    preloginUntil: gate.until, preloginResumePhase: resumePhase, message },
+  Math.min(gate.until ?? Infinity, Date.now() + 15 * 60_000));
+}
+
+async function phaseAwaitWindow(fleet) {
+  const gate = timewin.checkWindow(fleet.cfg);
+  if (!gate.allowed) {
+    await transition(fleet.id, { ...fleet, state: 'waiting', preloginUntil: gate.until,
+      message: `已预登录，${windowTime(gate.until)} 开工；未派任务、不判断完成状态` },
+    Math.min(gate.until ?? Infinity, Date.now() + 15 * 60_000));
+    return;
+  }
+  const status = await deps.api.sessionStatus();
+  abortIfStopping();
+  const online = new Set((status?.sessions ?? []).map(s => Number(s.credential_id)));
+  const missing = fleet.batch.activated.filter(id => !online.has(Number(id)));
+  if (missing.length) {
+    await windowEvent(fleet, '预登录复查失败', `有 ${missing.length} 个账号已离线；按原有严格批次流程清理重试`);
+    await failCurrentBatch(fleet, `预登录账号离线：${formatAccounts(fleet, missing)}`);
+    return;
+  }
+  // A status read can itself cross the boundary. Never dispatch on a stale gate.
+  if (!timewin.checkWindow(fleet.cfg).allowed) return holdForWindow(fleet, fleet.preloginResumePhase);
+  if (fleet.cfg.anchorIds.length) await stopAnchorsSerial(fleet, { context: `第 ${fleet.batchNo} 批预登录开工前`, timeoutMs: 90_000 });
+  abortIfStopping();
+  if (!timewin.checkWindow(fleet.cfg).allowed) return holdForWindow(fleet, fleet.preloginResumePhase);
+  await windowEvent(fleet, '执行时段恢复，开始本批', '在线复查通过，开始正常初始化、编队及派发；派发完成后才启动 Timer。');
+  await transition(fleet.id, { ...fleet, phase: fleet.preloginResumePhase || 'onboard',
+    state: 'running', preloginUntil: null, preloginResumePhase: null, windowPaused: false,
+    message: '预登录复查通过，开始本批初始化和任务派发' });
+}
+
+async function refreshSoakClock(fleet) {
+  // Legacy checkpoints have only a wall-clock deadline; preserve their current
+  // remainder on first migration rather than restarting the whole batch timer.
+  const old = fleet.soakClock ?? (fleet.soakUntil != null
+    ? { remainingMs: Math.max(0, fleet.soakUntil - Date.now()), updatedAt: Date.now(), paused: false } : null);
+  if (!old) return fleet;
+  const clock = timewin.updateTimer(fleet.cfg, old);
+  if (clock.paused !== old.paused) {
+    await windowEvent(fleet, clock.paused ? 'Timer 暂停' : 'Timer 恢复',
+      `剩余 ${formatMinutes(clock.remainingMs)} 分钟；${clock.paused ? `${windowTime(clock.until)} 恢复计时，当前任务与状态监控继续` : '仅累计允许时段，当前任务继续'}`);
+  }
+  return { ...fleet, soakClock: clock, soakUntil: clock.paused ? null : Date.now() + clock.remainingMs };
+}
+
+function soakRemaining(fleet) {
+  if (fleet.soakClock) {
+    const clock = timewin.updateTimer(fleet.cfg, fleet.soakClock);
+    return clock.remainingMs <= 0 ? 0 : clock.paused ? Infinity : clock.remainingMs;
+  }
+  return fleet.soakUntil == null ? Infinity : fleet.soakUntil - Date.now();
 }
 
 
@@ -3088,9 +3179,11 @@ async function phaseDispatch(fleet) {
 
   const statusMode = battle.mode === 'status';
   const waitMs = statusMode ? (battle.observeOnly ? cfg.soakMs : battle.timeoutMs) : cfg.soakMs;
-  const soakUntil = !statusMode || battle.timeoutEnabled || battle.observeOnly ? Date.now() + waitMs : null;
-  const wakeAt = statusMode ? Math.min(soakUntil ?? Infinity, Date.now() + battle.pollMs)
-    : cfg.earlyExit ? Date.now() + Math.min(SOAK_POLL_MS, cfg.soakMs) : soakUntil;
+  const finiteTimer = !statusMode || battle.timeoutEnabled || battle.observeOnly;
+  cur = await refreshSoakClock({ ...cur, soakUntil: null, soakClock: finiteTimer
+    ? { remainingMs: waitMs, updatedAt: Date.now(), paused: false } : null });
+  const soakUntil = cur.soakUntil;
+  const wakeAt = timewin.timerWake(cfg, cur.soakClock, statusMode ? battle.pollMs : cfg.earlyExit ? SOAK_POLL_MS : Infinity);
   if (cur.batch.battleMonitor) {
     const monitor = evaluateBattleBatch(cur.batch, [], battle);
     monitor.summary.checkCount = 0;
@@ -3102,12 +3195,13 @@ async function phaseDispatch(fleet) {
     phase: 'soak',
     state: 'waiting',
     soakUntil,
-    message: statusMode ? `${battle.observeOnly ? '仅观察 · ' : ''}等待本批战斗状态${soakUntil == null ? '（无时间上限）' : ''}` : `挂机中：${cur.batch.taskIds.length} 个任务在跑`,
+    message: statusMode ? `${battle.observeOnly ? '仅观察 · ' : ''}等待本批战斗状态${!finiteTimer ? '（无时间上限）' : ''}` : `挂机中：${cur.batch.taskIds.length} 个任务在跑`,
   };
   await deps.log('info', `第 ${fleet.batchNo} 批派发完成：${cur.batch.taskIds.length} 个任务，${statusMode
-    ? `${battle.observeOnly ? '仅观察战斗状态，按 Timer 收队' : '按全组战斗状态收队'}；${soakUntil == null ? '无时间上限' : `最长 ${formatMinutes(waitMs)} 分钟`}；完成门槛 ${cur.batch.battleMonitor.summary.required}/${cur.batch.battleMonitor.summary.total}`
+    ? `${battle.observeOnly ? '仅观察战斗状态，按 Timer 收队' : '按全组战斗状态收队'}；${!finiteTimer ? '无时间上限' : `最长 ${formatMinutes(waitMs)} 分钟（仅计允许时段）`}；完成门槛 ${cur.batch.battleMonitor.summary.required}/${cur.batch.battleMonitor.summary.total}`
     : `挂机 ${formatMinutes(cfg.soakMs)} 分钟`}`);
   if (!(await transition(fleet.id, next, wakeAt))) return;
+  if (cfg.windowEnabled) await windowEvent(next, '本批任务已派发', `${cur.batch.taskIds.length} 个任务已确认；${cur.soakClock?.paused ? '当前休息，Timer 暂停，任务继续' : '开始计时与状态监控'}`);
   // 常规任务已经全部创建并读回后才启动仓库采集，避免只读同步和任务创建
   // 在同一秒争用站点 session。采集本身不参与本 phase 的等待。
   if (deps.queueInventoryCapture && cur.batch.activated?.length) {
@@ -3197,8 +3291,9 @@ async function refillStampTasks(fleet, tasks, remain) {
 }
 
 async function phaseSoak(fleet) {
+  fleet = await refreshSoakClock(fleet);
   if (fleet.cfg.battleFinish?.mode === 'status') return phaseBattleSoak(fleet);
-  const remain = fleet.soakUntil - Date.now();
+  let remain = soakRemaining(fleet);
   let allDone = false;
   let refill = { added: [], exhausted: [] };
 
@@ -3241,9 +3336,12 @@ async function phaseSoak(fleet) {
     };
   }
 
+  fleet = await refreshSoakClock(fleet);
+  remain = soakRemaining(fleet);
   if (allDone || remain <= 0) {
+    if (fleet.cfg.windowEnabled) await windowEvent(fleet, '开始收队', allDone ? '本批任务全部完成，正常收队；后续按下一批执行时段设置处理。' : 'Timer 已用完允许时段内的等待时间，开始正常收队。');
     if (allDone && remain > 0) {
-      await deps.log('info', `第 ${fleet.batchNo} 批任务全部完成，提前 ${Math.round(remain / 60000)} 分钟收队`);
+      await deps.log('info', `第 ${fleet.batchNo} 批任务全部完成，${Number.isFinite(remain) ? `提前 ${Math.round(remain / 60000)} 分钟` : '休息期间正常'}收队`);
     }
     await transition(fleet.id, {
       ...fleet, phase: 'teardown', state: 'running',
@@ -3253,22 +3351,24 @@ async function phaseSoak(fleet) {
   }
 
   // 继续挂机：只更新唤醒时间，phase 不变（本次 alarm 没有推进 phase，属正常轮询）
-  const wakeAt = fleet.cfg.earlyExit ? Date.now() + Math.min(SOAK_POLL_MS, remain) : fleet.soakUntil;
-  await transition(fleet.id, { ...fleet, message: '挂机中…' }, wakeAt);
+  const wakeAt = timewin.timerWake(fleet.cfg, fleet.soakClock, fleet.cfg.earlyExit ? SOAK_POLL_MS : Infinity);
+  await transition(fleet.id, { ...fleet, message: fleet.soakClock?.paused ? '休息期间 Timer 暂停；任务继续运行' : '挂机中…' }, wakeAt);
 }
 
 async function phaseBattleSoak(fleet) {
   const cfg = normalizeBattleFinish(fleet.cfg.battleFinish);
-  const remaining = () => fleet.soakUntil == null ? Infinity : fleet.soakUntil - Date.now();
+  const remaining = () => soakRemaining(fleet);
   const finish = async reason => {
     await deps.log('info', `第 ${fleet.batchNo} 批：${reason}，开始正常收队（停任务 → 解编队 → 下号）`);
+    if (fleet.cfg.windowEnabled) await windowEvent(fleet, '开始收队', reason);
     return transition(fleet.id, { ...fleet, phase: 'teardown', state: 'running', message: reason });
   };
   if (remaining() <= 0) return finish('达到等待时间上限');
   if (!fleet.batch.battleMonitor) {
     // Older checkpoints cannot safely reconstruct the before-dispatch task boundary.
-    if (fleet.soakUntil == null) fleet = { ...fleet, soakUntil: Date.now() + fleet.cfg.soakMs };
-    await transition(fleet.id, { ...fleet, message: '缺少本批监控记录，本批按 Timer 收队' }, fleet.soakUntil);
+    if (!fleet.soakClock) fleet = await refreshSoakClock({ ...fleet,
+      soakClock: { remainingMs: fleet.cfg.soakMs, updatedAt: Date.now(), paused: false } });
+    await transition(fleet.id, { ...fleet, message: '缺少本批监控记录，本批按 Timer 收队' }, timewin.timerWake(fleet.cfg, fleet.soakClock));
     return;
   }
   const protectedNow = await keep.protectedIds();
@@ -3286,6 +3386,7 @@ async function phaseBattleSoak(fleet) {
     readError = `状态读取失败：${err?.message ?? err}`;
   }
   abortIfStopping();
+  fleet = await refreshSoakClock(fleet);
   const old = fleet.batch.battleMonitor;
   let monitor = evaluateBattleBatch(fleet.batch, tasks, cfg, Date.now(), readError);
   monitor.failures = readError ? Math.min(8, (old.failures ?? 0) + 1) : 0;
@@ -3303,11 +3404,13 @@ async function phaseBattleSoak(fleet) {
   if (monitor.summary.confirmed && !cfg.observeOnly) return finish(`${battleProgressText(monitor.summary)}，复核通过`);
   const delayMs = readError ? Math.min(300000, Math.max(30000, cfg.pollMs) * 2 ** (monitor.failures - 1))
     : monitor.summary.ready && !monitor.summary.confirmed ? cfg.confirmMs : cfg.pollMs;
-  const nextCheckAt = Date.now() + Math.min(delayMs, remaining());
+  const nextCheckAt = timewin.timerWake(fleet.cfg, fleet.soakClock, delayMs);
   monitor = { ...monitor, nextCheckAt };
   const signature = summary => summary && [summary.done, summary.total, summary.unknown, summary.errors, summary.confirmed, summary.battling, summary.waitingForBattle].join(':');
   if (signature(old.summary) !== signature(monitor.summary) || (readError && monitor.failures === 1)) {
     await deps.log(readError ? 'warn' : 'info', `${battleProgressText(monitor.summary)}${readError ? `；${readError}，退避后重查` : ''}`);
+    if (fleet.cfg.windowEnabled && monitor.summary.waitingForBattle && !old.summary?.waitingForBattle)
+      await windowEvent(fleet, '达到门槛，等待战斗结束', battleProgressText(monitor.summary));
   }
   await transition(fleet.id, { ...fleet, batch: { ...fleet.batch, battleMonitor: monitor }, state: 'waiting',
     message: `${cfg.observeOnly ? '仅观察 · ' : ''}${battleProgressText(monitor.summary)}${monitor.summary.ready && !monitor.summary.confirmed ? ' · 等待复核' : ''}` }, nextCheckAt);

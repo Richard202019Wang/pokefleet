@@ -966,9 +966,11 @@
           </div>
           <div class="dp-row"><span id="fleet-window-hint" class="muted"></span></div>
           <div class="hint muted">
-            只在<b>开新批次前</b>判断。已经开跑的一批会完整跑完（含挂机时间），不会被中途掐断。<br>
+            休息期间 <b>Timer 暂停，当前任务继续</b>；状态监控照常，满足收队条件仍正常收队。恢复时段后继续剩余倒计时。<br>
             支持跨小时，例如 <code>55-05</code> 表示第 55 分到下一小时第 5 分。
           </div>
+          <label class="cb-label"><input type="checkbox" id="fleet-window-prelogin"> 休息期间预登录下一批</label>
+          <div class="hint muted">上一批严格收干净后，只上号等待，不初始化、不编队、不派任务，也不判断旧任务状态。允许时段到达后复查在线，再开始本批。预登录占用会话名额；独立仓库采集模式不预登录。</div>
         </div>
 
         <div class="dp-row">

@@ -7,7 +7,7 @@ const {chromium}=createRequire(import.meta.url)(process.env.CODEX_PRIMARY_RUNTIM
 const root=path.resolve(new URL('../extension',import.meta.url).pathname);
 const qa=path.resolve(new URL('../qa',import.meta.url).pathname);fs.mkdirSync(qa,{recursive:true});
 let checks=0;const eq=(a,b,s)=>{assert.deepEqual(a,b,s);checks++;};
-const exports=`\nwindow.battleQA={captureFleetSnapshot,applyFleetSnapshot,collectBattleFinish,buildRunnableCfg,saveFleetForm,
+const exports=`\nwindow.battleQA={captureFleetSnapshot,applyFleetSnapshot,collectBattleFinish,collectWindowCfg,buildRunnableCfg,saveFleetForm,
 ready:()=>fleetFormRestored,usePages:pages=>{symState={enabled:true,loops:1,pages,activeId:pages[0].id};},
 noPages:()=>{symState.enabled=false;},showProgress:f=>{S.fleet=f;renderFleet();}};`;
 const server=http.createServer((req,res)=>{
@@ -39,6 +39,15 @@ try {
   const base=`http://127.0.0.1:${server.address().port}`;
   await page.goto(base+'/popup/popup.html');await page.waitForFunction(()=>window.battleQA?.ready());
   await page.locator('[data-tab="fleet"]').click();
+  await page.locator('#fleet-window-on').check();
+  await page.locator('#fleet-window-input').fill('01-23,31-54');
+  await page.locator('#fleet-window-prelogin').check();
+  const windowSnapshot=await page.evaluate(()=>battleQA.captureFleetSnapshot());
+  eq((await page.evaluate(()=>battleQA.collectWindowCfg())).windowPrelogin,true,'prelogin collected');
+  await page.evaluate(()=>battleQA.applyFleetSnapshot({}));
+  eq(await page.locator('#fleet-window-prelogin').isChecked(),false,'legacy page cannot inherit prelogin');
+  await page.evaluate(s=>battleQA.applyFleetSnapshot(s),windowSnapshot);
+  eq(await page.locator('#fleet-window-prelogin').isChecked(),true,'prelogin snapshot restored');
   eq(await page.locator('#fleet-battle-mode').inputValue(),'timer','old default Timer');
   await page.locator('#fleet-battle-mode').selectOption('status');
   await page.locator('#fleet-battle-wait').check();
@@ -56,18 +65,22 @@ try {
     document.querySelector('#fleet-range-to').value='3';
   });
   const a=await page.evaluate(()=>battleQA.captureFleetSnapshot());
+  await page.locator('#fleet-window-prelogin').uncheck();
   await page.locator('#fleet-battle-timeout').check();await page.locator('#fleet-battle-kind').selectOption('percent');
   await page.locator('#fleet-battle-value').fill('80');await page.locator('#fleet-battle-max-min').fill('7.5');
   const b=await page.evaluate(()=>battleQA.captureFleetSnapshot());
   const pages=await page.evaluate(({a,b})=>{battleQA.usePages([{id:'a',name:'A',snapshot:a},{id:'b',name:'B',snapshot:b}]);return battleQA.buildRunnableCfg();},{a,b});
   eq(pages.symbiosis.pages.map(p=>[p.cfg.battleFinish.timeoutEnabled,p.cfg.battleFinish.thresholdKind,p.cfg.battleFinish.thresholdValue]),[[false,'count',16],[true,'percent',80]],'symbiosis pages independent');
   eq(pages.symbiosis.pages[1].cfg.battleFinish.timeoutMs,450000,'decimal minutes persist');
+  eq(pages.symbiosis.pages.map(p=>p.cfg.windowPrelogin),[true,false],'prelogin independent across symbiosis pages');
   await page.evaluate(()=>{battleQA.noPages();battleQA.saveFleetForm();});
   await page.waitForFunction(()=>Object.values(JSON.parse(localStorage.getItem('v1118-qa')||'{}')).some(v=>v?.['fleet-battle-kind']==='percent'&&v?.['fleet-battle-max-min']==='7.5'));
   await page.reload();await page.waitForFunction(()=>window.battleQA?.ready());
   await page.locator('[data-tab="fleet"]').click();
   eq(await page.locator('#fleet-battle-kind').inputValue(),'percent','reopen retains unit');
   eq(await page.locator('#fleet-battle-max-min').inputValue(),'7.5','reopen retains time');
+  eq(await page.locator('#fleet-window-input').inputValue(),'01-23,31-54','reopen retains windows');
+  eq(await page.locator('#fleet-window-prelogin').isChecked(),false,'reopen retains prelogin off');
   await page.locator('#fleet-battle-observe').check();
   eq(await page.locator('#fleet-soak-min').isEnabled(),true,'observation uses original timer input');
   for(const theme of ['light','dark']){
@@ -78,6 +91,19 @@ try {
     batch:{size:3,activatedCount:3,taskCount:3,tetheredCount:2,leaderDisplay:'Account1'},stats:{},
     battleProgress:{done:2,total:3,required:3,active:0,unknown:1,errors:0,nextCheckAt:Date.now()+15000,rows:[{cid:1,display:'Account1',state:'done',reason:'Paused'},{cid:3,display:'Account3',state:'unknown',reason:'未找到本批任务记录'}]}}));
   eq((await page.locator('#fleet-st-soak').textContent()).includes('无时间上限'),true,'unbounded runtime display');
+  await page.evaluate(()=>battleQA.showProgress({id:'test',state:'waiting',phase:'soak',batchNo:1,loop:1,loops:1,cursor:0,poolTotal:3,
+    soakClock:{paused:true,remainingMs:480000,until:Date.now()+60000},batch:{size:3,activatedCount:3,taskCount:3,tetheredCount:2},stats:{}}));
+  eq((await page.locator('#fleet-st-soak').textContent()).includes('已暂停'),true,'paused timer visible');
+  await page.evaluate(()=>battleQA.showProgress({id:'test',state:'waiting',phase:'await_window',batchNo:2,loop:1,loops:1,cursor:3,poolTotal:6,
+    preloginUntil:Date.now()+60000,batch:{size:3,activatedCount:3,taskCount:0,tetheredCount:0},stats:{}}));
+  eq((await page.locator('#fleet-st-phase').textContent()).includes('已预登录'),true,'prelogin phase visible');
+  eq((await page.locator('#fleet-st-soak').textContent()).includes('未派任务'),true,'prelogin countdown visible');
+  for(const theme of ['light','dark']) {
+    await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+    await page.locator('#fleet-window-box').screenshot({path:path.join(qa,`window-controls-${theme}.png`)});
+  }
+  await page.evaluate(()=>battleQA.showProgress({id:'test',state:'waiting',phase:'soak',batchNo:1,loop:1,loops:1,cursor:0,poolTotal:3,
+    batch:{size:3},stats:{},battleProgress:{done:2,total:3,required:3,active:0,unknown:1,errors:0,rows:[{cid:3,display:'Account3',state:'unknown',reason:'未找到本批任务记录'}]}}));
   await page.locator('#fleet-battle-progress summary').click();
   eq((await page.locator('#fleet-battle-progress-rows').textContent()).includes('CID 3'),true,'per-account CID diagnostics');
 

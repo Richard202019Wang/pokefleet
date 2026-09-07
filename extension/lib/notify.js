@@ -270,6 +270,7 @@ async function setCardId(id) {
 }
 
 const PHASE_CN = {
+  await_window: '已预登录 · 等待开工',
   connect: '上号', onboard: '账号初始化', candy: '自动 Candy', tether: '编队',
   dispatch: '派发任务', soak: '挂机', teardown: '收队', gap: '批间等待',
 };
@@ -392,7 +393,10 @@ export function buildStateEmbed(f, extra = {}) {
   ]));
 
   // 第二行：当前进展
-  const soak = (f.soakUntil && f.phase === 'soak') ? fmtMs(f.soakUntil - Date.now()) : null;
+  const soak = f.phase === 'soak' && f.soakClock?.paused ? `已暂停 · 剩余 ${fmtMs(f.soakClock.remainingMs)}`
+    : (f.soakUntil && f.phase === 'soak') ? fmtMs(f.soakUntil - Date.now()) : null;
+  if (f.phase === 'await_window') fields.push({ name: '预登录等待', value: `${f.batch?.activatedCount ?? 0} 个账号已上号，尚未派发任务，不判断历史任务状态。\n${f.preloginUntil ? `开工时间：<t:${Math.floor(f.preloginUntil / 1000)}:F>` : '等待允许时段'}`, inline: false });
+  if (f.phase === 'soak' && f.soakClock?.paused) fields.push({ name: '休息时段', value: `当前任务和状态监控继续。${f.soakClock.until ? `\n恢复计时：<t:${Math.floor(f.soakClock.until / 1000)}:F>` : ''}`, inline: false });
   fields.push(...row3([
     { name: '阶段', value: phaseCn },
     { name: '在线', value: extra.online != null ? `${extra.online}${extra.max ? ` / ${extra.max}` : ''}` : '—' },

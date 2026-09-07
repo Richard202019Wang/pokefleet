@@ -10,7 +10,7 @@
  *
  * 关键设计：**只在批次边界拦，绝不打断进行中的批次。**
  * 一批号已经上线、任务已经派出去了，中途掐掉只会留下一堆退不掉的号。
- * 所以窗口关闭时当前批照常跑完（含完整挂机时间），下一批才等。
+ * 窗口关闭时任务继续，Timer 只累计允许时段；状态判断与严格收队仍继续。
  */
 
 /** 一小时的毫秒数。窗口按"每小时第几分钟"定义，所以周期是小时不是天。 */
@@ -133,6 +133,7 @@ export function normalizeWindowCfg(cfg) {
   out.windowEnabled = cfg.windowEnabled === true;
   out.windowMode = cfg.windowMode === 'skip' ? 'skip' : 'only';
   out.windowNotify = cfg.windowNotify !== false;
+  out.windowPrelogin = cfg.windowPrelogin === true;
   const raw = Array.isArray(cfg.windows) ? cfg.windows : [];
   out.windows = raw
     .map((w) => ({ start: Number(w?.start), end: Number(w?.end) }))
@@ -143,3 +144,33 @@ export function normalizeWindowCfg(cfg) {
 }
 
 export { HOUR_MS, MIN_MS };
+
+/** Count allowed time exactly, including alarms delayed across several windows. */
+export function allowedElapsed(cfg, from, to) {
+  if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return 0;
+  if (!cfg?.windowEnabled || !cfg.windows?.length) return to - from;
+  let elapsed = 0;
+  // Boundaries are minute-aligned. Use real dates so local-time/DST transitions
+  // follow the same rule as the existing window gate.
+  for (let t = from; t < to;) {
+    const end = Math.min(to, Math.floor(t / MIN_MS) * MIN_MS + MIN_MS);
+    const inside = Boolean(inAnyWindow(cfg.windows, t));
+    if (cfg.windowMode === 'skip' ? !inside : inside) elapsed += end - t;
+    t = end;
+  }
+  return elapsed;
+}
+
+export function updateTimer(cfg, clock, now = Date.now()) {
+  const remainingMs = Math.max(0, clock.remainingMs - allowedElapsed(cfg, clock.updatedAt, now));
+  const gate = checkWindow(cfg, now);
+  return { remainingMs, updatedAt: Math.max(now, clock.updatedAt), paused: !gate.allowed, until: gate.until };
+}
+
+/** A paused clock has no wall-clock deadline; boundary alarms still resume it. */
+export function timerWake(cfg, clock, delayMs = Infinity, now = Date.now()) {
+  const current = clock ? updateTimer(cfg, clock, now) : null;
+  const gate = checkWindow(cfg, now);
+  const deadline = current && !current.paused ? now + current.remainingMs : Infinity;
+  return Math.max(now + 1, Math.min(now + delayMs, deadline, gate.until ?? now + 15 * MIN_MS));
+}

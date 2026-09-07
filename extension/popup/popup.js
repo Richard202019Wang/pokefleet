@@ -61,6 +61,7 @@ const JOB_STATES = {
 // 轮换（fleet）契约：phase / state 的中文展示映射
 const FLEET_PHASES = {
   connect: '上号',
+  await_window: '已预登录 · 等待开工',
   onboard: '账号初始化',
   candy: '自动 Candy',
   tether: '编队',
@@ -3486,6 +3487,7 @@ function collectWindowCfg() {
     windows,
     windowMode: document.querySelector('input[name="fleet-window-mode"]:checked')?.value ?? 'only',
     windowNotify: $('fleet-window-notify').checked,
+    windowPrelogin: $('fleet-window-prelogin').checked,
   };
 }
 
@@ -3553,6 +3555,7 @@ function bindV17() {
   $('fleet-window-on').addEventListener('change', () => { renderWindowStrip(); saveFleetForm(); });
   $('fleet-window-input').addEventListener('input', () => { renderWindowStrip(); saveFleetForm(); });
   $('fleet-window-notify').addEventListener('change', saveFleetForm);
+  $('fleet-window-prelogin').addEventListener('change', saveFleetForm);
   for (const r of document.querySelectorAll('input[name="fleet-window-mode"]')) {
     r.addEventListener('change', () => { renderWindowStrip(); saveFleetForm(); });
   }
@@ -4332,7 +4335,11 @@ function renderFleet() {
 function renderFleetSoak() {
   const f = S.fleet;
   const el = $('fleet-st-soak');
-  if (f && f.phase === 'soak' && f.soakUntil > Date.now()) {
+  if (f?.phase === 'await_window') {
+    el.textContent = f.preloginUntil ? `待开工 ${fmtCountdown(f.preloginUntil - Date.now())} · 未派任务` : '等待允许时段 · 未派任务';
+  } else if (f?.phase === 'soak' && f.soakClock?.paused) {
+    el.textContent = `已暂停 · 剩余 ${fmtCountdown(f.soakClock.remainingMs)}${f.soakClock.until ? ` · ${new Date(f.soakClock.until).toLocaleTimeString()} 恢复` : ''}`;
+  } else if (f && f.phase === 'soak' && f.soakUntil > Date.now()) {
     el.textContent = fmtCountdown(f.soakUntil - Date.now());
   } else if (f?.phase === 'soak' && f.battleProgress && f.soakUntil == null) {
     el.textContent = '无时间上限';
@@ -4350,9 +4357,9 @@ let fleetTickerId = null;
 
 function syncFleetTicker() {
   const need = !$('view-main').hidden && !$('tab-fleet').hidden
-    && S.fleet && S.fleet.phase === 'soak'
+    && S.fleet && ['soak', 'await_window'].includes(S.fleet.phase)
     && FLEET_ACTIVE_STATES.has(S.fleet.state)
-    && (S.fleet.soakUntil > Date.now() || S.fleet.battleProgress?.nextCheckAt > Date.now());
+    && (S.fleet.preloginUntil > Date.now() || S.fleet.soakUntil > Date.now() || S.fleet.battleProgress?.nextCheckAt > Date.now());
   if (need && fleetTickerId === null) {
     fleetTickerId = setInterval(() => {
       renderFleetSoak();
@@ -4841,7 +4848,7 @@ function applyFleetSnapshot(snapshot) {
   snapshot = migrateLegacyTaskIds(snapshot);
   // Old pages lack Candy fields: restore safe defaults instead of inheriting the
   // previous page's enabled/execute state. Only the new add-on is reset here.
-  snapshot = { ...Object.fromEntries(Object.entries(defaultFleetSnapshot ?? {}).filter(([k]) => k.startsWith('fleet-candy-') || k.startsWith('fleet-battle-'))), ...snapshot };
+  snapshot = { ...Object.fromEntries(Object.entries(defaultFleetSnapshot ?? {}).filter(([k]) => k.startsWith('fleet-candy-') || k.startsWith('fleet-battle-') || k === 'fleet-window-prelogin')), ...snapshot };
   for (const slot of Object.keys(ANCHOR_SLOTS)) {
     const sourceName = anchorDef(slot).sourceName;
     for (const value of ['bundle', 'inherit', 'server', 'preset', 'assigned']) {
