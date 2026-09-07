@@ -5,13 +5,14 @@ const {ProfileStore}=require('./store.cjs');const {DurableScheduler}=require('./
 const {GoogleOAuth,SCOPE}=require('./oauth.cjs');const {LocalBackup,atomicJSON}=require('./backup.cjs');
 const {stopAndWait}=require('./shutdown.cjs');
 const {DesktopFiles}=require('./files.cjs');
+const {UpdateService,idleForUpdate}=require('./updater.cjs');
 protocol.registerSchemesAsPrivileged([{scheme:'app',privileges:{standard:true,secure:true,supportFetchAPI:true,stream:true}}]);
 const root=path.resolve(__dirname,'..');const PROFILE='primary';
 const coreVersion=JSON.parse(fs.readFileSync(path.join(root,'core','manifest.json'),'utf8')).version;
 const TEST_MODE=!app.isPackaged&&process.env.POKEFLEET_TEST_MODE==='1';
 app.setName('PokeFleet Desktop');
 if(TEST_MODE&&process.env.POKEFLEET_TEST_DATA)app.setPath('userData',process.env.POKEFLEET_TEST_DATA);
-let store,scheduler,engine,consoleWindow,quitting=false,restarts=0,ready=false,blocker,oauth,backup,backupTimer,tray,quitBusy=false,closingForCleanup=false,files;
+let store,scheduler,engine,consoleWindow,quitting=false,restarts=0,ready=false,blocker,oauth,backup,backupTimer,tray,quitBusy=false,closingForCleanup=false,closingForUpdate=false,files,updates;
 const contexts=new Map(),pending=new Map();let sequence=0;
 const network=new NetworkGateway();
 if(TEST_MODE&&process.env.POKEFLEET_FAKE_API){network.fetcher=require('../test/fake-api.cjs').fetch;}
@@ -52,7 +53,7 @@ function verify(event) {
  return {...ctx,url,owner:event.sender.id};
 }
 async function quitSafely(){
- if(quitBusy)return;quitBusy=true;
+ if(quitBusy||closingForUpdate)return;quitBusy=true;
  try{
  const answer=await dialog.showMessageBox({type:'question',buttons:['取消','停止任务并退出','保存断点并退出'],defaultId:0,cancelId:0,
   message:'退出 PokeFleet Desktop',detail:'关闭窗口会继续后台运行。退出程序后无法再调度或监控；保存断点退出时，服务端已派任务可能继续运行。'});
@@ -83,8 +84,38 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
   });
   scheduler=new DurableScheduler(store,async(profile,alarm)=>{if(!ready)return;engine.webContents.send('pf:event',{name:'alarm',args:[alarm]});});
   scheduler.start();blocker=powerSaveBlocker.start('prevent-app-suspension');
+  async function assertUpdateIdle(){
+   const capture=await sendEngine({cmd:'getInventoryOverview'});if(!capture.ok)throw new Error(capture.error||'无法确认库存采集状态');
+   const data=store.get(PROFILE,'local',['pokefleet_fleet','pokefleet_jobs']);
+   idleForUpdate({fleet:data.pokefleet_fleet,jobs:data.pokefleet_jobs,capture:capture.data,requests:network.active.size+pending.size});
+  }
+  function releaseUpdate(){if(!closingForUpdate)return;closingForUpdate=false;quitting=false;if(ready)scheduler.enable(PROFILE);}
+  const fakeUpdates=TEST_MODE&&process.env.POKEFLEET_FAKE_UPDATES==='1';
+  updates=new UpdateService({updater:fakeUpdates?new (require('../test/fake-updater.cjs'))():TEST_MODE?null:require('electron-updater').autoUpdater,packaged:fakeUpdates||app.isPackaged,platform:process.platform,
+   config:fakeUpdates?{repository:'qa/releases',macSigned:true}:require('../package.json').pokefleetUpdates,version:app.getVersion(),logFile:path.join(app.getPath('userData'),'logs','updater.log'),
+   prepareInstall:async()=>{
+    if(quitBusy||closingForCleanup||!ready)throw new Error('后台尚未就绪或正在退出，请稍后再试。');
+    await assertUpdateIdle();
+    const answer=await dialog.showMessageBox({type:'question',buttons:['稍后','重启安装'],defaultId:0,cancelId:0,message:'重启安装 PokeFleet 更新？',detail:'请先停止任务并完成收队。软件将检查运行状态，确认空闲后安装；本机配置和仓库继续保留。'});
+    if(answer.response!==1)return false;
+    if(quitBusy||closingForCleanup||!ready)throw new Error('后台状态已变化，请稍后再试。');
+    closingForUpdate=true;scheduler.profiles.delete(PROFILE);
+    // Freeze new work before checking final local state; never replay mutations.
+    await assertUpdateIdle();
+   },releaseInstall:releaseUpdate,beginInstall:()=>{quitting=true;}});
+  updates.on('change',state=>{for(const [id,ctx] of contexts)if(ctx.role==='ui')require('electron').webContents.fromId(id)?.send('pf:event',{name:'desktop',args:[{type:'update',state}]});});
   ipcMain.handle('pf:call',async(e,{method,args={}})=>{
    const c=verify(e),p=c.profile;
+   if(method.startsWith('update.')){
+    if(c.role!=='ui')throw new Error('请从桌面设置操作软件更新');
+    if(method==='update.status')return updates.snapshot();
+    if(method==='update.check')return updates.check();
+    if(method==='update.download')return updates.download();
+    if(method==='update.install')return updates.install();
+    throw new Error('Unknown update method');
+   }
+   if(closingForUpdate&&(method==='fetch'||(c.role==='ui'&&!['desktop.status','platform','storage.get','open'].includes(method))))throw new Error('正在准备安装更新，请稍候。');
+
    if(['storage.get','storage.set','storage.remove'].includes(method)){if(!['local','session'].includes(args.area))throw new Error('Invalid storage area');
     const result=method==='storage.get'?store.get(p,args.area,args.keys):method==='storage.set'?store.set(p,args.area,args.values):store.remove(p,args.area,args.keys);
     if(method==='storage.set'&&args.area==='local'&&Object.keys(args.values).some(k=>portable.PORTABLE_KEYS.includes(k))){clearTimeout(backupTimer);backupTimer=setTimeout(()=>backup.settings(p,portable.exportPortableSettings(store.get(p,'local',portable.PORTABLE_KEYS))).catch(()=>{}),2000);}
@@ -152,12 +183,12 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
   ipcMain.on('pf:abort',(e,id)=>{try{verify(e);network.abort(e.sender.id,id);}catch{}});
   Menu.setApplicationMenu(Menu.buildFromTemplate([{label:'PokeFleet',submenu:[{label:'控制台',click:showConsole},{label:'仓库中心',click:()=>secureWindow('ui','core/inventory/dashboard.html')},{label:'桌面设置与迁移',click:()=>secureWindow('ui','desktop.html')},{type:'separator'},{label:'退出…',click:()=>quitSafely()}]},{role:'editMenu'},{role:'viewMenu'},{role:'windowMenu'}]));
   if(!TEST_MODE){tray=new Tray(nativeImage.createFromPath(path.join(root,'core/icons/icon128.png')).resize({width:20,height:20}));tray.setToolTip('PokeFleet Desktop');tray.setContextMenu(Menu.buildFromTemplate([{label:'打开控制台',click:showConsole},{label:'仓库中心',click:()=>secureWindow('ui','core/inventory/dashboard.html')},{label:'退出…',click:()=>quitSafely()}]));tray.on('double-click',showConsole);}
-  startEngine();showConsole();
+  startEngine();showConsole();updates.start();
   if(TEST_MODE)global.__pfTest={sendEngine,store,showConsole,getEngine:()=>engine,getConsole:()=>consoleWindow,
     quit:()=>{quitting=true;app.quit();},crash:()=>engine.webContents.forcefullyCrashRenderer()};
  }).catch(e=>{console.error('PokeFleet startup failed:',e);if(!TEST_MODE)dialog.showErrorBox('PokeFleet 启动失败',e.message);quitting=true;app.quit();});
  app.on('activate',()=>{if(store)showConsole();});
  app.on('window-all-closed',()=>{});
  app.on('before-quit',e=>{if(!quitting){e.preventDefault();void quitSafely();}});
- app.on('will-quit',()=>{scheduler?.stop();if(blocker!=null)powerSaveBlocker.stop(blocker);store?.close();});
+ app.on('will-quit',()=>{updates?.stop();scheduler?.stop();if(blocker!=null)powerSaveBlocker.stop(blocker);store?.close();});
 }

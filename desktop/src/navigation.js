@@ -55,3 +55,13 @@ async function refreshDesktopStatus() {
   } catch { document.querySelector('#desktop-engine-state').textContent = '后台暂未连接'; sidebar.dataset.ready = 'false'; }
 }
 void refreshDesktopStatus(); setInterval(refreshDesktopStatus, 15000);
+
+const updateNotice=document.createElement('button');updateNotice.id='desktop-update-notice';updateNotice.hidden=true;
+sidebar.querySelector('.desktop-sidebar-bottom').prepend(updateNotice);
+updateNotice.addEventListener('click',()=>pfDesktop.open('settings'));
+function showUpdateNotice(s){
+ updateNotice.hidden=!s.version;
+ updateNotice.textContent=s.phase==='downloaded'?'更新已下载 · 重启安装':s.phase==='downloading'?`更新下载中 ${Math.floor(s.percent)}%`:`新版本 ${s.version}`;
+}
+pfDesktop.on.addListener(event=>{if(event.type==='update')showUpdateNotice(event.state);});
+pfDesktop.call('update.status').then(showUpdateNotice).catch(()=>{});

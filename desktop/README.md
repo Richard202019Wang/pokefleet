@@ -1,6 +1,6 @@
 # PokeFleet Desktop
 
-Electron 桌面运行环境，当前桌面测试版 0.1.3，复用 `../extension` 的 v1.11.12 业务模块。包含站点更新后轮换检查中断的恢复修复。当前开放一个 LPM 空间、一个轮换组；固定名额多组和多 LPM 并行留待后续开放。
+Electron 桌面运行环境，当前桌面测试版 0.1.4，复用 `../extension` 的 v1.11.12 业务模块。包含站点更新后轮换检查中断的恢复修复。当前开放一个 LPM 空间、一个轮换组；固定名额多组和多 LPM 并行留待后续开放。
 
 开发：Node.js 24，执行 `npm ci`，然后 `npm start`。`npm test` 运行桌面适配器测试，`npm run test:core` 运行原业务回归，`npm run test:desktop` 使用模拟 LPM 启动真实 Electron 窗口。Linux 无桌面时可使用 Xvfb。`npm run dist` 在当前系统构建安装包；`core/` 是自动复制的构建产物，不单独维护。
 
@@ -10,4 +10,4 @@ GitHub Actions 工作流配置为在 Windows 和 macOS 原生构建。macOS 使�
 
 Windows/macOS 使用系统密钥保护本机数据；迁移到另一台电脑需用便携备份重新导入并重新登录，不能复制密文 SQLite 后假定能解密。
 
-已安装桌面软件的用户请直接覆盖更新，步骤见 [0.1.3 更新说明](../docs/DESKTOP_RELEASE_0.1.3.md)。
+软件内更新及一次性发布配置见 [0.1.4 更新模块说明](../docs/DESKTOP_UPDATES.md)。已安装 0.1.3 或更早版本需要手动安装一次接通渠道的新版本；之后软件内检查、下载并确认安装。

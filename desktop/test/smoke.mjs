@@ -15,7 +15,7 @@ async function quitApplication(){
  if(request.status==='rejected'&&!/Execution context was destroyed|Target.*closed/i.test(request.reason.message))throw request.reason;
  await app.close();app=null;
 }
-const launch=()=>electron.launch({executablePath:require('electron'),args:[...(process.platform==='linux'?['--no-sandbox','--no-zygote','--disable-gpu']:[]),root],env:{...process.env,DISPLAY:process.env.POKEFLEET_XVFB?'127.0.0.1:'+display:process.env.DISPLAY,POKEFLEET_TEST_MODE:'1',POKEFLEET_FAKE_API:'1',POKEFLEET_TEST_DATA:data},timeout:30000});
+const launch=()=>electron.launch({executablePath:require('electron'),args:[...(process.platform==='linux'?['--no-sandbox','--no-zygote','--disable-gpu']:[]),root],env:{...process.env,DISPLAY:process.env.POKEFLEET_XVFB?'127.0.0.1:'+display:process.env.DISPLAY,POKEFLEET_TEST_MODE:'1',POKEFLEET_FAKE_API:'1',POKEFLEET_FAKE_UPDATES:'1',POKEFLEET_TEST_DATA:data},timeout:30000});
 try{
  if(process.env.POKEFLEET_XVFB){x=spawn(process.env.POKEFLEET_XVFB,[':'+display,'-screen','0','1600x1000x24','-listen','tcp','-nolisten','unix','-nolisten','local','-ac'],{env:{...process.env,LD_LIBRARY_PATH:'/tmp/pokefleet-xvfb/usr/lib/x86_64-linux-gnu'},stdio:['ignore','ignore','pipe']});x.stderr.on('data',d=>fs.appendFileSync(path.join(root,'qa/xvfb.log'),d));await new Promise(r=>setTimeout(r,1000));}
  app=await launch();
@@ -49,12 +49,20 @@ try{
  assert.ok(settingsWindow);await settingsWindow.waitForSelector('#installed-version');
  await verifySecondaryLayout(app,settingsWindow,path.join(root,'qa'),'settings');
  assert.ok((await settingsWindow.locator('#installed-version').textContent()).includes(status.version));
- if(process.platform==='darwin')assert.ok((await settingsWindow.locator('#update-steps').textContent()).includes('替换'));
+ await settingsWindow.locator('#update-check').click();
+ await settingsWindow.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('0.1.5'));
+ assert.equal(await settingsWindow.locator('#update-download').isVisible(),true);
+ await settingsWindow.locator('#update-download').click();
+ await settingsWindow.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('下载完成'));
+ assert.equal(await settingsWindow.locator('#update-install').isVisible(),true);
+ await settingsWindow.screenshot({path:path.join(root,'qa/settings-update-downloaded.png')});
  await settingsWindow.close();
  const candy=await ui.evaluate(()=>chrome.runtime.sendMessage({cmd:'inventoryCandyPrepare',credentialId:1}));assert.equal(candy.ok,false);
  let engine=(await app.windows()).find(w=>w.url().includes('engine.html'));
  const run=await ui.evaluate(()=>chrome.runtime.sendMessage({cmd:'startFleet',cfg:{poolIds:[1],batchSize:1,autoBatchSize:false,loops:1,tether:false,onboardEnabled:false,specialResearchEnabled:false,coordEnabled:false,taskTypes:['raider'],taskGapMs:0,soakMs:600000,earlyExit:false,battleFinish:{mode:'timer'}}}));assert.equal(run.ok,true,run.error);
  await poll(ui,async()=>{const r=await chrome.runtime.sendMessage({cmd:'getFleet'});if(r.data?.state==='error')throw new Error(r.data.message);return r.data?.phase==='soak';});
+ const blockedUpdate=await ui.evaluate(()=>pfDesktop.call('update.install'));
+ assert.equal(blockedUpdate.phase,'downloaded');assert.ok(blockedUpdate.message.includes('轮换'));
  const beforeCrash=(await ui.evaluate(()=>chrome.runtime.sendMessage({cmd:'getFleet'}))).data;
  console.log('Checkpoint before crash:',beforeCrash.phase,beforeCrash.batch.taskCount);
  await app.evaluate(()=>global.__pfTest.crash());
@@ -85,6 +93,10 @@ try{
  await inventory.evaluate(async()=> (await import('../lib/inventory_db.js')).clearInventoryIndex());
  await app.evaluate(({dialog},p)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[p]});},folder);
  await inventory.locator('#restore-backup').click();await poll(inventory,async()=>!!await (await import('../lib/inventory_db.js')).getAccountSnapshot('1'));
+ await app.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:1});});
+ const failedInstall=await ui.evaluate(()=>pfDesktop.call('update.install'));
+ assert.equal(failedInstall.phase,'error');assert.ok(failedInstall.message.includes('QA installer failure'));
+ assert.equal((await ui.evaluate(()=>chrome.runtime.sendMessage({cmd:'getFleet'}))).ok,true);
  const configPath=path.join(data,'config.json');await app.evaluate(({dialog},p)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:p});},configPath);
  await ui.evaluate(()=>pfDesktop.call('settings.export'));const config=JSON.parse(fs.readFileSync(configPath));assert.equal(config.format,'PokeFleetSettings');assert.equal(config.settings.pokefleet_auth_vault_v1,undefined);
  config.settings.pokefleet_theme='light';config.settings.pokefleet_schedules_v1=[];fs.writeFileSync(configPath,JSON.stringify(config));

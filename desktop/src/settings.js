@@ -1,8 +1,19 @@
 import './renderer-adapter.js';
-const platform=await pfDesktop.call('platform');
-document.querySelector('#update-steps').innerHTML=platform.os==='darwin'
- ? '<li>结束当前任务并完成收队，从 PokeFleet 应用菜单选择退出。</li><li>打开新版 DMG，将 PokeFleet Desktop 拖入“应用程序”，选择“替换”。</li><li>从“应用程序”重新打开 PokeFleet，在本页核对版本号。不要一直从 DMG 内运行。</li>'
- : '<li>结束当前任务并完成收队，从应用菜单退出 PokeFleet。</li><li>运行新版安装器，安装到原来的位置，完成覆盖更新。</li><li>重新打开 PokeFleet，在本页核对版本号。</li>';
+function showUpdate(s){
+ document.querySelector('#update-state').textContent=s.message+(s.phase==='downloading'?` ${s.percent.toFixed(1)}%`:'');
+ document.querySelector('#update-hint').textContent=s.installHint;
+ document.querySelector('#update-checked').textContent=s.lastCheckedAt?`最近检查：${new Date(s.lastCheckedAt).toLocaleString()}`:'';
+ const progress=document.querySelector('#update-progress');progress.hidden=s.phase!=='downloading';progress.value=s.percent;
+ const check=document.querySelector('#update-check');check.disabled=!s.enabled||s.busy||['downloaded','installing'].includes(s.phase);
+ const download=document.querySelector('#update-download');download.hidden=!s.version||!['available','error'].includes(s.phase);download.disabled=!s.canInstall||s.busy;
+ const install=document.querySelector('#update-install');install.hidden=!['downloaded','installing'].includes(s.phase);install.disabled=s.busy||s.phase==='installing';
+}
+pfDesktop.on.addListener(event=>{if(event.type==='update')showUpdate(event.state);});
+for(const name of ['check','download','install'])document.querySelector('#update-'+name).addEventListener('click',async e=>{
+ e.currentTarget.disabled=true;
+ try{showUpdate(await pfDesktop.call('update.'+name));}catch(error){showUpdate(await pfDesktop.call('update.status'));document.querySelector('#update-state').textContent=error.message;}
+});
+showUpdate(await pfDesktop.call('update.status'));
 async function refresh(){const s=await pfDesktop.call('desktop.status');
  document.querySelector('#status').textContent=`Desktop ${s.version} · Core ${s.core} · ${s.ready?'引擎就绪':'引擎启动中'}`;
  document.querySelector('#installed-version').textContent=`Desktop ${s.version} · 插件核心 ${s.core}`;
