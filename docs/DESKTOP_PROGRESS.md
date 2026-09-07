@@ -27,3 +27,7 @@ WPS 使用本地同步目录或原有手动 ZIP；Google 使用系统浏览器 D
 四阶段均已提交 GitHub。源码与构建方式见 [desktop](../desktop/README.md)，首次迁移见 [使用说明](DESKTOP_MIGRATION.md)，验证记录见 [Desktop build and verification](https://github.com/Richard202019Wang/pokefleet/actions/workflows/desktop.yml)。真实 LPM 和个人云盘的首次授权、实站结果仍待用户设备验收。
 
 设计参考：[Electron context isolation](https://www.electronjs.org/docs/latest/tutorial/context-isolation)、[session partition](https://www.electronjs.org/docs/latest/api/session)、[safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage)、[custom protocol](https://www.electronjs.org/docs/latest/api/protocol)。
+
+## 后续恢复修复：0.1.2 / 核心 1.11.12
+
+在原四阶段完成后，整合 main 的 b10e167、d6aa0f7 及本次补强：独立轮换自检、在飞安全唤醒补排、完整请求截止时间、桌面 IPC 取消、延迟检查提示和可见恢复日志。24 个核心回归脚本及 12 项桌面适配器测试通过；原生构建与安装文件见 [0.1.2 交付记录](DESKTOP_RELEASE_0.1.2.md)。代码保存在 [PR #1](https://github.com/Richard202019Wang/pokefleet/pull/1)，等待对具体整合版本的主分支发布确认。
