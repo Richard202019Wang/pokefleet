@@ -1,6 +1,11 @@
 import './renderer-adapter.js';
+const platform=await pfDesktop.call('platform');
+document.querySelector('#update-steps').innerHTML=platform.os==='darwin'
+ ? '<li>结束当前任务并完成收队，从 PokeFleet 应用菜单选择退出。</li><li>打开新版 DMG，将 PokeFleet Desktop 拖入“应用程序”，选择“替换”。</li><li>从“应用程序”重新打开 PokeFleet，在本页核对版本号。不要一直从 DMG 内运行。</li>'
+ : '<li>结束当前任务并完成收队，从应用菜单退出 PokeFleet。</li><li>运行新版安装器，安装到原来的位置，完成覆盖更新。</li><li>重新打开 PokeFleet，在本页核对版本号。</li>';
 async function refresh(){const s=await pfDesktop.call('desktop.status');
  document.querySelector('#status').textContent=`Desktop ${s.version} · Core ${s.core} · ${s.ready?'引擎就绪':'引擎启动中'}`;
+ document.querySelector('#installed-version').textContent=`Desktop ${s.version} · 插件核心 ${s.core}`;
  document.querySelector('#identity').textContent=`LPM 空间：${s.identity||'首次登录后绑定'}`;
  document.querySelector('#data-path').textContent=`本机数据目录：${s.dataPath}`;
  document.querySelector('#backup-state').textContent=s.backup.directory?`自动文件备份已开启 · 最近成功：${s.backup.lastSuccessAt?new Date(s.backup.lastSuccessAt).toLocaleString():'尚未备份'}${s.backup.lastError?' · 上次失败：'+s.backup.lastError:''}`:'尚未选择自动备份目录';

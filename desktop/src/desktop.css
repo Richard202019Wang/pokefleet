@@ -1,2 +1,176 @@
-:root{color-scheme:light dark}body{width:auto!important;min-width:760px!important;max-width:none!important;margin:0}.desktop-nav{display:flex;align-items:center;gap:12px;padding:12px 20px;background:#182a4a;color:#f5f8ff;font:14px system-ui;position:sticky;top:0;z-index:90}.desktop-nav button{background:#29436e;color:white;border:1px solid #7286a8;border-radius:7px;padding:7px 12px;cursor:pointer}.desktop-nav span{margin-left:auto;color:#c5d1e6;font-size:12px}
-.settings{max-width:1000px;margin:24px auto;padding:0 28px 40px;font:15px/1.65 system-ui;color:#1c2c44}.settings section{background:white;border:1px solid #d3ddeb;border-radius:14px;padding:20px 26px;margin:20px 0}.settings h1{font-size:28px}.settings h2{font-size:19px;margin-top:0}.settings button{padding:9px 14px;margin:4px 8px 4px 0;border-radius:7px;border:1px solid #536b92;background:#234570;color:#fff;cursor:pointer}.settings input{padding:9px;border:1px solid #7085a6;border-radius:6px;min-width:260px;background:white;color:#1c2c44}.settings p{overflow-wrap:anywhere}body:has(.settings){background:#edf2f8;color-scheme:light}#message{color:#234570;min-height:24px}.migration-link{display:none}
+/* Desktop-only presentation, loaded after the shared extension stylesheet. */
+html.desktop-root {
+  --desktop-sidebar:192px; --desktop-bg:#f4f6fa; --desktop-panel:#fff; --desktop-soft:#f6f8fc;
+  --desktop-line:#e1e6ee; --desktop-text:#202e43; --desktop-muted:#62718a;
+  --desktop-accent:#3164d4; --desktop-tint:#eaf0fd; --desktop-shadow:0 8px 30px #23375908;
+  --row-h:36px; color-scheme:light;
+}
+html.desktop-root[data-theme="dark"] {
+  --desktop-bg:#111722; --desktop-panel:#19212e; --desktop-soft:#202a3a;
+  --desktop-line:#303c50; --desktop-text:#e7edf8; --desktop-muted:#a1aec3;
+  --desktop-accent:#83adff; --desktop-tint:#263958; --desktop-shadow:0 8px 30px #00000015; color-scheme:dark;
+}
+html.desktop-root,.desktop-page {width:100%;height:100%;min-width:0;max-width:none;margin:0;padding:0;overflow:hidden}
+.desktop-page {
+  display:grid;grid-template-columns:var(--desktop-sidebar) minmax(0,1fr);grid-template-rows:64px minmax(0,1fr) auto;
+  background:var(--desktop-bg);color:var(--desktop-text);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased;
+}
+.desktop-page *,.desktop-page *::before,.desktop-page *::after {box-sizing:border-box}
+.desktop-page [hidden] {display:none!important}
+.desktop-sidebar {grid-column:1;grid-row:1/-1;display:flex;flex-direction:column;min-height:0;padding:26px 14px 18px;background:var(--desktop-panel);border-right:1px solid var(--desktop-line)}
+.desktop-brand {display:flex;align-items:center;gap:10px;margin:0 10px 38px}
+.desktop-brand-mark,.desktop-login-mark {display:grid;place-items:center;flex:0 0 auto;width:34px;height:38px;border-radius:11px;background:#3164d4;color:#fff;font-size:24px;font-weight:750}
+.desktop-brand strong {display:block;font-size:18px;line-height:1.25;letter-spacing:-.5px}
+.desktop-brand div>span {display:block;margin-top:3px;color:var(--desktop-muted);font-size:9px;font-weight:650;letter-spacing:2.3px}
+.desktop-nav-label {padding:0 13px 11px;color:var(--desktop-muted);font-size:11px}
+.desktop-navigation {display:flex;flex-direction:column;gap:6px;padding:0;margin:0;border:0}
+.desktop-navigation button {display:flex;align-items:center;gap:12px;width:100%;min-height:44px;padding:10px 13px;margin:0;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--desktop-muted);font:inherit;text-align:left;cursor:pointer}
+.desktop-navigation button:hover {background:var(--desktop-soft);color:var(--desktop-text);filter:none}
+.desktop-navigation button[aria-current="page"] {color:var(--desktop-accent);background:var(--desktop-tint);font-weight:650}
+.desktop-navigation svg {width:18px;height:18px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.desktop-sidebar-bottom {margin-top:auto;padding:24px 12px 0;color:var(--desktop-muted);font-size:11px}
+.desktop-sidebar-bottom p {margin:9px 0 20px;line-height:1.7}
+.desktop-engine {display:flex;align-items:center;gap:7px}
+.desktop-engine i {width:6px;height:6px;border-radius:50%;background:#bb872c;flex:0 0 auto}
+.desktop-sidebar[data-ready="true"] .desktop-engine i {background:#29916b}
+#desktop-version {font-size:10px;letter-spacing:.2px}
+.desktop-page #topbar,.desktop-page>.topbar,.desktop-settings-header {grid-column:2;grid-row:1;position:relative;top:auto;display:flex;align-items:center;gap:14px;height:64px;min-height:64px;padding:0 28px;background:var(--desktop-panel);color:var(--desktop-text);border-bottom:1px solid var(--desktop-line);backdrop-filter:none;z-index:20}
+.desktop-page #app-title {font-size:16px;font-weight:650;letter-spacing:0}
+.desktop-page #user-info {font-size:12px}
+.desktop-login-title,.desktop-page .migration-link {display:none}
+.desktop-console #view-main,.desktop-console #view-loading,.desktop-console #view-login {grid-column:2;grid-row:2;min-width:0;min-height:0}
+.desktop-console #statusbar {grid-column:2;grid-row:3;min-width:0;height:32px;padding:0 28px;font-size:11px;background:var(--desktop-panel);border-color:var(--desktop-line)}
+.desktop-console #statusbar #status-msg {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.desktop-console #tabs {gap:6px;padding:10px 24px;min-height:58px;border-color:var(--desktop-line);background:var(--desktop-panel);overflow-x:auto}
+.desktop-console .tab-btn {padding:7px 14px;border:0;border-radius:7px;font-size:13px;white-space:nowrap}
+.desktop-console .tab-btn.active {background:var(--desktop-tint);color:var(--desktop-accent);font-weight:650}
+.desktop-console .tab-btn:hover {background:var(--desktop-soft)}
+.desktop-console .tab {min-width:0}
+.desktop-page .muted {color:var(--desktop-muted)}
+.desktop-console .btn {padding:7px 12px;min-height:32px;border-radius:7px;font-size:12px}
+.desktop-console .btn.tiny {padding:5px 10px;min-height:30px}
+.desktop-console input:not([type="checkbox"]):not([type="radio"]),.desktop-console select,.desktop-console textarea {min-height:34px;border-radius:7px;padding:6px 9px;font-size:13px;background:var(--desktop-soft);border-color:var(--desktop-line);color:var(--desktop-text)}
+.desktop-console input[type="checkbox"],.desktop-console input[type="radio"] {flex-shrink:0;width:15px;height:15px}
+.desktop-console input[type="number"],.desktop-console .inline-num input[type="number"] {width:74px}
+.desktop-console .icon-btn {width:auto;min-width:32px;height:32px}
+.desktop-console .desktop-text-action {padding:4px 8px;font-size:12px;color:var(--desktop-muted)}
+.desktop-console .toolbar {padding:10px 24px;gap:8px;flex-wrap:wrap}
+.desktop-console .toolbar.ops {padding-top:0}
+.desktop-console #search {width:250px}
+.desktop-console #vlist {margin:0 24px;border-radius:10px;border-color:var(--desktop-line)}
+.desktop-console #tab-accounts>.pad-x {padding:8px 24px}
+.desktop-console #tab-fleet {padding:22px 26px 28px;overflow:auto}
+.desktop-page-heading {display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 18px;margin-bottom:18px}
+.desktop-page-heading h1 {font-size:23px;font-weight:650;letter-spacing:-.4px}
+.desktop-page-heading p {color:var(--desktop-muted);font-size:12px}
+.desktop-console #fleet-form {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start;gap:18px;margin:12px 0 0;padding:0;background:transparent;border:0}
+.desktop-console #fleet-form>* {grid-column:1/-1;min-width:0}
+.desktop-console #fleet-form>.desktop-batch-settings {grid-column:1}
+.desktop-console #fleet-form>#fleet-battle-controls {grid-column:2}
+.desktop-console .scheme-bar,.desktop-console #fleet-symbiosis-box,.desktop-console .desktop-form-section {padding:18px 20px;margin:0;background:var(--desktop-panel);border:1px solid var(--desktop-line);border-radius:12px;box-shadow:var(--desktop-shadow)}
+.desktop-console .scheme-bar {padding:13px 16px;gap:8px}
+.desktop-console .scheme-bar select {flex:1 1 210px;max-width:420px}
+.desktop-console #fleet-symbiosis-box {gap:12px}
+.desktop-console .fleet-sym-hint {font-size:12px;line-height:1.65}
+.desktop-console .fleet-sym-name {flex:0 1 auto}
+.desktop-console .fleet-sym-name input {width:150px}
+.desktop-console .section-head {font-size:14px}
+.desktop-console .dp-row {gap:10px 14px;flex-wrap:wrap}
+.desktop-form-section h3 {margin:0 0 17px;font-size:14px;font-weight:650}
+.desktop-batch-settings .desktop-batch-row,.desktop-batch-settings .desktop-timing-row {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px;margin-bottom:18px}
+.desktop-batch-settings .inline-num {display:flex;flex-direction:column;align-items:stretch;gap:6px;font-size:12px;color:var(--desktop-muted)}
+.desktop-batch-settings .inline-num input[type="number"] {width:100%;text-align:left;color:var(--desktop-text)}
+.desktop-batch-settings #fleet-auto-info {grid-column:1/-1;grid-row:3;font-size:11px;line-height:1.7}
+.desktop-batch-settings .cb-label:has(#fleet-auto-size) {grid-column:1/-1;grid-row:2}
+.desktop-batch-settings .desktop-timing-row {border-top:1px solid var(--desktop-line);padding-top:18px}
+.desktop-console #fleet-battle-controls {height:100%}
+.desktop-console #fleet-battle-controls>.dp-row>label {display:flex;flex-direction:column;gap:7px;width:100%;color:var(--desktop-muted);font-size:12px}
+.desktop-console #fleet-battle-mode {width:100%}
+.desktop-console #fleet-battle-settings>.dp-row {margin-top:13px}
+.desktop-console .battle-controls .muted {font-size:12px}
+.desktop-console #fleet-status {margin:12px 0;padding:18px 20px;border-radius:12px;background:var(--desktop-panel)}
+.desktop-console .fleet-grid {gap:8px 14px}
+.desktop-console .fleet-msg {white-space:normal}
+.desktop-console .fleet-tasks {grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 18px;padding:18px 20px;background:var(--desktop-panel);border:1px solid var(--desktop-line);border-radius:12px}
+.desktop-console .fleet-order-btn {width:24px;min-width:24px;min-height:24px;height:24px;padding:0}
+.desktop-console .fleet-actions {position:sticky;bottom:-28px;margin:0 -2px;padding:14px 4px;background:var(--desktop-bg);border-top:1px solid var(--desktop-line);z-index:5}
+.desktop-console .fleet-actions .btn {min-height:36px}
+.desktop-console .pop-panel {top:58px;max-width:calc(100vw - var(--desktop-sidebar) - 32px);max-height:calc(100vh - 80px)}
+.desktop-console #log-view {margin:0 24px 20px;padding:14px 16px;font-size:12px;line-height:1.8;border-radius:10px}
+.desktop-console #tab-jobs>.section-head,.desktop-console #tab-presets>.section-head {padding:14px 24px}
+.desktop-console #tab-import,.desktop-console #tab-presets,.desktop-console #tab-inventory {overflow:auto}
+.desktop-console #tab-import .import-cols {min-height:240px}
+/* Login uses the complete window and scrolls on short displays. */
+.desktop-console:has(#view-login:not([hidden])),.desktop-console:has(#view-loading:not([hidden])) {grid-template-columns:minmax(0,1fr)}
+.desktop-console:has(#view-login:not([hidden])) .desktop-sidebar,.desktop-console:has(#view-loading:not([hidden])) .desktop-sidebar {display:none}
+.desktop-console:has(#view-login:not([hidden])) #topbar,.desktop-console:has(#view-loading:not([hidden])) #topbar {grid-column:1}
+.desktop-console:has(#view-login:not([hidden])) .desktop-console-title,.desktop-console:has(#view-loading:not([hidden])) .desktop-console-title {display:none}
+.desktop-console:has(#view-login:not([hidden])) .desktop-login-title,.desktop-console:has(#view-loading:not([hidden])) .desktop-login-title {display:inline}
+.desktop-console #view-login,.desktop-console #view-loading {grid-column:1/-1;overflow:auto;padding:24px}
+.desktop-console #view-login {background:radial-gradient(ellipse at 50% 30%,var(--desktop-tint),transparent 70%)}
+.desktop-console .login-card {width:420px;max-width:100%;flex-shrink:0;margin:auto;padding:32px 36px 26px;gap:17px;border-radius:18px;border-color:var(--desktop-line);background:var(--desktop-panel);box-shadow:0 18px 60px #2337590c}
+.desktop-login-mark {width:44px;height:48px;margin-bottom:3px;border-radius:14px;font-size:30px}
+.desktop-console .login-card h2 {font-size:22px;letter-spacing:-.6px}
+.desktop-console .login-card>p.muted {margin-top:-9px;font-size:13px}
+.desktop-console .login-card>label:not(.login-remember) {gap:7px;color:var(--desktop-text);font-size:13px}
+.desktop-console .login-card input:not([type="checkbox"]) {width:100%;height:42px;background:var(--desktop-soft)}
+.desktop-console .login-card .login-remember {font-size:12px;color:var(--desktop-muted);line-height:1.6}
+.desktop-console .login-card .login-remember input {margin-top:3px}
+.desktop-console #login-auth-status {font-size:11px;color:var(--desktop-muted)}
+.desktop-console #btn-login {width:100%;min-height:42px;font-size:14px;border:0;background:#3164d4;color:#fff}
+.desktop-login-note {text-align:center;color:var(--desktop-muted);font-size:11px}
+/* Shared frame: warehouse and settings content scroll independently. */
+.desktop-inventory>main,.desktop-settings>main {grid-column:2;grid-row:2/-1;width:100%;max-width:none;min-width:0;min-height:0;margin:0;overflow:auto;padding:26px 28px 40px}
+.desktop-inventory>.topbar .brand {display:none}
+.desktop-inventory>.topbar .subtitle {margin:0;font-size:16px;font-weight:650;color:var(--desktop-text);white-space:nowrap}
+.desktop-inventory>.topbar .top-actions {margin-left:auto;flex-wrap:wrap;justify-content:flex-end;gap:7px}
+.desktop-inventory>.topbar button {font-size:12px;padding:6px 9px}
+.desktop-inventory #capture-state {font-size:11px}
+.desktop-inventory .hero>div {border-color:var(--desktop-line);background:var(--desktop-panel);box-shadow:var(--desktop-shadow)}
+.desktop-settings-header strong {font-size:16px}
+.desktop-settings-header span {margin-left:auto;color:var(--desktop-muted);font-size:12px}
+.desktop-settings button {font:inherit;cursor:pointer}
+.desktop-settings #desktop-theme {border:1px solid var(--desktop-line);border-radius:7px;padding:6px 10px;background:var(--desktop-soft);color:var(--desktop-text);font-size:12px}
+.settings {color:var(--desktop-text)}
+.settings .desktop-page-heading {display:block;margin-bottom:22px}
+.settings h1 {font-size:25px;margin:0 0 7px}
+.settings .desktop-page-heading p {margin:0;font-size:13px}
+.settings-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start}
+.settings section {min-width:0;margin:0;padding:22px 24px;background:var(--desktop-panel);border:1px solid var(--desktop-line);border-radius:12px;box-shadow:var(--desktop-shadow)}
+.settings section.full-width {grid-column:1/-1}
+.settings h2 {margin:0 0 14px;font-size:16px}
+.settings p,.settings li {font-size:13px;line-height:1.8;overflow-wrap:anywhere}
+.settings p {margin:10px 0;color:var(--desktop-muted)}
+.settings ol {padding-left:21px;margin:12px 0}
+.settings li {margin:7px 0}
+.settings button {min-height:35px;padding:7px 12px;margin:5px 6px 5px 0;border-radius:7px;border:1px solid var(--desktop-line);background:var(--desktop-soft);color:var(--desktop-text);font-size:12px}
+.settings button.primary {background:#3164d4;color:#fff;border-color:#3164d4}
+.settings button:hover:not(:disabled) {border-color:var(--desktop-accent)}
+.settings button:disabled {opacity:.5;cursor:not-allowed}
+.settings label {display:block;margin:14px 0 7px;font-size:12px;color:var(--desktop-muted)}
+.settings input {display:block;width:100%;min-width:0;margin-top:8px;padding:10px;border:1px solid var(--desktop-line);border-radius:7px;background:var(--desktop-soft);color:var(--desktop-text);font:inherit}
+.settings .path-note {padding:10px 12px;border-radius:7px;background:var(--desktop-soft);font:11px/1.8 ui-monospace,Menlo,monospace}
+.settings #message {position:sticky;top:0;z-index:5;margin:0 0 18px;padding:10px 14px;border-radius:8px;background:var(--desktop-tint);color:var(--desktop-accent)}
+.settings #message:empty {display:none}
+.settings .version-badge {display:inline-block;margin-bottom:6px;padding:5px 10px;border-radius:6px;background:var(--desktop-tint);color:var(--desktop-accent);font-size:12px;font-weight:650}
+.desktop-page :focus-visible {outline:2px solid var(--desktop-accent);outline-offset:3px}
+@media(max-width:1150px) {
+  html.desktop-root {--desktop-sidebar:168px}
+  .desktop-brand {margin-left:4px;gap:7px}.desktop-brand strong {font-size:16px}
+  .desktop-console #topbar,.desktop-page>.topbar,.desktop-settings-header {padding:0 20px;gap:10px}
+  .desktop-console #fleet-form>.desktop-batch-settings,.desktop-console #fleet-form>#fleet-battle-controls {grid-column:1/-1}
+  .desktop-console .fleet-tasks {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .desktop-console #tab-fleet,.desktop-inventory>main,.desktop-settings>main {padding:20px}
+  .desktop-console .fleet-actions {bottom:-20px}.desktop-inventory #capture-state {display:none}
+  .settings-grid {grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:880px) {
+  html.desktop-root {--desktop-sidebar:146px}.desktop-sidebar {padding-left:9px;padding-right:9px}
+  .desktop-brand {margin-left:2px}.desktop-brand-mark {width:27px;height:32px;font-size:21px}.desktop-brand strong {font-size:14px}
+  .desktop-nav-label,.desktop-sidebar-bottom {padding-left:9px;padding-right:6px}
+  .desktop-navigation button {gap:8px;padding-left:9px;font-size:13px}
+  .desktop-console #user-info {max-width:240px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  .desktop-console #tabs {padding-left:16px;padding-right:16px;gap:0}.desktop-console .tab-btn {padding-left:11px;padding-right:11px}
+  .desktop-console .fleet-grid {grid-template-columns:max-content 1fr max-content 1fr}
+  .desktop-console .scheme-bar select {max-width:none}
+}

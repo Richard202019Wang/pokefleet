@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+import path from 'node:path';
+
+async function size(app,page,width,height){
+  const window=await app.browserWindow(page);
+  await window.evaluate((w,s)=>w.setContentSize(s.width,s.height),{width,height});
+  await page.waitForTimeout(150);
+}
+async function fillsWindow(page){
+  const box=await page.evaluate(()=>({w:innerWidth,h:innerHeight,html:document.documentElement.getBoundingClientRect().toJSON(),body:document.body.getBoundingClientRect().toJSON()}));
+  assert.ok(Math.abs(box.html.width-box.w)<=1,'html must fill the native viewport');
+  assert.ok(Math.abs(box.body.width-box.w)<=1,'body must fill the native viewport');
+  assert.ok(Math.abs(box.body.height-box.h)<=1,'body must fill the native viewport height');
+}
+async function noHorizontalOverflow(page,selector){
+  const box=await page.locator(selector).evaluate(e=>({client:e.clientWidth,scroll:e.scrollWidth}));
+  assert.ok(box.scroll<=box.client+2,`${selector} overflows horizontally: ${JSON.stringify(box)}`);
+}
+async function theme(page,value){await page.evaluate(v=>document.documentElement.dataset.theme=v,value);}
+
+export async function verifyLoginLayout(app,page,qa){
+  await page.waitForSelector('#login-form');
+  for(const [width,height] of [[840,640],[1400,900],[1920,1080]]){
+    await size(app,page,width,height);await fillsWindow(page);
+    const box=await page.locator('#login-form').boundingBox();
+    const widthNow=await page.evaluate(()=>innerWidth);
+    assert.ok(Math.abs(box.x+box.width/2-widthNow/2)<2,'Login must be centered in the whole window');
+    await noHorizontalOverflow(page,'#view-login');
+    await page.locator('#btn-login').scrollIntoViewIfNeeded();
+    assert.ok(await page.locator('#btn-login').isVisible());
+    if(width===1400){
+      for(const value of ['light','dark']){await theme(page,value);await page.screenshot({path:path.join(qa,`login-${value}.png`)});}
+    }
+  }
+  await size(app,page,1400,900);await theme(page,'light');
+}
+
+export async function verifyConsoleLayout(app,page,qa){
+  const selectors=['accounts','inventory','import','presets','jobs','fleet'];
+  await page.locator('[data-tab="fleet"]').click();
+  await page.locator('#fleet-battle-mode').selectOption('status');
+  for(const [width,height] of [[840,640],[1400,900],[1920,1080]]){
+    await size(app,page,width,height);await fillsWindow(page);
+    for(const tab of selectors){
+      await page.locator(`[data-tab="${tab}"]`).click();
+      await noHorizontalOverflow(page,`#tab-${tab}`);
+      await noHorizontalOverflow(page,'#view-main');
+    }
+    await page.locator('#tab-fleet').evaluate(e=>e.scrollTop=0);
+    await theme(page,'light');
+    await page.screenshot({path:path.join(qa,`fleet-${width}-light.png`)});
+    await page.locator('.fleet-actions').scrollIntoViewIfNeeded();
+    assert.ok(await page.locator('#btn-fleet-start').isVisible());
+    if(width===1400){
+      await theme(page,'dark');await page.locator('#tab-fleet').evaluate(e=>e.scrollTop=0);
+      await page.screenshot({path:path.join(qa,'fleet-1400-dark.png')});
+    }
+  }
+  await size(app,page,1400,900);await theme(page,'light');
+  await page.locator('#fleet-battle-mode').selectOption('timer');
+  await page.locator('[data-tab="accounts"]').click();
+  await page.screenshot({path:path.join(qa,'accounts-light.png')});
+}
+
+export async function verifySecondaryLayout(app,page,qa,name){
+  await page.waitForSelector('.desktop-sidebar');
+  for(const width of [840,1400]){
+    await size(app,page,width,900);await fillsWindow(page);await noHorizontalOverflow(page,'main');
+    if(width===1400){
+      for(const value of ['light','dark']){await theme(page,value);await page.screenshot({path:path.join(qa,`${name}-${value}.png`)});}
+    }
+  }
+  await theme(page,'light');
+}

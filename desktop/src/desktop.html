@@ -1,13 +1,31 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>PokeFleet 桌面设置</title><link rel="stylesheet" href="desktop.css"></head><body>
-<nav class="desktop-nav"><b>PokeFleet Desktop</b><button data-open="console">控制台</button><button data-open="inventory">仓库</button></nav>
-<main class="settings"><h1>桌面设置与数据迁移</h1><p id="status">读取桌面状态…</p><p id="message" role="status" aria-live="polite"></p>
-<section><h2>运行与数据</h2><p>任务引擎在后台运行，关闭控制台窗口不会停止轮换。使用应用菜单退出。电脑休眠或关机期间不能继续操作。</p><p>当前开放单个 LPM 空间、单组运行；仓库与配置绑定该 LPM 登录账号。</p><p id="identity"></p><p id="data-path"></p></section>
-<section><h2>从插件迁移 / 恢复配置</h2><ol><li>停止插件中的轮换并完成收队。</li><li>在插件“桌面迁移”页面导出配置；仓库中另行导出库存 ZIP。</li><li>在这里导入配置，重新登录同一个 LPM 账号，重新配置 Discord 通知。</li><li>打开桌面仓库的“备份与存储”，恢复库存 ZIP。确认配置后再启用预约。</li></ol>
-<button id="import">导入配置</button><button id="export">导出配置</button><button data-open="inventory">打开仓库恢复库存</button><p>便携配置不包含登录密码、Token、运行中任务或通知密钥。导入的预约默认关闭。</p></section>
-<section><h2>本地 / WPS 自动备份</h2><p>选择一个本地目录，或 WPS / Google Drive 客户端实际同步到云端的文件夹。每次成功采集后只更新该账号最新库存；配置变化也会更新备份。桌面应用写入本地目录，云端同步由对应客户端完成。</p>
-<button id="folder">选择自动备份文件夹</button><button id="backup-all">立即备份已有库存</button><button id="backup-off">关闭自动文件备份</button><p id="backup-state"></p><p id="backup-path"></p>
-<p>恢复时在仓库选择这里显示的账号备份目录；配置文件名为 PokeFleetSettings.json。Google Drive API 备份继续在仓库中管理。</p></section>
-<section><h2>个人 Google Drive 桌面授权</h2><p>在 Google Cloud Console 启用 Drive API，创建 <b>Desktop app</b> 类型的 OAuth 客户端。把 Client ID 填入仓库“Google Drive”设置；若下载的客户端配置包含 client_secret，在下方填写一次。</p>
-<label>Desktop client_secret <input id="google-secret" type="password" autocomplete="off" placeholder="本机加密保存，留空不显示已存内容"></label><button id="save-secret">保存客户端设置</button><p id="google-state"></p>
-<p>连接时会打开系统浏览器。只在授权期间使用临时本机回调端口，完成后关闭；无需另装 Bridge 或常驻本地服务。授权成功后可自动续期，授权被撤销或过期时需再次连接。</p><button data-open="inventory">进入仓库连接 Google Drive</button></section>
-</main><script type="module" src="navigation.js"></script><script type="module" src="settings.js"></script></body></html>
+<!doctype html>
+<html lang="zh-CN" class="desktop-root" data-theme="light">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PokeFleet 桌面设置</title><link rel="stylesheet" href="desktop.css"></head>
+<body class="desktop-page desktop-settings" data-desktop-page="settings">
+<header class="desktop-settings-header"><strong>桌面设置</strong><span id="status">正在读取状态…</span><button id="desktop-theme" type="button">切换主题</button></header>
+<main class="settings">
+  <div class="desktop-page-heading"><h1>让工作空间保持有序</h1><p>管理本机数据、备份和软件更新</p></div>
+  <p id="message" role="status" aria-live="polite"></p>
+  <div class="settings-grid">
+    <section id="software-update"><h2>软件版本与更新</h2><span id="installed-version" class="version-badge">正在读取版本…</span>
+      <p>当前使用手动覆盖更新。下载新版安装包后，按以下步骤安装。</p>
+      <ol id="update-steps"><li>结束当前任务并完成收队，从应用菜单退出 PokeFleet。</li><li>安装新版，覆盖原来的应用程序。</li><li>重新打开，在本页核对版本号。</li></ol>
+      <p>正常覆盖安装会继续使用原来的配置、登录信息和仓库。更新前可导出一份配置与库存备份。</p>
+    </section>
+    <section><h2>运行与本机数据</h2><p>任务在后台运行。关闭控制台窗口会继续执行；完全退出请使用应用菜单。电脑休眠或关机期间无法继续操作。</p><p id="identity"></p><p id="data-path" class="path-note"></p><p>当前使用单个 LPM 登录空间，仓库与配置绑定这个账号。</p></section>
+    <section><h2>配置迁移与恢复</h2><ol><li>停止旧插件的轮换并完成收队。</li><li>从插件“桌面迁移”导出配置，从仓库另行导出库存 ZIP。</li><li>在这里导入配置并登录同一个 LPM 账号，再恢复库存。</li></ol>
+      <button id="import" class="primary">导入配置</button><button id="export">导出配置</button><button data-open="inventory">打开仓库恢复库存</button>
+      <p>首次迁移需重新配置通知。便携配置不包含登录密码、Token、运行中任务或通知密钥；导入的预约默认关闭。</p>
+    </section>
+    <section><h2>本地与网盘文件夹备份</h2><p>选择本地目录，或 WPS / Google Drive 客户端实际同步的文件夹。采集成功后更新对应账号的最新库存，配置变化后也会备份。</p>
+      <button id="folder" class="primary">选择备份文件夹</button><button id="backup-all">立即备份库存</button><button id="backup-off">关闭文件备份</button><p id="backup-state"></p><p id="backup-path" class="path-note"></p>
+      <p>云端同步由网盘客户端完成。恢复库存时选择账号备份目录；配置文件为 PokeFleetSettings.json。</p>
+    </section>
+    <section class="full-width"><h2>个人 Google Drive 授权</h2><p>在 Google Cloud 创建 Desktop app 类型的 OAuth 客户端，将 Client ID 填入仓库的 Google Drive 设置。若配置包含 client_secret，在下方填写一次。</p>
+      <label>Desktop client_secret<input id="google-secret" type="password" autocomplete="off" placeholder="本机加密保存，已保存的内容不会显示"></label><button id="save-secret" class="primary">保存客户端设置</button><button data-open="inventory">进入仓库连接 Google Drive</button><p id="google-state"></p>
+      <p>授权时会打开系统浏览器，完成后返回桌面程序。授权成功后可自动续期；被撤销或过期时需要重新连接。</p>
+    </section>
+  </div>
+</main>
+<script type="module" src="navigation.js"></script><script type="module" src="settings.js"></script>
+</body></html>
