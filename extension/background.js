@@ -1115,6 +1115,10 @@ async function authWatchdog() {
 }
 
 chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === fleet.FLEET_WATCHDOG_ALARM) {
+    void fleet.rehydrateFleet().catch(e => log('error', `轮换自检失败：${e?.message ?? e}`).catch(() => {}));
+    return;
+  }
   if (alarm.name === inventoryCapture.CAPTURE_ALARM) { void inventoryCapture.processInventoryQueue(); return; }
   if (alarm.name === inventoryDrive.DRIVE_ALARM) { void inventoryDrive.onDriveAlarm(); return; }
   if (alarm.name === AUTH_RECOVERY_ALARM) { void loginFromVault({ source: '后台重试' }); return; }
@@ -2410,3 +2414,7 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.runtime.onStartup.addListener(() => {
   bootstrap().catch(() => {});
 });
+
+// A normal MV3 worker revival does not fire onStartup/onInstalled. Repair only
+// Fleet's local alarms here; do not rerun the import pipeline or any game API.
+void fleet.rehydrateFleet().catch(e => appendLog('error', `轮换唤醒检查失败：${e?.message ?? e}`).catch(() => {}));

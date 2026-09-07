@@ -10,6 +10,7 @@
  */
 
 import { delay } from './util.js';
+import { withRequestDeadline } from './request_deadline.js';
 
 export const BASE = 'https://play.livepokemap.com';
 
@@ -18,9 +19,10 @@ export const HTTP_NO_SESSION = 412;
 
 /**
  * 单次请求的兜底超时。加号请求实测最长 121s（服务端跑 PTC OAuth），
- * 留足余量到 150s；其余快接口用同一上限做保护，避免网络挂死时永不返回。
+ * 留足余量到 150s。只读请求另用 25s 上限，避免维护时一直占住轮换检查。
  */
 export const DEFAULT_TIMEOUT_MS = 150_000;
+export const READ_TIMEOUT_MS = 25_000;
 
 export class ApiError extends Error {
   constructor(message, { status, code } = {}) {
@@ -124,13 +126,17 @@ export class LpmApi {
   }
 
   async #requestOnce(path, { method = 'GET', body, credentialId, signal, skipAuth = false } = {}) {
+    const timeoutMs = /^(GET|HEAD)$/i.test(method) ? READ_TIMEOUT_MS : DEFAULT_TIMEOUT_MS;
+    return withRequestDeadline(effectiveSignal => this.#fetchResponse(path,
+      { method, body, credentialId, signal: effectiveSignal, skipAuth }),
+    { signal, timeoutMs, label: `${method} ${path}` });
+  }
+
+  async #fetchResponse(path, { method, body, credentialId, signal, skipAuth }) {
     const headers = {};
     if (this.#token && !skipAuth) headers['Authorization'] = `Bearer ${this.#token}`;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (credentialId != null) headers['X-Credential-ID'] = String(credentialId);
-
-    // 调用方给了 signal 就用它（加号请求会传 AbortSignal.timeout(150s)）；否则套一层兜底超时。
-    const effectiveSignal = signal ?? AbortSignal.timeout(DEFAULT_TIMEOUT_MS);
 
     let res;
     try {
@@ -138,7 +144,7 @@ export class LpmApi {
         method,
         headers,
         body: body !== undefined ? JSON.stringify(body) : undefined,
-        signal: effectiveSignal,
+        signal,
       });
     } catch (cause) {
       // AbortSignal.timeout 触发的是 TimeoutError；手动 abort 是 AbortError。二者都原样抛出，
@@ -157,8 +163,15 @@ export class LpmApi {
     let json = null;
     try {
       json = await res.json();
-    } catch {
-      /* 空响应体或非 JSON —— 交给下面的状态码判断 */
+    } catch (cause) {
+      // Body timeouts/cancellation are failures too; never convert them to a
+      // successful null response. Maintenance HTML with HTTP 200 is not API data.
+      if (cause?.name === 'AbortError' || cause?.name === 'TimeoutError') throw cause;
+      if (res.ok && res.status !== 204 && method !== 'HEAD') {
+        const err = new ApiError('站点响应不是有效 JSON，可能正在更新或连接中断', { status: 0, code: 'INVALID_RESPONSE' });
+        err.transport = true;
+        throw err;
+      }
     }
 
     if (!res.ok || json?.success === false) {

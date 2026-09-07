@@ -7,6 +7,7 @@ const {stopAndWait}=require('./shutdown.cjs');
 const {DesktopFiles}=require('./files.cjs');
 protocol.registerSchemesAsPrivileged([{scheme:'app',privileges:{standard:true,secure:true,supportFetchAPI:true,stream:true}}]);
 const root=path.resolve(__dirname,'..');const PROFILE='primary';
+const coreVersion=JSON.parse(fs.readFileSync(path.join(root,'core','manifest.json'),'utf8')).version;
 const TEST_MODE=!app.isPackaged&&process.env.POKEFLEET_TEST_MODE==='1';
 app.setName('PokeFleet Desktop');
 if(TEST_MODE&&process.env.POKEFLEET_TEST_DATA)app.setPath('userData',process.env.POKEFLEET_TEST_DATA);
@@ -116,7 +117,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
     const token=await oauth.token(p,u.searchParams.get('client_id'),args.interactive);
     return 'http://127.0.0.1/drive#'+new URLSearchParams({state:u.searchParams.get('state'),access_token:token.access_token,expires_in:String(Math.max(1,Math.floor((token.expiresAt-Date.now())/1000))),scope:SCOPE}).toString();
    }
-   if(method==='desktop.status')return {version:app.getVersion(),core:'1.11.10',dataPath:app.getPath('userData'),ready,profile:p,
+   if(method==='desktop.status')return {version:app.getVersion(),core:coreVersion,dataPath:app.getPath('userData'),ready,profile:p,
     identity:store.get(p,'desktop','identity').identity??'',backup:backup.config(p),backupFolder:await backup.folder(p).catch(()=>null),hasGoogleSecret:!!store.get(p,'desktop','googleClientSecret').googleClientSecret};
    if(method==='google.secret'){store.set(p,'desktop',{googleClientSecret:String(args.value??'')});store.remove(p,'desktop','googleToken');store.remove(p,'session','pokefleet_drive_token_v1');return true;}
    if(method==='backup.choose'){const r=await dialog.showOpenDialog({title:'选择本地 / WPS / Google Drive 同步文件夹',properties:['openDirectory','createDirectory']});if(r.canceled)return false;await backup.configure(p,r.filePaths[0]);await backup.settings(p,portable.exportPortableSettings(store.get(p,'local',portable.PORTABLE_KEYS)));return true;}

@@ -1,6 +1,6 @@
 # PokeFleet Desktop
 
-Electron 桌面运行环境，复用 `../extension` 的 v1.11.10 业务模块。当前阶段开放一个 LPM 空间、一个轮换组；固定名额多组和多 LPM 并行留待单组联调后开放。
+Electron 桌面运行环境，当前桌面测试版 0.1.1，复用 `../extension` 的 v1.11.11 业务模块。包含站点更新后轮换检查中断的恢复修复。当前开放一个 LPM 空间、一个轮换组；固定名额多组和多 LPM 并行留待后续开放。
 
 开发：Node.js 24，执行 `npm ci`，然后 `npm start`。`npm test` 运行桌面适配器测试，`npm run test:core` 运行原业务回归，`npm run test:desktop` 使用模拟 LPM 启动真实 Electron 窗口。Linux 无桌面时可使用 Xvfb。`npm run dist` 在当前系统构建安装包；`core/` 是自动复制的构建产物，不单独维护。
 

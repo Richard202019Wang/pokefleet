@@ -21,6 +21,9 @@ import { normalizeCandyConfig, validateCandyConfig } from './fleet_candy.js';
 import { BATTLE_TYPES, normalizeBattleFinish, evaluateBattleBatch, battleProgressText } from './battle_finish.js';
 
 export const FLEET_ALARM = 'pokefleet_fleet';
+export const FLEET_WATCHDOG_ALARM = 'pokefleet_fleet_watchdog';
+const WATCHDOG_PERIOD_MINUTES = 1;
+const MISSED_WAKE_GRACE_MS = 30_000;
 const FLEET_KEY = 'pokefleet_fleet';
 const KEEP_KEY = 'pokefleet_keep_ids';
 // v4 按服务端实时返回的 quest_id 分账。旧版把某一次活动 ID 写死在代码里，
@@ -305,9 +308,8 @@ async function loadFleet() {
       } else {
         cache = stored;
       }
-      loadPromise = null;
       return cache;
-    })();
+    })().finally(() => { loadPromise = null; });
   }
   return loadPromise;
 }
@@ -337,14 +339,17 @@ async function commitIfActive(fleetId, next) {
   if (!cur || cur.id !== fleetId || TERMINAL.has(cur.state)) return false;
   if (next.phase !== cur.phase) next.phaseStartedAt = Date.now();
   await saveFleet(next);
+  advanceProgressAt = Date.now();
   return true;
 }
 
 /** phase 收尾：守卫落盘 + 排下一个 alarm（进入终态则清 alarm）。 */
 async function transition(fleetId, next, when = Date.now() + NEXT_PHASE_MS) {
+  next = { ...next, nextWakeAt: TERMINAL.has(next.state) ? null : when };
   if (!(await commitIfActive(fleetId, next))) return false;
   if (TERMINAL.has(next.state)) {
     await chrome.alarms.clear(FLEET_ALARM);
+    await chrome.alarms.clear(FLEET_WATCHDOG_ALARM);
     if (next.state === 'done') await deps.releaseOperation?.(fleetOperationOwner(next));
     // 轮换到终态 → 立刻看一眼有没有排队的预约。
     // 事件驱动而不是每分钟轮询：这件事我们自己控制，不需要去猜。
@@ -454,6 +459,9 @@ export function resetFleetCacheForTests() {
   cache = undefined;
   loadPromise = null;
   advancing = null;
+  rehydrating = null;
+  advanceProgressAt = 0;
+  lastBusyWarningAt = 0;
   finalizingStop = null;
   stopRequested = false;
 }
@@ -1166,6 +1174,9 @@ async function runFinalizeStop(fleet) {
  * 否则收队会和正在跑的 activate 抢同一批号——刚上线的号赶在复查之后才到位，就被漏在线上了。
  */
 let advancing = null;
+let advanceProgressAt = 0;
+let lastBusyWarningAt = 0;
+let rehydrating = null;
 
 /**
  * 停止请求闸。
@@ -1280,6 +1291,7 @@ async function stopAnchorsSerial(fleet, options = {}) {
 
 export function advanceFleet() {
   if (advancing) return advancing;
+  advanceProgressAt = Date.now();
   advancing = runAdvance().finally(() => { advancing = null; });
   return advancing;
 }
@@ -1301,11 +1313,14 @@ async function runAdvance() {
   const hb = deps.startHeartbeat();
   const chainUntil = Date.now() + MAX_CHAIN_MS;
   try {
+    // A separate repeating alarm survives consumption of the one-shot phase alarm.
+    await ensureFleetWatchdog();
     await deps.restoreToken();
     for (let step = 0; step < MAX_CHAINED_PHASES; step++) {
       const fleet = await loadFleet();
       if (!fleet) {
         await chrome.alarms.clear(FLEET_ALARM);
+        await chrome.alarms.clear(FLEET_WATCHDOG_ALARM);
         return;
       }
       if (fleet.state === 'stopped' && !fleet.teardownDone) {
@@ -1315,6 +1330,11 @@ async function runAdvance() {
       }
       if (TERMINAL.has(fleet.state)) {
         await chrome.alarms.clear(FLEET_ALARM);
+        await chrome.alarms.clear(FLEET_WATCHDOG_ALARM);
+        return;
+      }
+      if (fleet.maintenanceHalt && fleet.serviceRetryAt > Date.now()) {
+        await chrome.alarms.create(FLEET_ALARM, { when: fleet.serviceRetryAt, persistAcrossSessions: true });
         return;
       }
       await deps.renewOperation?.(fleetOperationOwner(fleet));
@@ -1436,16 +1456,66 @@ export async function handleFleetError(err) {
   }
 }
 
-/** 生命周期自愈（背景 rehydrate 里调）：轮换未结束但 alarm 丢了 → 重排。 */
-export async function rehydrateFleet() {
+async function ensureFleetWatchdog() {
+  if (!(await chrome.alarms.get(FLEET_WATCHDOG_ALARM))) {
+    await chrome.alarms.create(FLEET_WATCHDOG_ALARM, {
+      periodInMinutes: WATCHDOG_PERIOD_MINUTES, persistAcrossSessions: true,
+    });
+  }
+}
+
+function expectedFleetWake(fleet, now) {
+  if (fleet.maintenanceHalt && fleet.serviceRetryAt) return fleet.serviceRetryAt;
+  if (fleet.state === 'stopped' && fleet.stopRetryAt) return fleet.stopRetryAt;
+  if (Number.isFinite(fleet.nextWakeAt)) return fleet.nextWakeAt;
+  if (fleet.phase === 'await_window' && fleet.preloginUntil) return fleet.preloginUntil;
+  if (fleet.phase === 'soak') {
+    if (fleet.batch.battleMonitor?.nextCheckAt) return fleet.batch.battleMonitor.nextCheckAt;
+    if (fleet.soakClock) return timewin.timerWake(fleet.cfg, fleet.soakClock);
+    if (fleet.soakUntil) return fleet.soakUntil;
+  }
+  return now + NEXT_PHASE_MS;
+}
+
+/** Local-only liveness check: never logs in, dispatches, disconnects or retries Candy. */
+export function rehydrateFleet() {
+  if (rehydrating) return rehydrating;
+  rehydrating = repairFleetWake().finally(() => { rehydrating = null; });
+  return rehydrating;
+}
+
+async function repairFleetWake() {
   const fleet = await loadFleet();
-  if (!fleet) return;
-  const active = !TERMINAL.has(fleet.state) || (fleet.state === 'stopped' && !fleet.teardownDone);
-  if (!active) return;
+  const active = fleet && (!TERMINAL.has(fleet.state) || (fleet.state === 'stopped' && !fleet.teardownDone));
+  if (!active) { await chrome.alarms.clear(FLEET_WATCHDOG_ALARM); return; }
+  await ensureFleetWatchdog();
   const existing = await chrome.alarms.get(FLEET_ALARM);
-  if (existing) return;
-  await chrome.alarms.create(FLEET_ALARM, { when: Date.now() + NEXT_PHASE_MS, persistAcrossSessions: true });
-  await deps.log('info', `恢复轮换 ${fleet.id}（phase=${fleet.phase}），已重排唤醒 alarm`);
+  const now = Date.now();
+  // Never clear the single-flight promise or launch a second mutation chain.
+  if (advancing || finalizingStop) {
+    if (advancing && now - advanceProgressAt > MAX_CHAIN_MS && now - lastBusyWarningAt > 300_000) {
+      lastBusyWarningAt = now;
+      const message = `轮换阶段长时间未返回：第 ${fleet.batchNo} 批，phase=${fleet.phase}；仍在等待原操作结束，未并发重启任务`;
+      await deps.log('warn', message);
+      deps.pushSummary?.('warn', '轮换操作等待超时', message);
+    }
+    return;
+  }
+  const alarmAt = Number(existing?.scheduledTime ?? existing?.when);
+  if (existing && (!Number.isFinite(alarmAt) || alarmAt >= now - MISSED_WAKE_GRACE_MS)) return;
+  const when = Math.max(now + NEXT_PHASE_MS, expectedFleetWake(fleet, now));
+  const recovery = { ...fleet, nextWakeAt: when,
+    wakeRecoveryCount: (fleet.wakeRecoveryCount ?? 0) + 1, wakeRecoveredAt: now };
+  // Recheck after asynchronous reads: stop/restart may have replaced this run.
+  const current = await loadFleet();
+  if (advancing || finalizingStop || current !== fleet) return;
+  await chrome.alarms.create(FLEET_ALARM, { when, persistAcrossSessions: true });
+  if (await loadFleet() !== fleet || advancing || finalizingStop
+    || (stopRequested && fleet.state !== 'stopped')) return;
+  await saveFleet(recovery);
+  const message = `轮换检查${existing ? '超过计划时间未继续' : '唤醒记录丢失'}：第 ${fleet.batchNo} 批，phase=${fleet.phase}、cursor=${fleet.cursor}；已补回检查，${Math.ceil((when - now) / 1000)}s 后从原阶段继续`;
+  await deps.log('warn', message);
+  deps.pushSummary?.('warn', '轮换检查已自动恢复', message);
 }
 
 // ——— 各 phase 实现 ———
@@ -3407,11 +3477,15 @@ async function phaseBattleSoak(fleet) {
   const nextCheckAt = timewin.timerWake(fleet.cfg, fleet.soakClock, delayMs);
   monitor = { ...monitor, nextCheckAt };
   const signature = summary => summary && [summary.done, summary.total, summary.unknown, summary.errors, summary.confirmed, summary.battling, summary.waitingForBattle].join(':');
-  if (signature(old.summary) !== signature(monitor.summary) || (readError && monitor.failures === 1)) {
-    await deps.log(readError ? 'warn' : 'info', `${battleProgressText(monitor.summary)}${readError ? `；${readError}，退避后重查` : ''}`);
+  if (signature(old.summary) !== signature(monitor.summary) || readError || old.failures) {
+    await deps.log(readError ? 'warn' : 'info', `${battleProgressText(monitor.summary)}${readError ? `；${readError}，${Math.ceil((nextCheckAt - Date.now()) / 1000)}s 后重查（第 ${monitor.failures} 次）` : old.failures ? '；状态读取已恢复' : ''}`);
     if (fleet.cfg.windowEnabled && monitor.summary.waitingForBattle && !old.summary?.waitingForBattle)
       await windowEvent(fleet, '达到门槛，等待战斗结束', battleProgressText(monitor.summary));
   }
+  if (readError && !old.failures) deps.pushSummary?.('warn', '战斗状态读取中断',
+    `第 ${fleet.batchNo} 批：${readError}；保留当前批次，退避后重查，未把旧状态当作完成。`);
+  if (!readError && old.failures) deps.pushSummary?.('ok', '战斗状态读取已恢复',
+    `第 ${fleet.batchNo} 批已读到新的服务端状态，继续当前批次。`);
   await transition(fleet.id, { ...fleet, batch: { ...fleet.batch, battleMonitor: monitor }, state: 'waiting',
     message: `${cfg.observeOnly ? '仅观察 · ' : ''}${battleProgressText(monitor.summary)}${monitor.summary.ready && !monitor.summary.confirmed ? ' · 等待复核' : ''}` }, nextCheckAt);
 }

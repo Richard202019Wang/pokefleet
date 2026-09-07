@@ -4347,7 +4347,10 @@ function renderFleetSoak() {
     el.textContent = '—';
   }
   if (f?.phase === 'soak' && f.battleProgress?.nextCheckAt) {
-    el.textContent += ` · 下次检查 ${Math.max(0, Math.ceil((f.battleProgress.nextCheckAt - Date.now()) / 1000))}s`;
+    const dueIn = f.battleProgress.nextCheckAt - Date.now();
+    el.textContent += dueIn > 0 ? ` · 下次检查 ${Math.ceil(dueIn / 1000)}s`
+      : dueIn >= -30_000 ? ' · 等待本次检查返回'
+        : ` · 检查已延迟 ${Math.ceil(-dueIn / 1000)}s，等待后台恢复`;
   }
 }
 
@@ -4359,7 +4362,7 @@ function syncFleetTicker() {
   const need = !$('view-main').hidden && !$('tab-fleet').hidden
     && S.fleet && ['soak', 'await_window'].includes(S.fleet.phase)
     && FLEET_ACTIVE_STATES.has(S.fleet.state)
-    && (S.fleet.preloginUntil > Date.now() || S.fleet.soakUntil > Date.now() || S.fleet.battleProgress?.nextCheckAt > Date.now());
+    && (S.fleet.preloginUntil > Date.now() || S.fleet.soakUntil > Date.now() || S.fleet.battleProgress?.nextCheckAt != null);
   if (need && fleetTickerId === null) {
     fleetTickerId = setInterval(() => {
       renderFleetSoak();
