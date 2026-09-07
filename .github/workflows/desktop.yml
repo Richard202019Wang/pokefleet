@@ -1,0 +1,64 @@
+name: Desktop build and verification
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['desktop/**', 'extension/**', 'tests/**', '.github/workflows/desktop.yml']
+permissions:
+  contents: read
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            name: Windows-x64
+            build: npx electron-builder --win nsis zip --x64 --publish never
+          - os: macos-15
+            name: macOS-Intel-and-AppleSilicon
+            build: npx electron-builder --mac dmg zip --x64 --arm64 --publish never
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: desktop
+        shell: bash
+    env:
+      TZ: UTC
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run test:core
+      - run: npm run test:desktop
+      - run: ${{ matrix.build }}
+      - name: Verify macOS ad-hoc signatures
+        if: runner.os == 'macOS'
+        run: |
+          codesign --verify --deep --strict "dist/mac/PokeFleet Desktop.app"
+          codesign --verify --deep --strict "dist/mac-arm64/PokeFleet Desktop.app"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: PokeFleet-Desktop-${{ matrix.name }}-${{ github.sha }}
+          path: |
+            desktop/dist/*.zip
+            desktop/dist/*.dmg
+            desktop/dist/*.exe
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: Desktop-QA-${{ matrix.name }}
+          path: desktop/qa/
+          retention-days: 3

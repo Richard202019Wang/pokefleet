@@ -10,23 +10,54 @@
   "scripts": {
     "prepare:core": "node scripts/prepare-core.mjs",
     "start": "npm run prepare:core && electron .",
-    "test": "node --test test/*.test.cjs",
-    "test:desktop": "node test/smoke.mjs",
+    "test": "npm run prepare:core && node --test test/*.test.cjs",
+    "test:desktop": "npm run prepare:core && node test/smoke.mjs",
     "dist": "npm run prepare:core && electron-builder --publish never",
-    "pack": "npm run prepare:core && electron-builder --dir --publish never"
+    "pack": "npm run prepare:core && electron-builder --dir --publish never",
+    "test:core": "node scripts/test-core.mjs"
   },
   "devDependencies": {
     "electron": "44.2.0",
-    "electron-builder": "26.15.3"
+    "electron-builder": "26.15.3",
+    "fake-indexeddb": "6.2.5",
+    "playwright-core": "1.62.1"
   },
   "build": {
     "appId": "com.richard.pokefleet",
     "asar": true,
-    "directories": { "output": "dist" },
-    "files": ["src/**", "core/**", "package.json"],
-    "mac": { "target": ["dmg", "zip"], "category": "public.app-category.utilities" },
-    "win": { "target": ["nsis", "zip"] },
-    "linux": { "target": ["tar.gz"], "category": "Utility" },
-    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true, "deleteAppDataOnUninstall": false }
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**",
+      "core/**",
+      "package.json"
+    ],
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.utilities",
+      "identity": "-",
+      "notarize": false
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "zip"
+      ]
+    },
+    "linux": {
+      "target": [
+        "tar.gz"
+      ],
+      "category": "Utility"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false
+    }
   }
 }

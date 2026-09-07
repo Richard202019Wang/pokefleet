@@ -1,11 +1,12 @@
-import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import assert from 'node:assert/strict';import {spawn} from 'node:child_process';import {createRequire} from 'node:module';
-const require=createRequire(import.meta.url);const {_electron:electron}=require(process.env.CODEX_PRIMARY_RUNTIME_NODE_MODULES+'/playwright');
-const root=path.resolve(new URL('..',import.meta.url).pathname),data=fs.mkdtempSync(path.join(os.tmpdir(),'pf-electron-')),display=150+Math.floor(Math.random()*300);let x,app;
+import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import assert from 'node:assert/strict';import {spawn} from 'node:child_process';import {createRequire} from 'node:module';import {fileURLToPath} from 'node:url';
+const require=createRequire(import.meta.url);const {_electron:electron}=require('playwright-core');
+const root=fileURLToPath(new URL('..',import.meta.url)),data=fs.mkdtempSync(path.join(os.tmpdir(),'pf-electron-')),display=150+Math.floor(Math.random()*300);let x,app;
 fs.mkdirSync(path.join(root,'qa'),{recursive:true});
 async function poll(page,fn,timeout=30000){const end=Date.now()+timeout;while(Date.now()<end){if(await page.evaluate(fn))return;await new Promise(r=>setTimeout(r,250));}throw new Error('Desktop state did not reach expected condition: '+fn.toString());}
+const launch=()=>electron.launch({executablePath:require('electron'),args:['--no-sandbox','--no-zygote','--disable-gpu',root],env:{...process.env,DISPLAY:process.env.POKEFLEET_XVFB?'127.0.0.1:'+display:process.env.DISPLAY,POKEFLEET_TEST_MODE:'1',POKEFLEET_FAKE_API:'1',POKEFLEET_TEST_DATA:data},timeout:30000});
 try{
  if(process.env.POKEFLEET_XVFB){x=spawn(process.env.POKEFLEET_XVFB,[':'+display,'-screen','0','1600x1000x24','-listen','tcp','-nolisten','unix','-nolisten','local','-ac'],{env:{...process.env,LD_LIBRARY_PATH:'/tmp/pokefleet-xvfb/usr/lib/x86_64-linux-gnu'},stdio:['ignore','ignore','pipe']});x.stderr.on('data',d=>fs.appendFileSync(path.join(root,'qa/xvfb.log'),d));await new Promise(r=>setTimeout(r,1000));}
- app=await electron.launch({executablePath:path.join(root,'node_modules/electron/dist/electron'),args:['--no-sandbox','--no-zygote','--disable-gpu',root],env:{...process.env,DISPLAY:process.env.POKEFLEET_XVFB?'127.0.0.1:'+display:process.env.DISPLAY,POKEFLEET_TEST_MODE:'1',POKEFLEET_FAKE_API:'1',POKEFLEET_TEST_DATA:data},timeout:30000});
+ app=await launch();
  app.process().stderr.on('data',d=>fs.appendFileSync(path.join(root,'qa/electron-stderr.log'),d));
  const page=await app.firstWindow();page.setDefaultTimeout(15000);
  for(const w of await app.windows()){w.on('pageerror',e=>console.log('PAGE ERROR',e.message));w.on('console',m=>{if(m.type()==='error')console.log('CONSOLE ERROR',m.text());});}
@@ -70,5 +71,11 @@ try{
  assert.equal(await app.evaluate(()=>global.__pfTest.getEngine().isDestroyed()),false);
  await app.evaluate(()=>global.__pfTest.showConsole());
  console.log('Electron smoke: login, REST dispatch, crash checkpoint recovery, full cleanup, shared IndexedDB, Finder, native JSON/ZIP backup/restore, configuration import, IPC rejection and hidden-engine lifetime PASS');
+ await app.evaluate(()=>global.__pfTest.quit());await app.close();app=null;
+ app=await launch();await app.firstWindow();const reopened=(await app.windows()).find(w=>w.url().includes('popup.html'));
+ await poll(reopened,async()=> (await pfDesktop.call('desktop.status')).ready);
+ assert.equal(await reopened.evaluate(async()=>(await chrome.storage.local.get('qa')).qa),42);
+ assert.equal(await reopened.evaluate(async()=> (await (await import('../lib/inventory_db.js')).getAccountSnapshot('1')).pokemon.length),1);
+ console.log('Full application restart: SQLite settings and inventory retained PASS');
  await app.evaluate(()=>global.__pfTest.quit());await app.close();app=null;
 }catch(error){console.error(error);throw error;}finally{if(app)app.process().kill('SIGKILL');x?.kill();}
