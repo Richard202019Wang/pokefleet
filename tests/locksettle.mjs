@@ -33,9 +33,9 @@ globalThis.chrome = {
 };
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
-const fleet = await import(path.join(dir, '../extension/lib/fleet.js'));
-const keep = await import(path.join(dir, '../extension/lib/keep.js'));
-const { ApiError } = await import(path.join(dir, '../extension/lib/api.js'));
+const fleet = await import(new URL('../extension/lib/fleet.js', import.meta.url).href);
+const keep = await import(new URL('../extension/lib/keep.js', import.meta.url).href);
+const { ApiError } = await import(new URL('../extension/lib/api.js', import.meta.url).href);
 
 // ——— 假服务端 ———
 class FakeApi {
