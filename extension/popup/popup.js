@@ -4400,20 +4400,21 @@ function renderFleetForm() {
     infoEl.textContent = '';
     return;
   }
-  const max = S.user?.max_sessions;
+  const groupSlots = globalThis.pfDesktopGroupBudget?.slots;
+  const max = groupSlots ?? S.user?.max_sessions;
   if (max == null) {
     infoEl.textContent = '= ?（未取到会话上限）';
     return;
   }
   // 不能只扣“当前在线保留号”：离线保留号会被补上线，离线互动大号会在派发时
   // 补上线。二者都必须提前占位；集合取并集避免同一个号既钉选又当大号时扣两遍。
-  const residentIds = new Set([...S.keepProtected, ...fleetAnchorIds()]);
+  const residentIds = new Set([...(groupSlots == null ? S.keepProtected : []), ...fleetAnchorIds()]);
   const reserve = Math.max(0, +$('fleet-reserve').value || 0);
   const cap = Math.max(0, max - residentIds.size - reserve);
   // 勾上就把“这批实际会用多少”写进输入框，而不是让旧手填值继续显示造成误解。
   // 引擎在每批开始仍会按实时 session 状态重算，这个值是当前可见快照。
   batchInput.value = String(cap);
-  infoEl.textContent = `当前使用 ${cap} = 上限 ${max} − 保留/大号占位 ${residentIds.size} − 预留 ${reserve}（每批动态重算）`;
+  infoEl.textContent = `当前使用 ${cap} = ${groupSlots == null ? '上限' : '本组固定名额'} ${max} − 保留/大号占位 ${residentIds.size} − 预留 ${reserve}（每批动态重算）`;
   infoEl.classList.toggle('err-text', cap <= 0);
 }
 

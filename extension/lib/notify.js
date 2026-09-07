@@ -1,3 +1,4 @@
+export function createNotifier({ suffix = "", scope = "" } = {}) {
 /**
  * Discord + PushPlus 通知总闸。
  *
@@ -14,8 +15,8 @@
 // 沿用旧 key，升级后原 Discord 配置可直接继承。通知配置只放 chrome.storage.local，
 // 不进入 fleet / scheme / preset 的任何导出结构。
 const CFG_KEY = 'pokefleet_discord';
-const CARD_KEY = 'pokefleet_discord_card';
-const PUSHPLUS_STATE_KEY = 'pokefleet_pushplus_state';
+const CARD_KEY = 'pokefleet_discord_card' + suffix;
+const PUSHPLUS_STATE_KEY = 'pokefleet_pushplus_state' + suffix;
 const PUSHPLUS_URL = 'https://www.pushplus.plus/send';
 
 const DEFAULTS = {
@@ -74,6 +75,7 @@ function normalizeConfig(raw = {}) {
 }
 
 async function load() {
+  if (scope) { cache = null; loadPromise = null; }
   if (cache) return cache;
   if (!loadPromise) {
     loadPromise = (async () => {
@@ -86,11 +88,11 @@ async function load() {
   return loadPromise;
 }
 
-export async function getConfig() {
+async function getConfig() {
   return { ...(await load()) };
 }
 
-export async function setConfig(patch) {
+async function setConfig(patch) {
   const cur = await load();
   const next = normalizeConfig({ ...cur, ...(patch ?? {}) });
   const discordChanged = cur.webhookUrl !== next.webhookUrl;
@@ -373,7 +375,7 @@ function expandWideField(field) {
   }));
 }
 
-export function buildStateEmbed(f, extra = {}) {
+function buildStateEmbed(f, extra = {}) {
   const st = f.state ?? 'idle';
   const color = st === 'error' ? COLOR.error
     : st === 'done' ? COLOR.ok
@@ -533,9 +535,9 @@ async function reservePushPlusState(f, extra) {
 
 // ——— 常驻状态 / 阶段状态 ———
 
-export async function pushState(publicFleet, extra = {}) {
+async function pushState(publicFleet, extra = {}) {
   try {
-    const cfg = await load();
+    const cfg = scope ? { ...(await load()), prefix: [scope, (await load()).prefix].filter(Boolean).join(" · ") } : await load();
     if (!publicFleet) return;
     const embed = buildStateEmbed(publicFleet, extra);
     embed.title = withPrefix(cfg, embed.title);
@@ -577,9 +579,9 @@ export async function pushState(publicFleet, extra = {}) {
  * @param {'alert'|'summary'|'job'} kind
  * @param {'ok'|'info'|'warn'|'error'} level
  */
-export async function pushMessage(kind, level, title, description, fields = []) {
+async function pushMessage(kind, level, title, description, fields = []) {
   try {
-    const cfg = await load();
+    const cfg = scope ? { ...(await load()), prefix: [scope, (await load()).prefix].filter(Boolean).join(" · ") } : await load();
     const embed = buildMessageEmbed(level, withPrefix(cfg, title), description, fields);
 
     if (discordReady(cfg) && channelAllows(cfg, 'discord', kind)) {
@@ -602,7 +604,7 @@ export async function pushMessage(kind, level, title, description, fields = []) 
 }
 
 /** 新一轮轮换：清掉 Discord 旧卡 ID 与 PushPlus 状态去重指纹。 */
-export async function resetCard() {
+async function resetCard() {
   try {
     pushplusStateCache = null;
     await chrome.storage.local.remove([CARD_KEY, PUSHPLUS_STATE_KEY]);
@@ -612,7 +614,7 @@ export async function resetCard() {
 }
 
 /** 设置页测试；测试失败要返回 UI，但错误消息绝不包含 token。 */
-export async function sendTest(channel, cfg) {
+async function sendTest(channel, cfg) {
   const c = normalizeConfig({ ...DEFAULTS, ...(cfg ?? {}) });
   if (channel === 'discord') {
     if (!/^https:\/\/(discord|discordapp)\.com\/api\/webhooks\//.test(c.webhookUrl)) {
@@ -644,3 +646,8 @@ export async function sendTest(channel, cfg) {
 
   throw new Error('未知通知通道');
 }
+
+return { getConfig, setConfig, buildStateEmbed, pushState, pushMessage, resetCard, sendTest };
+}
+const singleton = createNotifier();
+export const { getConfig, setConfig, buildStateEmbed, pushState, pushMessage, resetCard, sendTest } = singleton;

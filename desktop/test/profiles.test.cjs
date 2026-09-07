@@ -1,0 +1,21 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {ProfileStore}=require('../src/store.cjs'),{Profiles,scopedStorage}=require('../src/profiles.cjs');
+test('existing primary data migrates in place; new LPM origins, login reservations and group forms are isolated',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pf-profiles-'));const file=path.join(dir,'db.sqlite');
+ const crypto={encryptString:s=>Buffer.from(s),decryptString:b=>b.toString()};let store=new ProfileStore(file,crypto);
+ store.set('primary','desktop',{identity:'richard'});store.set('primary','local',{pokefleet_token:'old-token',pokefleet_fleet_form:{batch:20},pokefleet_symbiosis_pages_v1:{pages:[1]},pokefleet_presets:{common:1}});
+ let profiles=new Profiles(store);assert.equal(profiles.origin('primary'),'app://pokefleet');
+ const second=profiles.create('第二个 LPM');assert.notEqual(profiles.origin(second.id),profiles.origin('primary'));
+ assert.throws(()=>profiles.reserveLogin(second.id,'RICHARD'),/已在/);
+ const release=profiles.reserveLogin(second.id,'other');const third=profiles.create('第三个 LPM');assert.throws(()=>profiles.reserveLogin(third.id,'other'),/正在/);
+ release(false);const success=profiles.reserveLogin(second.id,'other');success(true);assert.throws(()=>profiles.reserveLogin(second.id,'new-user'),/已绑定/);
+ store.set(second.id,'local',{pokefleet_token:'new-token'});assert.equal(store.get('primary','local','pokefleet_token').pokefleet_token,'old-token');
+ scopedStorage(store,'primary','local','g_one','storage.set',{values:{pokefleet_fleet_form:{batch:5},pokefleet_symbiosis_pages_v1:{pages:[2]}}});
+ assert.deepEqual(scopedStorage(store,'primary','local','g_one','storage.get',{keys:['pokefleet_fleet_form','pokefleet_presets']}),{pokefleet_fleet_form:{batch:5},pokefleet_presets:{common:1}});
+ assert.deepEqual(scopedStorage(store,'primary','local','g_two','storage.get',{keys:{pokefleet_fleet_form:null}}),{pokefleet_fleet_form:null});
+ assert.deepEqual(store.get('primary','local','pokefleet_fleet_form').pokefleet_fleet_form,{batch:20});
+ profiles.select(second.id);store.close();store=new ProfileStore(file,crypto);profiles=new Profiles(store);
+ assert.equal(profiles.active,second.id);assert.equal(profiles.identity(second.id),'other');assert.equal(profiles.rows.length,3);
+ assert.equal(profiles.list().some(p=>JSON.stringify(p).includes('token')),false);store.close();fs.rmSync(dir,{recursive:true,force:true});
+});

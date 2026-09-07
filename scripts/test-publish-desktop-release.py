@@ -29,10 +29,14 @@ class PublicationTests(unittest.TestCase):
             if self.created:out=json.dumps({'private':False,'full_name':publisher.REPOSITORY})
             else:code=1;err='HTTP 404'
         elif args[:2]==('repo','create'):self.created=True
-        elif args[:2]==('release','view'):code=1;err='not found'
+        elif args[:2]==('release','view'):
+            if not self.release:code=1;err='not found'
+            elif args[-1]=='databaseId':out=json.dumps({'databaseId':123})
+            else:out=json.dumps({'isDraft':True})
         elif args[:2]==('api','repos/'+publisher.REPOSITORY+'/releases/tags/v0.1.5'):
-            if self.release:out=json.dumps({'assets':[{'name':n,'size':7} for n in self.uploaded]})
-            else:code=1;err='HTTP 404'
+            code=1;err='HTTP 404'  # draft exists but the tag ref has not been created
+        elif args[:2]==('api','repos/'+publisher.REPOSITORY+'/releases/123'):
+            out=json.dumps({'assets':[{'name':n,'size':7} for n in self.uploaded]})
         elif args[:2]==('release','create'):self.release=True
         elif args[:2]==('release','upload'):self.uploaded.append(pathlib.Path(args[3]).name)
         elif args[:2]==('release','edit'):self.assertEqual(set(self.uploaded),set(self.names))

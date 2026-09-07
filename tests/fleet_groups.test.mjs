@@ -1,0 +1,106 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as fleet from '../extension/lib/fleet.js';
+import * as keep from '../extension/lib/keep.js';
+import * as lock from '../extension/lib/operation_lock.js';
+import { FleetGroups, GROUP_OWNER } from '../extension/lib/fleet_groups.js';
+
+const data = {}, alarms = new Map(), logs = [], emitted = [];
+const local = {
+  get: async keys => Object.fromEntries((keys == null ? Object.keys(data) : Array.isArray(keys) ? keys : [keys]).filter(k => Object.hasOwn(data, k)).map(k => [k, structuredClone(data[k])])),
+  set: async values => Object.assign(data, structuredClone(values)),
+  remove: async keys => { for (const k of Array.isArray(keys) ? keys : [keys]) delete data[k]; },
+};
+globalThis.chrome = { storage: { local }, runtime: { sendMessage: async () => {} }, alarms: {
+  create: async (name, opts) => alarms.set(name, { name, ...opts, scheduledTime: opts.when ?? Date.now() + 60000 }),
+  get: async name => alarms.get(name), clear: async name => alarms.delete(name),
+} };
+const realTimeout = globalThis.setTimeout;
+globalThis.setTimeout = (fn, ms, ...args) => realTimeout(fn, Math.min(ms, 2), ...args);
+class Api {
+  max = 4; sessions = new Map(); tasks = []; calls = []; next = 1;
+  async listCredentials() { return Array.from({ length: 10 }, (_, i) => ({ id: i + 1, label: `account ${i + 1}`, auth_username: `game${i + 1}` })); }
+  async sessionStatus() { return { max_sessions: this.max, sessions: [...this.sessions.values()] }; }
+  async activate(id) { assert.ok(this.sessions.has(id) || this.sessions.size < this.max); this.calls.push(['activate', id]); this.sessions.set(id, { credential_id: id, status: 'online' }); }
+  async deactivate(id) { assert.ok(id != null); this.calls.push(['deactivate', id]); this.sessions.delete(id); }
+  async tether(leader, follower) { this.sessions.get(follower).tethered_to = leader; this.calls.push(['tether', follower, leader]); }
+  async untether(id) { this.calls.push(['untether', id]); if (this.sessions.has(id)) this.sessions.get(id).tethered_to = null; }
+  async listTasks() { return this.tasks.map(t => ({ ...t })); }
+  async stopTask(id) { this.calls.push(['stop', id]); this.tasks.find(t => t.id === id).status = 'stopped'; }
+  async createTask(cid, type) { assert.ok(this.sessions.has(cid)); const t = { id: this.next++, credential_id: cid, type, status: 'running', started_at: new Date().toISOString() }; this.tasks.push(t); return t; }
+  async createTaskEnsured(...args) { return this.createTask(...args); }
+  async listConfigs() { return [{ task_type: 'raider' }]; }
+  async getPlayer(cid) { return { name: 'trainer' + cid, team: 1 }; }
+  async listStampRallies() { return []; }
+}
+const cfg = ids => ({ poolIds: ids, batchSize: 2, autoBatchSize: true, loops: 1, tether: true, onboardEnabled: false,
+  specialResearchEnabled: false, coordEnabled: false, taskTypes: ['raider'], taskGapMs: 0, soakMs: 600000, earlyExit: false, battleFinish: { mode: 'timer' } });
+const depsFor = api => ({ api, keep, lock, log: async (level, message) => logs.push(message), emit: payload => emitted.push(payload),
+  restoreToken: async () => {}, startHeartbeat: () => null, stopHeartbeat: () => {}, classifyFailure: error => ({ kind: 'unknown', message: error.message }) });
+
+await test('fixed groups run independent leaders, preserve other sessions, reject overlap, and recover separate checkpoints', async () => {
+  const api = new Api(); const deps = depsFor(api); let groups = new FleetGroups(deps); await groups.ready;
+  await groups.save({ id: 'default', name: '第一车', slots: 2 });
+  const second = (await groups.save({ name: '第二车', slots: 2 })).id;
+  await assert.rejects(groups.save({ name: '超额', slots: 1 }), /Apex/);
+  const starts = await Promise.all([groups.start('default', cfg([1, 2, 5, 6])), groups.start(second, cfg([3, 4, 7, 8]))]);
+  assert.equal(starts.length, 2);
+  await Promise.all([groups.instance('default').advanceFleet(), groups.instance(second).advanceFleet()]);
+  const rows = await groups.raw();
+  assert.deepEqual(rows.map(row => row.fleet.phase), ['soak', 'soak'], JSON.stringify(logs));
+  assert.equal(api.sessions.size, 4); assert.equal(new Set(rows.map(row => row.fleet.batch.leaderId)).size, 2);
+  for (const row of rows) assert.equal(row.fleet.batch.ids.length, 2, 'an idle group never lends reserved slots');
+  assert.equal(api.sessions.get(2).tethered_to, 1); assert.equal(api.sessions.get(4).tethered_to, 3);
+  assert.equal((await lock.currentOperation()).owner, GROUP_OWNER);
+  await assert.rejects(lock.acquireOperation({ owner: 'manual', kind: 'job', label: 'manual' }), /多车头/);
+  await assert.rejects(groups.save({ id: second, name: 'changed', slots: 1 }), /收队/);
+  const otherTasks = api.tasks.filter(t => [3, 4].includes(t.credential_id)).map(t => t.id);
+  api.calls.length = 0;
+  // Even an externally mistethered other-group account must never be untethered by this group.
+  api.sessions.get(4).tethered_to = 1;
+  await groups.stop('default', { waitForCleanup: true });
+  assert.ok(api.sessions.has(3) && api.sessions.has(4));
+  assert.ok(!api.calls.some(([op, id]) => ['deactivate', 'untether'].includes(op) && [3, 4].includes(id)));
+  assert.ok(!api.calls.some(([op, id]) => op === 'stop' && otherTasks.includes(id)));
+  assert.equal((await lock.currentOperation()).owner, GROUP_OWNER, 'other group retains session lock');
+  await assert.rejects(groups.start('default', cfg([3, 9])), /重叠/);
+  assert.equal((await groups.instance('default').getRawFleet()).state, 'stopped');
+  await groups.start('default', cfg([1, 2, 5, 6]));
+  await groups.instance('default').advanceFleet();
+  assert.equal(api.sessions.size, 4); assert.ok(otherTasks.every(id => api.tasks.find(t => t.id === id).status === 'running'));
+  const checkpoint = structuredClone(data['pokefleet_fleet_group_' + second]);
+  alarms.clear(); fleet.resetFleetCacheForTests(); groups = new FleetGroups(deps); await groups.recover();
+  assert.equal((await groups.instance(second).getRawFleet()).id, checkpoint.id);
+  assert.equal((await groups.instance(second).getRawFleet()).cursor, checkpoint.cursor);
+  assert.ok(alarms.has('pokefleet_fleet_group_' + second)); assert.ok(alarms.has(fleet.FLEET_ALARM));
+  api.max = 3; await assert.rejects(groups.checkCapacity(), /Apex/); api.max = 4;
+  await Promise.all([groups.stop('default', { waitForCleanup: true }), groups.stop(second, { waitForCleanup: true })]);
+  assert.equal(api.sessions.size, 0); assert.equal(await lock.currentOperation(), null);
+  await groups.remove(second); await groups.remove('default'); assert.equal((await groups.list()).enabled, false);
+  assert.ok(emitted.some(e => e.groupId === second)); assert.ok(logs.some(text => text.includes('第二车')));
+});
+
+await test('simultaneous conflicting admission never starts both workers; all symbiosis pages are claimed', async () => {
+  for (const key of Object.keys(data)) delete data[key]; alarms.clear(); fleet.resetFleetCacheForTests(); keep.resetKeepCacheForTests();
+  const groups = new FleetGroups(depsFor(new Api())); await groups.ready;
+  await groups.save({ id: 'default', slots: 2, name: 'A' }); const b = (await groups.save({ slots: 2, name: 'B' })).id;
+  const first = { symbiosis: { enabled: true, loops: 1, pages: [{ name: '一', cfg: cfg([1, 2]) }, { name: '二', cfg: cfg([3, 4]) }] } };
+  const result = await Promise.allSettled([groups.start('default', first), groups.start(b, cfg([3, 4]))]);
+  assert.equal(result.filter(r => r.status === 'fulfilled').length, 1);
+  assert.match(result.find(r => r.status === 'rejected').reason.message, /重叠/);
+  await groups.stopAll();
+});
+globalThis.setTimeout = realTimeout;
+
+await test('stop while start is fetching credentials cancels admission before any activation', async () => {
+  for (const key of Object.keys(data)) delete data[key]; alarms.clear(); fleet.resetFleetCacheForTests(); keep.resetKeepCacheForTests();
+  const api = new Api(), groups = new FleetGroups(depsFor(api)); await groups.ready;
+  await groups.save({ id: 'default', slots: 2, name: 'A' });
+  let resolve, entered; const reached = new Promise(r => entered = r), original = api.listCredentials;
+  api.listCredentials = () => { entered(); return new Promise(r => resolve = r); };
+  const start = groups.start('default', cfg([1, 2])); await reached;
+  await groups.stopAll(); resolve(await original.call(api));
+  await assert.rejects(start, /停止请求/);
+  assert.equal(api.sessions.size, 0); assert.equal(await groups.instance().getRawFleet(), null);
+  assert.equal(await lock.currentOperation(), null);
+});

@@ -1,4 +1,5 @@
 import './renderer-adapter.js';
+import { installWorkspaces } from './workspaces.js';
 
 const page = document.body.dataset.desktopPage;
 const icons = {
@@ -48,6 +49,8 @@ if (page === 'settings') {
     const theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'; document.documentElement.dataset.theme = theme; await chrome.storage.local.set({ pokefleet_theme: theme });
   });
 }
+installWorkspaces(sidebar, page);
+
 async function refreshDesktopStatus() {
   try {
     const status = await pfDesktop.call('desktop.status'); document.querySelector('#desktop-version').textContent = `Desktop ${status.version}`;

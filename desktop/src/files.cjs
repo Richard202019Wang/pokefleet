@@ -5,7 +5,7 @@ const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('n
 class DesktopFiles {
  constructor(dialog,identity){this.dialog=dialog;this.identity=identity;this.readers=new Map();this.writers=new Map();}
  async chooseRestore(owner){
-  const identity=this.identity();if(!identity)throw new Error('请先登录要恢复库存的 LPM 账号');
+  const identity=this.identity(owner);if(!identity)throw new Error('请先登录要恢复库存的 LPM 账号');
   const selected=await this.dialog.showOpenDialog({title:'选择包含 accounts 的账号备份目录',properties:['openDirectory']});if(selected.canceled)return null;
   const root=await fs.realpath(selected.filePaths[0]);let folder=root;
   for(const name of ['accounts','PokeFleetBackup/accounts']){try{const candidate=await fs.realpath(path.join(root,name));if(candidate.startsWith(root+path.sep)&&(await fs.stat(candidate)).isDirectory()){folder=candidate;break;}}catch{}}

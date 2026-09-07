@@ -90,7 +90,12 @@ def publish(directory):
     for asset in assets:
         gh('release', 'upload', tag, asset, '--repo', REPOSITORY, '--clobber')
     # Only expose the update feed after all selected assets were uploaded.
-    remote = json.loads(gh('api', 'repos/' + REPOSITORY + '/releases/tags/' + tag).stdout)
+    # A draft does not necessarily have a tag ref yet. gh release view resolves
+    # drafts by listing releases; the REST tags endpoint can return 404 here.
+    release_id = json.loads(gh('release', 'view', tag, '--repo', REPOSITORY, '--json', 'databaseId').stdout)['databaseId']
+    if not isinstance(release_id, int) or release_id < 1:
+        raise RuntimeError('无效的草稿发布编号')
+    remote = json.loads(gh('api', 'repos/' + REPOSITORY + '/releases/' + str(release_id)).stdout)
     expected_names = {pathlib.Path(a).name for a in assets}
     remote_names = {a['name'] for a in remote['assets']}
     if remote_names != expected_names:

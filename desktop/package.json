@@ -1,9 +1,9 @@
 {
   "name": "pokefleet-desktop",
   "productName": "PokeFleet Desktop",
-  "version": "0.1.5",
+  "version": "0.2.0",
   "private": true,
-  "description": "PokeFleet desktop runtime for the v1.11.12 automation and inventory core",
+  "description": "PokeFleet desktop runtime for the v1.12.0 multi-group automation and inventory core",
   "author": "Richard",
   "license": "UNLICENSED",
   "main": "src/main.cjs",
@@ -11,7 +11,7 @@
     "prepare:core": "node scripts/prepare-core.mjs",
     "start": "npm run prepare:core && electron .",
     "test": "npm run prepare:core && node --test test/*.test.cjs",
-    "test:desktop": "npm run prepare:core && node test/smoke.mjs",
+    "test:desktop": "npm run prepare:core && node test/smoke.mjs && node test/multi-workspace.mjs",
     "dist": "npm run prepare:core && electron-builder --config electron-builder.cjs --publish never",
     "pack": "npm run prepare:core && electron-builder --config electron-builder.cjs --dir --publish never",
     "test:core": "node scripts/test-core.mjs"

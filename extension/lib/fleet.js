@@ -20,11 +20,13 @@ import * as timewin from './windows.js';
 import { normalizeCandyConfig, validateCandyConfig } from './fleet_candy.js';
 import { BATTLE_TYPES, normalizeBattleFinish, evaluateBattleBatch, battleProgressText } from './battle_finish.js';
 
-export const FLEET_ALARM = 'pokefleet_fleet';
-export const FLEET_WATCHDOG_ALARM = 'pokefleet_fleet_watchdog';
+/** Independent state machines share the API, never caches, alarms or checkpoints. */
+export function createFleet({ stateKey = "pokefleet_fleet" } = {}) {
+const FLEET_ALARM = stateKey;
+const FLEET_WATCHDOG_ALARM = stateKey + '_watchdog';
 const WATCHDOG_PERIOD_MINUTES = 1;
 const MISSED_WAKE_GRACE_MS = 30_000;
-const FLEET_KEY = 'pokefleet_fleet';
+const FLEET_KEY = stateKey;
 const KEEP_KEY = 'pokefleet_keep_ids';
 // v4 按服务端实时返回的 quest_id 分账。旧版把某一次活动 ID 写死在代码里，
 // 活动换名/换 ID 后要么失效，要么会把新活动误判成旧活动已完成。
@@ -273,7 +275,7 @@ class AuthHalt extends Error {
 let deps = null;
 
 /** background 启动时注入基础设施；fleet 模块内不直接触碰 background 的任何符号。 */
-export function initFleet(injected) {
+function initFleet(injected) {
   deps = injected;
 }
 
@@ -393,7 +395,7 @@ function emptyBatch() {
 }
 
 /** UI 契约投影（SPEC §1）：只暴露这些字段，cfg/quarantine/内部记账绝不广播。 */
-export function publicFleet(fleet) {
+function publicFleet(fleet) {
   if (!fleet) return null;
   const batchIds = fleet.batch?.ids ?? [];
   const accountItems = batchIds.map((id) => {
@@ -402,6 +404,7 @@ export function publicFleet(fleet) {
   });
   return {
     id: fleet.id,
+    group: fleet.group ? { id: fleet.group.id, name: fleet.group.name, slots: fleet.group.slots } : null,
     state: fleet.state,
     phase: fleet.phase,
     message: fleet.message,
@@ -450,12 +453,12 @@ export function publicFleet(fleet) {
   };
 }
 
-export async function getPublicFleet() {
+async function getPublicFleet() {
   return publicFleet(await loadFleet());
 }
 
 /** 离线测试隔离：正式运行不会调用。 */
-export function resetFleetCacheForTests() {
+function resetFleetCacheForTests() {
   cache = undefined;
   loadPromise = null;
   advancing = null;
@@ -469,14 +472,14 @@ export function resetFleetCacheForTests() {
 // ——— 保留账号（多大号）：独立于 cfg，跨轮换生效（SPEC §2/§5.2） ———
 
 // 实现已搬到 lib/keep.js（加了按名字保护 + API 层守卫），这里只做转发，保持旧调用点不变。
-export const listKeepIds = keep.listKeepIds;
-export const setKeepIds = keep.setKeepIds;
+const listKeepIds = keep.listKeepIds;
+const setKeepIds = keep.setKeepIds;
 
 /**
  * 当前轮换配置里的打团大号。background 的 stripKeepIds 要用它，
  * 好让手动批量路径也别碰大号（原来大号只在轮换内部受保护）。
  */
-export async function listAnchorIds() {
+async function listAnchorIds() {
   const f = await loadFleet();
   return f?.cfg?.anchorIds ?? [];
 }
@@ -917,7 +920,14 @@ async function prepareCfg(rawCfg, creds, protectedSet, pageName = '', configCach
   return cfg;
 }
 
-export async function startFleet(rawCfg) {
+let starting = false, stopEpoch = 0;
+async function startFleet(rawCfg) {
+  if (starting) throw new Error('本组正在启动，请等待结果');
+  starting = true;
+  try { return await beginFleet(rawCfg, stopEpoch); }
+  finally { starting = false; deps.endGroupAdmission?.(); }
+}
+async function beginFleet(rawCfg, epoch) {
   await deps.restoreToken();
   const prev = await loadFleet();
   if (prev && !TERMINAL.has(prev.state)) throw new Error('已有轮换在进行中，请先停止再启动');
@@ -959,6 +969,9 @@ export async function startFleet(rawCfg) {
     cfg = await prepareCfg(rawCfg, creds, protectedSet);
   }
 
+  const group = await deps.prepareGroup?.({ cfg, symbiosis });
+  if (epoch !== stopEpoch) throw new Error('启动期间已收到停止请求，本次启动已取消');
+
   const scheduleName = String(rawCfg?._scheduleName ?? '') || null;
   const fleetId = `fleet_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
   await deps.acquireOperation?.({
@@ -966,8 +979,13 @@ export async function startFleet(rawCfg) {
     kind: 'fleet',
     label: scheduleName ? `预约轮换「${scheduleName}」` : '编队轮换',
   });
+  if (epoch !== stopEpoch) {
+    await deps.releaseOperation?.(fleetOperationOwner(fleetId));
+    throw new Error('启动期间已收到停止请求，本次启动已取消');
+  }
   const fleet = {
     id: fleetId,
+    group: group ?? null,
     state: 'running',
     phase: 'connect',
     cfg,
@@ -1018,11 +1036,13 @@ export async function startFleet(rawCfg) {
 }
 
 /** Token 失效后的显式断点恢复：完全复用已冻结的账号池与共生页，不重新读取界面。 */
-export async function resumeFleet() {
+async function resumeFleet() {
+  const epoch = stopEpoch;
   await deps.restoreToken();
   const prev = await loadFleet();
   if (!prev || prev.state !== 'error' || !prev.authHalt) throw new Error('没有可恢复的登录失效断点');
   await deps.acquireOperation?.({ owner: fleetOperationOwner(prev), kind: 'fleet', label: '编队轮换（断点恢复）' });
+  if (epoch !== stopEpoch) throw new Error('恢复期间已收到停止请求');
   const next = {
     ...prev,
     state: 'running',
@@ -1041,11 +1061,12 @@ export async function resumeFleet() {
 }
 
 /** 预约调度要判断当前忙不忙，需要读原始状态（publicFleet 的投影没有 state 以外的东西够用，但保持一致）。 */
-export async function getRawFleet() {
+async function getRawFleet() {
   return loadFleet();
 }
 
-export async function stopFleet({ waitForCleanup = true } = {}) {
+async function stopFleet({ waitForCleanup = true } = {}) {
+  stopEpoch++;
   // ① 第一时间举旗。在飞的 phase 会在下一个 await 边界看到它并立刻退出，
   //    而不是把 206 秒的收队退避或 9 分钟的坐标巡游跑完。
   stopRequested = true;
@@ -1289,7 +1310,7 @@ async function stopAnchorsSerial(fleet, options = {}) {
   return { unsettled };
 }
 
-export function advanceFleet() {
+function advanceFleet() {
   if (advancing) {
     void rehydrateFleet().catch(e => console.error('Fleet watchdog:', e));
     return advancing;
@@ -1395,7 +1416,7 @@ async function runAdvance() {
 }
 
 /** 任何 phase 抛异常都收敛到这里；auth 类走"暂停可续跑"（§3.3）。 */
-export async function handleFleetError(err) {
+async function handleFleetError(err) {
   try {
     await chrome.alarms.clear(FLEET_ALARM);
     const fleet = await loadFleet();
@@ -1481,7 +1502,7 @@ function expectedFleetWake(fleet, now) {
 }
 
 /** Local-only liveness check: never logs in, dispatches, disconnects or retries Candy. */
-export function rehydrateFleet() {
+function rehydrateFleet() {
   if (rehydrating) return rehydrating;
   rehydrating = repairFleetWake().finally(() => { rehydrating = null; });
   return rehydrating;
@@ -1656,7 +1677,10 @@ async function phaseConnect(fleet) {
     });
   }
 
+  await deps.checkGroupCapacity?.(fleet);
   let status = await deps.api.sessionStatus();
+  const owned = fleet.group ? new Set(fleet.group.ownedIds.map(Number)) : null;
+  const owns = id => !owned || owned.has(Number(id));
   const readMaxSessions = (snapshot) => {
     const value = Math.floor(Number(snapshot?.max_sessions));
     return Number.isFinite(value) && value >= 1 ? value : 22;
@@ -1671,7 +1695,7 @@ async function phaseConnect(fleet) {
   // 与 3.16.21 一样，每批前清掉全部未保留账号，而不只清当前账号池。
   {
     const onlineNow = new Set((status?.sessions ?? []).map((s) => s.credential_id));
-    const orphans = [...onlineNow].filter((id) => !offLimits.has(id));
+    const orphans = [...onlineNow].filter((id) => !offLimits.has(id) && owns(id));
     if (orphans.length) {
       await deps.log('warn', `连接前严格清场（清理上一批残留）：${orphans.length} 个未保留账号仍在线，正在下线：${formatAccounts(fleet, orphans)}`);
       await mapConcurrent(orphans, 6, async (id) => {
@@ -1689,7 +1713,7 @@ async function phaseConnect(fleet) {
       maxSessions = readMaxSessions(status);
       const left = (status?.sessions ?? [])
         .map((s) => s.credential_id)
-        .filter((id) => !offLimits.has(id));
+        .filter((id) => !offLimits.has(id) && owns(id));
       if (!left.length && fleet.cleanupAttempt) {
         fleet = { ...fleet, cleanupAttempt: 0 }; // 清干净了，计数归零
       }
@@ -1747,7 +1771,8 @@ async function phaseConnect(fleet) {
 
   // ——— ③ 候选挑选：先回收上批顺延的号（重查冷却），再从池游标续扫 ———
   // 容量在挑完候选之后才算得准，所以先按 max_sessions 给一个上界，挑完再裁。
-  const upperBound = Math.max(1, maxSessions);
+  const groupBatchCap = fleet.group ? fleet.group.slots - cfg.anchorIds.length - cfg.reserve : maxSessions;
+  const upperBound = Math.max(1, Math.min(maxSessions, groupBatchCap));
   const size0 = cfg.autoBatchSize ? upperBound : Math.min(cfg.batchSize, upperBound);
 
   const retryingBatch = Array.isArray(fleet.forcedBatchIds) && fleet.forcedBatchIds.length > 0;
@@ -1793,7 +1818,7 @@ async function phaseConnect(fleet) {
 
   // ——— ④ 真容量：按候选里已在线的数量回补（关键修正） ———
   const pickedOnline = picked.filter((id) => sessions.has(id)).length;
-  const cap = maxSessions - sessions.size + pickedOnline - cfg.reserve - offlineResidentCount;
+  const cap = Math.min(groupBatchCap, maxSessions - sessions.size + pickedOnline - cfg.reserve - offlineResidentCount);
 
   if (cap <= 0) {
     // 旧版这里直接 throw，整个轮换 error 停摆 —— 无人值守跑几十批时，
@@ -2203,7 +2228,7 @@ async function phaseOnboard(fleet) {
   let researchSkipped = 0;
   let researchDeferred = 0;
   if (cfg.specialResearchEnabled) {
-    const result = await runSpecialResearch(fleet);
+    const result = await (deps.withFocus ? deps.withFocus(() => runSpecialResearch(fleet)) : runSpecialResearch(fleet));
     if (result.interrupted) return;
     fleet = result.fleet;
     researchSelected = result.selected;
@@ -3516,7 +3541,8 @@ async function runTeardown(fleet, { dedicatedStop = false } = {}) {
   // 下号目标 = 本批候选 ∪ 确认上线的（宁多勿漏：connect 中途被停时 activated 可能没落盘）。
   // 保留号与打团大号双保险剔除：大号常驻在线，任何情况下都不许被下线。
   const batchCreds = new Set(
-    [...b.ids, ...b.activated].filter((id) => !protectedSet.has(id) && !anchorSet.has(Number(id))),
+    [...b.ids, ...b.activated].filter((id) => !protectedSet.has(id) && !anchorSet.has(Number(id))
+      && (!fleet.group || fleet.group.ownedIds.includes(Number(id)))),
   );
 
   // ⓪ 每批结束先收互动大号：主大号 → 副大号，严格串行并确认终态；
@@ -3614,7 +3640,8 @@ async function runTeardown(fleet, { dedicatedStop = false } = {}) {
     if (!followers.size) return;
     // 保留号可能因为手动操作或上一轮残留挂在本批车头下面。反查 tethered_to 时
     // 会把它们一起捞进来，旧版没过滤，收队时就把保留号 untether 掉了。
-    const list = [...followers].filter((id) => !protectedSet.has(id) && !anchorSet.has(Number(id)));
+    const list = [...followers].filter((id) => !protectedSet.has(id) && !anchorSet.has(Number(id))
+      && (!fleet.group || fleet.group.ownedIds.includes(Number(id))));
     if (!list.length) return;
     const results = await mapConcurrent(list, list.length, (fid) => deps.api.untether(fid));
     throwIfAuth(results);
@@ -4103,3 +4130,9 @@ async function phaseGap(fleet) {
   };
   await transition(fleet.id, next, Date.now() + Math.max(NEXT_PHASE_MS, cfg.batchGapMs));
 }
+
+return { FLEET_ALARM, FLEET_WATCHDOG_ALARM, initFleet, publicFleet, getPublicFleet, resetFleetCacheForTests, listKeepIds, setKeepIds, listAnchorIds, startFleet, resumeFleet, getRawFleet, stopFleet, advanceFleet, handleFleetError, rehydrateFleet };
+}
+
+const singleton = createFleet();
+export const { FLEET_ALARM, FLEET_WATCHDOG_ALARM, initFleet, publicFleet, getPublicFleet, resetFleetCacheForTests, listKeepIds, setKeepIds, listAnchorIds, startFleet, resumeFleet, getRawFleet, stopFleet, advanceFleet, handleFleetError, rehydrateFleet } = singleton;
