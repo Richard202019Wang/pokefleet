@@ -90,6 +90,15 @@ html[data-theme="dark"] .shiny { color:#fff0a1; }
 .panel .top-actions { flex-wrap:wrap; justify-content:flex-start; margin-top:12px; }
 .panel code { overflow-wrap:anywhere; user-select:all; }
 .panel a { color:var(--blue); }
+#view-finder > details.panel { margin-bottom:12px; }
+#view-finder > details.panel summary { cursor:pointer; font-weight:750; }
+#view-finder > details.panel[open] summary { margin-bottom:14px; }
+#include-panel > label { display:flex; align-items:center; gap:7px; }
+#include-paste { display:block; resize:vertical; min-height:90px; padding:12px; font:inherit; background:var(--panel2); color:var(--text); border:1px solid var(--line); border-radius:10px; }
+#include-paste::placeholder { color:var(--muted); }
+#include-query { width:min(460px,100%); }
+#include-list { margin:10px 0; padding:8px; border:1px solid var(--line); border-radius:10px; background:var(--panel2); }
+#include-list label { padding:6px 4px; }
 #drive-client { display:block; width:100%; margin:8px 0; }
 .storage-ok { color:var(--green); font-weight:750; }
 .app-dialog { position:fixed; inset:18px; width:auto; max-width:1180px; height:calc(100dvh - 36px); max-height:none; margin:auto; overflow:hidden; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:18px; padding:0; box-shadow:var(--shadow); }

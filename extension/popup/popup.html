@@ -482,6 +482,10 @@
           <span>共生任务页</span><span id="fleet-st-symbiosis">—</span>
         </div>
         <div id="fleet-st-stats" class="muted"></div>
+        <details id="fleet-battle-progress" hidden>
+          <summary id="fleet-battle-progress-title">本批战斗状态</summary>
+          <div id="fleet-battle-progress-rows" style="max-height:240px;overflow:auto"></div>
+        </details>
       </div>
 
       <!-- 参数区 -->
@@ -567,6 +571,34 @@
           <label class="cb-label" title="轮询任务状态，全部完成就提前收队切下一批">
             <input id="fleet-early-exit" type="checkbox" checked>提前收工
           </label>
+        </div>
+
+        <div id="fleet-battle-controls" class="window-box battle-controls">
+          <div class="dp-row">
+            <label>换批模式 <select id="fleet-battle-mode">
+              <option value="timer">原始 Timer</option><option value="status">整组战斗状态（Raid / Max）</option>
+            </select></label>
+          </div>
+          <div id="fleet-battle-settings" hidden>
+            <div class="dp-row">
+              <label class="cb-label"><input id="fleet-battle-timeout" type="checkbox" checked>最长等待</label>
+              <label class="inline-num"><input id="fleet-battle-max-min" type="number" min="0.1" max="1440" step="0.1" value="15" aria-label="战斗最长等待分钟">分钟</label>
+            </div>
+            <div class="dp-row">
+              <label class="cb-label"><input id="fleet-battle-threshold" type="checkbox">完成达到门槛就收队</label>
+              <input id="fleet-battle-value" type="number" min="1" max="10000" step="1" value="18" aria-label="战斗完成门槛">
+              <select id="fleet-battle-kind" aria-label="战斗完成门槛单位"><option value="count">个账号</option><option value="percent">% 账号</option></select>
+            </div>
+            <div class="dp-row">
+              <label class="inline-num">检查间隔(秒)<input id="fleet-battle-poll" type="number" min="5" max="300" step="1" value="15"></label>
+              <label class="inline-num">复核间隔(秒)<input id="fleet-battle-confirm" type="number" min="1" max="60" step="1" value="3"></label>
+            </div>
+            <div class="dp-row">
+              <label class="cb-label"><input id="fleet-battle-observe" type="checkbox">仅观察，仍按原 Timer 收队</label>
+            </div>
+            <p id="fleet-battle-hint" class="muted"></p>
+            <p class="muted">只统计本批参与战斗的小号（含 Tether 跟随），主副大号与保留账号不计数。未知、异常不算完成；人数超过尾批实际人数时按尾批全部计算。检查可能因浏览器调度延后，收队仍需停稳任务后下号。</p>
+          </div>
         </div>
 
         <div class="section-head fleet-sub">任务（可多选；用 ↑↓ 调整实际启动顺序；任务间隔用于观察验证）</div>

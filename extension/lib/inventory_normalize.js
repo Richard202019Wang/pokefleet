@@ -270,6 +270,10 @@ export function inventoryTraits(mon) {
 }
 
 export function matchesPokemon(row, filters = {}) {
+  const included = filters.includedCredentialIds;
+  // null means unrestricted; an explicitly enabled empty list matches nothing.
+  if (included != null && !(included instanceof Set ? included.has(String(row.credentialId))
+    : Array.isArray(included) && included.some(id => String(id) === String(row.credentialId)))) return false;
   const excluded = filters.excludedCredentialIds;
   if ((excluded instanceof Set ? excluded.has(String(row.credentialId))
     : Array.isArray(excluded) && excluded.some(id => String(id) === String(row.credentialId)))) return false;

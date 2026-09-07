@@ -4287,7 +4287,19 @@ function renderFleet() {
   $('btn-fleet-stop').disabled = !active;
   $('fleet-dot').hidden = !active;
   $('fleet-status').hidden = !f;
+  $('fleet-battle-progress').hidden = !f?.battleProgress;
   if (!f) return;
+  const bp = f.battleProgress;
+  if (bp) {
+    $('fleet-battle-progress-title').textContent = `${bp.observeOnly ? '仅观察 · ' : ''}战斗已满足 ${bp.done}/${bp.total}（门槛 ${bp.required}）· 进行中 ${bp.active} · 未知 ${bp.unknown} · 异常 ${bp.errors}`;
+    const rows = $('fleet-battle-progress-rows'); rows.textContent = '';
+    const states = { done: '已满足', active: '进行中', unknown: '未知', error: '异常' };
+    for (const row of bp.rows ?? []) {
+      const line = document.createElement('div');
+      line.textContent = `${row.display} · CID ${row.cid} · ${states[row.state] || row.state} · ${row.reason}`;
+      rows.append(line);
+    }
+  }
 
   const badge = $('fleet-st-badge');
   badge.className = `badge st-${f.state}`;
@@ -4321,8 +4333,13 @@ function renderFleetSoak() {
   const el = $('fleet-st-soak');
   if (f && f.phase === 'soak' && f.soakUntil > Date.now()) {
     el.textContent = fmtCountdown(f.soakUntil - Date.now());
+  } else if (f?.phase === 'soak' && f.battleProgress && f.soakUntil == null) {
+    el.textContent = '无时间上限';
   } else {
     el.textContent = '—';
+  }
+  if (f?.phase === 'soak' && f.battleProgress?.nextCheckAt) {
+    el.textContent += ` · 下次检查 ${Math.max(0, Math.ceil((f.battleProgress.nextCheckAt - Date.now()) / 1000))}s`;
   }
 }
 
@@ -4334,7 +4351,7 @@ function syncFleetTicker() {
   const need = !$('view-main').hidden && !$('tab-fleet').hidden
     && S.fleet && S.fleet.phase === 'soak'
     && FLEET_ACTIVE_STATES.has(S.fleet.state)
-    && S.fleet.soakUntil > Date.now();
+    && (S.fleet.soakUntil > Date.now() || S.fleet.battleProgress?.nextCheckAt > Date.now());
   if (need && fleetTickerId === null) {
     fleetTickerId = setInterval(() => {
       renderFleetSoak();
@@ -4550,6 +4567,36 @@ function renderCandyControls() {
     : '实际使用会消耗普通 / XL Rare Candy，无法撤销。按每号保留量、每号上限和整批预算取最小值；请确认所有设置。';
 }
 
+function collectBattleFinish() {
+  return {
+    mode: $('fleet-battle-mode').value,
+    timeoutEnabled: $('fleet-battle-timeout').checked,
+    timeoutMs: Math.max(0.1, +$('fleet-battle-max-min').value || 15) * 60000,
+    thresholdEnabled: $('fleet-battle-threshold').checked,
+    thresholdKind: $('fleet-battle-kind').value,
+    thresholdValue: +$('fleet-battle-value').value || 1,
+    pollMs: (+$('fleet-battle-poll').value || 15) * 1000,
+    confirmMs: (+$('fleet-battle-confirm').value || 3) * 1000,
+    observeOnly: $('fleet-battle-observe').checked,
+  };
+}
+
+function renderBattleControls() {
+  const cfg = collectBattleFinish();
+  const active = cfg.mode === 'status';
+  $('fleet-battle-settings').hidden = !active;
+  $('fleet-early-exit').disabled = active;
+  $('fleet-soak-min').disabled = active && !cfg.observeOnly;
+  $('fleet-battle-timeout').disabled = cfg.observeOnly;
+  $('fleet-battle-max-min').disabled = cfg.observeOnly || !cfg.timeoutEnabled;
+  $('fleet-battle-value').disabled = !cfg.thresholdEnabled;
+  $('fleet-battle-kind').disabled = !cfg.thresholdEnabled;
+  $('fleet-battle-value').max = cfg.thresholdKind === 'percent' ? '100' : '10000';
+  $('fleet-battle-hint').textContent = cfg.observeOnly
+    ? '仅展示状态判定，不触发提前收队；使用上方“挂机(分)”作为本批时间。'
+    : `${cfg.thresholdEnabled ? '达到设定人数／比例' : '整组全部满足'}后复核收队；${cfg.timeoutEnabled ? '时间上限从本批派发完成开始，时间与状态先满足哪个就收队。' : '无时间上限，可随时手动停止。'}`;
+}
+
 function collectFleetConfig(snapshot = null) {
   const taskTypes = fleetCheckedTasks();
   const anchorCfg = collectAnchorCfg();
@@ -4623,6 +4670,7 @@ function collectFleetConfig(snapshot = null) {
     // Chrome alarm 的可靠下限是 30 秒，所以允许从 0.5 分钟开始，并保留小数。
     soakMs: Math.max(0.5, +$('fleet-soak-min').value || 15) * 60_000,
     earlyExit: $('fleet-early-exit').checked,
+    battleFinish: collectBattleFinish(),
     loops: Math.max(1, +$('fleet-loops').value || 1),
     batchGapMs: secToMs($('fleet-gap-sec').value),
     skipCooldownMs: Math.max(0, +$('fleet-skip-cd').value || 0) * 60_000,
@@ -4791,7 +4839,7 @@ function applyFleetSnapshot(snapshot) {
   snapshot = migrateLegacyTaskIds(snapshot);
   // Old pages lack Candy fields: restore safe defaults instead of inheriting the
   // previous page's enabled/execute state. Only the new add-on is reset here.
-  snapshot = { ...Object.fromEntries(Object.entries(defaultFleetSnapshot ?? {}).filter(([k]) => k.startsWith('fleet-candy-'))), ...snapshot };
+  snapshot = { ...Object.fromEntries(Object.entries(defaultFleetSnapshot ?? {}).filter(([k]) => k.startsWith('fleet-candy-') || k.startsWith('fleet-battle-'))), ...snapshot };
   for (const slot of Object.keys(ANCHOR_SLOTS)) {
     const sourceName = anchorDef(slot).sourceName;
     for (const value of ['bundle', 'inherit', 'server', 'preset', 'assigned']) {
@@ -4929,6 +4977,7 @@ function applyFleetSnapshot(snapshot) {
   renderPresetPageHint();
   renderWindowStrip();
   renderCandyControls();
+  renderBattleControls();
 }
 
 function activeSymPage() {
@@ -5305,6 +5354,8 @@ function bindFleet() {
   buildCandyControls();
   renderCandyControls();
   $('fleet-candy-addon').addEventListener('change', renderCandyControls);
+  renderBattleControls();
+  $('fleet-battle-controls').addEventListener('change', renderBattleControls);
   buildFleetTaskChecks();
   defaultFleetSnapshot = captureFleetSnapshot();
 

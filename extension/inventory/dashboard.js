@@ -5,6 +5,7 @@ import {
 import { effectiveAccountHealth, isPerfectPokemon, formatIv, hasCostume } from '../lib/inventory_normalize.js';
 import { artworkCandidates, artworkStatus, loadLocationCardAssets, resolveLocationCard, locationCardUrls } from './assets.js';
 import { exportInventoryArchive, restoreInventoryArchive } from '../lib/inventory_archive.js';
+import { resolveFinderAccounts } from '../lib/finder_scope.js';
 
 const $ = (id) => document.getElementById(id);
 const PAGE_SIZE = 60;
@@ -12,9 +13,13 @@ let accounts = [];
 let locationAssets = [];
 let excludedCredentialIds = [];
 const EXCLUDE_KEY = 'pokefleet_inventory_excluded_accounts_v1';
+const INCLUDE_KEY = 'pokefleet_inventory_included_accounts_v1';
+let includedCredentialIds = [], includeEnabled = false;
+let includeSave = Promise.resolve(), finderScopeReady = Promise.resolve();
 let excludeSave = Promise.resolve();
 let finderPage = 1;
 let finderPages = 1;
+let finderSearchSequence = 0;
 let accountDialogId = null;
 let accountDialogPage = 1;
 let accountFilterControls = null;
@@ -359,6 +364,7 @@ function finderFilters(prefix = 'finder') {
   const exactDex = query.match(/^#(\d+)$/);
   return {
     excludedCredentialIds: prefix === 'finder' ? excludedCredentialIds : [],
+    includedCredentialIds: prefix === 'finder' && includeEnabled ? includedCredentialIds : null,
     query: exactDex ? '' : query,
     speciesId: exactDex ? Number(exactDex[1]) : null,
     minIv: field('iv').value, minCp: field('cp').value,
@@ -432,18 +438,22 @@ function candyPanel(row, sequence) {
 }
 
 async function runFinder(page = 1, { scroll = true } = {}) {
+  const sequence = ++finderSearchSequence;
   const stale = (await getAccounts()).filter((a) => Number(a.inventorySchema ?? 1) < 3).length;
+  if (sequence !== finderSearchSequence) return;
   $('schema-warning').hidden = !stale;
   $('schema-warning').textContent = `${stale} 个账号为旧版快照，可能缺少 PvP 或体型字段。下一次成功采集会补齐，现有库存保留。`;
   finderPage = Math.max(1, page);
   $('finder-result').textContent = '正在查找并统计全部匹配…';
   $('finder-run').disabled = true;
   try {
+    await finderScopeReady;
     const result = await searchPokemonPage(finderFilters(), finderPage, PAGE_SIZE);
+    if (sequence !== finderSearchSequence) return;
     if (result.total && result.page > result.pages) return runFinder(result.pages);
     finderPage = result.page;
     finderPages = result.pages;
-    $('finder-result').textContent = `${result.total.toLocaleString()} 个匹配 · 本页 ${result.rows.length} 个`;
+    $('finder-result').textContent = `${result.total.toLocaleString()} 个匹配 · 本页 ${result.rows.length} 个${includeEnabled ? ` · 仅指定 ${includedCredentialIds.length} 个账号（排除名单仍生效）` : ''}`;
     $('finder-pager').hidden = result.total === 0;
     $('finder-page').textContent = `第 ${result.page.toLocaleString()} / ${result.pages.toLocaleString()} 页`;
     $('finder-prev').disabled = result.page <= 1;
@@ -455,10 +465,11 @@ async function runFinder(page = 1, { scroll = true } = {}) {
     list.append(frag);
     if (scroll) window.scrollTo({ top: document.querySelector('#view-finder').offsetTop - 70, behavior: 'smooth' });
   } catch (err) {
+    if (sequence !== finderSearchSequence) return;
     $('finder-result').textContent = '查找失败，请重试';
     toast(`查找失败：${err?.message ?? err}`);
   } finally {
-    $('finder-run').disabled = false;
+    if (sequence === finderSearchSequence) $('finder-run').disabled = false;
   }
 }
 
@@ -616,6 +627,7 @@ await refreshDrive(true);
 setInterval(() => { if (!$('view-backup').hidden && !driveBusy) { void refreshDrive(); void refresh(); } }, 5000);
 
 function renderExclusions() {
+  renderInclusions();
   const q = $('exclude-query').value.trim().toLocaleLowerCase();
   const excluded = new Set(excludedCredentialIds);
   $('exclude-count').textContent = `已排除 ${excluded.size} 个账号`;
@@ -649,6 +661,48 @@ function saveExclusions(ids) {
 }
 $('exclude-query').addEventListener('input', renderExclusions);
 $('exclude-clear').addEventListener('click', () => saveExclusions([]));
+function inclusionMatches() {
+  const q = $('include-query').value.trim().toLocaleLowerCase();
+  return accounts.filter(account => [account.credentialId, account.label, account.gameAccount, account.playerName]
+    .some(value => value != null && String(value).toLocaleLowerCase().includes(q)));
+}
+function renderInclusions() {
+  const selected = new Set(includedCredentialIds), excluded = new Set(excludedCredentialIds);
+  $('include-enabled').checked = includeEnabled;
+  const matches = inclusionMatches();
+  const conflicts = includedCredentialIds.filter(id => excluded.has(id)).length;
+  $('include-count').textContent = `已选 ${selected.size} 个 · 其中 ${conflicts} 个被排除${matches.length > 200 ? ` · 筛选匹配 ${matches.length} 个，显示前 200 个，请缩小筛选或选择全部` : ''}`;
+  const list = $('include-list'); list.textContent = '';
+  const addRow = (id, label) => {
+    const row = node('label'); row.style.display = 'block';
+    const check = node('input'); check.type = 'checkbox'; check.checked = selected.has(id);
+    check.addEventListener('change', () => {
+      const next = new Set(includedCredentialIds);
+      if (check.checked) next.add(id); else next.delete(id);
+      saveInclusions([...next]);
+    });
+    row.append(check, document.createTextNode(`${label}${excluded.has(id) ? '（已排除）' : ''}`)); list.append(row);
+  };
+  for (const a of matches.slice(0, 200)) addRow(String(a.credentialId), `${a.label || '账号'} · ${a.gameAccount || ''} · CID ${a.credentialId}`);
+  const known = new Set(accounts.map(a => String(a.credentialId)));
+  for (const id of selected) if (!known.has(id)) addRow(id, `CID ${id}（尚无库存快照）`);
+}
+function saveInclusions(ids = includedCredentialIds) {
+  includedCredentialIds = [...new Set(ids.map(String))];
+  const value = { enabled: includeEnabled, ids: [...includedCredentialIds] };
+  includeSave = includeSave.catch(() => {}).then(() => chrome.storage.local.set({ [INCLUDE_KEY]: value }))
+    .catch(err => toast(`指定账号保存失败：${err.message}`));
+  renderInclusions(); void runFinder(1, { scroll: false });
+}
+$('include-enabled').addEventListener('change', () => { includeEnabled = $('include-enabled').checked; saveInclusions(); });
+$('include-query').addEventListener('input', renderInclusions);
+$('include-clear').addEventListener('click', () => saveInclusions([]));
+$('include-select-filtered').addEventListener('click', () => saveInclusions([...includedCredentialIds, ...inclusionMatches().map(a => String(a.credentialId))]));
+$('include-add').addEventListener('click', () => {
+  const result = resolveFinderAccounts($('include-paste').value, accounts);
+  $('include-feedback').textContent = `匹配 ${result.ids.length} 个；未找到 ${result.missing.length} 个${result.missing.length ? `：${result.missing.slice(0, 5).join('、')}` : ''}；重名 ${result.ambiguous.length} 个${result.ambiguous.length ? `：${result.ambiguous.slice(0, 5).join('、')}（请用 CID 指定）` : ''}。未找到／重名条目不会自动加入。`;
+  saveInclusions([...includedCredentialIds, ...result.ids]);
+});
 $('capture-auto').addEventListener('change', async () => {
   const r = await send({ cmd: 'configureInventoryCapture', enabled: $('capture-auto').checked });
   if (!r.ok) toast(r.error); await refresh();
@@ -668,8 +722,10 @@ $('capture-only').addEventListener('click', async () => {
     toast(r.ok ? '仅采集作业已启动，可在轮换页查看批次进度' : r.error);
   } finally { $('capture-only').disabled = false; }
 });
-chrome.storage.local.get(EXCLUDE_KEY).then(got => {
+finderScopeReady = Promise.all([chrome.storage.local.get(EXCLUDE_KEY), chrome.storage.local.get(INCLUDE_KEY)]).then(([got, included]) => {
   excludedCredentialIds = Array.isArray(got[EXCLUDE_KEY]) ? got[EXCLUDE_KEY].map(String) : [];
+  includeEnabled = included[INCLUDE_KEY]?.enabled === true;
+  includedCredentialIds = Array.isArray(included[INCLUDE_KEY]?.ids) ? included[INCLUDE_KEY].ids.map(String) : [];
   renderExclusions();
 });
 chrome.runtime.onMessage.addListener(message => {

@@ -144,6 +144,7 @@ export async function searchPokemon(filters = {}, limit = 200) {
 
 export async function searchPokemonPage(filters = {}, page = 1, pageSize = 60) {
   filters = { ...filters, excludedCredentialIds: new Set(Array.from(filters.excludedCredentialIds ?? [], String)) };
+  if (filters.includedCredentialIds != null) filters.includedCredentialIds = new Set(Array.from(filters.includedCredentialIds, String));
   const safePage = Math.max(1, Math.trunc(Number(page)) || 1);
   const safeSize = Math.min(200, Math.max(12, Math.trunc(Number(pageSize)) || 60));
   const offset = (safePage - 1) * safeSize;
@@ -156,24 +157,32 @@ export async function searchPokemonPage(filters = {}, page = 1, pageSize = 60) {
   const species = Number(filters.speciesId);
   const bySpecies = Number.isFinite(species) && species > 0;
   const byAccount = filters.credentialId != null;
-  const source = byAccount ? store.index('credentialId') : bySpecies ? store.index('speciesId') : store;
+  const selectedAccounts = !byAccount && filters.includedCredentialIds != null
+    ? [...filters.includedCredentialIds].filter(id => !filters.excludedCredentialIds.has(id)).sort() : null;
+  const source = byAccount || selectedAccounts ? store.index('credentialId') : bySpecies ? store.index('speciesId') : store;
   const range = byAccount ? IDBKeyRange.only(String(filters.credentialId)) : bySpecies ? IDBKeyRange.only(species) : null;
   const rows = [];
   let total = 0;
   await new Promise((resolve, reject) => {
-    const cursorReq = source.openCursor(range);
-    cursorReq.onerror = () => reject(cursorReq.error);
-    cursorReq.onsuccess = () => {
-      const cursor = cursorReq.result;
-      if (!cursor) return resolve();
-      const account = byId.get(String(cursor.value.credentialId)) ?? null;
-      const row = { ...cursor.value, account };
-      if (matchesPokemon(row, filters)) {
-        if (total >= offset && rows.length < safeSize) rows.push(row);
-        total += 1;
-      }
-      cursor.continue();
+    // Scan only selected account index ranges, without reading all inventories.
+    let index = 0;
+    const nextRange = () => {
+      if (selectedAccounts && index >= selectedAccounts.length) return resolve();
+      const cursorReq = source.openCursor(selectedAccounts ? IDBKeyRange.only(selectedAccounts[index++]) : range);
+      cursorReq.onerror = () => reject(cursorReq.error);
+      cursorReq.onsuccess = () => {
+        const cursor = cursorReq.result;
+        if (!cursor) return selectedAccounts ? nextRange() : resolve();
+        const account = byId.get(String(cursor.value.credentialId)) ?? null;
+        const row = { ...cursor.value, account };
+        if (matchesPokemon(row, filters)) {
+          if (total >= offset && rows.length < safeSize) rows.push(row);
+          total += 1;
+        }
+        cursor.continue();
+      };
     };
+    nextRange();
   });
   await txDone;
   db.close();

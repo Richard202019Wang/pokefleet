@@ -253,6 +253,10 @@ input[type="number"] { width: 52px; padding: 3px 4px; text-align: center; }
 /* 必须 wrap：轮换参数区一行能有 5 个数字框，不换行必然出界。
    row-gap 小一点，换行后不至于把整块撑太高。 */
 .dp-row { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; }
+.battle-controls .dp-row { margin: 7px 0; }
+.battle-controls .muted { margin-top: 8px; line-height: 1.65; }
+.battle-controls #fleet-battle-value { width: 74px; }
+.battle-controls select { max-width: 100%; }
 
 .dp-row label {
   display: inline-flex;

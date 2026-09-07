@@ -438,7 +438,9 @@ inventoryCapture.initInventoryCapture({ api, log, emit, startHeartbeat, stopHear
       const valid = ['running', 'waiting'].includes(current.state) && !current.authHalt
         && (current.batch?.activated ?? []).includes(Number(item.id));
       if (standalone) return { allow: valid && current.cfg.inventoryOnly && current.phase === 'dispatch' };
-      return { allow: valid && current.phase === 'soak' && current.soakUntil > Date.now(),
+      const openEnded = current.soakUntil == null && current.cfg.battleFinish?.mode === 'status'
+        && !current.cfg.battleFinish.timeoutEnabled && !current.cfg.battleFinish.observeOnly;
+      return { allow: valid && current.phase === 'soak' && (openEnded || current.soakUntil > Date.now()),
         until: current.soakUntil, drop: (!!item.fleetId && current.phase !== 'soak') || (current.phase === 'soak' && !(current.batch?.activated ?? []).includes(Number(item.id))) };
     }
     return { allow: !standalone && !item.fleetId, drop: !!item.fleetId };

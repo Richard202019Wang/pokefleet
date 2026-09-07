@@ -275,8 +275,8 @@ export class LpmApi {
 
   // ——— 自动化任务 ———
 
-  listTasks() {
-    return this.request('/api/automation/tasks');
+  listTasks(options = {}) {
+    return this.request('/api/automation/tasks', options);
   }
 
   /**

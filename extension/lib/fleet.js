@@ -18,6 +18,7 @@ import * as presets from './presets.js';
 import * as keep from './keep.js';
 import * as timewin from './windows.js';
 import { normalizeCandyConfig, validateCandyConfig } from './fleet_candy.js';
+import { BATTLE_TYPES, normalizeBattleFinish, evaluateBattleBatch, battleProgressText } from './battle_finish.js';
 
 export const FLEET_ALARM = 'pokefleet_fleet';
 const FLEET_KEY = 'pokefleet_fleet';
@@ -374,6 +375,7 @@ function emptyBatch() {
     // taskId → credential_id：所有由本批创建的任务都持久记录。listTasks 只回最近
     // 200 条；任务滚出窗口后，收队仍要靠这张表发 stop，不能只相信当前列表。
     taskOwners: {},
+    battleMonitor: null,
     // 集章专用归属（兼容旧快照与续跑判定）。
     stampOwners: {},
     // 坐标轮换是否已执行（防止 SW 半路被杀、重入 dispatch 时重复飞一次）
@@ -416,6 +418,11 @@ export function publicFleet(fleet) {
       activatedCount: fleet.batch.activated.length,
     },
     soakUntil: fleet.soakUntil,
+    battleProgress: fleet.batch.battleMonitor?.summary ? {
+      ...fleet.batch.battleMonitor.summary,
+      nextCheckAt: fleet.batch.battleMonitor.nextCheckAt ?? null,
+      rows: fleet.batch.battleMonitor.summary.rows.map(row => ({ ...row, display: formatAccount(fleet, row.cid) })),
+    } : null,
     stats: { ...fleet.stats },
     canResume: fleet.state === 'error' && fleet.authHalt === true,
     stopCleanup: fleet.state === 'stopped' ? {
@@ -607,6 +614,7 @@ function taskSummary(cfg) {
 
 function normalizeCfg(raw) {
   const cfg = { ...CFG_DEFAULTS, ...(raw ?? {}) };
+  cfg.battleFinish = normalizeBattleFinish(raw?.battleFinish);
   cfg.inventoryOnly = raw?.inventoryOnly === true;
   if (cfg.inventoryOnly) Object.assign(cfg, { taskTypes: [], anchorIds: [], anchorPlans: [], anchorTaskTypes: [],
     leaderPlanEnabled: false, leaderTaskTypes: [], tether: false, onboardEnabled: false,
@@ -756,6 +764,12 @@ async function prepareCfg(rawCfg, creds, protectedSet, pageName = '', configCach
   const cfg = normalizeCfg(rawCfg);
   const prefix = pageName ? `共生任务页「${pageName}」：` : '';
   validateCandyConfig(cfg.candy);
+  if (cfg.inventoryOnly) cfg.battleFinish.mode = 'timer';
+  if (cfg.battleFinish.mode === 'status') {
+    const crewTypes = cfg.tether && cfg.leaderPlanEnabled ? cfg.leaderTaskTypes : cfg.taskTypes;
+    const types = new Set([...crewTypes, ...(cfg.soloEnabled ? soloTypesOf(cfg) : [])].filter(t => BATTLE_TYPES.has(t)));
+    if (types.size !== 1) throw new Error(`${prefix}战斗状态模式需要小号执行 Raid 或 Max Battle 中的一种；其他任务请使用原始 Timer 模式`);
+  }
   const leaderEnabled = cfg.tether && cfg.leaderPlanEnabled;
   const hasLeaderTasks = leaderEnabled && cfg.leaderTaskTypes.length > 0;
   if (!cfg.taskTypes.length && !hasLeaderTasks && !cfg.anchorPlans.length
@@ -2639,6 +2653,7 @@ function resolveWithPage(cfg, credIds, taskType, opts) {
 
 async function phaseDispatch(fleet) {
   const cfg = fleet.cfg;
+  const battle = normalizeBattleFinish(cfg.battleFinish); // pre-v1.11.8 checkpoints keep Timer behavior
   // 独立小号：不跟车，所以车头模式下也要单独派任务给它们。
   // 而且要**最后启动** —— 你要的顺序是"先开 19 那波，再开独立那个"。
   const soloSet = new Set(fleet.batch.soloIds ?? []);
@@ -2882,7 +2897,27 @@ async function phaseDispatch(fleet) {
       if (!anchorBusyTypes.has(Number(t.credential_id))) anchorBusyTypes.set(Number(t.credential_id), new Set());
       anchorBusyTypes.get(Number(t.credential_id)).add(type);
     }
-  } catch { /* 拿不到就退化成旧行为，不致命 */ }
+  } catch (error) {
+    // Status mode needs a trustworthy pre-dispatch boundary for generated follower
+    // tasks. Retry the read before starting work rather than accepting old tasks.
+    if (battle.mode === 'status' && !fleet.batch.battleMonitor) throw error;
+  }
+
+  if (battle.mode === 'status' && !fleet.batch.battleMonitor) {
+    const followers = new Set(fleet.batch.tethered.map(Number));
+    const protectedIds = await keep.protectedIds();
+    const targets = fleet.batch.activated.filter(id => !protectedIds.has(Number(id)) && !cfg.anchorIds.includes(Number(id)))
+      .map(id => ({ cid: Number(id), types: typesFor(followers.has(Number(id)) ? fleet.batch.leaderId : id) }))
+      .filter(item => item.types.some(type => BATTLE_TYPES.has(type)));
+    const battleType = targets.flatMap(item => item.types).find(type => BATTLE_TYPES.has(type));
+    if (!targets.length) throw new Error('本批没有可监控的战斗小号，无法启动状态模式');
+    fleet = { ...fleet, batch: { ...fleet.batch, battleMonitor: {
+      type: battleType, targets: targets.map(({ cid }) => ({ cid })),
+      baselineIds: [...preExistingTaskIds], startedAt: Date.now(), ownedTaskIds: {}, bindings: {},
+      candidateSince: null, summary: null, failures: 0,
+    } } };
+    if (!(await commitIfActive(fleet.id, fleet))) return;
+  }
 
   let cur = fleet;
   let started = 0; // 实际起过任务的号数，用于按组歇脚
@@ -3001,6 +3036,10 @@ async function phaseDispatch(fleet) {
           dispatchedIds: [...cur.batch.dispatchedIds, key],
           taskIds: taskId != null ? [...cur.batch.taskIds, taskId] : cur.batch.taskIds,
           taskOwners,
+          battleMonitor: cur.batch.battleMonitor && taskType === cur.batch.battleMonitor.type
+            && cur.batch.battleMonitor.targets.some(target => target.cid === Number(credId))
+            ? { ...cur.batch.battleMonitor, ownedTaskIds: { ...cur.batch.battleMonitor.ownedTaskIds, [credId]: String(taskId) } }
+            : cur.batch.battleMonitor,
           stampOwners: (taskType === 'stamp_rally' && taskId != null)
             ? { ...(cur.batch.stampOwners ?? {}), [String(taskId)]: credId }
             : (cur.batch.stampOwners ?? {}),
@@ -3047,16 +3086,25 @@ async function phaseDispatch(fleet) {
     return;
   }
 
-  const soakUntil = Date.now() + cfg.soakMs;
+  const statusMode = battle.mode === 'status';
+  const waitMs = statusMode ? (battle.observeOnly ? cfg.soakMs : battle.timeoutMs) : cfg.soakMs;
+  const soakUntil = !statusMode || battle.timeoutEnabled || battle.observeOnly ? Date.now() + waitMs : null;
+  const wakeAt = statusMode ? Math.min(soakUntil ?? Infinity, Date.now() + battle.pollMs)
+    : cfg.earlyExit ? Date.now() + Math.min(SOAK_POLL_MS, cfg.soakMs) : soakUntil;
+  if (cur.batch.battleMonitor) {
+    const monitor = evaluateBattleBatch(cur.batch, [], battle);
+    cur = { ...cur, batch: { ...cur.batch, battleMonitor: { ...monitor, nextCheckAt: wakeAt } } };
+  }
   const next = {
     ...cur,
     phase: 'soak',
     state: 'waiting',
     soakUntil,
-    message: `挂机中：${cur.batch.taskIds.length} 个任务在跑`,
+    message: statusMode ? `${battle.observeOnly ? '仅观察 · ' : ''}等待本批战斗状态${soakUntil == null ? '（无时间上限）' : ''}` : `挂机中：${cur.batch.taskIds.length} 个任务在跑`,
   };
-  await deps.log('info', `第 ${fleet.batchNo} 批派发完成：${cur.batch.taskIds.length} 个任务，挂机 ${formatMinutes(cfg.soakMs)} 分钟`);
-  const wakeAt = cfg.earlyExit ? Date.now() + Math.min(SOAK_POLL_MS, cfg.soakMs) : soakUntil;
+  await deps.log('info', `第 ${fleet.batchNo} 批派发完成：${cur.batch.taskIds.length} 个任务，${statusMode
+    ? `${battle.observeOnly ? '仅观察战斗状态，按 Timer 收队' : '按全组战斗状态收队'}；${soakUntil == null ? '无时间上限' : `最长 ${formatMinutes(waitMs)} 分钟`}；完成门槛 ${cur.batch.battleMonitor.summary.required}/${cur.batch.battleMonitor.summary.total}`
+    : `挂机 ${formatMinutes(cfg.soakMs)} 分钟`}`);
   if (!(await transition(fleet.id, next, wakeAt))) return;
   // 常规任务已经全部创建并读回后才启动仓库采集，避免只读同步和任务创建
   // 在同一秒争用站点 session。采集本身不参与本 phase 的等待。
@@ -3147,6 +3195,7 @@ async function refillStampTasks(fleet, tasks, remain) {
 }
 
 async function phaseSoak(fleet) {
+  if (fleet.cfg.battleFinish?.mode === 'status') return phaseBattleSoak(fleet);
   const remain = fleet.soakUntil - Date.now();
   let allDone = false;
   let refill = { added: [], exhausted: [] };
@@ -3159,10 +3208,10 @@ async function phaseSoak(fleet) {
       // 先把跑完的集章号接上下一个，再判断是否整批都结束了
       refill = await refillStampTasks(fleet, byId, remain);
 
-      // 不在列表里的按终态算：早已滚出 200 条历史窗口，不可能还在跑
+      // Missing records are unknown: the recent-task window is not proof of completion.
       allDone = refill.added.length === 0 && fleet.batch.taskIds.every((tid) => {
         const t = byId.get(tid);
-        return !t || TASK_TERMINAL_STATUSES.has(String(t.status).toLowerCase());
+        return !!t && TASK_TERMINAL_STATUSES.has(String(t.status).toLowerCase());
       });
     } catch (err) {
       if (deps.classifyFailure(err).kind === 'auth') throw new AuthHalt(err?.message ?? String(err));
@@ -3204,6 +3253,62 @@ async function phaseSoak(fleet) {
   // 继续挂机：只更新唤醒时间，phase 不变（本次 alarm 没有推进 phase，属正常轮询）
   const wakeAt = fleet.cfg.earlyExit ? Date.now() + Math.min(SOAK_POLL_MS, remain) : fleet.soakUntil;
   await transition(fleet.id, { ...fleet, message: '挂机中…' }, wakeAt);
+}
+
+async function phaseBattleSoak(fleet) {
+  const cfg = normalizeBattleFinish(fleet.cfg.battleFinish);
+  const remaining = () => fleet.soakUntil == null ? Infinity : fleet.soakUntil - Date.now();
+  const finish = async reason => {
+    await deps.log('info', `第 ${fleet.batchNo} 批：${reason}，开始正常收队（停任务 → 解编队 → 下号）`);
+    return transition(fleet.id, { ...fleet, phase: 'teardown', state: 'running', message: reason });
+  };
+  if (remaining() <= 0) return finish('达到等待时间上限');
+  if (!fleet.batch.battleMonitor) {
+    // Older checkpoints cannot safely reconstruct the before-dispatch task boundary.
+    if (fleet.soakUntil == null) fleet = { ...fleet, soakUntil: Date.now() + fleet.cfg.soakMs };
+    await transition(fleet.id, { ...fleet, message: '缺少本批监控记录，本批按 Timer 收队' }, fleet.soakUntil);
+    return;
+  }
+  const protectedNow = await keep.protectedIds();
+  const excludedNow = new Set([...protectedNow, ...fleet.cfg.anchorIds].map(Number));
+  const targets = fleet.batch.battleMonitor.targets.filter(row => !excludedNow.has(Number(row.cid)));
+  if (!targets.length) return finish('本批已无需要监控的非保留小号');
+  fleet = { ...fleet, batch: { ...fleet.batch, battleMonitor: { ...fleet.batch.battleMonitor, targets } } };
+  let tasks = [], readError = '';
+  try {
+    tasks = await deps.api.listTasks({ noAuthRetry: true, signal: AbortSignal.timeout(Math.max(1, Math.min(10000, remaining()))) });
+    if (!Array.isArray(tasks)) throw new Error('任务列表返回格式异常');
+  } catch (err) {
+    const info = deps.classifyFailure(err);
+    if (info.kind === 'auth') throw new AuthHalt(info.message);
+    readError = `状态读取失败：${err?.message ?? err}`;
+  }
+  abortIfStopping();
+  const old = fleet.batch.battleMonitor;
+  let monitor = evaluateBattleBatch(fleet.batch, tasks, cfg, Date.now(), readError);
+  monitor.failures = readError ? Math.min(8, (old.failures ?? 0) + 1) : 0;
+  // Persist auto-generated follower tasks for cleanup too, even if they later roll
+  // out of the 200-row window. Never add protected/anchor records to this ledger.
+  const owners = { ...fleet.batch.taskOwners };
+  const ids = new Map(fleet.batch.taskIds.map(id => [String(id), id]));
+  for (const [cid, tid] of Object.entries(monitor.bindings)) {
+    if (excludedNow.has(Number(cid))) continue;
+    owners[tid] = Number(cid);
+    if (!ids.has(String(tid))) ids.set(String(tid), tasks.find(t => String(t.id) === String(tid))?.id ?? tid);
+  }
+  fleet = { ...fleet, batch: { ...fleet.batch, taskIds: [...ids.values()], taskOwners: owners, battleMonitor: monitor } };
+  if (remaining() <= 0) return finish('达到等待时间上限');
+  if (monitor.summary.confirmed && !cfg.observeOnly) return finish(`${battleProgressText(monitor.summary)}，复核通过`);
+  const delayMs = readError ? Math.min(300000, Math.max(30000, cfg.pollMs) * 2 ** (monitor.failures - 1))
+    : monitor.summary.qualifies && !monitor.summary.confirmed ? cfg.confirmMs : cfg.pollMs;
+  const nextCheckAt = Date.now() + Math.min(delayMs, remaining());
+  monitor = { ...monitor, nextCheckAt };
+  const signature = summary => summary && [summary.done, summary.total, summary.unknown, summary.errors, summary.confirmed].join(':');
+  if (signature(old.summary) !== signature(monitor.summary) || (readError && monitor.failures === 1)) {
+    await deps.log(readError ? 'warn' : 'info', `${battleProgressText(monitor.summary)}${readError ? `；${readError}，退避后重查` : ''}`);
+  }
+  await transition(fleet.id, { ...fleet, batch: { ...fleet.batch, battleMonitor: monitor }, state: 'waiting',
+    message: `${cfg.observeOnly ? '仅观察 · ' : ''}${battleProgressText(monitor.summary)}${monitor.summary.qualifies && !monitor.summary.confirmed ? ' · 等待复核' : ''}` }, nextCheckAt);
 }
 
 /**

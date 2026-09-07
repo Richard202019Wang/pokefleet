@@ -56,6 +56,19 @@
     </section>
 
     <section id="view-finder" class="view" hidden>
+      <details id="include-panel" class="panel">
+        <summary>仅搜索指定账号</summary>
+        <label><input id="include-enabled" type="checkbox"> 启用指定账号范围</label>
+        <p class="muted">勾选账号，或粘贴账号名单。启用后只搜索这些账号的已保存库存；未选任何账号时结果为空。原排除名单仍优先生效。</p>
+        <textarea id="include-paste" rows="3" placeholder="每行一个账号名、游戏账号或 CID:123；精确匹配，也可用逗号分隔" style="width:100%"></textarea>
+        <button id="include-add" class="ghost">将名单加入选择</button>
+        <p id="include-feedback" class="muted" role="status"></p>
+        <input id="include-query" type="search" placeholder="筛选账号名、游戏账号、训练师名或 CID">
+        <span id="include-count" class="muted"></span>
+        <div id="include-list" style="max-height:240px;overflow:auto"></div>
+        <button id="include-select-filtered" class="ghost">选择筛选出的全部账号</button>
+        <button id="include-clear" class="ghost">清空选择</button>
+      </details>
       <details class="panel">
         <summary>排除账号（仅影响搜索结果）</summary>
         <p>勾选不想出现在 Smart Finder 中的账号，自动保存；取消勾选即可恢复。不会删除库存或改变轮换。</p>
