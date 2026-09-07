@@ -84,7 +84,9 @@ jobs:
         with:
           name: PokeFleet-Desktop-macOS-AppleSilicon-${{ github.sha }}
           path: |
-            desktop/dist/*arm64*
+            desktop/dist/*arm64*.zip
+            desktop/dist/*arm64*.dmg
+            desktop/dist/*arm64*.blockmap
             desktop/dist/latest*.yml
           if-no-files-found: error
           retention-days: 7
