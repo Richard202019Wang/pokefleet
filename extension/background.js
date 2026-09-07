@@ -1116,7 +1116,7 @@ async function authWatchdog() {
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === fleet.FLEET_WATCHDOG_ALARM) {
-    void fleet.checkFleetWatchdog().catch(e => log('error', `轮换看门狗异常：${e?.message ?? e}`));
+    void fleet.rehydrateFleet().catch(e => log('error', `轮换自检失败：${e?.message ?? e}`).catch(() => {}));
     return;
   }
   if (alarm.name === inventoryCapture.CAPTURE_ALARM) { void inventoryCapture.processInventoryQueue(); return; }
@@ -2415,6 +2415,6 @@ chrome.runtime.onStartup.addListener(() => {
   bootstrap().catch(() => {});
 });
 
-// Ordinary MV3 worker wakeups do not emit onStartup/onInstalled. Only repair
-// Fleet scheduling here; do not replay jobs or overwrite valid waiting alarms.
-void fleet.rehydrateFleet().catch(e => appendLog('error', `轮换唤醒恢复失败：${e?.message ?? e}`).catch(() => {}));
+// A normal MV3 worker revival does not fire onStartup/onInstalled. Repair only
+// Fleet's local alarms here; do not rerun the import pipeline or any game API.
+void fleet.rehydrateFleet().catch(e => appendLog('error', `轮换唤醒检查失败：${e?.message ?? e}`).catch(() => {}));

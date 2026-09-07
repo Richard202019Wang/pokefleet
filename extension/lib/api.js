@@ -10,6 +10,7 @@
  */
 
 import { delay } from './util.js';
+import { withRequestDeadline } from './request_deadline.js';
 
 export const BASE = 'https://play.livepokemap.com';
 
@@ -18,9 +19,10 @@ export const HTTP_NO_SESSION = 412;
 
 /**
  * 单次请求的兜底超时。加号请求实测最长 121s（服务端跑 PTC OAuth），
- * 留足余量到 150s；其余快接口用同一上限做保护，避免网络挂死时永不返回。
+ * 留足余量到 150s。只读请求另用 25s 上限，避免维护时一直占住轮换检查。
  */
 export const DEFAULT_TIMEOUT_MS = 150_000;
+export const READ_TIMEOUT_MS = 25_000;
 
 export class ApiError extends Error {
   constructor(message, { status, code } = {}) {
@@ -123,32 +125,15 @@ export class LpmApi {
     }
   }
 
-  async #requestOnce(path, options = {}) {
-    const { signal, timeoutMs = DEFAULT_TIMEOUT_MS } = options;
-    if (signal?.aborted) throw signal.reason ?? new DOMException('请求已取消', 'AbortError');
-    const controller = new AbortController();
-    const abort = () => controller.abort(signal.reason ?? new DOMException('请求已取消', 'AbortError'));
-    signal?.addEventListener('abort', abort, { once: true });
-    const ms = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.min(timeoutMs, DEFAULT_TIMEOUT_MS) : DEFAULT_TIMEOUT_MS;
-    const timer = setTimeout(() => controller.abort(new DOMException(
-      `${options.method ?? 'GET'} ${path.split('?')[0]} 超时（${ms / 1000}s），请求结果待复核`, 'TimeoutError')), ms);
-    let onAbort;
-    const cancelled = new Promise((_, reject) => {
-      onAbort = () => reject(controller.signal.reason);
-      controller.signal.addEventListener('abort', onAbort, { once: true });
-    });
-    try {
-      // Covers both headers and body. Some adapters can ignore abort; release the
-      // caller anyway, while aborting transport and never retrying a mutation here.
-      return await Promise.race([this.#requestResponse(path, { ...options, signal: controller.signal }), cancelled]);
-    } finally {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', abort);
-      controller.signal.removeEventListener('abort', onAbort);
-    }
+  async #requestOnce(path, { method = 'GET', body, credentialId, signal, skipAuth = false, timeoutMs } = {}) {
+    const limit = /^(GET|HEAD)$/i.test(method) ? READ_TIMEOUT_MS : DEFAULT_TIMEOUT_MS;
+    timeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.min(timeoutMs, limit) : limit;
+    return withRequestDeadline(effectiveSignal => this.#fetchResponse(path,
+      { method, body, credentialId, signal: effectiveSignal, skipAuth }),
+    { signal, timeoutMs, label: `${method} ${path.split('?')[0]}` });
   }
 
-  async #requestResponse(path, { method = 'GET', body, credentialId, signal, skipAuth = false } = {}) {
+  async #fetchResponse(path, { method, body, credentialId, signal, skipAuth }) {
     const headers = {};
     if (this.#token && !skipAuth) headers['Authorization'] = `Bearer ${this.#token}`;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -183,16 +168,16 @@ export class LpmApi {
       json = await res.json();
     } catch (cause) {
       if (signal.aborted) throw signal.reason;
+      // Body timeouts/cancellation are failures too; never convert them to a
+      // successful null response. Maintenance HTML with HTTP 200 is not API data.
       if (cause?.name === 'AbortError' || cause?.name === 'TimeoutError') throw cause;
-      if (res.ok) {
-        // A maintenance page with HTTP 200 must not look like successful work.
-        const err = new ApiError(`接口响应不是有效 JSON：${method} ${path.split('?')[0]}（HTTP ${res.status}）`,
-          { status: res.status, code: 'INVALID_RESPONSE' });
+      if (res.ok && res.status !== 204 && method !== 'HEAD') {
+        const err = new ApiError('站点响应不是有效 JSON，可能正在更新或连接中断', { status: 0, code: 'INVALID_RESPONSE' });
         err.transport = true;
         throw err;
       }
-      // Preserve the real HTTP status for HTML 401/429/502/503 responses.
     }
+
     if (signal.aborted) throw signal.reason;
 
     if (!res.ok || json?.success === false) {

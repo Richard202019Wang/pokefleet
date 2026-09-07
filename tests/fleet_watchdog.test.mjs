@@ -46,15 +46,15 @@ test('consumed alarm during an in-flight phase is rearmed without starting a sec
   await setup(async () => { calls++; entered(); return new Promise(r => { unblock = r; }); });
   try {
     const pending = fleet.advanceFleet(); await started;
-    alarms.delete(fleet.FLEET_ALARM); now += 180001;
+    alarms.delete(fleet.FLEET_ALARM); now += 301001;
     assert.equal(fleet.advanceFleet(), pending);
     await new Promise(setImmediate);
     assert.ok(alarms.has(fleet.FLEET_ALARM), 'a consumed safety alarm must be replaced while the phase remains in flight');
-    await fleet.checkFleetWatchdog();
+    await fleet.rehydrateFleet();
     assert.ok(alarms.get(fleet.FLEET_ALARM).scheduledTime > now);
     assert.equal(alarms.get(fleet.FLEET_WATCHDOG_ALARM).periodInMinutes, 1);
     assert.equal(calls, 1);
-    assert.ok(logs.some(t => t.includes('响应较慢')));
+    assert.ok(logs.some(t => t.includes('长时间未返回')));
     assert.ok(logs.some(t => t.includes('唤醒丢失')));
     unblock(structuredClone(tasks)); await pending;
     const current = await fleet.getRawFleet();
@@ -73,7 +73,7 @@ test('worker restart repairs lost alarms and preserves the saved next poll', asy
     assert.equal(alarms.get(fleet.FLEET_ALARM).scheduledTime, value.nextWakeAt);
     assert.equal(reads, 0);
     const existing = alarms.get(fleet.FLEET_ALARM);
-    await fleet.checkFleetWatchdog(); assert.equal(alarms.get(fleet.FLEET_ALARM), existing);
+    await fleet.rehydrateFleet(); assert.equal(alarms.get(fleet.FLEET_ALARM), existing);
     alarms.clear(); fleet.resetFleetCacheForTests(); await fleet.rehydrateFleet();
     assert.ok(alarms.has(fleet.FLEET_WATCHDOG_ALARM));
     assert.equal(alarms.get(fleet.FLEET_ALARM).scheduledTime, value.nextWakeAt);
@@ -84,7 +84,7 @@ test('maintenance backoff and terminal/auth stops cannot be bypassed by watchdog
     { state: 'error', authHalt: true }, { state: 'done' }, { state: 'stopped', teardownDone: true } ]) {
     await setup(async () => { throw new Error('must not run'); }, { ...checkpoint(), ...patch });
     try {
-      await fleet.checkFleetWatchdog();
+      await fleet.rehydrateFleet();
       if (patch.maintenanceHalt) assert.equal(alarms.get(fleet.FLEET_ALARM).scheduledTime, patch.serviceRetryAt);
       else { assert.equal(alarms.has(fleet.FLEET_ALARM), false); assert.equal(alarms.has(fleet.FLEET_WATCHDOG_ALARM), false); }
     } finally { Date.now = realNow; }

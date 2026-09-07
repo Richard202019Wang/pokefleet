@@ -27,6 +27,7 @@ try{
  const ui=(await app.windows()).find(w=>w.url().includes('popup.html'))??page;ui.setDefaultTimeout(15000);
  await poll(ui,async()=> (await pfDesktop.call('desktop.status')).ready,20000);
  const status=await ui.evaluate(()=>pfDesktop.call('desktop.status'));assert.equal(status.ready,true);
+ assert.equal(status.core,JSON.parse(fs.readFileSync(path.join(root,'core/manifest.json'),'utf8')).version);
  assert.equal(await ui.evaluate(()=>typeof require),'undefined');
  const state=await ui.evaluate(()=>chrome.runtime.sendMessage({cmd:'getState'}));assert.equal(state.ok,true);assert.equal(state.data.loggedIn,false);
  const login=await ui.evaluate(()=>chrome.runtime.sendMessage({cmd:'login',username:'desktop-qa',password:'fake',remember:true}));assert.equal(login.ok,true,login.error);

@@ -30,6 +30,7 @@ test('body cancellation propagates and pre-cancelled requests do not dispatch', 
   await mocked(async () => { calls++; return { ok: true, status: 200, json: never }; }, async api => {
     const controller = new AbortController();
     const request = api.listTasks({ signal: controller.signal });
+    await Promise.resolve();
     controller.abort(new DOMException('cancelled by owner', 'AbortError'));
     await assert.rejects(request, { name: 'AbortError' });
     await assert.rejects(api.listTasks({ signal: controller.signal }), { name: 'AbortError' });
@@ -39,8 +40,8 @@ test('body cancellation propagates and pre-cancelled requests do not dispatch', 
 test('HTML maintenance response is temporary, and HTTP errors retain their status', async () => {
   for (const status of [200, 401, 429, 503]) {
     await mocked(async () => new Response('<html>maintenance</html>', { status }), async api => {
-      await assert.rejects(api.listTasks({ noAuthRetry: true }), e => e instanceof ApiError && e.status === status
-        && (status !== 200 || (e.code === 'INVALID_RESPONSE' && e.transport === true)));
+      await assert.rejects(api.listTasks({ noAuthRetry: true }), e => e instanceof ApiError
+        && (status === 200 ? e.code === 'INVALID_RESPONSE' && e.transport === true : e.status === status));
     });
   }
 });

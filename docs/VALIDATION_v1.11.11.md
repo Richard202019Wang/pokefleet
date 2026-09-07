@@ -1,29 +1,18 @@
-# v1.11.11 / Desktop 0.1.1 validation
+# v1.11.11 / Desktop 0.1.1 验证
 
-Baseline: GitHub `92d9c8fdc89229315e97185aa7225033b2337009`. All 138 source files were checked against the remote Git blob hashes; the complete source tree matched `3595d948e43231ca8ee4301b47d0ebc4865e61d2`.
+## 证据与边界
 
-## Reproduction and regression
+截图只能确认检查停止、下一次检查过期和日志停更，不能据此认定具体 HTTP 返回或浏览器终止原因。
 
-The same two regression tests fail on the unchanged baseline and pass after the fix:
+在旧 v1.11.10 代码运行同一恢复回归，已有但过期的 `pokefleet_fleet` 唤醒未被修复，首个断言失败。修复后同一场景通过。普通 Service Worker 唤醒不触发 onStartup/onInstalled，原后台代码仅在这两类生命周期事件重排；现在另有独立本地自检。
 
-1. While a Fleet phase is pending, consume its safety alarm and call `advanceFleet` again. The baseline returns its pending promise without replacing the alarm. The fix retains the same promise and restores a durable wake without a second API call.
-2. Return a maintenance HTML page with status 200. The baseline returns null as success; the fix raises a temporary `INVALID_RESPONSE` error.
+官方依据：[Chrome Service Worker lifecycle](https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle)、[chrome.alarms](https://developer.chrome.com/docs/extensions/reference/api/alarms)。Chrome 调度仍可能延迟，休眠时无法执行自检；本修复不承诺电脑休眠期间继续工作。
 
-Additional scenarios cover a fetch that ignores abort, a body that never completes after headers, a supplied signal without its own deadline, body cancellation, a cancelled request that must never dispatch, late mutation results, balanced API activity, bounded 401 recovery, HTTP 429/503 status preservation, ordinary worker restart, lost alarms, unchanged future alarms, service backoff, and terminal/auth-halted runs.
+## 本地通过
 
-The screenshot-shaped Fleet fixture keeps batch 2, accounts #721–740, leader #721, cursor 40 and 173 prior checks. After recovery the same batch reaches check 174 with 6/20 done. No activate/create-task API is available in this fixture, so unexpected replay fails the test. Service failures leave all 20 statuses unknown, preserve the last successful check, and reset completion confirmation. Continuing failures and restored reads produce logs.
+- 12 项桌面适配器测试，包含底层请求不响应取消、正文一直不返回、IPC 不返回，以及取消期间序列化完成后不得再发送写请求。
+- 22 个核心 Node 回归文件，覆盖 Candy、保留账号、车头与跟随、预设、仓库、战斗门槛与执行时段。
+- 新增请求期限回归：响应不返回、正文不返回、取消、已取消请求不发送、写操作期限与单次提交、HTTP 200 HTML、503 维护页、204 空正文、成功恢复。
+- 新增轮换恢复回归：过期/丢失唤醒、独立周期自检、去重、保留任务和 cursor、维护退避、预登录等待、批间隔、未完成收队、终态不运行、临时存储失败恢复、不与在飞操作并发、长时间等待告警。
 
-Desktop tests also cancel a transport/body that ignores abort, verify owner isolation and a single mutation attempt, and ensure cancellation during renderer body serialization prevents dispatch.
-
-## Local results
-
-- 22 Node core regression scripts passed (20 existing, 2 new).
-- 12 desktop adapter tests passed after preparing the shared extension core.
-- Existing battle integration: 44 assertions passed; execution-window integration: 51 assertions passed (included in the 22 scripts).
-- Native Electron smoke tests and Windows/macOS packages are produced by the existing [Desktop build and verification workflow](https://github.com/Richard202019Wang/pokefleet/actions/workflows/desktop.yml) after the implementation checkpoint is pushed. Final outcome is recorded in the desktop release handoff.
-
-All API tests use mocks. No real LPM login, game action, candy consumption, or notification was performed.
-
-## Scheduling reference
-
-Chrome may delay alarms and does not emit browser startup/install events for every ordinary worker wake. The recovery design follows the official [alarm persistence guidance](https://developer.chrome.com/docs/extensions/reference/api/alarms#persistence) and [service worker lifecycle](https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle). A sleeping or closed computer cannot be made to continue work by this watchdog; on wake, saved deadlines are rechecked.
+测试使用模拟 API；没有操作真实账号、消耗 Candy 或发送真实 Discord 消息。Windows/macOS 的桌面窗口联调和安装包结果见本版本 GitHub Actions 构建记录。
