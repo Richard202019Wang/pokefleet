@@ -4,6 +4,9 @@ import path from 'node:path';
 async function size(app,page,width,height){
   const window=await app.browserWindow(page);
   await window.evaluate((w,s)=>w.setContentSize(s.width,s.height),{width,height});
+  // macOS hosted displays can cap native window height. Also set Chromium's
+  // viewport so the large-screen layout is rendered at the requested size.
+  await page.setViewportSize({width,height});
   await page.waitForTimeout(150);
 }
 async function fillsWindow(page){
@@ -45,6 +48,7 @@ export async function verifyConsoleLayout(app,page,qa){
       await page.locator(`[data-tab="${tab}"]`).click();
       await noHorizontalOverflow(page,`#tab-${tab}`);
       await noHorizontalOverflow(page,'#view-main');
+      await noHorizontalOverflow(page,'#topbar');
     }
     await page.locator('#tab-fleet').evaluate(e=>e.scrollTop=0);
     await theme(page,'light');
@@ -52,6 +56,8 @@ export async function verifyConsoleLayout(app,page,qa){
     await page.locator('.fleet-actions').scrollIntoViewIfNeeded();
     assert.ok(await page.locator('#btn-fleet-start').isVisible());
     if(width===1400){
+      await page.locator('#tab-fleet').evaluate(e=>{const group=e.querySelector('.desktop-batch-settings');e.scrollTop+=group.getBoundingClientRect().top-e.getBoundingClientRect().top-16;});
+      await page.screenshot({path:path.join(qa,'fleet-controls-light.png')});
       await theme(page,'dark');await page.locator('#tab-fleet').evaluate(e=>e.scrollTop=0);
       await page.screenshot({path:path.join(qa,'fleet-1400-dark.png')});
     }

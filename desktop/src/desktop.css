@@ -36,11 +36,11 @@ html.desktop-root,.desktop-page {width:100%;height:100%;min-width:0;max-width:no
 #desktop-version {font-size:10px;letter-spacing:.2px}
 .desktop-page #topbar,.desktop-page>.topbar,.desktop-settings-header {grid-column:2;grid-row:1;position:relative;top:auto;display:flex;align-items:center;gap:14px;height:64px;min-height:64px;padding:0 28px;background:var(--desktop-panel);color:var(--desktop-text);border-bottom:1px solid var(--desktop-line);backdrop-filter:none;z-index:20}
 .desktop-page #app-title {font-size:16px;font-weight:650;letter-spacing:0}
-.desktop-page #user-info {font-size:12px}
+.desktop-page #user-info {font-size:12px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .desktop-login-title,.desktop-page .migration-link {display:none}
 .desktop-console #view-main,.desktop-console #view-loading,.desktop-console #view-login {grid-column:2;grid-row:2;min-width:0;min-height:0}
 .desktop-console #statusbar {grid-column:2;grid-row:3;min-width:0;height:32px;padding:0 28px;font-size:11px;background:var(--desktop-panel);border-color:var(--desktop-line)}
-.desktop-console #statusbar #status-msg {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.desktop-console #statusbar #status-log {min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .desktop-console #tabs {gap:6px;padding:10px 24px;min-height:58px;border-color:var(--desktop-line);background:var(--desktop-panel);overflow-x:auto}
 .desktop-console .tab-btn {padding:7px 14px;border:0;border-radius:7px;font-size:13px;white-space:nowrap}
 .desktop-console .tab-btn.active {background:var(--desktop-tint);color:var(--desktop-accent);font-weight:650}
@@ -60,6 +60,8 @@ html.desktop-root,.desktop-page {width:100%;height:100%;min-width:0;max-width:no
 .desktop-console #vlist {margin:0 24px;border-radius:10px;border-color:var(--desktop-line)}
 .desktop-console #tab-accounts>.pad-x {padding:8px 24px}
 .desktop-console #tab-fleet {padding:22px 26px 28px;overflow:auto}
+.desktop-console #tab-fleet>.toolbar {padding:0;margin:0 0 10px;font-size:12px}
+.desktop-console .desktop-page-heading {margin-bottom:10px}
 .desktop-page-heading {display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 18px;margin-bottom:18px}
 .desktop-page-heading h1 {font-size:23px;font-weight:650;letter-spacing:-.4px}
 .desktop-page-heading p {color:var(--desktop-muted);font-size:12px}
@@ -70,7 +72,7 @@ html.desktop-root,.desktop-page {width:100%;height:100%;min-width:0;max-width:no
 .desktop-console .scheme-bar,.desktop-console #fleet-symbiosis-box,.desktop-console .desktop-form-section {padding:18px 20px;margin:0;background:var(--desktop-panel);border:1px solid var(--desktop-line);border-radius:12px;box-shadow:var(--desktop-shadow)}
 .desktop-console .scheme-bar {padding:13px 16px;gap:8px}
 .desktop-console .scheme-bar select {flex:1 1 210px;max-width:420px}
-.desktop-console #fleet-symbiosis-box {gap:12px}
+.desktop-console #fleet-symbiosis-box {gap:10px;padding:16px 20px}
 .desktop-console .fleet-sym-hint {font-size:12px;line-height:1.65}
 .desktop-console .fleet-sym-name {flex:0 1 auto}
 .desktop-console .fleet-sym-name input {width:150px}
