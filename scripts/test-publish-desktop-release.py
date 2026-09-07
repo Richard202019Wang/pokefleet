@@ -42,11 +42,11 @@ class PublicationTests(unittest.TestCase):
         with patch.object(publisher.shutil,'which',return_value='/test/gh'),patch.object(publisher,'gh',side_effect=self.mock_gh):publisher.publish(self.folder)
         self.assertEqual(self.calls[-1][:2],('release','edit'))
         self.assertIn('--public',next(c for c in self.calls if c[:2]==('repo','create')))
-    def test_corruption_stops_before_any_github_call(self):
+    def test_corruption_stops_before_public_writes(self):
         (self.folder/'assets'/self.names[0]).write_bytes(b'bad')
-        with patch.object(publisher.shutil,'which',return_value='/test/gh'),patch.object(publisher,'gh') as gh:
+        with patch.object(publisher.shutil,'which',return_value='/test/gh'),patch.object(publisher,'gh',return_value=subprocess.CompletedProcess([],0,publisher.OWNER,'')) as gh:
             with self.assertRaisesRegex(RuntimeError,'校验失败'):publisher.publish(self.folder)
-            gh.assert_not_called()
+            self.assertEqual(gh.call_count,1)  # identity check only; no public writes
     def test_upload_failure_keeps_release_draft(self):
         def broken(*args,**kwargs):
             if args[:2]==('release','upload'):raise RuntimeError('offline')
@@ -54,5 +54,20 @@ class PublicationTests(unittest.TestCase):
         with patch.object(publisher.shutil,'which',return_value='/test/gh'),patch.object(publisher,'gh',side_effect=broken):
             with self.assertRaisesRegex(RuntimeError,'offline'):publisher.publish(self.folder)
         self.assertFalse(any(c[:2]==('release','edit') for c in self.calls))
+
+    def test_missing_assets_download_only_from_pinned_successful_build(self):
+        self.index.update(source_run=123,source_commit='a'*40)
+        (self.folder/'release-index.json').write_text(json.dumps(self.index))
+        for name in self.names:(self.folder/'assets'/name).unlink()
+        def download(*args,**kwargs):
+            if args==('api',f'repos/{publisher.OWNER}/pokefleet/actions/runs/123'):
+                return subprocess.CompletedProcess(args,0,json.dumps({'head_sha':'a'*40,'status':'completed','conclusion':'success'}),'')
+            if args[:2]==('run','download'):
+                root=pathlib.Path(args[-1])/'PokeFleet-Desktop-Example';root.mkdir()
+                for name in self.names:(root/name.replace('PokeFleet-Desktop','PokeFleet Desktop')).write_bytes(b'fixture')
+                return subprocess.CompletedProcess(args,0,'','')
+            return self.mock_gh(*args,**kwargs)
+        with patch.object(publisher.shutil,'which',return_value='/test/gh'),patch.object(publisher,'gh',side_effect=download):publisher.publish(self.folder)
+        self.assertEqual(self.calls[-1][:2],('release','edit'))
 
 if __name__=='__main__':unittest.main()

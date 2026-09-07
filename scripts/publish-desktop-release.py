@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 OWNER = 'Richard202019Wang'
 REPOSITORY = OWNER + '/pokefleet-releases'
@@ -24,6 +25,30 @@ def publish(directory):
     version = index['version']
     if not re.fullmatch(r'\d+\.\d+\.\d+', version) or index['repository'] != REPOSITORY:
         raise RuntimeError('发布配置不匹配')
+    login = gh('api', 'user', '--jq', '.login').stdout.strip()
+    if login.lower() != OWNER.lower():
+        raise RuntimeError('请使用 ' + OWNER + ' 的 GitHub 账号登录 gh auth login。')
+    if any(not (directory / 'assets' / name).is_file() for name in index['assets']):
+        run = index['source_run']
+        commit = index['source_commit']
+        if not isinstance(run, int) or not re.fullmatch(r'[0-9a-f]{40}', commit):
+            raise RuntimeError('构建来源不匹配')
+        build = json.loads(gh('api', f'repos/{OWNER}/pokefleet/actions/runs/{run}').stdout)
+        if build['head_sha'] != commit or build['status'] != 'completed' or build['conclusion'] != 'success':
+            raise RuntimeError('指定构建尚未成功，不能发布')
+        print('正在获取已验证的原生安装包，请等待下载完成。', flush=True)
+        with tempfile.TemporaryDirectory(prefix='pf-release-') as temporary:
+            gh('run', 'download', str(run), '--repo', OWNER + '/pokefleet', '--pattern', 'PokeFleet-Desktop-*', '--dir', temporary)
+            (directory / 'assets').mkdir(exist_ok=True)
+            for candidate in pathlib.Path(temporary).rglob('*'):
+                safe_name = candidate.name.replace(' ', '-')
+                if candidate.is_file() and safe_name in index['assets']:
+                    digest = hashlib.sha512()
+                    with candidate.open('rb') as stream:
+                        for block in iter(lambda: stream.read(1024 * 1024), b''): digest.update(block)
+                    if digest.hexdigest() != index['assets'][safe_name]['sha512']:
+                        raise RuntimeError('构建文件校验不匹配：' + safe_name)
+                    shutil.copyfile(candidate, directory / 'assets' / safe_name)
     assets = []
     for name, expected in index['assets'].items():
         if pathlib.Path(name).name != name or '\\' in name or name.startswith('.'):
@@ -41,9 +66,6 @@ def publish(directory):
         assets.append(str(file))
     if not {'latest.yml', 'latest-mac.yml'}.issubset(index['assets']):
         raise RuntimeError('缺少更新清单')
-    login = gh('api', 'user', '--jq', '.login').stdout.strip()
-    if login.lower() != OWNER.lower():
-        raise RuntimeError('请使用 ' + OWNER + ' 的 GitHub 账号登录 gh auth login。')
     exists = gh('api', 'repos/' + REPOSITORY, check=False)
     if exists.returncode:
         if '404' not in exists.stderr:
