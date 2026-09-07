@@ -18,6 +18,12 @@
 
 WPS 使用本地同步目录或原有手动 ZIP；Google 使用系统浏览器 Desktop app 授权。真实个人云盘授权尚未执行。操作步骤见 [桌面迁移说明](DESKTOP_MIGRATION.md)。
 
-后续阶段：跨平台构建和交付验证。
+## 阶段四：构建、验证与交付
+
+已生成桌面测试版 0.1.0：Windows x64 安装器/ZIP、macOS Intel 和 Apple Silicon DMG/ZIP，以及原插件配置导出的迁移助手。Windows 与 Mac 安装包由对应系统的 GitHub Actions 构建，Mac 两种架构通过 ad-hoc 签名检查。安装包不包含测试模拟器、QA 数据或开发依赖。
+
+9 项桌面适配器测试、20 个核心 Node 回归脚本及实际 Electron 窗口联调已通过；联调检查登录、派发、完整收队、崩溃恢复、库存与备份、完整应用重启后数据保留。Windows 的旧测试 ESM 路径和启动目录问题、macOS 测试退出时的调试连接竞争已修正。
+
+四阶段均已提交 GitHub。源码与构建方式见 [desktop](../desktop/README.md)，首次迁移见 [使用说明](DESKTOP_MIGRATION.md)，验证记录见 [Desktop build and verification](https://github.com/Richard202019Wang/pokefleet/actions/workflows/desktop.yml)。真实 LPM 和个人云盘的首次授权、实站结果仍待用户设备验收。
 
 设计参考：[Electron context isolation](https://www.electronjs.org/docs/latest/tutorial/context-isolation)、[session partition](https://www.electronjs.org/docs/latest/api/session)、[safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage)、[custom protocol](https://www.electronjs.org/docs/latest/api/protocol)。
