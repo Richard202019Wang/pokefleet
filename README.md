@@ -15,7 +15,7 @@ Do not commit account exports, backups, tokens, credentials, database files, or 
 
 ## Current work
 
-The desktop runtime reuses the extension business core and provides native storage, scheduling, IPC, OAuth and backup adapters. See [migration and usage](docs/DESKTOP_MIGRATION.md), [verified progress](docs/DESKTOP_PROGRESS.md), and [Desktop 0.1.0 delivery](docs/DESKTOP_RELEASE_0.1.0.md). Native Windows/macOS CI exercises real Electron windows with a mock backend and builds installation packages. This is a first desktop test build; real LPM accounts, OS credential-store permissions and personal cloud authorization still require acceptance on the user's device.
+The desktop runtime reuses the extension business core and provides native storage, scheduling, IPC, OAuth and backup adapters. See [migration and usage](docs/DESKTOP_MIGRATION.md), [verified progress](docs/DESKTOP_PROGRESS.md), and [Desktop 0.1.1 delivery](docs/DESKTOP_RELEASE_0.1.1.md). Native Windows/macOS CI exercises real Electron windows with a mock backend and builds installation packages. This is a desktop test build; real LPM accounts, OS credential-store permissions and personal cloud authorization still require acceptance on the user's device.
 
 ## v1.11.7
 
