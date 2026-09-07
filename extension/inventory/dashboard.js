@@ -1,11 +1,12 @@
 import {
   getAccounts, getAccountPokemonPage, searchPokemonPage, inventoryStats, clearInventoryIndex,
-  setBackupDirectory, getBackupDirectory, backupAll, restoreFromDirectory,
+  setBackupDirectory, getBackupDirectory, backupAll, restoreFromDirectory, replaceAccountSnapshot,
 } from '../lib/inventory_db.js';
 import { effectiveAccountHealth, isPerfectPokemon, formatIv, hasCostume } from '../lib/inventory_normalize.js';
 import { artworkCandidates, artworkStatus, loadLocationCardAssets, resolveLocationCard, locationCardUrls } from './assets.js';
 import { exportInventoryArchive, restoreInventoryArchive } from '../lib/inventory_archive.js';
 import { resolveFinderAccounts } from '../lib/finder_scope.js';
+import { desktopRestoreDirectory, desktopArchiveWriter } from '../lib/desktop_files.js';
 
 const $ = (id) => document.getElementById(id);
 const PAGE_SIZE = 60;
@@ -490,6 +491,7 @@ async function refresh() {
 }
 
 async function refreshBackupState() {
+  if(globalThis.pfDesktop){const s=await pfDesktop.call('desktop.status');$('backup-state').textContent=s.backupFolder?`${s.backupFolder} · 自动文件备份已开启`:'尚未选择自动备份文件夹';return;}
   const handle = await getBackupDirectory();
   let state = '尚未选择文件夹';
   if (handle) {
@@ -529,11 +531,13 @@ $('capture-online').addEventListener('click', async (event) => {
   await refresh();
 });
 $('choose-backup').addEventListener('click', async () => {
+  if(globalThis.pfDesktop){try{await pfDesktop.call('backup.choose');await refreshBackupState();}catch(e){toast(e.message);}return;}
   try { const handle = await showDirectoryPicker({ mode: 'readwrite' }); await setBackupDirectory(handle); toast('备份文件夹已保存'); await refreshBackupState(); }
   catch (err) { if (err?.name !== 'AbortError') toast(`选择失败：${err?.message ?? err}`); }
 });
 $('backup-all').addEventListener('click', async () => { try { toast(`已备份 ${await backupAll({ requestPermission: true })} 个账号`); } catch (err) { toast(`备份失败：${err?.message ?? err}`); } });
 $('restore-backup').addEventListener('click', async () => {
+  if(globalThis.pfDesktop){try{const r=await desktopRestoreDirectory(replaceAccountSnapshot);if(r){toast(`恢复 ${r.restored} 个账号；旧快照跳过 ${r.skipped}，损坏 ${r.failed}`);await refresh();}}catch(e){toast(e.message);}return;}
   try { const handle = await showDirectoryPicker({ mode: 'read' });
     const result = await restoreFromDirectory(handle);
     toast(`恢复 ${result.restored} 个账号；旧/相同快照跳过 ${result.skipped}，损坏 ${result.failed}`); await refresh(); }
@@ -565,9 +569,11 @@ $('archive-save').addEventListener('click', async () => {
   if (archiveBusy) return;
   setArchiveBusy(true);
   try {
-    const handle = await showSaveFilePicker({ suggestedName: `PokeFleetBackup-${new Date().toISOString().slice(0, 10)}.zip`,
+    const suggestedName=`PokeFleetBackup-${new Date().toISOString().slice(0,10)}.zip`;
+    const native=globalThis.pfDesktop?await desktopArchiveWriter(suggestedName):null;
+    const handle = native??await showSaveFilePicker({ suggestedName,
       types: [{ description: 'PokeFleet 库存备份', accept: { 'application/zip': ['.zip'] } }] });
-    const writer = await handle.createWritable();
+    const writer = native?.writer??await handle.createWritable();
     const count = await exportInventoryArchive(writer, (done, total) => { $('archive-state').textContent = `正在生成备份 ${done}/${total}…`; });
     $('archive-state').textContent = `备份完成：${count} 个账号。请将 ${handle.name} 作为原文件上传 WPS；恢复时下载同一个 ZIP。`;
   } catch (error) { if (error.name !== 'AbortError') $('archive-state').textContent = `备份未完成：${error.message}`; }

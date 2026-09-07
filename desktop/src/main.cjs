@@ -4,12 +4,13 @@ const fs=require('node:fs');const path=require('node:path');const {pathToFileURL
 const {ProfileStore}=require('./store.cjs');const {DurableScheduler}=require('./scheduler.cjs');const {NetworkGateway}=require('./network.cjs');
 const {GoogleOAuth,SCOPE}=require('./oauth.cjs');const {LocalBackup,atomicJSON}=require('./backup.cjs');
 const {stopAndWait}=require('./shutdown.cjs');
+const {DesktopFiles}=require('./files.cjs');
 protocol.registerSchemesAsPrivileged([{scheme:'app',privileges:{standard:true,secure:true,supportFetchAPI:true,stream:true}}]);
 const root=path.resolve(__dirname,'..');const PROFILE='primary';
 const TEST_MODE=!app.isPackaged&&process.env.POKEFLEET_TEST_MODE==='1';
 app.setName('PokeFleet Desktop');
 if(TEST_MODE&&process.env.POKEFLEET_TEST_DATA)app.setPath('userData',process.env.POKEFLEET_TEST_DATA);
-let store,scheduler,engine,consoleWindow,quitting=false,restarts=0,ready=false,blocker,oauth,backup,backupTimer,tray,quitBusy=false,closingForCleanup=false;
+let store,scheduler,engine,consoleWindow,quitting=false,restarts=0,ready=false,blocker,oauth,backup,backupTimer,tray,quitBusy=false,closingForCleanup=false,files;
 const contexts=new Map(),pending=new Map();let sequence=0;
 const network=new NetworkGateway();
 if(TEST_MODE&&process.env.POKEFLEET_FAKE_API){network.fetcher=require('../test/fake-api.cjs').fetch;}
@@ -27,12 +28,12 @@ function secureWindow(role,page,show=true) {
  w.webContents.setWindowOpenHandler(({url})=>{openURL(url);return {action:'deny'};});
  w.webContents.on('will-navigate',(e,url)=>{if(!url.startsWith('app://pokefleet/')){e.preventDefault();openURL(url);}});
  w.webContents.on('will-redirect',(e,url)=>{if(!url.startsWith('app://pokefleet/'))e.preventDefault();});
- const owner=w.webContents.id;w.on('closed',()=>{contexts.delete(owner);network.abortOwner(owner);});
+ const owner=w.webContents.id;w.on('closed',()=>{contexts.delete(owner);network.abortOwner(owner);void files?.closeOwner(owner);});
  w.loadURL('app://pokefleet/'+page);return w;
 }
 function openURL(url) {
  const u=new URL(url);
- if(u.protocol==='app:'&&u.host==='pokefleet'){if(u.pathname.startsWith('/core/inventory/'))secureWindow('ui',u.pathname.slice(1));return;}
+ if(u.protocol==='app:'&&u.host==='pokefleet'){if(u.pathname.startsWith('/core/inventory/')||u.pathname==='/desktop.html')secureWindow('ui',u.pathname.slice(1)+u.search+u.hash);return;}
  if(u.protocol==='https:')shell.openExternal(url);
 }
 function showConsole(){if(!consoleWindow||consoleWindow.isDestroyed()){
@@ -67,6 +68,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
   const crypto=TEST_MODE?{encryptString:s=>Buffer.from(s),decryptString:b=>b.toString()}:safeStorage;
   store=new ProfileStore(path.join(app.getPath('userData'),'pokefleet.sqlite'),crypto);
   oauth=new GoogleOAuth(store,url=>shell.openExternal(url));backup=new LocalBackup(store);
+  files=new DesktopFiles(dialog,()=>store.get(PROFILE,'desktop','identity').identity);
   const portable=await import(pathToFileURL(path.join(root,'core/lib/portable_settings.js')).href);
   const ses=require('electron').session.fromPartition('persist:profile-'+PROFILE);
   ses.setPermissionRequestHandler((wc,permission,cb)=>cb(!!contexts.has(wc.id)&&['clipboard-read','clipboard-sanitized-write','fileSystem','persistent-storage'].includes(permission)));
@@ -120,6 +122,15 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
    if(method==='backup.choose'){const r=await dialog.showOpenDialog({title:'选择本地 / WPS / Google Drive 同步文件夹',properties:['openDirectory','createDirectory']});if(r.canceled)return false;await backup.configure(p,r.filePaths[0]);await backup.settings(p,portable.exportPortableSettings(store.get(p,'local',portable.PORTABLE_KEYS)));return true;}
    if(method==='backup.disable'){await backup.configure(p,null);return true;}
    if(method==='backup.snapshot')return backup.snapshot(p,args);
+   if(method.startsWith('files.')){
+    if(c.role!=='ui'||!c.url.startsWith('app://pokefleet/core/inventory/dashboard.html'))throw new Error('请从仓库备份页面操作');
+    if(method==='files.restoreChoose')return files.chooseRestore(c.owner);
+    if(method==='files.restoreRead')return files.read(c.owner,args.id,args.name);
+    if(method==='files.restoreRelease')return files.release(c.owner,args.id);
+    if(method==='files.archiveChoose')return files.chooseArchive(c.owner,args.name);
+    if(method==='files.archiveWrite')return files.write(c.owner,args.id,args.bytes);
+    if(method==='files.archiveFinish')return files.finish(c.owner,args.id,args.abort);
+   }
    if(method==='settings.export'||method==='settings.import'){
     if(method==='settings.export'){const value=portable.exportPortableSettings(store.get(p,'local',portable.PORTABLE_KEYS));
      const r=await dialog.showSaveDialog({title:'导出桌面配置',defaultPath:'PokeFleetSettings.json',filters:[{name:'PokeFleet 配置',extensions:['json']}]});

@@ -12,6 +12,12 @@
 
 原业务核心的 21 个 Node 回归脚本全部通过；修正一个遗留测试写死旧版本号的问题。迁移/备份代码已接入，继续验证恢复流程与跨平台打包。
 
-后续阶段：迁移/备份完整流程；跨平台构建和交付验证。
+## 阶段三：配置迁移与备份
+
+已完成系统文件对话框、按账号原子写入、较新快照合并、库存 ZIP 导出/恢复、配置导出/导入及引擎重新载入。Electron 联调实际写入和恢复了 JSON、ZIP 与 IndexedDB；Google PKCE/state/scope/refresh 路径及退出清理等待通过模拟测试。
+
+WPS 使用本地同步目录或原有手动 ZIP；Google 使用系统浏览器 Desktop app 授权。真实个人云盘授权尚未执行。操作步骤见 [桌面迁移说明](DESKTOP_MIGRATION.md)。
+
+后续阶段：跨平台构建和交付验证。
 
 设计参考：[Electron context isolation](https://www.electronjs.org/docs/latest/tutorial/context-isolation)、[session partition](https://www.electronjs.org/docs/latest/api/session)、[safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage)、[custom protocol](https://www.electronjs.org/docs/latest/api/protocol)。

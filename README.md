@@ -7,7 +7,7 @@ Private automation and inventory-management project.
 - `extension/` — Chrome extension source (current extension: v1.11.10; migration baseline: v1.11.6)
 - `tests/` — regression tests for the extension core
 - `docs/` — validation notes and migration decisions
-- `desktop/` — planned Electron desktop-app workspace
+- `desktop/` — Electron desktop runtime, native adapters, tests and packaging
 
 ## Safety
 
@@ -15,7 +15,7 @@ Do not commit account exports, backups, tokens, credentials, database files, or 
 
 ## Current work
 
-The next engineering stage is an Electron desktop foundation that reuses the REST/API business logic while replacing Chrome-only storage, alarms, and messaging adapters.
+The desktop runtime reuses the extension business core and provides native storage, scheduling, IPC, OAuth and backup adapters. See [migration and usage](docs/DESKTOP_MIGRATION.md) and [verified progress](docs/DESKTOP_PROGRESS.md). It is a first desktop test build; live LPM and native Windows/macOS acceptance remain separate from the automated mock-backend tests.
 
 ## v1.11.7
 
