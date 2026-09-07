@@ -29,7 +29,7 @@ def publish(directory):
         if pathlib.Path(name).name != name or '\\' in name or name.startswith('.'):
             raise RuntimeError('无效的文件名')
         if not (name in ('latest.yml', 'latest-mac.yml') or
-                (name.startswith('PokeFleet Desktop') and version in name and name.endswith(('.exe', '.dmg', '.zip', '.blockmap')))):
+                (name.startswith('PokeFleet-Desktop') and version in name and name.endswith(('.exe', '.dmg', '.zip', '.blockmap')))):
             raise RuntimeError('不允许公开上传此文件：' + name)
         file = directory / 'assets' / name
         digest = hashlib.sha512()

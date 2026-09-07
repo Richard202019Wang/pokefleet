@@ -14,7 +14,7 @@ class PublicationTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
         self.folder=pathlib.Path(self.temp.name);(self.folder/'assets').mkdir()
-        self.names=['latest.yml','latest-mac.yml','PokeFleet Desktop-0.1.5.dmg']
+        self.names=['latest.yml','latest-mac.yml','PokeFleet-Desktop-0.1.5.dmg']
         self.index={'version':'0.1.5','repository':publisher.REPOSITORY,'assets':{}}
         for name in self.names:
             (self.folder/'assets'/name).write_bytes(b'fixture')

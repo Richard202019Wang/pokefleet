@@ -56,6 +56,7 @@ jobs:
           codesign --verify --deep --strict "dist/mac/PokeFleet Desktop.app"
           codesign --verify --deep --strict "dist/mac-arm64/PokeFleet Desktop.app"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: runner.os == 'Windows'
         with:
           name: PokeFleet-Desktop-${{ matrix.name }}-${{ github.sha }}
           path: |
@@ -64,6 +65,27 @@ jobs:
             desktop/dist/*.exe
             desktop/dist/latest*.yml
             desktop/dist/*.blockmap
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: runner.os == 'macOS'
+        with:
+          name: PokeFleet-Desktop-macOS-Intel-${{ github.sha }}
+          path: |
+            desktop/dist/*.zip
+            desktop/dist/*.dmg
+            desktop/dist/latest*.yml
+            desktop/dist/*.blockmap
+            !desktop/dist/*arm64*
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: runner.os == 'macOS'
+        with:
+          name: PokeFleet-Desktop-macOS-AppleSilicon-${{ github.sha }}
+          path: |
+            desktop/dist/*arm64*
+            desktop/dist/latest*.yml
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

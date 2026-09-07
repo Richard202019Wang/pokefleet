@@ -1,5 +1,13 @@
 'use strict';
 const fs=require('node:fs');const path=require('node:path');const crypto=require('node:crypto');const yaml=require('js-yaml');
+function stageRelease(directory){
+ for(const name of fs.readdirSync(directory)){
+  if(!name.startsWith('PokeFleet Desktop')||!name.includes(' '))continue;
+  const safe=name.replace(/ /g,'-');
+  if(fs.existsSync(path.join(directory,safe)))throw new Error(`Duplicate release asset: ${safe}`);
+  fs.renameSync(path.join(directory,name),path.join(directory,safe));
+ }
+}
 function verifyRelease(directory,version,includeMac){
  const manifests=['latest.yml',...(includeMac?['latest-mac.yml']:[])];
  for(const name of manifests){
@@ -18,5 +26,5 @@ function verifyRelease(directory,version,includeMac){
  }
  return manifests;
 }
-if(require.main===module){verifyRelease(process.argv[2],require('../package.json').version,process.argv.includes('--mac'));console.log('Update manifests, platform ZIPs and SHA-512 checksums verified');}
-module.exports={verifyRelease};
+if(require.main===module){if(process.argv.includes('--stage'))stageRelease(process.argv[2]);verifyRelease(process.argv[2],require('../package.json').version,process.argv.includes('--mac'));console.log('Update manifests, platform ZIPs and SHA-512 checksums verified');}
+module.exports={verifyRelease,stageRelease};

@@ -120,9 +120,9 @@ jobs:
           INCLUDE_MAC: ${{ inputs.include_macos }}
         run: |
           if [ "$INCLUDE_MAC" = true ]; then
-            node desktop/scripts/verify-update-release.cjs release-assets --mac
+            node desktop/scripts/verify-update-release.cjs release-assets --stage --mac
           else
-            node desktop/scripts/verify-update-release.cjs release-assets
+            node desktop/scripts/verify-update-release.cjs release-assets --stage
           fi
       - name: Create release, then publish only when requested
         env:
