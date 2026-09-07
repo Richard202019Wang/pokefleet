@@ -1,0 +1,1 @@
+const status=await pfDesktop.call('desktop.status');document.querySelector('#status').textContent=`Desktop ${status.version} · Core ${status.core} · ${status.ready?'引擎就绪':'引擎启动中'} · 数据：${status.dataPath}`;

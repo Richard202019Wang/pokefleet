@@ -1,5 +1,9 @@
 # PokeFleet Desktop
 
-This directory is reserved for the Electron desktop application.
+Electron 桌面运行环境，复用 `../extension` 的 v1.11.10 业务模块。当前阶段开放一个 LPM 空间、一个轮换组；固定名额多组和多 LPM 并行留待单组联调后开放。
 
-The initial migration will add the desktop shell and platform adapters here while continuing to use the tested logic in `../extension/`.
+开发：Node.js 24，执行 `npm ci`，然后 `npm start`。`npm test` 运行桌面适配器测试。`npm run dist` 在当前系统构建安装包；`core/` 是自动复制的构建产物，不单独维护。
+
+核心配置及断点保存在用户数据目录的 SQLite 中，通过系统 safeStorage 加密；库存继续使用独立持久会话的 IndexedDB。任务引擎运行于独立隐藏 renderer，UI 重开不重启任务；主进程持久化 scheduler 替代 MV3 生命周期。Node.js 不向网页开放，IPC 校验调用来源，网络请求按角色和域名限制，不关闭 webSecurity。
+
+Windows/macOS 使用系统密钥保护本机数据；迁移到另一台电脑需用便携备份重新导入并重新登录，不能复制密文 SQLite 后假定能解密。

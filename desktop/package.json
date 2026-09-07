@@ -1,0 +1,32 @@
+{
+  "name": "pokefleet-desktop",
+  "productName": "PokeFleet Desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PokeFleet desktop runtime for the v1.11.10 automation and inventory core",
+  "author": "Richard",
+  "license": "UNLICENSED",
+  "main": "src/main.cjs",
+  "scripts": {
+    "prepare:core": "node scripts/prepare-core.mjs",
+    "start": "npm run prepare:core && electron .",
+    "test": "node --test test/*.test.cjs",
+    "test:desktop": "node test/smoke.mjs",
+    "dist": "npm run prepare:core && electron-builder --publish never",
+    "pack": "npm run prepare:core && electron-builder --dir --publish never"
+  },
+  "devDependencies": {
+    "electron": "44.2.0",
+    "electron-builder": "26.15.3"
+  },
+  "build": {
+    "appId": "com.richard.pokefleet",
+    "asar": true,
+    "directories": { "output": "dist" },
+    "files": ["src/**", "core/**", "package.json"],
+    "mac": { "target": ["dmg", "zip"], "category": "public.app-category.utilities" },
+    "win": { "target": ["nsis", "zip"] },
+    "linux": { "target": ["tar.gz"], "category": "Utility" },
+    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true, "deleteAppDataOnUninstall": false }
+  }
+}
