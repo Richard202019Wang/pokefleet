@@ -21,13 +21,19 @@ class NetworkGateway {
   const headers=new Headers(args.headers??{});
   for(const key of ['host','cookie','origin','referer','connection'])headers.delete(key);
   const controller=new AbortController(),key=owner+':'+id;this.active.set(key,controller);
-  const timeout=setTimeout(()=>controller.abort(),180000);
+  const timeout=setTimeout(()=>controller.abort(new DOMException('Desktop request timed out','TimeoutError')),180000);
+  let onAbort;
+  const cancelled=new Promise((_,reject)=>{onAbort=()=>reject(controller.signal.reason);controller.signal.addEventListener('abort',onAbort,{once:true});});
   try {
    // No automatic mutation retry here. Core reconciliation owns unknown outcomes.
-   const r=await this.fetcher(url,{method,headers,body:body??undefined,signal:controller.signal,redirect:'error'});
-   const bytes=new Uint8Array(await r.arrayBuffer());
-   return {status:r.status,statusText:r.statusText,headers:Object.fromEntries(r.headers),body:bytes};
-  }finally{clearTimeout(timeout);this.active.delete(key);}
+   return await Promise.race([(async()=>{
+    const r=await this.fetcher(url,{method,headers,body:body??undefined,signal:controller.signal,redirect:'error'});
+    if(controller.signal.aborted)throw controller.signal.reason;
+    const bytes=new Uint8Array(await r.arrayBuffer());
+    if(controller.signal.aborted)throw controller.signal.reason;
+    return {status:r.status,statusText:r.statusText,headers:Object.fromEntries(r.headers),body:bytes};
+   })(),cancelled]);
+  }finally{clearTimeout(timeout);controller.signal.removeEventListener('abort',onAbort);this.active.delete(key);}
  }
 }
 module.exports={allowedRequest,NetworkGateway};

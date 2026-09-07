@@ -4,7 +4,7 @@ Private automation and inventory-management project.
 
 ## Repository layout
 
-- `extension/` — Chrome extension source (current extension: v1.11.10; migration baseline: v1.11.6)
+- `extension/` — Chrome extension source (current extension: v1.11.11; migration baseline: v1.11.6)
 - `tests/` — regression tests for the extension core
 - `docs/` — validation notes and migration decisions
 - `desktop/` — Electron desktop runtime, native adapters, tests and packaging
@@ -27,6 +27,6 @@ Whole-batch Raid/Max status monitoring with optional count/percentage thresholds
 
 ## Version delivery
 
-Latest: v1.11.10 pauses batch timers outside execution windows while tasks and status monitoring continue, and adds optional prelogin with a persistent wait-before-dispatch phase. See [release notes](extension/UPDATE_v1.11.10.md) and [validation](docs/VALIDATION_v1.11.10.md).
+Latest: v1.11.11 repairs lost Fleet wakeups during LPM updates, bounds stalled requests through response-body reads, and makes status failures/recovery visible. Desktop 0.1.1 uses the same core. See [release notes](extension/UPDATE_v1.11.11.md) and [validation](docs/VALIDATION_v1.11.11.md).
 
 For each completed and verified version, commit the source, regression tests and release notes to this repository, and provide Richard with the commit link and the separately delivered installation ZIP. This is the owner's standing preference; do not commit ZIPs or account data.

@@ -123,14 +123,36 @@ export class LpmApi {
     }
   }
 
-  async #requestOnce(path, { method = 'GET', body, credentialId, signal, skipAuth = false } = {}) {
+  async #requestOnce(path, options = {}) {
+    const { signal, timeoutMs = DEFAULT_TIMEOUT_MS } = options;
+    if (signal?.aborted) throw signal.reason ?? new DOMException('请求已取消', 'AbortError');
+    const controller = new AbortController();
+    const abort = () => controller.abort(signal.reason ?? new DOMException('请求已取消', 'AbortError'));
+    signal?.addEventListener('abort', abort, { once: true });
+    const ms = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.min(timeoutMs, DEFAULT_TIMEOUT_MS) : DEFAULT_TIMEOUT_MS;
+    const timer = setTimeout(() => controller.abort(new DOMException(
+      `${options.method ?? 'GET'} ${path.split('?')[0]} 超时（${ms / 1000}s），请求结果待复核`, 'TimeoutError')), ms);
+    let onAbort;
+    const cancelled = new Promise((_, reject) => {
+      onAbort = () => reject(controller.signal.reason);
+      controller.signal.addEventListener('abort', onAbort, { once: true });
+    });
+    try {
+      // Covers both headers and body. Some adapters can ignore abort; release the
+      // caller anyway, while aborting transport and never retrying a mutation here.
+      return await Promise.race([this.#requestResponse(path, { ...options, signal: controller.signal }), cancelled]);
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+      controller.signal.removeEventListener('abort', onAbort);
+    }
+  }
+
+  async #requestResponse(path, { method = 'GET', body, credentialId, signal, skipAuth = false } = {}) {
     const headers = {};
     if (this.#token && !skipAuth) headers['Authorization'] = `Bearer ${this.#token}`;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (credentialId != null) headers['X-Credential-ID'] = String(credentialId);
-
-    // 调用方给了 signal 就用它（加号请求会传 AbortSignal.timeout(150s)）；否则套一层兜底超时。
-    const effectiveSignal = signal ?? AbortSignal.timeout(DEFAULT_TIMEOUT_MS);
 
     let res;
     try {
@@ -138,7 +160,7 @@ export class LpmApi {
         method,
         headers,
         body: body !== undefined ? JSON.stringify(body) : undefined,
-        signal: effectiveSignal,
+        signal,
       });
     } catch (cause) {
       // AbortSignal.timeout 触发的是 TimeoutError；手动 abort 是 AbortError。二者都原样抛出，
@@ -154,12 +176,24 @@ export class LpmApi {
       throw err;
     }
 
+    if (signal.aborted) throw signal.reason;
+    if (res.ok && (method === 'HEAD' || res.status === 204 || res.status === 205)) return null;
     let json = null;
     try {
       json = await res.json();
-    } catch {
-      /* 空响应体或非 JSON —— 交给下面的状态码判断 */
+    } catch (cause) {
+      if (signal.aborted) throw signal.reason;
+      if (cause?.name === 'AbortError' || cause?.name === 'TimeoutError') throw cause;
+      if (res.ok) {
+        // A maintenance page with HTTP 200 must not look like successful work.
+        const err = new ApiError(`接口响应不是有效 JSON：${method} ${path.split('?')[0]}（HTTP ${res.status}）`,
+          { status: res.status, code: 'INVALID_RESPONSE' });
+        err.transport = true;
+        throw err;
+      }
+      // Preserve the real HTTP status for HTML 401/429/502/503 responses.
     }
+    if (signal.aborted) throw signal.reason;
 
     if (!res.ok || json?.success === false) {
       const err = json?.error;

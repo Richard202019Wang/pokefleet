@@ -1115,6 +1115,10 @@ async function authWatchdog() {
 }
 
 chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === fleet.FLEET_WATCHDOG_ALARM) {
+    void fleet.checkFleetWatchdog().catch(e => log('error', `轮换看门狗异常：${e?.message ?? e}`));
+    return;
+  }
   if (alarm.name === inventoryCapture.CAPTURE_ALARM) { void inventoryCapture.processInventoryQueue(); return; }
   if (alarm.name === inventoryDrive.DRIVE_ALARM) { void inventoryDrive.onDriveAlarm(); return; }
   if (alarm.name === AUTH_RECOVERY_ALARM) { void loginFromVault({ source: '后台重试' }); return; }
@@ -2410,3 +2414,7 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.runtime.onStartup.addListener(() => {
   bootstrap().catch(() => {});
 });
+
+// Ordinary MV3 worker wakeups do not emit onStartup/onInstalled. Only repair
+// Fleet scheduling here; do not replay jobs or overwrite valid waiting alarms.
+void fleet.rehydrateFleet().catch(e => appendLog('error', `轮换唤醒恢复失败：${e?.message ?? e}`).catch(() => {}));
