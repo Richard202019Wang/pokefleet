@@ -45,6 +45,11 @@ jobs:
       - run: npm run test:core
       - run: npm run test:desktop
       - run: ${{ matrix.build }}
+        env:
+          # This repository uses identity '-' (ad-hoc), never a signing secret.
+          # electron-builder otherwise skips even ad-hoc signing on PR builds.
+          # Keep its default protection for untrusted forks.
+          CSC_FOR_PULL_REQUEST: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
       - name: Verify macOS ad-hoc signatures
         if: runner.os == 'macOS'
         run: |
