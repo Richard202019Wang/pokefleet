@@ -48,7 +48,7 @@ try{
   assert.equal(await app.evaluate(()=>global.__pfTest.getConsole().id),workspaceId);
   assert.equal((await app.windows()).length,2,'one workspace window plus hidden engine only');
  }
- await ui.locator('[data-tab="fleet"]').click();await ui.locator('#fleet-soak-min').fill('13');
+ await ui.locator('[data-tab="fleet"]').click();await ui.locator('#fleet-battle-mode').selectOption('timer');await ui.locator('#fleet-soak-min').fill('13');
  await navigate('inventory');const inventory=ui;
  await inventory.waitForSelector('#finder-run',{state:'attached'});
  await verifySecondaryLayout(app,inventory,path.join(root,'qa'),'warehouse');
