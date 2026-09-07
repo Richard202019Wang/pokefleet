@@ -1,0 +1,63 @@
+{
+  "version": "0.2.1",
+  "repository": "Richard202019Wang/pokefleet-releases",
+  "source_run": 34167254097,
+  "source_commit": "5a728efa497a8a7ddc4e027e5bc9f693d6a5adb1",
+  "data_archives": [
+    "PokeFleet-Publish-0.2.1-Assets.zip"
+  ],
+  "assets": {
+    "PokeFleet-Desktop-0.2.1-arm64-mac.zip": {
+      "size": 128867091,
+      "sha512": "1d8f1b904178dc6ff4be348254b23e702e20a5bdb5d0bdda0615baf6db78460fcc56e6e636bb19bafbcad93089ac351f7f1e99892d3a43263c2f291fa5cada67"
+    },
+    "PokeFleet-Desktop-0.2.1-arm64-mac.zip.blockmap": {
+      "size": 136542,
+      "sha512": "e74a32f0b91f68ad658e1733b1ec260f21c501674236cdd62bd71b0673447ca9ebbe4d2803aebd2cfeb1f03727c5a47c7dd6a3a70a79d8e77b733f5ac4c6cd58"
+    },
+    "PokeFleet-Desktop-0.2.1-arm64.dmg": {
+      "size": 128779398,
+      "sha512": "84649a7d53cdc718a027f0842dc823acfcb71d71c05b1664976be0d1ff22556e29ac3660b61bf118852d5ee94ce99a81802147a34519055bf2db8d568cf615b8"
+    },
+    "PokeFleet-Desktop-0.2.1-arm64.dmg.blockmap": {
+      "size": 136244,
+      "sha512": "5baeb8f606ff391dc691e352aeba69327785ae3fd2b873751a48264e62e4013116a7ca0f385e15c5dff13275f0ffc42373be0834fb45190530c25605e7bda707"
+    },
+    "PokeFleet-Desktop-0.2.1-mac.zip": {
+      "size": 134377218,
+      "sha512": "f247c7c66587e4316ff7f19e8be07bf9966e2efa7eaba0fdcbe619a9200ddf8b42fb95bb06f8d90a076e9f7b9a5fb1d0bcfc95eda54c5d2e6d04ca68aa9f7b51"
+    },
+    "PokeFleet-Desktop-0.2.1-mac.zip.blockmap": {
+      "size": 142369,
+      "sha512": "b0376f46f87d82ba68d1cdfdc4aaaf5e4e99fdf8a4411cf04ff8d95bddeac46e28708cde943b9b9838b515ff03aa2e9c2735d3e2a9e0d206001da621eb3059fc"
+    },
+    "PokeFleet-Desktop-0.2.1-win.zip": {
+      "size": 153917936,
+      "sha512": "212218301de2f827c4427bdb3baf8811e8cb31b8d5c74821b078beb21596fdabef8df79146bafaafbca8e0af577963b912199bbe55a1656855806613680325e6"
+    },
+    "PokeFleet-Desktop-0.2.1.dmg": {
+      "size": 134244250,
+      "sha512": "23e3fab5a01e0e8309a73933864790e4f7e1efa718e35668387306146a6a250942088d29b04be808b0edbf662ac15717df63e00021a22f4c7813bad4e16cd119"
+    },
+    "PokeFleet-Desktop-0.2.1.dmg.blockmap": {
+      "size": 141498,
+      "sha512": "7644eb249ddd696b55d3edacd867b968bdcc874fb6924058d0de8dc40cd93415314c78c24dc74ad2476effbf46a8d1b3b162f30b32ee665b99d4a6400a7b0770"
+    },
+    "PokeFleet-Desktop-Setup-0.2.1.exe": {
+      "size": 111066367,
+      "sha512": "ee4e25ee12820c35bd84ed5df17253fca2e81668d05234d7d75a0c59be4cef810d2bad901810b9f52d22a3b58a9e4fb8e096ef38c7f2affc1ea2e6671cbee53f"
+    },
+    "PokeFleet-Desktop-Setup-0.2.1.exe.blockmap": {
+      "size": 117465,
+      "sha512": "b26920a89ed08c083ebc40d8407716f6a08ab40f33b837f50ebdd103d8998994425568883a91014a4d2d83da13d01ce68242d17f2636469a9b36e1f2598f9350"
+    },
+    "latest-mac.yml": {
+      "size": 849,
+      "sha512": "254d45f1cc0bdc10b909bd578bbca7795c75fd3ed022efdec96e050bb42b67bffeae7cec433e47885ecfc8c166e89ca2b63e88a5b47eb880a475328836bda573"
+    },
+    "latest.yml": {
+      "size": 363,
+      "sha512": "48eb45af8ba1602aae3f263c351a0dd5ca47816ce860b83363f4c1c259cc41d81316fe0cbd8473685662c035110fbb1b624cdc97d9e4928477ac2e4628b0e817"
+    }
+  }
+}

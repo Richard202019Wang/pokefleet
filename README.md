@@ -4,7 +4,7 @@ Private automation and inventory-management project.
 
 ## Repository layout
 
-- `extension/` — Chrome extension source (current extension: v1.11.12; migration baseline: v1.11.6)
+- `extension/` — Chrome extension source (current extension: v1.12.1; migration baseline: v1.11.6)
 - `tests/` — regression tests for the extension core
 - `docs/` — validation notes and migration decisions
 - `desktop/` — Electron desktop runtime, native adapters, tests and packaging
@@ -15,7 +15,7 @@ Do not commit account exports, backups, tokens, credentials, database files, or 
 
 ## Current work
 
-Desktop 0.1.5 adds a single workspace window and certificate-free Mac DMG downloads. Public release publication is still required; see [setup and delivery limits](docs/DESKTOP_UPDATES.md).
+Desktop 0.2.1 adds correct Stamp Rally completion/error/timeout handling and reusable independent inventory windows, retaining 0.2.0 multi-group and multi-LPM support. See [current release](docs/DESKTOP_0.2.1.md) and [verified installer index](docs/DESKTOP_RELEASE_0.2.1.json). Public binary publication remains a separate owner action.
 
 The desktop runtime reuses the extension business core and provides native storage, scheduling, IPC, OAuth and backup adapters. See [migration and usage](docs/DESKTOP_MIGRATION.md), [verified progress](docs/DESKTOP_PROGRESS.md), and [Desktop 0.1.3 delivery](docs/DESKTOP_RELEASE_0.1.3.md). Native Windows/macOS CI exercises real Electron windows with a mock backend and builds installation packages. This is a desktop test build; real LPM accounts, OS credential-store permissions and personal cloud authorization still require acceptance on the user's device.
 

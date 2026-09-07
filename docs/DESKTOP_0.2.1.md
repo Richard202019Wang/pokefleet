@@ -18,3 +18,10 @@ Use **独立打开仓库 ↗** in the sidebar to keep the console visible and op
 Stop tasks and finish cleanup, quit PokeFleet, then replace the application with the new installer. Configuration, login data and inventory remain in the existing data directory. Export a backup before updating. macOS uses a verified DMG with manual replacement; no Apple Developer account is required for the existing distribution method.
 
 The public update channel changes only after the owner publishes the 0.2.1 release assets. A successful CI build alone does not publish a release.
+
+## Verification and artifact provenance
+
+- Native Windows/macOS run: https://github.com/Richard202019Wang/pokefleet/actions/runs/34167254097 (success).
+- Source head: `5a728efa497a8a7ddc4e027e5bc9f693d6a5adb1`; PR merge built by CI: `ba809eb7b55483881ae6af1679e6b3adccd0fd93`.
+- Both platforms passed 27 core suites (including 16 stamp lifecycle regressions), 22 desktop tests and native Electron smoke/multi-LPM tests. Both macOS signatures passed verification. All 13 release asset hashes match the update manifests.
+- Follow-up changes correct the development-only `chromium-pickle-js` lockfile version label to 0.2.0, matching its unchanged 0.2.0 tarball URL and integrity hash, and record release documentation. This does not change packaged application code or the verified installers.
