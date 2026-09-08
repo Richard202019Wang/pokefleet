@@ -1,5 +1,8 @@
 # PokeFleet recovery handoff
 
+> 历史记录：以下内容按当时版本保留。当前版本与验证状态请看 [README](../README.md) 和 [0.3.4 说明](desktop-0.3.4.md)。
+> 2026-09-08，Richard 已明确要求整理 GitHub 说明并将现有 0.3.4 更新合入 main；下文此前“尚未授权 main”的描述仅为历史状态。本次没有新增公开 Release 发布授权。
+
 User: Richard. Continue the earlier desktop migration, repair silent Fleet hangs during LPM updates, and save completed stages to GitHub.
 
 The original four desktop migration stages were already complete at 92d9c8f. This task reproduced lost safety wakeups and maintenance HTML incorrectly accepted as success. During work, main advanced to b10e167, d6aa0f7 and the documentation-only fc591dc. All have been integrated; none of their fixes or release records were discarded. The fc591dc documentation integration does not change the tested runtime or installers.
