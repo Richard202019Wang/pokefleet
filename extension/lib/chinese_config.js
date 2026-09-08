@@ -4,7 +4,7 @@ export function parseChineseConfig(text, { current = {}, tasks = [] } = {}) {
   if (text.length > 4000) throw Error('请将需求控制在 4000 字以内');
   const changes = {}, unsupported = [];
   const put = (key, value) => {
-    if (key in changes && JSON.stringify(changes[key]) !== JSON.stringify(value)) throw Error(`同一设置有冲突：${key}，请保留一种要求`);
+    if (key in changes && JSON.stringify(changes[key]) !== JSON.stringify(value)) throw Error('同一设置出现不同要求，请只保留一种要求');
     changes[key] = value;
   };
   const aliases = new Map(tasks.flatMap(([id, label]) => [[id.toLowerCase(), id], [label, id]]));

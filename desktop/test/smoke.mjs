@@ -59,7 +59,7 @@ try{
  await verifySecondaryLayout(app,settingsWindow,path.join(root,'qa'),'settings');
  assert.ok((await settingsWindow.locator('#installed-version').textContent()).includes(status.version));
  await settingsWindow.locator('#update-check').click();
- await settingsWindow.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('0.3.1'));
+ await settingsWindow.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('0.3.2'));
  assert.equal(await settingsWindow.locator('#update-download').isVisible(),true);
  await settingsWindow.locator('#update-download').click();
  await settingsWindow.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('下载完成'));
@@ -178,7 +178,7 @@ try{
  console.log('Full application restart: SQLite settings and inventory retained PASS');
  if(process.platform==='darwin'){
   await reopened.locator('[data-open="settings"]').click();await reopened.waitForURL('**/desktop.html');
-  await reopened.locator('[data-settings-tab="update"]').click();await reopened.locator('#update-check').click();await reopened.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('0.3.1'));
+  await reopened.locator('[data-settings-tab="update"]').click();await reopened.locator('#update-check').click();await reopened.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('0.3.2'));
   await reopened.locator('#update-download').click();await reopened.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('下载完成'));
   assert.equal(await reopened.locator('#update-install').isVisible(),false);
   assert.equal(await reopened.locator('#update-open').isVisible(),true);
