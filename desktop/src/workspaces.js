@@ -75,6 +75,7 @@ function installGroups() {
     if (refreshing) return; refreshing = true;
     try {
       catalog = await call('listFleetGroups');
+      document.dispatchEvent(new CustomEvent('pokefleet:groups',{detail:{current,groups:catalog.groups}}));
       const c = catalog.capacity;
       document.querySelector('#desktop-group-budget').textContent = c.error || (catalog.enabled ? `此 LPM：已分配 ${c.allocated} / ${c.max} · 保留号 ${c.reserved} · 未分配 ${c.available}` : '当前为单组模式。设置默认组的固定名额后，即可添加更多车头。');
       const list = document.querySelector('#desktop-group-list');

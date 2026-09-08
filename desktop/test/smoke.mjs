@@ -112,6 +112,18 @@ try{
  await ui.locator('#live-dashboard').waitFor();
  assert.equal(await ui.locator('#live-dashboard .account-tile').count(),1);
  await ui.screenshot({path:path.join(root,'qa/live-run.png')});
+ // Twenty-account projection fixture; never dispatches or changes the engine.
+ await ui.evaluate(original=>{
+   const f=structuredClone(original);f.taskSummary='Raid · 界面测试数据';f.cursor=20;f.poolTotal=100;f.batch.size=20;f.batch.activatedCount=20;
+   f.batch.accounts=Array.from({length:20},(_,i)=>({id:i+1,index:i+1,label:'QA '+String(i+1).padStart(2,'0'),display:'测试账号 '+(i+1)}));
+   f.battleProgress={type:'raider',done:15,total:20,required:20,battling:3,catching:2,active:5,unknown:0,errors:0,checkCount:12,lastSuccessAt:Date.now(),tail:{deadline:Date.now()+120000,targets:[16,17,18,19,20].map(cid=>({cid,released:false}))},rows:f.batch.accounts.map((a,i)=>({cid:a.id,taskId:String(a.id),state:i<15?'done':'active',activity:i<15?'settled':i<18?'battle':'catching',reason:i<15?'Paused':i<18?'Battle in progress...':'Catching raid boss...'}))};
+   document.dispatchEvent(new CustomEvent('pokefleet:fleet',{detail:f}));
+ },beforeCrash);
+ assert.equal(await ui.locator('#live-dashboard .account-tile').count(),20);
+ assert.equal(await ui.locator('#live-dashboard .metric-catching strong').innerText(),'2');
+ for(const theme of ['light','dark']){await ui.evaluate(t=>document.documentElement.dataset.theme=t,theme);await ui.screenshot({path:path.join(root,'qa','live-preview-'+theme+'.png')});}
+ await ui.evaluate(f=>{document.documentElement.dataset.theme='light';document.dispatchEvent(new CustomEvent('pokefleet:fleet',{detail:f}));},beforeCrash);
+
 
  await navigate('inventory');await navigate('settings');await navigate('console');
  assert.equal((await ui.evaluate(()=>chrome.runtime.sendMessage({cmd:'getFleet'}))).data.id,beforeCrash.id);

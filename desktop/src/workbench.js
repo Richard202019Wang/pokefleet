@@ -53,7 +53,7 @@ export function installWorkbench() {
   const stamps=card('plan-stamps',sections.tasks,'集章','领取奖励与盖满站点是两种目标；请按需要选择。');
   const research=card('plan-research',sections.tasks,'研究任务');
   const timing=card('plan-timing',sections.finish,'时间上限与节奏','集章按完成状态运行时，这里的挂机时长是上限。');
-  const battle=card('plan-battle',sections.finish,'Raid / Max 收队');
+  const battle=card('plan-battle',sections.finish,'Raid / Max 收队');timing.before(battle);
   const failure=card('plan-failure',sections.finish,'异常与无人值守');
   const windowCard=card('plan-window',sections.finish,'执行时段');
   let previous=tasks;
@@ -116,7 +116,7 @@ export function installWorkbench() {
 }
 
 export function finishWorkbenchSetup(){
-  const groups=$('desktop-groups');if(groups)$('run-current').before(groups);
+  const groups=$('desktop-groups');if(groups){const fold=el('details','run-group-management');fold.id='run-group-management';fold.append(el('summary',null,'管理车头分组与固定名额'),groups);$('run-current').after(fold);}
 }
 
 export function organizeSettings(){

@@ -31,7 +31,7 @@ try {
   await ui.waitForFunction(() => document.querySelector('#view-main')?.hidden === false);
   const windowId = await app.evaluate(() => global.__pfTest.getConsole().id);
   // Configure both groups through the actual form; no extra native windows.
-  await ui.locator('.desktop-navigation [data-open="console"]').click(); await ui.locator('#desktop-group-editor').evaluate(e => e.open = true);
+  await ui.locator('.desktop-navigation [data-open="console"]').click(); await ui.locator('#run-group-management').evaluate(e => e.open = true); await ui.locator('#desktop-group-editor').evaluate(e => e.open = true);
   await until(async () => (await ui.locator('#desktop-group-name').inputValue()) !== '', 'group editor ready');
   await ui.locator('#desktop-group-name').fill('第一车'); await ui.locator('#desktop-group-slots').fill('10'); await ui.locator('#desktop-group-save').click();
   await ui.waitForFunction(() => document.querySelector('#desktop-group-message').textContent.includes('已保存'));

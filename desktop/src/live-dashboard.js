@@ -42,6 +42,11 @@ export function createLiveBoard(host,{compact=false}={}){
   };
 }
 export function installLiveDashboard(){
+  const groupSelect=node('select');groupSelect.id='run-group-select';groupSelect.setAttribute('aria-label','当前工作组');
+  const initial=node('option',null,'默认组');initial.value='default';groupSelect.append(initial);$('run-edit').before(groupSelect);
+  document.addEventListener('pokefleet:groups',e=>{const {current,groups}=e.detail;const signature=JSON.stringify(groups.map(g=>[g.id,g.name]));if(groupSelect.dataset.signature!==signature){groupSelect.dataset.signature=signature;groupSelect.replaceChildren(...groups.map(g=>{const option=node('option',null,g.name);option.value=g.id;return option;}));}groupSelect.value=current;});
+  groupSelect.onchange=()=>pfDesktop.call('groups.select',{id:groupSelect.value});
+
   const host=node('section');host.id='live-dashboard';$('run-current').prepend(host);const update=createLiveBoard(host);
   document.addEventListener('pokefleet:fleet',e=>update(e.detail));
   const original=$('fleet-status'),fold=node('details','run-technical');fold.append(node('summary',null,'批次详情与完整诊断'));original.before(fold);fold.append(original);
@@ -50,7 +55,7 @@ export function installLiveDashboard(){
   function render(){
     const list=$('live-events-list'),atBottom=list.scrollHeight-list.scrollTop-list.clientHeight<40,oldScroll=list.scrollTop;
     const rows=mode==='error'?logs.filter(l=>['warn','error'].includes(l.level)):logs;
-    const merged=[];for(const l of rows){if(mode!=='all'&&/^战斗状态：/.test(l.text??'')){let prior=merged.at(-1);if(prior?.poll){prior.line=l;prior.count++;continue;}merged.push({line:l,count:1,poll:true});}else merged.push({line:l,count:1});}
+    const merged=[];for(const l of rows){if(mode!=='all'&&/^(战斗状态：|到时收尾：)/.test(l.text??'')){let prior=merged.at(-1);if(prior?.poll){prior.line=l;prior.count++;continue;}merged.push({line:l,count:1,poll:true});}else merged.push({line:l,count:1});}
     list.replaceChildren(...merged.slice(-120).map(({line,count,poll})=>{const d=node('details','event-row');d.dataset.level=line.level||'info';const s=node('summary');const time=node('time',null,new Date(line.ts||Date.now()).toLocaleTimeString());const text=String(line.text||'');
       const brief=poll?`战斗状态检查 · ${count} 次`:text.length>100?text.slice(0,100)+'…':text;s.append(time,node('span','event-dot',line.level==='error'?'!':line.level==='warn'?'!':'·'),node('span','event-title',brief));d.append(s,node('p',null,text));return d;}));
     if(!merged.length)list.append(node('p','event-empty',mode==='error'?'当前没有异常':'运行后显示关键事件'));

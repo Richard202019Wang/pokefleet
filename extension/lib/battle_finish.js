@@ -61,7 +61,7 @@ export function evaluateBattleTail(previous, summary, cfg, now = Date.now()) {
   });
   const startedAt = previous?.startedAt ?? now;
   const deadline = previous?.deadline ?? startedAt + cfg.tailMaxMs;
-  return { startedAt, deadline, initialized: true, waitForBattle, required,
+  return { signature: previous?.signature, startedAt, deadline, initialized: true, waitForBattle, required,
     doneAtStart: previous?.doneAtStart ?? (reliable ? summary.done : null), targets,
     ready: targets.every(target => target.released), expired: now >= deadline };
 }
