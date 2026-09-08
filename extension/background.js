@@ -29,7 +29,8 @@ import * as inventoryCapture from './lib/inventory_capture.js';
 import * as inventoryDrive from './lib/inventory_drive.js';
 import { createInventoryActions } from './lib/inventory_actions.js';
 import { createBatchCandy } from './lib/fleet_candy.js';
-import { updateAccountItems } from './lib/inventory_db.js';
+import { updateAccountItems, getAccounts } from './lib/inventory_db.js';
+import { createCapacityCandy } from './lib/capacity_candy.js';
 import { mapConcurrent } from './lib/util.js';
 import {
   saveAuthCredentials, loadAuthCredentials, getAuthVaultStatus, clearAuthCredentials,
@@ -53,6 +54,8 @@ keep.installKeepGuard(api, {
   allowTaskControl: async (credentialId) => (await groups.anchors())
     .some((id) => Number(id) === Number(credentialId)),
 });
+
+const capacityCandy = createCapacityCandy({ storage: chrome.storage.local, getAccounts, api, keep, fleet, lock: operationLock, restoreToken });
 
 const TOKEN_KEY = 'pokefleet_token';
 const USER_KEY = 'pokefleet_user';
@@ -1659,6 +1662,11 @@ const handlers = {
   },
 
   async inventoryDriveStatus() { return inventoryDrive.driveStatus(); },
+  async inventoryCandyCapacityDefaults() { return capacityCandy.defaults(); },
+  async inventoryCandyCapacityPreview(args) { return capacityCandy.preview(args); },
+  async inventoryCandyCapacityStart(args) { return capacityCandy.start(args); },
+  async inventoryCandyCapacityStatus() { return capacityCandy.status(); },
+  async inventoryCandyCapacityStop() { const f = await fleet.getRawFleet(); if (f?.cfg.capacityCandy) return fleet.stopFleet({ waitForCleanup:false }); return { stopped:false }; },
   async inventoryCandyPrepare(args) { await restoreToken(); return inventoryActions.prepare(args); },
   async inventoryCandyUse(args) { await restoreToken(); return inventoryActions.use(args); },
   async inventoryCandyAcknowledge(args) { return inventoryActions.acknowledge(args); },
@@ -2384,7 +2392,7 @@ const LONG_COMMANDS = new Set([
   'refresh', 'getState', 'diagnose', 'batchActivate', 'batchDeactivate',
   'dispatchTask', 'stopTasks', 'importAccounts', 'retryFailed',
   'inventoryDriveAuthorize', 'inventoryDriveStart', 'inventoryDriveResume',
-  'inventoryCandyPrepare', 'inventoryCandyUse', 'inventoryCandyAcknowledge',
+  'inventoryCandyPrepare', 'inventoryCandyUse', 'inventoryCandyAcknowledge', 'inventoryCandyCapacityStart', 'inventoryCandyCapacityStop',
   'startInventoryOnly', 'stopInventoryCapture', 'captureOnlineInventory',
 ]);
 
@@ -2393,7 +2401,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   const cmd = msg?.cmd;
   if (!cmd || !Object.hasOwn(handlers, cmd)) return false;
   if (cmd.startsWith('inventoryCandy') && _sender.url?.split(/[?#]/)[0] !== chrome.runtime.getURL('inventory/dashboard.html')) {
-    sendResponse({ ok: false, error: '请从仓库中心的精灵详情使用 Candy' }); return false;
+    sendResponse({ ok: false, error: '请从仓库中心使用 Candy' }); return false;
   }
 
   if (msg.groupId && msg.groupId !== 'default' && ['saveSchedule','toggleSchedule'].includes(cmd)) { sendResponse({ ok: false, error: '预约属于默认组，请切换默认组管理；本组使用独立启动和停止' }); return false; }

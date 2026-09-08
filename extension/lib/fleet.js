@@ -640,6 +640,7 @@ function normalizeCfg(raw) {
   const cfg = { ...CFG_DEFAULTS, ...(raw ?? {}) };
   cfg.battleFinish = normalizeBattleFinish(raw?.battleFinish);
   cfg.inventoryOnly = raw?.inventoryOnly === true;
+  cfg.capacityCandy = raw?.capacityCandy === true;
   if (cfg.inventoryOnly) Object.assign(cfg, { taskTypes: [], anchorIds: [], anchorPlans: [], anchorTaskTypes: [],
     leaderPlanEnabled: false, leaderTaskTypes: [], tether: false, onboardEnabled: false,
     specialResearchEnabled: false, coordEnabled: false, soloEnabled: false, soloTaskTypes: [], leaderBundleEnabled: false });
@@ -2900,6 +2901,7 @@ async function phaseDispatch(fleet) {
   // 先按"角色 + taskType"批量解析配置（resolveDispatchItems 每次都要读 storage，
   // 别放进双重循环里逐个调），再按"号 → 任务"的顺序真正派发。
   const configOf = new Map();
+  const independentStampKeys = new Set();
   const crewIds = order.filter((id) => !planById.has(id) && !isLeader(id) && !isSolo(id));
 
   const optsFor = (source, presetIds, taskType, bundleConfigs = null) => {
@@ -2926,6 +2928,7 @@ async function phaseDispatch(fleet) {
       const opts = optsFor(soloSource, soloPresetIds, taskType, cfg.soloBundleConfigs);
       for (const it of await resolveWithPage(cfg, soloCrew, taskType, opts)) {
         configOf.set(`${it.id}:${taskType}`, it.config ?? null);
+        if (cfg.soloConfigSource !== 'inherit' && it.config?.rally_id) independentStampKeys.add(`${it.id}:${taskType}`);
       }
     }
     await deps.log('info',
@@ -2935,7 +2938,7 @@ async function phaseDispatch(fleet) {
 
   // 车头独立方案和主/副大号独立方案走同一套来源解析：可以使用 Bundle、指定预设、
   // 按号分配、服务端或只继承小号的“配置来源”，但任务清单与顺序始终是车头自己的。
-  const leaderOverrideKeys = new Set();
+
   if (leaderActive) {
     for (const taskType of cfg.leaderTaskTypes) {
       for (const item of await resolveWithPage(cfg, 
@@ -2945,7 +2948,7 @@ async function phaseDispatch(fleet) {
       )) {
         const key = `${item.id}:${taskType}`;
         configOf.set(key, item.config ?? null);
-        if (cfg.leaderConfigSource === 'bundle') leaderOverrideKeys.add(key);
+        if (cfg.leaderConfigSource !== 'inherit' && item.config?.rally_id) independentStampKeys.add(key);
       }
     }
     await deps.log('info',
@@ -2961,6 +2964,7 @@ async function phaseDispatch(fleet) {
         optsFor(source, presetIds, taskType, plan.bundleConfigs),
       )) {
         configOf.set(`${it.id}:${taskType}`, it.config ?? null);
+        if (plan.configSource !== 'inherit' && it.config?.rally_id) independentStampKeys.add(`${it.id}:${taskType}`);
       }
     }
   }
@@ -3045,7 +3049,7 @@ async function phaseDispatch(fleet) {
   }
 
   if (!hasPlannedTasks) {
-    if (cfg.inventoryOnly) {
+    if (cfg.inventoryOnly || cfg.capacityCandy) {
       const done = new Set(fleet.batch.inventoryDone ?? []);
       for (const id of fleet.batch.activated ?? []) {
         if (done.has(id)) continue;
@@ -3176,7 +3180,7 @@ async function phaseDispatch(fleet) {
 
       let taskConfig = configOf.get(key) ?? null;
       let stampPick = null;
-      if (taskType === 'stamp_rally' && cfg.stampAuto && !leaderOverrideKeys.has(key)) {
+      if (taskType === 'stamp_rally' && cfg.stampAuto && !independentStampKeys.has(key)) {
         const picked = await resolveStampConfig(credId, cfg);
         if (picked.done) {
           await deps.log('info', picked.offline
@@ -3493,13 +3497,13 @@ async function phaseSoak(fleet) {
     try {
       const tasks = await deps.api.listTasks({ timeoutMs: Math.max(1, Math.min(10000, remain)) });
       if (!Array.isArray(tasks)) throw new Error('任务列表返回格式异常');
-      fleet = { ...fleet, batch: { ...fleet.batch, stampReadFailures: 0 } };
       if (stampWork) {
         const checked = await tickStampTasks(fleet, tasks, remain);
         fleet = checked.fleet;
         if (checked.error) { await failCurrentBatch(fleet, checked.error, { retry: false }); return; }
         stampsDone = checked.done;
       }
+      fleet = { ...fleet, batch: { ...fleet.batch, stampReadFailures: 0 } };
       const byId = new Map(tasks.map(t => [String(t.id), t]));
       const othersDone = fleet.batch.taskIds.every(id => {
         if (Object.hasOwn(fleet.batch.stampOwners ?? {}, String(id))) return true;
@@ -3551,7 +3555,10 @@ async function phaseBattleSoak(fleet, stampsDone = true) {
   const protectedNow = await keep.protectedIds();
   const excludedNow = new Set([...protectedNow, ...fleet.cfg.anchorIds].map(Number));
   const targets = fleet.batch.battleMonitor.targets.filter(row => !excludedNow.has(Number(row.cid)));
-  if (!targets.length) return finish('本批已无需要监控的非保留小号');
+  if (!targets.length) {
+    if (stampsDone) return finish('本批已无需要监控的非保留小号');
+    return transition(fleet.id, { ...fleet, message: '战斗监控已结束，等待集章目标完成' }, timewin.timerWake(fleet.cfg, fleet.soakClock, STAMP_POLL_MS));
+  }
   fleet = { ...fleet, batch: { ...fleet.batch, battleMonitor: { ...fleet.batch.battleMonitor, targets } } };
   let tasks = [], readError = '';
   try {

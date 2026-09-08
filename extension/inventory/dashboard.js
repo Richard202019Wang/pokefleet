@@ -1,3 +1,5 @@
+import { installCapacity } from './capacity.js';
+import { capacityHealth } from '../lib/inventory_capacity.js';
 import {
   getAccounts, getAccountPokemonPage, searchPokemonPage, inventoryStats, clearInventoryIndex,
   setBackupDirectory, getBackupDirectory, backupAll, restoreFromDirectory, replaceAccountSnapshot,
@@ -11,6 +13,7 @@ import { desktopRestoreDirectory, desktopArchiveWriter } from '../lib/desktop_fi
 const $ = (id) => document.getElementById(id);
 const PAGE_SIZE = 60;
 let accounts = [];
+let renderCapacity = () => {};
 let locationAssets = [];
 let excludedCredentialIds = [];
 const EXCLUDE_KEY = 'pokefleet_inventory_excluded_accounts_v1';
@@ -148,6 +151,8 @@ function accountCard(account) {
   if (!itemKnown) item.title = 'LPM 本次没有返回真实道具背包占用量；不会把其他 Inventory 资源相加猜测';
   storage.append(poke, document.createTextNode(' · '), item, node('div', 'muted', `${account.pokemonIndexed ?? 0} 只已索引 · ${timeLabel(account.capturedAt)}`));
   body.append(storage);
+  const cap = capacityHealth(account);
+  if (cap.pokemonFull || cap.itemFull) body.append(node('div', 'capacity-account-warning', [cap.pokemonFull ? '精灵仓库已满' : '', cap.itemFull ? '道具背包已满' : ''].filter(Boolean).join(' · ')));
   card.append(avatar, body);
   card.addEventListener('click', () => showAccount(account.credentialId, 1));
   return card;
@@ -477,6 +482,7 @@ async function runFinder(page = 1, { scroll = true } = {}) {
 async function refresh() {
   const [rows, stats, status] = await Promise.all([getAccounts(), inventoryStats(), send({ cmd: 'getInventoryOverview' })]);
   accounts = rows;
+  renderCapacity();
   $('account-count').textContent = stats.accounts.toLocaleString();
   $('pokemon-count').textContent = stats.pokemon.toLocaleString();
   $('health-count').textContent = rows.filter((row) => effectiveAccountHealth(row) === 'healthy').length.toLocaleString();
@@ -741,3 +747,6 @@ chrome.runtime.onMessage.addListener(message => {
   }
 });
 setInterval(() => { if (!document.hidden) void refresh().catch(() => {}); }, 5000);
+
+renderCapacity = installCapacity({ getAccounts: () => accounts, refresh, send, showAccount });
+renderCapacity();

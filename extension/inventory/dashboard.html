@@ -26,9 +26,11 @@
       <div><strong id="health-count">0</strong><span>Healthy</span></div>
     </section>
 
+    <button id="capacity-warning" class="capacity-warning" hidden><span id="capacity-warning-text"></span></button>
     <nav>
       <button class="nav active" data-view="accounts">Account Health</button>
       <button class="nav" data-view="finder">Smart Finder</button>
+      <button class="nav" data-view="capacity">道具空间整理</button>
       <button class="nav" data-view="backup">备份与存储</button>
     </nav>
 
@@ -109,6 +111,7 @@
       <div id="pokemon-list" class="pokemon-grid"></div>
     </section>
 
+    <section id="view-capacity" class="view" hidden></section>
     <section id="view-backup" class="view backup" hidden>
       <article class="panel">
         <h2>浏览器存储</h2>
@@ -150,7 +153,7 @@
         <button id="archive-restore">从下载的备份包恢复</button>
         <input id="archive-file" type="file" accept=".zip,application/zip" hidden>
         <p id="archive-state" class="muted" role="status">备份不包含密码或 Token；恢复不覆盖本地更新的数据。</p>
-        <a href="help.html#wps" target="_blank">WPS 备份与恢复说明</a>
+
       </article>
       <article class="panel capture-controls">
         <h2>后台采集节奏</h2>

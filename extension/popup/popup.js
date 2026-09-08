@@ -1,3 +1,4 @@
+import { installConfigAssistant } from './config_assistant.js';
 import { askName, withButtons } from './dialogs.js';
 'use strict';
 
@@ -4856,7 +4857,7 @@ function applyFleetSnapshot(snapshot) {
   snapshot = migrateLegacyTaskIds(snapshot);
   // Old pages lack Candy fields: restore safe defaults instead of inheriting the
   // previous page's enabled/execute state. Only the new add-on is reset here.
-  snapshot = { ...Object.fromEntries(Object.entries(defaultFleetSnapshot ?? {}).filter(([k]) => k.startsWith('fleet-candy-') || k.startsWith('fleet-battle-') || k === 'fleet-window-prelogin')), ...snapshot };
+  snapshot = { ...Object.fromEntries(Object.entries(defaultFleetSnapshot ?? {}).filter(([k]) => k.startsWith('fleet-candy-') || k.startsWith('fleet-battle-') || ['fleet-window-prelogin', 'fleet-stamp-end', 'fleet-stamp-notification', 'fleet-account-order'].includes(k))), ...snapshot };
   for (const slot of Object.keys(ANCHOR_SLOTS)) {
     const sourceName = anchorDef(slot).sourceName;
     for (const value of ['bundle', 'inherit', 'server', 'preset', 'assigned']) {
@@ -5192,7 +5193,7 @@ async function refreshStampRallies() {
 
 /** 集章面板只在勾了「集章」时出现；rally_id 由引擎按号现算，这里只给策略开关。 */
 function renderFleetStamp() {
-  const on = !!document.querySelector('#panel-fleet input[value="stamp_rally"]:checked');
+  const on = !!document.querySelector('#tab-fleet input[value="stamp_rally"]:checked');
   $('fleet-stamp-row').hidden = !on;
   $('fleet-stamp-hint-row').hidden = !on;
   $('fleet-stamp-pick-row').hidden = !on;
@@ -5369,6 +5370,8 @@ function renderFleetRange() {
 }
 
 function bindFleet() {
+  installConfigAssistant({ capture: captureFleetSnapshot, apply: applyFleetSnapshot, elements: fleetFormEls, fieldKey: fleetFormKey,
+    accounts: () => S.credentials, validate: buildRunnableCfg, save: () => { saveActiveSymPage(); saveFleetForm(); }, download: downloadText, toast, tasks: TASK_TYPES });
   buildCandyControls();
   renderCandyControls();
   $('fleet-candy-addon').addEventListener('change', renderCandyControls);
