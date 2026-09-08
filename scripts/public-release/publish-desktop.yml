@@ -19,4 +19,6 @@ jobs:
       - name: Verify and publish installer assets
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 publish.py
+        run: |
+          python3 test_publish.py
+          python3 publish.py

@@ -108,15 +108,18 @@ def publish(request):
         for name in ['latest.yml', 'latest-mac.yml']:
             if not re.search(r'^version:\s*[\'"]?' + re.escape(version) + r'[\'"]?\s*$', (assets/name).read_text(), re.M):
                 raise ValueError('Update manifest version mismatch')
-        previous = gh('api', f'repos/{REPOSITORY}/releases/tags/{tag}', allow_missing=True)
-        if previous and not json.loads(previous)['draft']:
+        previous = gh('release', 'view', tag, '--repo', REPOSITORY, '--json', 'isDraft,databaseId', allow_missing=True)
+        if previous and not json.loads(previous)['isDraft']:
             raise ValueError('This version is already published; never overwrite a public version')
         notes = root / 'release-notes.md'
         notes.write_text(request['notes'], encoding='utf-8')
         if not previous:
             gh('release', 'create', tag, '--repo', REPOSITORY, '--title', f'PokeFleet Desktop {version}', '--notes-file', str(notes), '--draft')
         gh('release', 'upload', tag, '--repo', REPOSITORY, '--clobber', *[str(assets/name) for name in sorted(expected)])
-        draft = json.loads(gh('api', f'repos/{REPOSITORY}/releases/tags/{tag}'))
+        release_id = json.loads(gh('release', 'view', tag, '--repo', REPOSITORY, '--json', 'databaseId'))['databaseId']
+        if not isinstance(release_id, int) or release_id < 1:
+            raise ValueError('Invalid draft release ID')
+        draft = json.loads(gh('api', f'repos/{REPOSITORY}/releases/{release_id}'))
         uploaded = {a['name']: a['size'] for a in draft['assets']}
         if uploaded != {name: info['size'] for name, info in expected.items()}:
             raise ValueError('Uploaded asset list does not match the verified build')

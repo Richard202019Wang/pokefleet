@@ -67,7 +67,7 @@ def publish(directory):
             raise RuntimeError('发布包或配套文件不完整，请重新下载两份文件；本包无需从临时构建下载。')
     if any(not (directory / 'assets' / name).is_file() for name in index['assets']):
         run = index['source_run']
-        commit = index['source_commit']
+        commit = index.get('branch_commit', index['source_commit'])
         if not isinstance(run, int) or not re.fullmatch(r'[0-9a-f]{40}', commit):
             raise RuntimeError('构建来源不匹配')
         build = json.loads(gh('api', f'repos/{OWNER}/pokefleet/actions/runs/{run}').stdout)
