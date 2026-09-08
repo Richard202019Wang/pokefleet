@@ -9,6 +9,7 @@
  * 注意 error 是对象而非字符串。
  */
 
+import { retryAfterMs } from './import_timing.js';
 import { delay } from './util.js';
 import { withRequestDeadline } from './request_deadline.js';
 
@@ -183,7 +184,9 @@ export class LpmApi {
     if (!res.ok || json?.success === false) {
       const err = json?.error;
       const message = (typeof err === 'string' ? err : err?.message) || `HTTP ${res.status}`;
-      throw new ApiError(message, { status: res.status, code: err?.code });
+      const failure = new ApiError(message, { status: res.status, code: err?.code });
+      failure.retryAfterMs = Math.max(retryAfterMs(res.headers?.get?.('retry-after')), retryAfterMs(err?.retry_after));
+      throw failure;
     }
 
     return json?.data !== undefined ? json.data : json;

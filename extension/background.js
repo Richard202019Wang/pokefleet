@@ -1,3 +1,4 @@
+import { normalizeImportGap, importRetryWait } from './lib/import_timing.js';
 /**
  * PokeFleet service worker —— 指令路由 + 作业调度。
  *
@@ -65,9 +66,9 @@ const AUTH_RECOVERY_ALARM = 'pokefleet_auth_recovery';
 const AUTH_WATCHDOG_ALARM = 'pokefleet_auth_watchdog';
 const AUTH_RETRY_DELAYS_MS = [30_000, 60_000, 120_000, 300_000, 600_000];
 
-/** 加号限速：站点硬下限 60s，且打包扩展 alarm <30s 会被拉到 30s。默认与下限同为 60s（F6）。 */
+/** Sequential import pacing is user controlled; actual server rate limits override it. */
 const ADD_GAP_MS_DEFAULT = 60_000;
-const ADD_GAP_MS_MIN = 60_000;
+
 
 /**
  * 单步兜底：安全 alarm 必须排在 fetch 超时**之后**，否则每次长请求超时都会跟安全 alarm 抢跑。
@@ -781,7 +782,7 @@ async function processChunk(spec, job, items, start, count) {
       failures.push({
         ...spec.failureBase(item), error: info.message, kind: info.kind,
         retryable: info.retryable, temporary: info.temporary === true,
-        reasonLabel: info.reasonLabel, at: Date.now(),
+        reasonLabel: info.reasonLabel, retryAfterMs: Number(r.error?.retryAfterMs) || 0, at: Date.now(),
       });
       await log('warn', `✗ ${spec.label} [${spec.describe(item)}] 失败（${info.reasonLabel}）：${info.message}`);
     }
@@ -857,6 +858,10 @@ async function runJob(jobId) {
         return;
       }
 
+      if (spec.gated && job.retryNotBefore > Date.now()) {
+        await chrome.alarms.create(JOB_ALARM_PREFIX + jobId, { when: job.retryNotBefore, persistAcrossSessions: true });
+        return;
+      }
       const chunkStart = job.cursor;
       const chunkCount = Math.min(job.chunkSize, job.total - chunkStart);
 
@@ -932,19 +937,21 @@ async function runJob(jobId) {
         // 失败记录本身就带账号信息，直接用它。
         const who = fail.label || fail.username || fail.item || '该账号';
         if (fail.retryable !== false && tried < perItemMax) {
-          const waitSec = Math.round(fresh.gapMs / 1000);
+          const waitMs = importRetryWait(fresh.gapMs, fail, tried);
+          const waitSec = waitMs / 1000;
           await log('warn',
             `↻ ${who} 第 ${tried}/${perItemMax} 次失败（${fail.reasonLabel}），`
             + `${waitSec}s 后重试同一个账号`);
           await updateJob(jobId, {
             itemAttempt: tried + 1,
+            retryNotBefore: Date.now() + waitMs,
             attemptedAt: null,
             lastStepAt: Date.now(),
             state: 'waiting',
             message: `重试 ${tried + 1}/${perItemMax}：${who}（等待 ${waitSec}s）`,
           });
           await chrome.alarms.create(JOB_ALARM_PREFIX + jobId, {
-            when: Date.now() + fresh.gapMs, persistAcrossSessions: true,
+            when: Date.now() + Math.max(50, waitMs), persistAcrossSessions: true,
           });
           return;   // cursor 不动，下一个 alarm 还跑这个号
         }
@@ -974,9 +981,11 @@ async function runJob(jobId) {
 
       if (spec.gated) {
         // 用同名 alarm 覆盖重排到"下一步"（F1 第三层），然后让出等 alarm 唤醒。
-        const waitSec = Math.round(fresh.gapMs / 1000);
-        await updateJob(jobId, { ...patch, state: 'waiting', message: `等待限速 ${waitSec}s（${newCursor}/${fresh.total}）` });
-        await chrome.alarms.create(JOB_ALARM_PREFIX + jobId, { when: Date.now() + fresh.gapMs, persistAcrossSessions: true });
+        const waitMs = Math.max(fresh.gapMs, ...result.failures.map(f => importRetryWait(fresh.gapMs, f, fresh.itemAttempt)));
+        const waitSec = waitMs / 1000;
+        await updateJob(jobId, { ...patch, retryNotBefore: Date.now() + waitMs, state: 'waiting', message: `${waitMs > fresh.gapMs ? '服务端要求等待' : '导入间隔'} ${waitSec}s（${newCursor}/${fresh.total}）` });
+        if (waitMs === 0) continue;
+        await chrome.alarms.create(JOB_ALARM_PREFIX + jobId, { when: Date.now() + Math.max(50, waitMs), persistAcrossSessions: true });
         await operationLock.renewOperation(`job:${jobId}`);
         return;
       }
@@ -1158,7 +1167,7 @@ async function rehydrate() {
     const existing = await chrome.alarms.get(name);
     if (existing) continue;
     const base = job.attemptedAt ?? job.lastStepAt ?? Date.now();
-    const when = Math.max(Date.now() + 1000, base + (job.gapMs ?? 0));
+    const when = Math.max(Date.now() + 1000, job.retryNotBefore ?? 0, base + (job.gapMs ?? 0));
     await chrome.alarms.create(name, { when, persistAcrossSessions: true });
     await log('info', `恢复作业 ${job.id}（${job.state}），已重排唤醒 alarm`);
   }
@@ -1347,7 +1356,7 @@ async function appendProfileRow(credentialId, gameName) {
 }
 
 async function startImportJob(rows, gapMs, itemAttempts) {
-  const gap = Math.max(ADD_GAP_MS_MIN, Number(gapMs) || ADD_GAP_MS_DEFAULT);
+  const gap = normalizeImportGap(gapMs, ADD_GAP_MS_DEFAULT);
   const attempts = Math.max(1, Math.min(ITEM_ATTEMPTS_MAX,
     Number(itemAttempts) || ITEM_ATTEMPTS_DEFAULT));
   const job = await startJob('import', rows, {
@@ -1359,7 +1368,7 @@ async function startImportJob(rows, gapMs, itemAttempts) {
     },
   });
   await log('info',
-    `批量导入已建立：${rows.length} 个账号，间隔 ${Math.round(gap / 1000)}s`
+    `批量导入已建立：${rows.length} 个账号，间隔 ${gap / 1000}s`
     + `${attempts > 1 ? `，每个号最多试 ${attempts} 次` : ''}`);
   return job;
 }
@@ -1796,7 +1805,7 @@ const handlers = {
     if (skippedDuplicate || skippedExisting) {
       await log('info', `导入预处理：去重 ${skippedDuplicate} 个，跳过已存在 ${skippedExisting} 个，实际导入 ${prepared.length} 个`);
     }
-    const job = await startImportJob(prepared, gapMs);
+    const job = await startImportJob(prepared, gapMs, itemAttempts);
     return { jobId: job.id, total: prepared.length, skippedDuplicate, skippedExisting };
   },
 

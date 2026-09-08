@@ -92,7 +92,7 @@ const TERMINAL_STATES = new Set(['done', 'stopped', 'error']);
 const POOL_SIZE = 30;          // 600px 视口 20 行 + overscan
 const LOG_MAX = 500;
 const IMPORT_PREVIEW_MAX = 150;
-const MIN_GAP_SEC = 60;        // 站点加号限速硬下限，与 background 口径一致
+
 
 let ROW_H = 30;                // init() 时从 CSS --row-h 读取，单一来源
 
@@ -1211,8 +1211,8 @@ function parseImportText() {
 }
 
 function effectiveGapSec() {
-  const v = Math.floor(+$('import-gap').value || 0);
-  return Math.min(3600, Math.max(MIN_GAP_SEC, v));
+  const v = Number($('import-gap').value);
+  return Number.isFinite(v) ? Math.min(86400, Math.max(0, v)) : 90;
 }
 
 function renderImportInfo() {
@@ -1227,11 +1227,8 @@ function renderImportInfo() {
     : '粘贴账号数据后自动解析';
 
   const gapSec = effectiveGapSec();
-  const clamped = (+$('import-gap').value || 0) < MIN_GAP_SEC;
   $('import-eta').textContent = rows.length > 1
-    ? `预计耗时 ${fmtDuration((rows.length - 1) * gapSec)}${
-        clamped ? `（间隔按站点下限 ${MIN_GAP_SEC}s 计）` : ''}`
-    : '';
+    ? `间隔合计 ${fmtDuration((rows.length - 1) * gapSec)} · 另计请求耗时` : '';
 
   const inv = $('import-invalid');
   if (invalid.length) {
@@ -1300,7 +1297,8 @@ function bindImport() {
     timer = setTimeout(parseImportText, 150);
   });
   // 间隔只影响 ETA，改密码可见性只影响预览表，都不必重新解析全文
-  $('import-gap').addEventListener('input', renderImportInfo);
+  $('import-gap').addEventListener('input', () => { renderImportInfo(); if ($('import-gap').validity.valid && $('import-gap').value !== '') chrome.storage.local.set({pokefleet_import_gap_sec: effectiveGapSec()}); });
+  chrome.storage.local.get('pokefleet_import_gap_sec').then(got => { if (Number.isFinite(got.pokefleet_import_gap_sec)) $('import-gap').value = got.pokefleet_import_gap_sec; renderImportInfo(); });
   $('import-showpw').addEventListener('change', renderImportTable);
 
   // 表格导入：解析成三列后回填到文本框，之后完全走原来那条解析/预览/导入链路，
@@ -4349,7 +4347,9 @@ function renderFleet() {
 function renderFleetSoak() {
   const f = S.fleet;
   const el = $('fleet-st-soak');
-  if (f?.phase === 'await_window') {
+  if (f?.phase === 'soak' && f.battleProgress?.tail) {
+    el.textContent = `收尾剩余 ${fmtCountdown(f.battleProgress.tail.deadline - Date.now())}`;
+  } else if (f?.phase === 'await_window') {
     el.textContent = f.preloginUntil ? `待开工 ${fmtCountdown(f.preloginUntil - Date.now())} · 未派任务` : '等待允许时段 · 未派任务';
   } else if (f?.phase === 'soak' && f.soakClock?.paused) {
     el.textContent = `已暂停 · 剩余 ${fmtCountdown(f.soakClock.remainingMs)}${f.soakClock.until ? ` · ${new Date(f.soakClock.until).toLocaleTimeString()} 恢复` : ''}`;
@@ -4605,6 +4605,10 @@ function collectBattleFinish() {
     confirmMs: (+$('fleet-battle-confirm').value || 3) * 1000,
     observeOnly: $('fleet-battle-observe').checked,
     waitForBattle: $('fleet-battle-wait').checked,
+    tailEnabled: $('fleet-battle-tail-on').checked,
+    tailThresholdKind: $('fleet-battle-tail-kind').value,
+    tailThresholdValue: Number($('fleet-battle-tail-value').value),
+    tailMaxMs: Number($('fleet-battle-tail-min').value) * 60000,
   };
 }
 
@@ -4616,12 +4620,15 @@ function renderBattleControls() {
   $('fleet-soak-min').disabled = active && !cfg.observeOnly;
   $('fleet-battle-timeout').disabled = cfg.observeOnly;
   $('fleet-battle-max-min').disabled = cfg.observeOnly || !cfg.timeoutEnabled;
+  $('fleet-battle-tail').hidden = cfg.observeOnly || !cfg.timeoutEnabled;
+  $('fleet-battle-tail-settings').hidden = !cfg.tailEnabled;
+  $('fleet-battle-tail-value').max = cfg.tailThresholdKind === 'percent' ? '100' : '10000';
   $('fleet-battle-value').disabled = !cfg.thresholdEnabled;
   $('fleet-battle-kind').disabled = !cfg.thresholdEnabled;
   $('fleet-battle-value').max = cfg.thresholdKind === 'percent' ? '100' : '10000';
   $('fleet-battle-hint').textContent = cfg.observeOnly
     ? '仅展示状态判定，不触发提前收队；使用上方“挂机(分)”作为本批时间。'
-    : `${cfg.thresholdEnabled ? '达到设定人数／比例' : '整组全部满足'}后复核收队；${cfg.timeoutEnabled ? '时间上限从本批派发完成开始，时间与状态先满足哪个就收队。' : '无时间上限，可随时手动停止。'}`;
+    : `${cfg.thresholdEnabled ? '达到设定人数／比例' : '整组全部满足'}后复核收队；${cfg.timeoutEnabled ? cfg.tailEnabled ? '到时进入保护收尾，最长收尾等待到期后强制收队。' : '到达时间上限立即收队。' : '无时间上限，可随时手动停止。'}`;
 }
 
 function collectFleetConfig(snapshot = null) {

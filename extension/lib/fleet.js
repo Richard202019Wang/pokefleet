@@ -19,7 +19,7 @@ import * as presets from './presets.js';
 import * as keep from './keep.js';
 import * as timewin from './windows.js';
 import { normalizeCandyConfig, validateCandyConfig } from './fleet_candy.js';
-import { BATTLE_TYPES, normalizeBattleFinish, evaluateBattleBatch, battleProgressText } from './battle_finish.js';
+import { BATTLE_TYPES, normalizeBattleFinish, evaluateBattleBatch, evaluateBattleTail, battleProgressText } from './battle_finish.js';
 import { chooseStampRally } from './stamp_policy.js';
 
 /** Independent state machines share the API, never caches, alarms or checkpoints. */
@@ -444,6 +444,7 @@ function publicFleet(fleet) {
     battleProgress: fleet.batch.battleMonitor?.summary ? {
       ...fleet.batch.battleMonitor.summary,
       nextCheckAt: fleet.batch.battleMonitor.nextCheckAt ?? null,
+      tail: fleet.batch.battleMonitor.tail ?? null,
       rows: fleet.batch.battleMonitor.summary.rows.map(row => ({ ...row, display: formatAccount(fleet, row.cid) })),
     } : null,
     stampProgress: { followers: Object.values(fleet.batch.stampFollowerChecks ?? {}).flatMap(checks => Object.entries(checks).map(([cid, row]) => ({ ...row, display: formatAccount(fleet, cid) }))), mode: fleet.cfg.stampEndMode, issues: (fleet.batch.stampIssues ?? []).map(i => ({ ...i, display: formatAccount(fleet, i.cid) })), done: fleet.batch.stampDone?.length ?? 0, total: Object.keys(fleet.batch.stampPolicies ?? {}).length },
@@ -1400,7 +1401,9 @@ async function runAdvance() {
         await holdForWindow(fleet, fleet.phase);
         return;
       }
-      if (['onboard','candy','tether','dispatch','soak'].includes(fleet.phase) && fleet.batch.activated?.length) {
+      if (['onboard','candy','tether','dispatch','soak'].includes(fleet.phase) && fleet.batch.activated?.length
+        && !(fleet.phase === 'soak' && fleet.cfg.battleFinish?.tailEnabled && !fleet.cfg.battleFinish?.observeOnly
+          && (fleet.batch.battleMonitor?.tail || soakRemaining(fleet) <= 0))) {
         const verified = await (deps.withSession ? deps.withSession(()=>recoverBatchSessions(fleet)) : recoverBatchSessions(fleet));
         if (!verified) return;
       }
@@ -3732,7 +3735,8 @@ async function tickStampTasks(fleet, tasks, remain) {
 async function phaseSoak(fleet) {
   fleet = await refreshSoakClock(fleet);
   const stampWork = hasStampWork(fleet.cfg);
-  if (fleet.cfg.battleFinish?.mode === 'status' && !stampWork) return phaseBattleSoak(fleet);
+  if (fleet.cfg.battleFinish?.mode === 'status' && (!stampWork || fleet.batch.battleMonitor?.tail
+    || soakRemaining(fleet) <= 0 && fleet.cfg.battleFinish.tailEnabled && !fleet.cfg.battleFinish.observeOnly)) return phaseBattleSoak(fleet, !stampWork);
   let remain = soakRemaining(fleet), allDone = false, stampsDone = !stampWork;
   if ((fleet.cfg.earlyExit || stampWork) && fleet.batch.taskIds.length && remain > 0) {
     try {
@@ -3782,12 +3786,16 @@ async function phaseBattleSoak(fleet, stampsDone = true) {
   const remaining = () => soakRemaining(fleet);
   const finish = async reason => {
     if (fleet.batch.stampIssues?.length) return failCurrentBatch(fleet, stampIssuesText(fleet), { retry: false });
+    if (!stampsDone && hasStampWork(fleet.cfg) && fleet.cfg.stampEndMode !== 'timer')
+      return failCurrentBatch(fleet, `${reason}；集章尚未确认目标完成`, { retry: false });
     await deps.log('info', `第 ${fleet.batchNo} 批：${reason}，开始正常收队（停任务 → 解编队 → 下号）`);
     if (fleet.cfg.windowEnabled) await windowEvent(fleet, '开始收队', reason);
     return transition(fleet.id, { ...fleet, phase: 'teardown', state: 'running', message: reason });
   };
-  if (remaining() <= 0) return finish('达到等待时间上限');
+  const tailAllowed = cfg.tailEnabled && !cfg.observeOnly;
+  if (remaining() <= 0 && !tailAllowed) return finish('达到等待时间上限');
   if (!fleet.batch.battleMonitor) {
+    if (remaining() <= 0) return finish('达到等待时间上限；旧断点缺少监控记录');
     // Older checkpoints cannot safely reconstruct the before-dispatch task boundary.
     if (!fleet.soakClock) fleet = await refreshSoakClock({ ...fleet,
       soakClock: { remainingMs: fleet.cfg.soakMs, updatedAt: Date.now(), paused: false } });
@@ -3802,9 +3810,22 @@ async function phaseBattleSoak(fleet, stampsDone = true) {
     return transition(fleet.id, { ...fleet, message: '战斗监控已结束，等待集章目标完成' }, timewin.timerWake(fleet.cfg, fleet.soakClock, STAMP_POLL_MS));
   }
   fleet = { ...fleet, batch: { ...fleet.batch, battleMonitor: { ...fleet.batch.battleMonitor, targets } } };
+  if (tailAllowed && remaining() <= 0 && !fleet.batch.battleMonitor.tail) {
+    fleet.batch.battleMonitor.tail = { startedAt: Date.now(), deadline: Date.now() + cfg.tailMaxMs };
+    if (!(await commitIfActive(fleet.id, fleet))) return;
+    await deps.log('info', `第 ${fleet.batchNo} 批已到时，进入保护收尾；最长再等 ${cfg.tailMaxMs / 60000} 分钟`);
+  }
+  const tail = fleet.batch.battleMonitor.tail;
+  if (tail && Date.now() >= tail.deadline) {
+    const pending = (tail.targets ?? []).filter(row => !row.released);
+    const details = pending.map(row => `${formatAccount(fleet, row.cid)}：${row.reason || '状态待确认'}`).join('；');
+    await deps.log('warn', `收尾等待达到上限：${details || '未取得可靠状态'}；开始强制收队`);
+    deps.pushSummary?.('warn', `第 ${fleet.batchNo} 批收尾超时`, details || '未取得可靠状态，执行严格收队。');
+    return finish('达到最长收尾等待上限');
+  }
   let tasks = [], readError = '';
   try {
-    tasks = await deps.api.listTasks({ noAuthRetry: true, timeoutMs: Math.max(1, Math.min(10000, remaining())) });
+    tasks = await deps.api.listTasks({ noAuthRetry: true, timeoutMs: Math.max(1, Math.min(10000, tail ? tail.deadline - Date.now() : remaining())) });
     if (!Array.isArray(tasks)) throw new Error('任务列表返回格式异常');
   } catch (err) {
     const info = deps.classifyFailure(err);
@@ -3826,6 +3847,25 @@ async function phaseBattleSoak(fleet, stampsDone = true) {
     if (!ids.has(String(tid))) ids.set(String(tid), tasks.find(t => String(t.id) === String(tid))?.id ?? tid);
   }
   fleet = { ...fleet, batch: { ...fleet.batch, taskIds: [...ids.values()], taskOwners: owners, battleMonitor: monitor } };
+  if (tailAllowed && remaining() <= 0) {
+    monitor.tail = evaluateBattleTail(old.tail, monitor.summary, cfg);
+    // A newly protected/anchor account must never remain in our cleanup wait set.
+    monitor.tail.targets = monitor.tail.targets.filter(row => !excludedNow.has(Number(row.cid)));
+    monitor.tail.ready = monitor.tail.targets.every(row => row.released);
+    fleet = { ...fleet, batch: { ...fleet.batch, battleMonitor: monitor } };
+    if (!(await commitIfActive(fleet.id, fleet))) return;
+    if (monitor.tail.ready) return finish('当前战斗与抓奖励已收尾');
+    const pending = monitor.tail.targets.filter(row => !row.released);
+    const nextCheckAt = Math.min(monitor.tail.deadline, Date.now() + (readError ? Math.max(cfg.pollMs, 10000) : cfg.confirmMs));
+    monitor.nextCheckAt = nextCheckAt;
+    const signature = JSON.stringify(pending.map(row => [row.cid, row.activity, row.reason]));
+    if (signature !== old.tail?.signature) {
+      monitor.tail.signature = signature;
+      await deps.log(readError ? 'warn' : 'info', `到时收尾：等待 ${pending.length} 个账号；${pending.map(row => `${formatAccount(fleet,row.cid)}：${row.reason}`).join('；')}`);
+    }
+    return transition(fleet.id, { ...fleet, state: 'waiting', message: `已到时 · 等待 ${pending.length} 个账号收尾`,
+      batch: { ...fleet.batch, battleMonitor: monitor } }, nextCheckAt);
+  }
   if (remaining() <= 0) return finish('达到等待时间上限');
   if (stampsDone && monitor.summary.confirmed && !cfg.observeOnly) return finish(`${battleProgressText(monitor.summary)}，复核通过`);
   const delayMs = readError ? Math.min(300000, Math.max(30000, cfg.pollMs) * 2 ** (monitor.failures - 1))

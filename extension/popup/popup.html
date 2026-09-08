@@ -355,8 +355,8 @@
           <div class="toolbar">
             <input id="import-file" type="file" accept=".xlsx,.xlsm,.csv,.tsv,.txt" hidden>
             <button id="btn-import-file" class="btn tiny" title="Excel 直接读，也支持 CSV / TSV / TXT">导入表格…</button>
-            <label class="inline-num" title="站点硬性下限 60 秒，低于将按 60 秒执行">间隔(秒)
-              <input id="import-gap" type="number" value="90" min="60" max="3600">
+            <label class="inline-num" title="上一个请求完成后的等待时间；0 秒立即继续。服务端限流时自动延后。">间隔(秒)
+              <input id="import-gap" type="number" value="90" min="0" max="86400" step="any">
             </label>
             <label class="inline-num" title="同一个账号最多试几次。加号失败率本来就高（上游繁忙、限速），一次不成就判死太浪费。每次重试同样等满限速间隔。">每号重试
               <input id="import-attempts" type="number" value="3" min="1" max="10">
@@ -589,16 +589,25 @@
             </select></label>
           </div>
           <div id="fleet-battle-settings" hidden>
-            <div class="dp-row"><label class="cb-label"><input id="fleet-battle-wait" type="checkbox">达到门槛后，等待正在战斗／重新加入战斗／抓奖励的账号结束</label></div>
+            <div class="dp-row"><label class="cb-label"><input id="fleet-battle-wait" type="checkbox">提前达标后保护战斗与抓奖励</label></div>
             <div class="dp-row">
-              <label class="cb-label"><input id="fleet-battle-timeout" type="checkbox" checked>最长等待</label>
+              <label class="cb-label"><input id="fleet-battle-timeout" type="checkbox" checked>时间上限</label>
               <label class="inline-num"><input id="fleet-battle-max-min" type="number" min="0.1" max="1440" step="0.1" value="15" aria-label="战斗最长等待分钟">分钟</label>
             </div>
             <div class="dp-row">
-              <label class="cb-label"><input id="fleet-battle-threshold" type="checkbox">完成达到门槛就收队</label>
+              <label class="cb-label"><input id="fleet-battle-threshold" type="checkbox">提前收队门槛</label>
               <input id="fleet-battle-value" type="number" min="1" max="10000" step="1" value="18" aria-label="战斗完成门槛">
               <select id="fleet-battle-kind" aria-label="战斗完成门槛单位"><option value="count">个账号</option><option value="percent">% 账号</option></select>
             </div>
+            <section id="fleet-battle-tail" class="tail-controls">
+              <div class="dp-row"><label class="cb-label"><input id="fleet-battle-tail-on" type="checkbox">到时保护收尾</label></div>
+              <div id="fleet-battle-tail-settings" hidden>
+                <div class="dp-row"><label class="inline-num">到时收尾门槛<input id="fleet-battle-tail-value" type="number" min="1" max="10000" step="1" value="18"></label><select id="fleet-battle-tail-kind" aria-label="到时收尾门槛单位"><option value="count">个账号</option><option value="percent">% 账号</option></select></div>
+                <div class="dp-row"><label class="inline-num">最长收尾等待（分）<input id="fleet-battle-tail-min" type="number" min="0.1" max="1440" step="0.1" value="5"></label></div>
+                <div class="tail-policy"><span>抓奖励保护</span><b>开启</b><span>固定等待名单</span><b>开启</b><span>状态异常重查</span><b>开启</b></div>
+                <details class="control-help"><summary>收尾规则与 Max 说明</summary><p>到时已满足门槛，只等当前抓奖励；未达门槛，还等当前战斗及后续抓奖励。名单固定，已收尾账号不重新加入；没有需要保护的账号就收队。超出最长收尾等待会强制收队并记录未结束账号。未知或读取失败不会视为已完成。Max 暂无已验证的抓奖励文字，陌生状态会保留到复核或收尾上限。</p></details>
+              </div>
+            </section>
             <div class="dp-row">
               <label class="inline-num">检查间隔(秒)<input id="fleet-battle-poll" type="number" min="5" max="300" step="1" value="15"></label>
               <label class="inline-num">复核间隔(秒)<input id="fleet-battle-confirm" type="number" min="1" max="60" step="1" value="3"></label>

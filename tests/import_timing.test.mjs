@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import { normalizeImportGap, retryAfterMs, importRetryWait } from '../extension/lib/import_timing.js';
+assert.equal(normalizeImportGap(0),0);assert.equal(normalizeImportGap(500),500);assert.equal(normalizeImportGap(undefined),90000);
+assert.throws(()=>normalizeImportGap(-1));assert.throws(()=>normalizeImportGap(NaN));
+assert.equal(retryAfterMs('120'),120000);assert.equal(retryAfterMs('Wed, 09 Sep 2026 00:00:00 GMT',Date.parse('2026-09-08T23:59:00Z')),60000);
+assert.equal(importRetryWait(0,{kind:'ratelimit',retryAfterMs:90000}),90000);
+assert.equal(importRetryWait(500,{kind:'ratelimit',error:'Only once every 60 seconds'}),60000);
+assert.equal(importRetryWait(0,{kind:'ratelimit'},2),60000);
+assert.equal(importRetryWait(2500,{kind:'upstream'}),2500);
+console.log('Import pacing: zero, fractional seconds, input validation and server backoff passed');
