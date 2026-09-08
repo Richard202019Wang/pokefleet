@@ -150,6 +150,14 @@ function accountCard(account) {
     `道具 ${itemKnown ? account.itemCount : '?'} / ${account.maxItemStorage ?? '?'}`);
   if (!itemKnown) item.title = 'LPM 本次没有返回真实道具背包占用量；不会把其他 Inventory 资源相加猜测';
   storage.append(poke, document.createTextNode(' · '), item, node('div', 'muted', `${account.pokemonIndexed ?? 0} 只已索引 · ${timeLabel(account.capturedAt)}`));
+  if (globalThis.pfDesktop) {
+    for(const [label,pct] of [['精灵容量',pokePct],['道具容量',itemPct]]) {
+      const meter=node('div','capacity-meter');meter.dataset.full=String(pct!=null&&pct>=95);
+      const bar=document.createElement('progress');bar.max=100;bar.setAttribute('aria-label',label);
+      if(pct!=null)bar.value=Math.max(0,Math.min(100,pct));else bar.value=0;
+      meter.append(node('span',null,`${label} · ${pct!=null?Math.round(pct)+'%':'待采集'}`),bar);storage.append(meter);
+    }
+  }
   body.append(storage);
   const cap = capacityHealth(account);
   if (cap.pokemonFull || cap.itemFull) body.append(node('div', 'capacity-account-warning', [cap.pokemonFull ? '精灵仓库已满' : '', cap.itemFull ? '道具背包已满' : ''].filter(Boolean).join(' · ')));

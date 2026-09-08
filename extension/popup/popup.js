@@ -445,6 +445,7 @@ async function hydrateLogs() {
   if (!resp.ok || !Array.isArray(resp.data)) return;
   S.logs = resp.data.slice(-LOG_MAX);
   const view = $('log-view');
+  document.dispatchEvent(new CustomEvent('pokefleet:logs',{detail:S.logs}));
   view.textContent = '';
   const frag = document.createDocumentFragment();
   for (const line of S.logs) frag.appendChild(buildLogLine(line));
@@ -1659,12 +1660,17 @@ function buildLogLine(line) {
   const tx = document.createElement('span');
   tx.className = 'log-tx';
   tx.textContent = line.text || '';
+  if (globalThis.pfDesktop && (line.text || '').length > 110) {
+    const detail=document.createElement('details'),summary=document.createElement('summary'),body=document.createElement('p');
+    summary.textContent=line.text.slice(0,110)+'…';body.textContent=line.text;detail.append(summary,body);tx.replaceChildren(detail);
+  }
   el.append(ts, tx);
   return el;
 }
 
 function onLogEvent(line) {
   S.logs.push(line);
+  document.dispatchEvent(new CustomEvent('pokefleet:logs',{detail:S.logs}));
   const view = $('log-view');
   const nearBottom = view.scrollHeight - view.scrollTop - view.clientHeight < 30;
 
@@ -4290,6 +4296,7 @@ function onFleetEvent(fleet) {
 /** 运行态面板：DOM 结构固定在 HTML 里，事件到达只改文本，不重建（U9 同款教训）。 */
 function renderFleet() {
   const f = S.fleet;
+  document.dispatchEvent(new CustomEvent('pokefleet:fleet', {detail:f}));
   const active = !!f && FLEET_ACTIVE_STATES.has(f.state);
   $('btn-fleet-start').disabled = active;
   $('btn-fleet-start').textContent = f?.canResume ? '登录后继续断点' : '检查并启动';
@@ -5573,6 +5580,7 @@ function init() {
   $('btn-clear-log').addEventListener('click', async () => {
     S.logs.length = 0;
     $('log-view').textContent = '';
+    document.dispatchEvent(new CustomEvent('pokefleet:logs',{detail:[]}));
     renderStatusbar();
     const resp = await send({ cmd: 'clearLog' });
     if (!resp.ok) toast(`清空后台日志失败：${resp.error}`);

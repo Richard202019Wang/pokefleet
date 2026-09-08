@@ -1,13 +1,14 @@
+import { installLiveDashboard, installWarehouseConsole } from './live-dashboard.js';
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const node = document.createElement(tag); if (cls) node.className = cls; if (text != null) node.textContent = text; return node; };
 const tabs = { run:'运行', jobs:'运行', fleet:'方案', presets:'方案', accounts:'账号', import:'账号', inventory:'账号' };
 export function installWorkbench() {
   // Move the existing controls, preserving IDs, event handlers and form serialization.
   const form=$('fleet-form'), host=$('tab-fleet'), original=[...form.children];
-  const heading=el('div','desktop-page-heading');heading.innerHTML='<div><span class="eyebrow">WORKSPACE / PLANS</span><h1>把下一轮安排好</h1><p>选择账号、编队和任务，检查后再启动。</p></div>';
+  const heading=el('div','desktop-page-heading');heading.innerHTML='<div><span class="eyebrow">WORKSPACE / PLANS</span><h1>轮换方案</h1><p>账号 · 编队 · 任务 · 收队</p></div>';
   host.prepend(heading);
   const run=el('section','tab workbench-run');run.id='tab-run';run.hidden=true;
-  run.innerHTML='<div class="desktop-page-heading"><div><span class="eyebrow">WORKSPACE / RUN</span><h1>运行总览</h1><p>当前 LPM 的进度、车头与收队状态。</p></div><div class="heading-actions"><button id="run-edit" class="btn">编辑方案</button><button id="run-stop" class="btn danger" disabled>停止本组</button></div></div><div id="run-empty" class="run-welcome"><div class="run-welcome-icon" aria-hidden="true">↗</div><h2>准备好下一轮</h2><p>从方案开始，确认账号范围和任务。每个分组的进度都会显示在这里。</p><button id="run-create" class="btn primary solid">前往方案</button></div><div id="run-current"></div><section id="run-recent" class="workbench-card"><h2>已保存的方案</h2><p class="muted">载入到草稿后检查，再决定何时启动。</p><div id="run-recent-list"></div></section>';
+  run.innerHTML='<div class="desktop-page-heading"><div><span class="eyebrow">WORKSPACE / RUN</span><h1>运行中心</h1><p>当前工作组 · 实时进度</p></div><div class="heading-actions"><button id="run-edit" class="btn">编辑方案</button><button id="run-stop" class="btn danger" disabled>停止本组</button></div></div><div id="run-empty" class="run-welcome"><div class="run-welcome-icon" aria-hidden="true">↗</div><h2>准备好下一轮</h2><p>从方案开始，确认账号范围和任务。每个分组的进度都会显示在这里。</p><button id="run-create" class="btn primary solid">前往方案</button></div><div id="run-current"></div><section id="run-recent" class="workbench-card"><h2>已保存的方案</h2><p class="muted">载入到草稿后检查，再决定何时启动。</p><div id="run-recent-list"></div></section>';
   $('view-main').append(run);
   const runTab=el('button','tab-btn','运行');runTab.dataset.tab='run';$('tabs').prepend(runTab);
   $('run-current').append($('fleet-status'));
@@ -110,6 +111,7 @@ export function installWorkbench() {
   form.addEventListener('input',updateSummary);form.addEventListener('change',updateSummary);
   setInterval(()=>{if(!document.hidden)updateSummary();},1000);
   updateSummary();updateTabs('run');
+  installLiveDashboard();
   return { go };
 }
 
@@ -133,6 +135,7 @@ export function organizeWarehouse(){
   const main=document.querySelector('main');
   const heading=el('div','desktop-page-heading');heading.innerHTML='<div><span class="eyebrow">WORKSPACE / INVENTORY</span><h1>仓库中心</h1><p>查库存、看容量，按需要整理道具和备份。</p></div>';
   main.prepend(heading);
+  installWarehouseConsole();
   for(const [view,label]of [['accounts','账号与容量'],['finder','精灵查找'],['capacity','道具整理'],['backup','备份与存储']])document.querySelector(`[data-view="${view}"]`).textContent=label;
   const filters=document.querySelector('.finder-filters');
   if(filters){
@@ -143,4 +146,13 @@ export function organizeWarehouse(){
   for(const button of document.querySelectorAll('main > nav .nav'))button.addEventListener('click',()=>sessionStorage.setItem('pf-warehouse-view',button.dataset.view));
   // Core listeners are installed after this module; restore once they are ready.
   addEventListener('load',()=>document.querySelector(`main > nav [data-view="${sessionStorage.getItem('pf-warehouse-view')||'accounts'}"]`)?.click());
+}
+
+// Move static, lengthy help behind disclosures; live messages and confirmations stay visible.
+export function compactExplanations(root=document){
+  for(const box of root.querySelectorAll('.workbench-card,.settings-grid>section,.desktop-inventory .panel')){
+    const paragraphs=[...box.querySelectorAll(':scope > p')].filter(p=>!p.id&&!p.querySelector('input,button,a,select')&&p.textContent.length>65);
+    if(!paragraphs.length)continue;
+    const detail=el('details','control-help');detail.append(el('summary',null,'使用说明'));box.append(detail);paragraphs.forEach(p=>detail.append(p));
+  }
 }

@@ -94,6 +94,10 @@ try{
  await ui.waitForFunction(()=>document.documentElement.dataset.theme==='light');
  await app.evaluate(({nativeTheme})=>{nativeTheme.themeSource='system';});
  await ui.evaluate(()=>pfAppearance.set('light'));
+ await detached.locator('#warehouse-split-toggle').click();
+ await detached.locator('#warehouse-console').waitFor();
+ await detached.screenshot({path:path.join(root,'qa/warehouse-split.png')});
+ await detached.locator('#warehouse-split-toggle').click();
  await detached.screenshot({path:path.join(root,'qa/warehouse-independent.png')});
  await detached.close();assert.equal((await app.windows()).length,2);
  assert.equal(await ui.evaluate(()=>globalThis.workspaceSentinel),123);
@@ -104,6 +108,11 @@ try{
  const blockedUpdate=await ui.evaluate(()=>pfDesktop.call('update.install'));
  assert.equal(blockedUpdate.phase,'downloaded');assert.ok(blockedUpdate.message.includes('轮换'));
  const beforeCrash=(await ui.evaluate(()=>chrome.runtime.sendMessage({cmd:'getFleet'}))).data;
+ await ui.evaluate(()=>document.querySelector('#tabs [data-tab="run"]').click());
+ await ui.locator('#live-dashboard').waitFor();
+ assert.equal(await ui.locator('#live-dashboard .account-tile').count(),1);
+ await ui.screenshot({path:path.join(root,'qa/live-run.png')});
+
  await navigate('inventory');await navigate('settings');await navigate('console');
  assert.equal((await ui.evaluate(()=>chrome.runtime.sendMessage({cmd:'getFleet'}))).data.id,beforeCrash.id);
  console.log('Checkpoint before crash:',beforeCrash.phase,beforeCrash.batch.taskCount);

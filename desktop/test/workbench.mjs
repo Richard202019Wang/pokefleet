@@ -57,5 +57,25 @@ export async function verifyWorkbench(page,qa){
   await page.locator('#fleet-tasks input[value="stamp_rally"]').uncheck();
   await page.locator('[data-plan-step="accounts"]').click();await page.locator('#fleet-account-order').selectOption('forward');
   await page.locator('.desktop-navigation [data-open="console"]').click();assert.equal(await page.locator('#tab-run').isVisible(),true);
+  await page.locator('.desktop-navigation [data-open="plans"]').click();
+  await page.locator('[data-plan-step="finish"]').click();
+  await page.locator('#fleet-battle-mode').selectOption('status');
+  await page.locator('#fleet-battle-tail-on').check();
+  await page.locator('#fleet-battle-tail-value').fill('18');
+  await page.locator('#fleet-battle-tail-min').fill('5');
+  assert.equal(await page.locator('#fleet-battle-tail-settings').isVisible(),true);
+  await page.locator('#scheme-save').click();
+  await page.waitForFunction(()=>document.querySelector('#scheme-save').dataset.saving!=='true');
+  await page.locator('#fleet-battle-tail-value').fill('7');
+  await page.locator('#scheme-load').click();
+  await page.waitForFunction(()=>document.querySelector('#fleet-battle-tail-value').value==='18');
+  await page.locator('#fleet-battle-mode').selectOption('timer');
+  await page.locator('.desktop-navigation [data-open="accounts"]').click();
+  await page.locator('[data-workbench-tab="import"]').click();
+  await page.locator('#import-gap').fill('0.5');
+  await page.waitForFunction(async()=>(await chrome.storage.local.get('pokefleet_import_gap_sec')).pokefleet_import_gap_sec===0.5);
+  await page.locator('#import-gap').fill('0');
+  await page.waitForFunction(async()=>(await chrome.storage.local.get('pokefleet_import_gap_sec')).pokefleet_import_gap_sec===0);
+  await page.locator('.desktop-navigation [data-open="console"]').click();
   console.log('Workbench: scheme/preset saving, configuration preview/cancel/apply, and start confirmation passed');
 }

@@ -1,6 +1,6 @@
 import './renderer-adapter.js';
 import { installWorkspaces } from './workspaces.js';
-import { installWorkbench, finishWorkbenchSetup, organizeSettings, organizeWarehouse } from './workbench.js';
+import { installWorkbench, finishWorkbenchSetup, organizeSettings, organizeWarehouse, compactExplanations } from './workbench.js';
 import { bindAppearance } from './appearance.js';
 
 const page = document.body.dataset.desktopPage;
@@ -55,6 +55,7 @@ separate.addEventListener('click', () => (detachedInventory ? pfDesktop.open('co
 installWorkspaces(sidebar, page);
 if(page==='console')finishWorkbenchSetup();
 if(page==='settings')organizeSettings();
+compactExplanations();
 bindAppearance();
 
 async function refreshDesktopStatus() {

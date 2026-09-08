@@ -1,9 +1,9 @@
 {
   "name": "pokefleet-desktop",
   "productName": "PokeFleet Desktop",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "private": true,
-  "description": "PokeFleet desktop workspace, local Chinese configuration and recovery core v1.13.1",
+  "description": "PokeFleet desktop workspace, bounded battle finish and live dashboard core v1.13.2",
   "author": "Richard",
   "license": "UNLICENSED",
   "main": "src/main.cjs",
