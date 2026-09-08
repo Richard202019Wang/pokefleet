@@ -65,9 +65,11 @@ export function installWarehouseConsole(){
   const main=document.querySelector('main'),heading=main.querySelector('.desktop-page-heading');const controls=node('div','heading-actions');const button=node('button','btn','控制台分屏'),separate=node('button','btn','独立窗口 ↗');button.id='warehouse-split-toggle';button.setAttribute('aria-pressed','false');controls.append(separate,button);heading.append(controls);
   separate.onclick=()=>pfDesktop.call('inventory.openWindow');
   const side=node('aside','warehouse-console');side.hidden=true;side.id='warehouse-console';const top=node('div','live-section-heading');top.append(node('h2',null,'控制台'));const close=node('button','btn','关闭');top.append(close);const groups=node('select');groups.setAttribute('aria-label','查看工作组');const board=node('div'),error=node('p','warn-text');side.append(top,groups,board,error);main.after(side);const update=createLiveBoard(board,{compact:true});
-  let selected='default',loading=false;
+  let selected='default',loading=false,catalog=null;
   async function refresh(){if(side.hidden||loading)return;loading=true;try{
-    const result=await chrome.runtime.sendMessage({cmd:'listFleetGroups'});
+    if(!catalog){catalog=await chrome.runtime.sendMessage({cmd:'listFleetGroups'});if(!catalog.ok)throw Error(catalog.error);}
+    const snapshots=await chrome.runtime.sendMessage({cmd:'getAllFleets'});if(!snapshots.ok)throw Error(snapshots.error);
+    const result={ok:true,data:{groups:catalog.data.groups.map(group=>({...group,fleet:snapshots.data.find(row=>row.id===group.id)?.fleet}))}};
     if(result.ok){const entries=result.data.groups??result.data;if(Array.isArray(entries)){const sig=JSON.stringify(entries.map(g=>[g.id,g.name]));if(groups.dataset.sig!==sig){groups.dataset.sig=sig;groups.replaceChildren(...entries.map(g=>{const o=node('option',null,g.name||g.id);o.value=g.id;return o;}));if(!entries.some(g=>g.id===selected))selected=entries[0]?.id??'default';groups.value=selected;}}}
     if(!result.ok)throw Error(result.error);const f=result.data.groups?.find(g=>g.id===selected)?.fleet;update(f);error.textContent=f?'':'该工作组尚未运行';
   }catch(e){error.textContent=e.message;}finally{loading=false;}}

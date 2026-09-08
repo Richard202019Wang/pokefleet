@@ -1402,7 +1402,7 @@ async function runAdvance() {
         return;
       }
       if (['onboard','candy','tether','dispatch','soak'].includes(fleet.phase) && fleet.batch.activated?.length
-        && !(fleet.phase === 'soak' && fleet.cfg.battleFinish?.tailEnabled && !fleet.cfg.battleFinish?.observeOnly
+        && !(fleet.phase === 'soak' && fleet.cfg.battleFinish?.mode === 'status' && fleet.cfg.battleFinish?.tailEnabled && !fleet.cfg.battleFinish?.observeOnly
           && (fleet.batch.battleMonitor?.tail || soakRemaining(fleet) <= 0))) {
         const verified = await (deps.withSession ? deps.withSession(()=>recoverBatchSessions(fleet)) : recoverBatchSessions(fleet));
         if (!verified) return;
@@ -1492,7 +1492,7 @@ async function recoverBatchSessions(fleet) {
     }
     if(checked.complete)return await commitIfActive(fleet.id,fleet);
   }
-  if(fleet.phase==='soak'&&fleet.soakClock){fleet=await refreshSoakClock(fleet);if(soakRemaining(fleet)<=0){await failCurrentBatch(fleet,'恢复期间已达到本批 Timer 上限，严格收队后按异常策略处理',{retry:false});return false;}}
+  if(fleet.phase==='soak'&&fleet.soakClock){fleet=await refreshSoakClock(fleet);if(soakRemaining(fleet)<=0){if(fleet.cfg.battleFinish?.mode==='status'&&fleet.cfg.battleFinish.tailEnabled&&!fleet.cfg.battleFinish.observeOnly)return await commitIfActive(fleet.id,fleet);await failCurrentBatch(fleet,'恢复期间已达到本批 Timer 上限，严格收队后按异常策略处理',{retry:false});return false;}}
   const first=!fleet.sessionRecovery;
   fleet.sessionRecovery=checked.state;
   if(first){await deps.log('warn',`第 ${fleet.batchNo} 批连接或编队中断，冻结原名单等待 LPM 恢复；缺失：${formatAccounts(fleet,checked.missing)}`);deps.pushSummary?.('warn','正在恢复当前批次','保留原车头、任务记录及 Timer，等待 LPM 自动恢复。');}
