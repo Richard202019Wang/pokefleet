@@ -523,6 +523,7 @@ document.querySelectorAll('.app-dialog').forEach((dialog) => {
   dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close(); });
 });
 $('theme').addEventListener('click', () => {
+  if(globalThis.pfAppearance){void pfAppearance.toggle();return;}
   const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
   document.documentElement.dataset.theme = next;
   localStorage.setItem('inventory-theme', next);
@@ -552,7 +553,8 @@ $('restore-backup').addEventListener('click', async () => {
 $('clear-index').addEventListener('click', async () => { if (confirm('确定清空所有本地仓库快照？备份文件不会删除。')) { await clearInventoryIndex(); await refresh(); } });
 $('save-gap').addEventListener('click', async () => { const response = await send({ cmd: 'setInventoryCaptureGap', gapMs: Number($('capture-gap').value) }); toast(response.ok ? `采集间隔已保存：${response.data.gapMs}ms` : response.error); });
 
-document.documentElement.dataset.theme = localStorage.getItem('inventory-theme') || 'dark';
+if(globalThis.pfAppearance)void pfAppearance.ready.then(()=>pfAppearance.apply());
+else document.documentElement.dataset.theme = localStorage.getItem('inventory-theme') || 'dark';
 $('theme').textContent = document.documentElement.dataset.theme === 'dark' ? '☀' : '☾';
 chrome.runtime.onMessage.addListener((message) => { if (message?.evt === 'inventoryCaptured') void refresh(); });
 async function refreshAssets(force = false) {

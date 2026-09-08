@@ -39,32 +39,21 @@ export async function verifyLoginLayout(app,page,qa){
 }
 
 export async function verifyConsoleLayout(app,page,qa){
-  const selectors=['accounts','inventory','import','presets','jobs','fleet'];
-  await page.locator('[data-tab="fleet"]').click();
-  await page.locator('#fleet-battle-mode').selectOption('status');
+  const select=tab=>page.evaluate(t=>document.querySelector(`#tabs [data-tab="${t}"]`).click(),tab);
   for(const [width,height] of [[840,640],[1400,900],[1920,1080]]){
     await size(app,page,width,height);await fillsWindow(page);
-    for(const tab of selectors){
-      await page.locator(`[data-tab="${tab}"]`).click();
-      await noHorizontalOverflow(page,`#tab-${tab}`);
-      await noHorizontalOverflow(page,'#view-main');
-      await noHorizontalOverflow(page,'#topbar');
+    for(const tab of ['run','accounts','inventory','import','presets','jobs','fleet']){
+      await select(tab);await noHorizontalOverflow(page,`#tab-${tab}`);await noHorizontalOverflow(page,'#view-main');await noHorizontalOverflow(page,'#topbar');
     }
-    await page.locator('#tab-fleet').evaluate(e=>e.scrollTop=0);
-    await theme(page,'light');
-    await page.screenshot({path:path.join(qa,`fleet-${width}-light.png`)});
-    await page.locator('.fleet-actions').scrollIntoViewIfNeeded();
-    assert.ok(await page.locator('#btn-fleet-start').isVisible());
-    if(width===1400){
-      await page.locator('#tab-fleet').evaluate(e=>{const group=e.querySelector('.desktop-batch-settings');e.scrollTop+=group.getBoundingClientRect().top-e.getBoundingClientRect().top-16;});
-      await page.screenshot({path:path.join(qa,'fleet-controls-light.png')});
-      await theme(page,'dark');await page.locator('#tab-fleet').evaluate(e=>e.scrollTop=0);
-      await page.screenshot({path:path.join(qa,'fleet-1400-dark.png')});
+    for(const step of ['accounts','formation','tasks','finish']){
+      await page.locator(`[data-plan-step="${step}"]`).click();await noHorizontalOverflow(page,'.plan-workspace');
+      if(step==='finish')await page.locator('#fleet-battle-mode').selectOption('status');
+      for(const value of ['light','dark']){await theme(page,value);await page.locator('#tab-fleet').evaluate(e=>e.scrollTop=0);if(width===1400)await page.screenshot({path:path.join(qa,`plan-${step}-${value}.png`)});}
     }
+    await page.locator('#btn-fleet-start').scrollIntoViewIfNeeded();assert.ok(await page.locator('#btn-fleet-start').isVisible());
+    await select('run');await theme(page,'light');await page.screenshot({path:path.join(qa,`run-${width}.png`)});
   }
-  await size(app,page,1400,900);await theme(page,'light');
-  await page.locator('#fleet-battle-mode').selectOption('timer');
-  await page.locator('[data-tab="accounts"]').click();
+  await size(app,page,1400,900);await theme(page,'light');await select('fleet');await page.locator('[data-plan-step="finish"]').click();await page.locator('#fleet-battle-mode').selectOption('timer');await select('accounts');
   await page.screenshot({path:path.join(qa,'accounts-light.png')});
 }
 

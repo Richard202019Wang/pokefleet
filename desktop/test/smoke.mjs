@@ -1,4 +1,5 @@
 import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import assert from 'node:assert/strict';import {spawn} from 'node:child_process';import {createRequire} from 'node:module';import {fileURLToPath} from 'node:url';
+import {verifyWorkbench} from './workbench.mjs';
 import {verifyLoginLayout,verifyConsoleLayout,verifySecondaryLayout} from './layout.mjs';
 const require=createRequire(import.meta.url);const {_electron:electron}=require('playwright-core');
 const root=path.resolve(fileURLToPath(new URL('..',import.meta.url))),data=fs.mkdtempSync(path.join(os.tmpdir(),'pf-electron-')),display=150+Math.floor(Math.random()*300);let x,app;
@@ -36,24 +37,25 @@ try{
  const after=await ui.evaluate(()=>chrome.runtime.sendMessage({cmd:'getState'}));assert.equal(after.ok,true,after.error);assert.equal(after.data.loggedIn,true);
  await ui.reload();await ui.waitForFunction(()=>document.querySelector('#view-main')?.hidden===false);assert.ok((await ui.textContent('body')).includes('Desktop QA'));
  await ui.screenshot({path:path.join(root,'qa/desktop-console.png')});
+ await verifyWorkbench(ui,path.join(root,'qa'));
  await verifyConsoleLayout(app,ui,path.join(root,'qa'));
  await ui.evaluate(()=>chrome.storage.local.set({qa:42}));await ui.reload();assert.equal(await ui.evaluate(async()=>(await chrome.storage.local.get('qa')).qa),42);
  const blocked=await ui.evaluate(async()=>{try{await pfDesktop.fetch({id:'test',url:'https://play.livepokemap.com/api/auth/login',method:'POST',body:'{}'});return false;}catch{return true;}});assert.equal(blocked,true);
  const workspaceId=await app.evaluate(()=>global.__pfTest.getConsole().id);
  async function navigate(name){
-  await ui.locator(`.desktop-navigation [data-open="${name}"]`).click();
+  await ui.locator(`[data-open="${name}"]`).click();
   await ui.waitForURL(name==='console'?'**/popup.html':name==='settings'?'**/desktop.html':'**/dashboard.html');
   await ui.waitForFunction(()=>typeof globalThis.pfDesktopBeforeNavigate==='function');
   if(name==='console')await ui.waitForFunction(()=>document.querySelector('#view-main')?.hidden===false);
   assert.equal(await app.evaluate(()=>global.__pfTest.getConsole().id),workspaceId);
   assert.equal((await app.windows()).length,2,'one workspace window plus hidden engine only');
  }
- await ui.locator('[data-tab="fleet"]').click();await ui.locator('#fleet-battle-mode').selectOption('timer');await ui.locator('#fleet-soak-min').fill('13');
+ await ui.locator('.desktop-navigation [data-open="plans"]').click();await ui.locator('[data-plan-step="finish"]').click();await ui.locator('#fleet-battle-mode').selectOption('timer');await ui.locator('#fleet-soak-min').fill('13');
  await navigate('inventory');const inventory=ui;
  await inventory.waitForSelector('#finder-run',{state:'attached'});
  await verifySecondaryLayout(app,inventory,path.join(root,'qa'),'warehouse');
  await navigate('settings');const settingsWindow=ui;
- assert.ok(settingsWindow);await settingsWindow.waitForSelector('#installed-version');
+ assert.ok(settingsWindow);await settingsWindow.locator('[data-settings-tab="update"]').click();await settingsWindow.waitForSelector('#installed-version');
  await verifySecondaryLayout(app,settingsWindow,path.join(root,'qa'),'settings');
  assert.ok((await settingsWindow.locator('#installed-version').textContent()).includes(status.version));
  await settingsWindow.locator('#update-check').click();
@@ -64,6 +66,7 @@ try{
  assert.equal(await settingsWindow.locator('#update-install').isVisible(),true);
  await settingsWindow.screenshot({path:path.join(root,'qa/settings-update-downloaded.png')});
  await navigate('console');
+ await ui.locator('.desktop-navigation [data-open="plans"]').click();
  assert.equal(await ui.locator('#fleet-soak-min').inputValue(),'13');
  assert.equal(await ui.locator('[data-tab="fleet"]').getAttribute('class').then(c=>c.includes('active')),true);
  await ui.evaluate(()=>globalThis.workspaceSentinel=123);
@@ -153,8 +156,8 @@ try{
  assert.equal(await reopened.evaluate(async()=> (await (await import('../lib/inventory_db.js')).getAccountSnapshot('1')).pokemon.length),1);
  console.log('Full application restart: SQLite settings and inventory retained PASS');
  if(process.platform==='darwin'){
-  await reopened.locator('.desktop-navigation [data-open="settings"]').click();await reopened.waitForURL('**/desktop.html');
-  await reopened.locator('#update-check').click();await reopened.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('0.2.2'));
+  await reopened.locator('[data-open="settings"]').click();await reopened.waitForURL('**/desktop.html');
+  await reopened.locator('[data-settings-tab="update"]').click();await reopened.locator('#update-check').click();await reopened.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('0.2.2'));
   await reopened.locator('#update-download').click();await reopened.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('下载完成'));
   assert.equal(await reopened.locator('#update-install').isVisible(),false);
   assert.equal(await reopened.locator('#update-open').isVisible(),true);

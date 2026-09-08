@@ -31,7 +31,7 @@ try {
   await ui.waitForFunction(() => document.querySelector('#view-main')?.hidden === false);
   const windowId = await app.evaluate(() => global.__pfTest.getConsole().id);
   // Configure both groups through the actual form; no extra native windows.
-  await ui.locator('[data-tab="fleet"]').click(); await ui.locator('#desktop-group-editor').evaluate(e => e.open = true);
+  await ui.locator('.desktop-navigation [data-open="console"]').click(); await ui.locator('#desktop-group-editor').evaluate(e => e.open = true);
   await until(async () => (await ui.locator('#desktop-group-name').inputValue()) !== '', 'group editor ready');
   await ui.locator('#desktop-group-name').fill('第一车'); await ui.locator('#desktop-group-slots').fill('10'); await ui.locator('#desktop-group-save').click();
   await ui.waitForFunction(() => document.querySelector('#desktop-group-message').textContent.includes('已保存'));
@@ -44,7 +44,7 @@ try {
   await cmd(ui, 'startFleet', { cfg: config([11, 12, 13, 14, 15, 16, 17, 18, 19, 20]) });
   await until(async () => (await cmd(ui, 'getAllFleets')).every(row => row.fleet?.phase === 'soak'), 'both groups reach soak', 90000);
   const all = await cmd(ui, 'getAllFleets'); assert.equal(all.length, 2); assert.equal(all[0].fleet.batch.size, 10); assert.equal(all[1].fleet.batch.size, 10);
-  await ui.locator('[data-tab="fleet"]').click(); await ui.screenshot({ path: path.join(root, 'qa/multiple-groups.png') });
+  await ui.locator('.desktop-navigation [data-open="console"]').click(); await ui.screenshot({ path: path.join(root, 'qa/multiple-groups.png') });
   await cmd(ui, 'stopFleetGroup', { id: 'default' });
   await until(async () => (await cmd(ui, 'getAllFleets'))[0].fleet.stopCleanup?.done, 'first group clean');
   assert.equal((await cmd(ui, 'getState')).sessions.length, 10);
@@ -86,7 +86,7 @@ try {
   await ui.waitForURL('app://pokefleet/core/popup/popup.html?group=*');
   assert.equal(await ui.evaluate(async () => (await chrome.storage.local.get('qaSpace')).qaSpace), 'first');
   assert.equal(await ui.evaluate(async () => (await (await import('../lib/inventory_db.js')).getAccountSnapshot('1'))), null);
-  await ui.locator('.desktop-navigation [data-open="settings"]').click(); await ui.waitForURL('**/desktop.html?group=*');
+  await ui.locator('[data-open="settings"]').click(); await ui.waitForURL('**/desktop.html?group=*');await ui.locator('[data-settings-tab="spaces"]').click();
   await ui.waitForSelector('#desktop-space-list'); await ui.screenshot({ path: path.join(root, 'qa/multiple-lpm-spaces.png') });
   await ui.evaluate(() => pfDesktop.call('update.check')); await ui.evaluate(() => pfDesktop.call('update.download'));
   await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1 }); });

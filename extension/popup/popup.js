@@ -1,5 +1,5 @@
 import { installConfigAssistant } from './config_assistant.js';
-import { askName, withButtons } from './dialogs.js';
+import { askName, withButtons, reviewStart } from './dialogs.js';
 'use strict';
 
 /* ========================================================================
@@ -467,6 +467,7 @@ function switchTab(name) {
   for (const btn of document.querySelectorAll('.tab-btn')) {
     btn.classList.toggle('active', btn.dataset.tab === name);
   }
+  if ($('tab-run')) $('tab-run').hidden = name !== 'run';
   $('tab-accounts').hidden = name !== 'accounts';
   $('tab-inventory').hidden = name !== 'inventory';
   $('tab-import').hidden = name !== 'import';
@@ -478,6 +479,7 @@ function switchTab(name) {
   if (name === 'inventory') refreshInventorySummary();
   if (name === 'presets' && !S.presetsLoaded) hydratePresets();
   if (name === 'jobs') scrollLogToBottom(true);
+  if (name === 'run') renderFleet();
   if (name === 'fleet') {
     // 预设列表还没加载完就切过来的话，「预设配置页」下拉是空的，
     // 你选过的那个会显示成"— 用当前生效的那套 —"。补一次。
@@ -491,6 +493,7 @@ function switchTab(name) {
   }
   syncTicker();
   syncFleetTicker();
+  document.dispatchEvent(new CustomEvent('pokefleet:tab', { detail: name }));
 }
 
 function renderTopbar() {
@@ -3428,6 +3431,7 @@ function bindV183() {
 const THEME_KEY = 'pokefleet_theme';
 
 async function initTheme() {
+  if (globalThis.pfAppearance) { await pfAppearance.ready; pfAppearance.apply(); return; }
   let theme = 'dark';
   try {
     const got = await chrome.storage.local.get(THEME_KEY);
@@ -3448,6 +3452,7 @@ function applyTheme(theme) {
 }
 
 async function toggleTheme() {
+  if (globalThis.pfAppearance) return pfAppearance.toggle();
   const next = document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
   applyTheme(next);
   try { await chrome.storage.local.set({ [THEME_KEY]: next }); } catch { /* 不致命 */ }
@@ -3623,9 +3628,10 @@ function buildRunnableCfg() {
   try {
     const pages = [];
     for (const page of symState.pages) {
-      applyFleetSnapshot(page.snapshot);
+      const snapshot = page.id === symState.activeId ? restore : page.snapshot;
+      applyFleetSnapshot(snapshot);
       try {
-        pages.push({ id: page.id, name: page.name, cfg: collectFleetConfig(page.snapshot) });
+        pages.push({ id: page.id, name: page.name, cfg: collectFleetConfig(snapshot) });
       } catch (err) {
         // 指明是哪一页出的问题，否则共生 5 页时报错等于没报
         throw new Error(`任务页「${page.name}」：${err?.message ?? err}`);
@@ -3643,11 +3649,11 @@ function buildRunnableCfg() {
   }
 }
 
-async function doSaveScheme(askName) {
+async function doSaveScheme(saveAs) {
   let name = '';
   const sel = $('scheme-select');
   const cur = S.schemes.find((x) => x.id === sel.value);
-  if (askName || !cur) {
+  if (saveAs || !cur) {
     name = await askName('方案名称', cur ? `${cur.name} 副本` : '新方案');
     if (name == null) return;
     name = name.trim();
@@ -3682,7 +3688,7 @@ async function doSaveScheme(askName) {
 
   const resp = await send({
     cmd: 'saveScheme',
-    id: (askName || !cur) ? null : cur.id,
+    id: (saveAs || !cur) ? null : cur.id,
     name,
     snapshot,
     symbiosis: symState,
@@ -4288,11 +4294,17 @@ function renderFleet() {
   const f = S.fleet;
   const active = !!f && FLEET_ACTIVE_STATES.has(f.state);
   $('btn-fleet-start').disabled = active;
-  $('btn-fleet-start').textContent = f?.canResume ? '登录后继续断点' : '启动轮换';
+  $('btn-fleet-start').textContent = f?.canResume ? '登录后继续断点' : '检查并启动';
   $('btn-fleet-stop').disabled = !active;
   $('fleet-dot').hidden = !active;
   $('fleet-status').hidden = !f;
   $('fleet-battle-progress').hidden = !f?.battleProgress;
+  if ($('fleet-stamp-progress')) {
+    const sp=f?.stampProgress;
+    $('fleet-stamp-progress').hidden=!sp?.total;
+    if(sp?.total){$('fleet-stamp-progress-title').textContent=`集章 · ${sp.mode==='timer'?'按 Timer':'按完成状态'} · ${sp.done}/${sp.total} 个任务账号结束 · ${sp.issues.length} 条异常`;
+      $('fleet-stamp-progress-rows').replaceChildren(...sp.issues.map(issue=>{const row=document.createElement('p');row.textContent=`${issue.display} · ${issue.rallyId||'列表读取'} · ${issue.reason}`;return row;}));}
+  }
   if (!f) return;
   const bp = f.battleProgress;
   if (bp) {
@@ -4361,7 +4373,7 @@ function renderFleetSoak() {
 let fleetTickerId = null;
 
 function syncFleetTicker() {
-  const need = !$('view-main').hidden && !$('tab-fleet').hidden
+  const need = !$('view-main').hidden && (!$('tab-fleet').hidden || $('tab-run')?.hidden === false)
     && S.fleet && ['soak', 'await_window'].includes(S.fleet.phase)
     && FLEET_ACTIVE_STATES.has(S.fleet.state)
     && (S.fleet.preloginUntil > Date.now() || S.fleet.soakUntil > Date.now() || S.fleet.battleProgress?.nextCheckAt != null);
@@ -4717,6 +4729,7 @@ function collectFleetConfig(snapshot = null) {
 
 async function fleetStart() {
   const btn = $('btn-fleet-start');
+  if (document.querySelector('.start-dialog')) return;
 
   // Token 失效时只恢复已经冻结的断点，绝不重读表单或另起一轮。
   if (S.fleet?.canResume) {
@@ -4753,15 +4766,10 @@ async function fleetStart() {
     return;
   }
   toast(`${symState.enabled ? '共生轮换' : '轮换'}已启动 #${resp.data?.fleetId ?? '?'}`, 'ok');
+  if ($('tab-run')) switchTab('run');
   };
   const pages = cfg.symbiosis?.enabled ? cfg.symbiosis.pages : [{ name: '当前配置', cfg }];
-  const spenders = pages.filter(page => page.cfg.candy?.enabled && !page.cfg.candy.preview);
-  if (spenders.length) {
-    const summary = spenders.map(page => `${page.name}：` + [['普通', page.cfg.candy.regular], ['XL', page.cfg.candy.xl]]
-      .filter(([, c]) => c.enabled).map(([label, c]) => `${label}每号≤${c.accountCap}，每批≤${c.budget}，每号保留${c.reserve}`).join('；')).join('\n');
-    showConfirm(`将实际消耗 Candy（不可撤销）。以下上限在每个新批次重新计算：\n${summary}\n确认按这些规则开始？`, submit);
-    $('confirm-bar').scrollIntoView({ block: 'center', behavior: 'smooth' });
-  } else await submit();
+  if (await reviewStart(pages, id => { const i=S.credentials.findIndex(c=>Number(c.id)===Number(id));return i<0?`CID ${id}`:`#${i+1} ${S.credentials[i].label || S.credentials[i].auth_username || id}`; })) await submit();
 }
 
 function fleetStop() {

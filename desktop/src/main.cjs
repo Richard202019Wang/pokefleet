@@ -161,6 +161,14 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
   updates.on('change',state=>{for(const [id,ctx] of contexts)if(ctx.role==='ui')require('electron').webContents.fromId(id)?.send('pf:event',{name:'desktop',args:[{type:'update',state}]});});
   ipcMain.handle('pf:call',async(e,{method,args={},source})=>{
    const c=verify(e,source),p=c.profile;
+   if(method.startsWith('appearance.')){
+    if(c.role!=='ui')throw new Error('外观设置仅供界面使用');
+    if(method==='appearance.get')return {mode:store.get('_app','desktop','appearance').appearance??store.get(p,'local','pokefleet_theme').pokefleet_theme??'system'};
+    if(method!=='appearance.set'||!['system','light','dark'].includes(args.mode))throw new Error('无效的外观模式');
+    store.set('_app','desktop',{appearance:args.mode});
+    for(const [id,ctx]of contexts)if(ctx.role==='ui')require('electron').webContents.fromId(id)?.send('pf:event',{name:'desktop',args:[{type:'appearance',mode:args.mode}]});
+    return {mode:args.mode};
+   }
    if(method.startsWith('update.')){
     if(c.role!=='ui')throw new Error('请从桌面设置操作软件更新');
     if(method==='update.status')return updates.snapshot();

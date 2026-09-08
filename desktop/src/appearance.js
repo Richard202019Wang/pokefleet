@@ -1,0 +1,20 @@
+import './renderer-adapter.js';
+const media=matchMedia('(prefers-color-scheme: dark)');let mode='system';
+function apply(next){
+  mode=['system','light','dark'].includes(next)?next:'system';
+  const resolved=mode==='system'?(media.matches?'dark':'light'):mode;
+  document.documentElement.dataset.theme=resolved;
+  document.documentElement.dataset.appearance=mode;
+  for(const id of ['btn-theme','theme','desktop-theme']){const button=document.getElementById(id);if(button){button.textContent=resolved==='dark'?'☾':'☀';button.title='切换明亮 / 深色；跟随系统可在桌面设置中选择';button.setAttribute('aria-label',button.title);}}
+  const picker=document.getElementById('appearance-mode');if(picker)picker.value=mode;
+}
+async function set(next){await pfDesktop.call('appearance.set',{mode:next});apply(next);}
+const ready=pfDesktop.call('appearance.get').then(state=>apply(state.mode)).catch(()=>apply('system'));
+globalThis.pfAppearance={ready,set,apply:()=>apply(mode),toggle:()=>set(document.documentElement.dataset.theme==='dark'?'light':'dark')};
+media.addEventListener('change',()=>{if(mode==='system')apply(mode);});
+pfDesktop.on.addListener(event=>{if(event.type==='appearance')apply(event.mode);});
+export function bindAppearance(){
+  const picker=document.getElementById('appearance-mode');if(picker)picker.addEventListener('change',()=>set(picker.value));
+  document.getElementById('desktop-theme')?.addEventListener('click',()=>pfAppearance.toggle());
+  apply(mode);
+}
