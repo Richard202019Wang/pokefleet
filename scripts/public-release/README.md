@@ -1,15 +1,15 @@
-# PokeFleet Desktop 更新
+# PokeFleet Desktop Updates
 
-从 [最新正式版](https://github.com/Richard202019Wang/pokefleet-releases/releases/latest) 下载安装包，或在 PokeFleet 的「桌面设置」中检查更新。
+Download installers from the [latest public release](https://github.com/Richard202019Wang/pokefleet-releases/releases/latest), or check for updates in PokeFleet's Desktop Settings. Only published releases appear in this channel; the newest source version may still be a test build.
 
-| 电脑 | 安装包 |
+| Platform | Installer |
 | --- | --- |
-| Intel Mac | `PokeFleet-Desktop-版本号.dmg` |
-| Apple Silicon Mac（M 系列） | `PokeFleet-Desktop-版本号-arm64.dmg` |
-| Windows x64 | `PokeFleet-Desktop-Setup-版本号.exe` |
+| Intel Mac | `PokeFleet-Desktop-VERSION.dmg` |
+| Apple Silicon Mac | `PokeFleet-Desktop-VERSION-arm64.dmg` |
+| Windows x64 | `PokeFleet-Desktop-Setup-VERSION.exe` |
 
-macOS：下载后先结束任务，从应用菜单退出 PokeFleet，再将 DMG 中的新版拖入「应用程序」替换。正常覆盖安装继续使用原来的本地数据目录。
+On macOS, finish current tasks, quit PokeFleet from the application menu, then drag the new application from the DMG into Applications to replace the installed version. Normal replacement preserves the local data directory.
 
-Windows：下载后结束任务，再按软件提示重启安装。
+On Windows, finish current tasks before confirming restart and installation.
 
-这个仓库用于公开分发安装包、更新清单与发布校验程序；应用源码单独维护。正式版上传完整并通过校验后，才会出现在软件的更新渠道中。
+The public distribution repository contains installers, update manifests and release verification utilities. Application source is maintained separately. A version becomes available through the updater only after its public release is complete and verified.

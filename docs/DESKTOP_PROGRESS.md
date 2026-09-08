@@ -1,6 +1,6 @@
 # 桌面迁移进度
 
-> 历史记录：以下内容按当时版本保留。当前版本与验证状态请看 [README](../README.md) 和 [0.3.4 说明](desktop-0.3.4.md)。
+> Historical record: entries below describe their original versions. See the [README](../README.md) and [0.3.4 notes](desktop-0.3.4.md) for the current source and validation status.
 
 ## 阶段一：运行基础
 

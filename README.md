@@ -1,40 +1,41 @@
 # PokeFleet Desktop
 
-本地运行的 LPM 账号轮换与宝可梦仓库管理工具，支持 macOS（Intel / Apple Silicon）和 Windows x64。桌面版基于 Electron，复用 `extension/` 中的业务核心。
+A local desktop application for LPM account rotation and Pokémon inventory management, available for macOS (Intel and Apple Silicon) and Windows x64. Built with Electron, with a shared business core in `extension/`.
 
-**当前源码：Desktop 0.3.4 / 核心 1.13.4。** 这是包含 0.3.3 全部改动的累积测试版，真实 LPM 使用仍待设备验收。
+**Current source version: Desktop 0.3.4 / Core 1.13.4.** This cumulative test version includes all changes from 0.3.3. Acceptance testing with real LPM accounts is still required.
 
-## 功能
+## Features
 
-- 多个 LPM 空间独立登录、运行和保存数据；固定名额多组轮换，按各自 Apex 上限执行，闲置组不出借名额。
-- 车头/跟随、大号与副号互动、独立小号、共生任务页、任务顺序和预设配置。
-- 集章活动追踪与有限复查、战斗/抓捕收尾保护、异常恢复、断点和逐号运行状态。
-- 本地精灵与道具仓库、账号健康、Finder、库存采集及配置/库存备份。
-- 精灵、道具 unhealthy 阈值分别自定；选定账号后按明确预设单独清理精灵或背包，保留 Rare Candy 操作。
-- 大号、副号和独立小号复用已保存配置页或共享角色预设，共生各页保留自己的账号与人数。
-- 精灵贴图、背景与特殊标记沿用现有 LPM 资源。
+- Independent LPM workspaces with separate logins, runtime state and data.
+- Multiple rotation groups with fixed slot allocations, bounded by each LPM's Apex limit. Idle groups do not lend their slots.
+- Leader/follower formations, primary and secondary account interactions, independent solo accounts, ordered tasks and symbiosis pages.
+- Stamp Rally tracking and bounded rechecks, battle/catch completion protection, recovery, checkpoints and per-account status.
+- Local Pokémon and item inventories, account health, Smart Finder, inventory capture and backups.
+- Separate configurable Pokémon/item unhealthy thresholds and standalone cleanup using explicit saved presets; existing Rare Candy operations remain available.
+- Reusable role presets and saved configuration pages for primary, secondary and solo accounts across symbiosis pages.
+- Existing LPM Pokémon artwork, backgrounds and special markers.
 
-## 从这里开始
+## Documentation
 
-| 需要 | 文档 |
+| Topic | Guide |
 | --- | --- |
-| 了解 0.3.4 新功能及验证结果 | [当前版本说明](docs/desktop-0.3.4.md) |
-| 安装后使用、迁移、备份和换电脑 | [迁移与使用](docs/DESKTOP_MIGRATION.md) |
-| 配置多个 LPM 和固定名额分组 | [多空间与分组](docs/DESKTOP_MULTI_WORKSPACE.md) |
-| 软件内检查更新与安装方式 | [更新说明](docs/DESKTOP_UPDATES.md) |
-| 查旧版本和构建记录 | [文档目录](docs/README.md) |
+| Current features and validation | [0.3.4 release notes](docs/desktop-0.3.4.md) |
+| Migration, daily use and backups | [User guide](docs/DESKTOP_MIGRATION.md) |
+| Multiple LPM workspaces and fixed-slot groups | [Workspace guide](docs/DESKTOP_MULTI_WORKSPACE.md) |
+| In-app updates and installation | [Update guide](docs/DESKTOP_UPDATES.md) |
+| Earlier versions and development records | [Documentation index](docs/README.md) |
 
-## 安装包状态
+## Download status
 
-0.3.4 的 Mac / Windows 核心、单元和原生窗口测试通过，安装包编译通过，Mac 两种架构签名检查通过。此前安装包上传因 GitHub Actions 制品存储额度不足失败；旧制品已由用户清理，是否恢复上传以新构建结果为准。
+The 0.3.4 core, unit and native UI tests passed on macOS and Windows. Installer builds passed, including ad-hoc signature verification for both Mac architectures. Artifact uploads were subsequently blocked by the GitHub Actions storage quota. Older artifacts have been removed by the owner; upload availability depends on a successful subsequent run.
 
-前往 [Actions](https://github.com/Richard202019Wang/pokefleet/actions/workflows/desktop.yml) 查看当前提交的构建。成功上传后，运行详情页底部的 **Artifacts** 提供各平台测试包。仅看到绿色测试步骤不代表安装包已上传。
+See [Actions](https://github.com/Richard202019Wang/pokefleet/actions/workflows/desktop.yml) for the current commit. Once uploads succeed, platform test packages appear under **Artifacts** on the run summary. Passing tests alone does not mean packages are available.
 
-源码更新到 `main` 与公开 Release 发布分别处理。0.3.4 尚未公开发布，软件内更新渠道不因此自动升级。
+Updating `main` and publishing a public Release are separate operations. Version 0.3.4 has not been publicly released, and a source update does not automatically update the in-app release channel.
 
-## 从源码运行与构建
+## Development
 
-需要 Node.js 24 和 npm。在仓库目录执行：
+Install Node.js 24 and npm, then run from the repository root:
 
 ```bash
 cd desktop
@@ -42,7 +43,7 @@ npm ci
 npm start
 ```
 
-验证与构建：
+Validation and packaging:
 
 ```bash
 npm test
@@ -51,18 +52,18 @@ npm run test:desktop
 npm run dist
 ```
 
-原生窗口测试需要桌面图形环境；安装包应在对应的 macOS / Windows 环境构建。`dist` 使用 `--publish never`，不会自动发布 Release。
+Native UI tests require a graphical desktop environment. Build installers on the corresponding macOS or Windows platform. The `dist` command uses `--publish never` and does not publish a Release.
 
-## 仓库结构
+## Repository layout
 
-| 路径 | 用途 |
+| Path | Purpose |
 | --- | --- |
-| `extension/` | 共用业务核心与原插件界面；核心修改在这里维护 |
-| `desktop/` | Electron 运行环境、原生适配、测试与打包 |
-| `tests/` | 业务核心回归测试 |
-| `docs/` | 使用说明、版本说明与历史验证记录 |
-| `.github/workflows/` | 原生测试、构建与发布相关工作流 |
+| `extension/` | Shared business core and original extension UI |
+| `desktop/` | Electron runtime, native adapters, tests and packaging |
+| `tests/` | Core regression tests |
+| `docs/` | User guides, version notes and historical validation records |
+| `.github/workflows/` | Native verification, packaging and release workflows |
 
-桌面构建自动从 `extension/` 生成 `desktop/core/`，不要手工维护生成目录。账号导出、密码、Token、数据库、备份及安装包不提交到源码仓库。
+The desktop build generates `desktop/core/` from `extension/`; edit the source rather than the generated copy. Do not commit account exports, credentials, tokens, databases, backups or installer binaries.
 
-每个完成的版本同步保存源码、回归测试和版本说明；安装包单独交付。当前自动化使用模拟服务，不向真实 LPM 派发任务或发送测试通知。
+Completed versions retain their source, regression tests and notes in Git. Installers are delivered separately. Automated validation uses mocked services and does not dispatch tasks to real LPM accounts or send real test notifications.

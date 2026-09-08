@@ -1,44 +1,42 @@
-# PokeFleet Desktop 0.3.4 · 核心 1.13.4
+# PokeFleet Desktop 0.3.4 · Core 1.13.4
 
-基于桌面 0.3.3（源分支提交 `55f1378b819f4724abdd86d56b7ea6f137f39d79`）的累积测试版，包含其集章修复、界面更新及此前功能。无需逐版安装。本次不公开发布。
+A cumulative test version based on Desktop 0.3.3, source commit `55f1378b819f4724abdd86d56b7ea6f137f39d79`. It includes earlier Stamp Rally fixes, UI improvements and existing functionality. Sequential installation of intermediate versions is unnecessary. This version has not been publicly released.
 
-## Unhealthy 与独立容量整理
+## Configurable unhealthy thresholds and standalone cleanup
 
-- 仓库「账号健康」可分别设置精灵、道具的 unhealthy 占用阈值，默认各为 95%，允许 1–100%（可填小数）。判定使用实际占用率 ≥ 阈值，不使用四舍五入后的百分比；阈值自动保存并同步容量整理筛选。封禁、暂停、容量未知状态仍单独处理。
-- 「筛选并清理精灵」打开精灵候选列表；道具候选仍可使用 Rare Candy，也可切换为「按预设清理背包」。名单以最后采集快照筛选，选择账号后预览，确认才启动。
-- 清理选择当前预设库或已保存配置页中的对应任务：精灵 `box_cleanup`、道具 `item_cleanup`。支持导入 Bundle；两种清理分别记住预设、配置页和每号上限（1–120 分钟）。缺少、删除、类型不符的预设会报错，不退回服务端默认。
-- 每次清理独立顺序执行，每批一个账号，不混入共生、互动或糖果操作。与其他执行组互斥；保留账号、名单外在线账号、所选账号现有任务会在启动前校验。
-- 确认预览冻结名单和配置，五分钟内一次有效。实际派发前重新读取容量，已经恢复或容量不明的账号跳过。结束后刷新快照，分别显示成功、失败、跳过或结果待核对；达到时间上限不冒充成功。
+- Set independent Pokémon and item storage thresholds in account health. Both default to 95%, accept 1–100% including decimals, and use the actual occupancy ratio ≥ threshold without display rounding. Settings persist and synchronize with capacity filters. Banned, suspended and unknown-capacity states remain distinct.
+- Open Pokémon cleanup candidates from account health. Item candidates can use existing Rare Candy operations or preset-based bag cleanup. Candidates come from the latest saved snapshots; select accounts and review before confirming a run.
+- Select the corresponding `box_cleanup` or `item_cleanup` preset from the current preset library or a saved configuration page. Bundle imports are supported. Each cleanup type remembers its preset, page and per-account time limit of 1–120 minutes. Missing, deleted or mismatched presets produce an error instead of falling back to server defaults.
+- Cleanup runs independently, one account per batch, without mixing symbiosis, interactions or Candy operations. It is exclusive across running groups. Protected accounts, unrelated online accounts and existing tasks on selected accounts are checked before starting.
+- Confirmation freezes the account list and configuration in a single-use preview valid for five minutes. Capacity is read again immediately before dispatch; recovered or unknown-capacity accounts are skipped. Completion refreshes inventory and distinguishes success, failure, skipped accounts and uncertain results. A timeout is not reported as success.
 
-## 共生页复用角色预设
+## Reusable role presets across symbiosis pages
 
-- 大号、副号及独立小号新增「角色预设」选择栏，可直接引用已保存配置页，或把本页选择的任务、顺序和明确配置保存为一套共享角色预设。
-- 同一 LPM 空间的共生页面和工作组可复用同一预设；账号、人数和运行时间仍由各页设置，不写进角色预设。
-- 点击载入编辑可修改后另存或更新共享预设。更新后，下次启动时统一读取；已经开始的运行使用启动时冻结的配置，恢复任务也不会临时换配置。
-- 配置页同一任务若有多个候选，需要先在本页逐项选定再保存角色预设，避免任意挑一个执行。
-- 引用随共生页保存、复制和切换；新空白页不会继承前页引用。补齐独立小号原有逐任务预设下拉的重绘与存储，并同步写入当前表单和共生页快照。
-- 新设置纳入原有便携设置备份；不同 LPM 空间继续隔离。
+- Primary, secondary and independent solo roles can reference saved configuration pages or a named shared role preset containing tasks, task order and explicit configuration.
+- Groups and symbiosis pages within the same LPM workspace can reuse a role preset. Each page retains its own account selection, count and duration.
+- Load a preset for editing, then save a copy or update the shared preset. Changes apply on the next run. Active runs and restored checkpoints retain the configurations frozen at startup.
+- Configuration pages containing multiple presets for the same task require explicit local selection before saving a role preset; the application does not arbitrarily choose one.
+- References persist through saving, copying, switching and reopening pages. A new blank page does not inherit the previous page's reference. The original solo per-task selector now survives redraw and storage restoration; form and symbiosis snapshots are saved together.
+- New settings participate in portable backups. LPM workspaces remain isolated.
 
-## 验证
+## Validation
 
-本地核心回归 37 个文件、桌面单元测试 23 项、完整原生 Electron smoke、多 LPM/分组恢复及新增容量/角色界面检查全部通过。
+The local suite passed 37 core regression files, 23 desktop unit tests, full native Electron smoke tests, multi-workspace/group recovery and the new capacity/role UI checks.
 
-新增核心测试覆盖阈值边界、预设冻结与失效、独立启动检查、运行前容量复查、精灵/背包实际派发名单、跨共生页引用和运行期间修改预设。分组回归覆盖清理与其他组同时启动的互斥。
+New coverage includes threshold boundaries, preset freezing and invalidation, startup guards, fresh capacity checks, actual Pokémon/item cleanup dispatch selection, cross-page references, preset edits during an active run and exclusive admission against other groups.
 
-原生 Electron 新增检查覆盖保存/重开、共生复制/新增/切页、小号逐任务预设保留、两种阈值和清理确认预览。测试仅使用模拟服务与账号，不向真实 LPM 派发任务。真实清理预设和服务端行为仍需在用户设备验收。
+Native UI checks cover save/reopen, copying/adding/switching symbiosis pages, solo selector persistence, separate thresholds and both cleanup confirmation previews. Tests use mocked services and accounts; no tasks are dispatched to real LPM accounts. Live cleanup rules and server behavior require device acceptance testing.
 
-安装包由私有仓库现有 macOS / Windows CI 构建，使用 `--publish never`；正式公开更新不在本次范围内。
+## Build and delivery record — September 8, 2026
 
-## GitHub 原生验证与交付状态（2026-09-08）
+Implementation commit: `b29927254c9ff84cfecd7a119b436c06e9b28e2c`. Build: [Actions 34239236275](https://github.com/Richard202019Wang/pokefleet/actions/runs/34239236275). Its PR checkout `b5bcd476decc0dab19d48dfce633a247080901fd` and the locally verified source shared tree `b881e3f23268f644dcd22a407526c5a481ee8844`. That checkout was a CI merge preview, not a main-branch integration.
 
-源提交 `b29927254c9ff84cfecd7a119b436c06e9b28e2c`；构建 [Actions 34239236275](https://github.com/Richard202019Wang/pokefleet/actions/runs/34239236275)。CI 合并检出 `b5bcd476decc0dab19d48dfce633a247080901fd` 与本地验证源码的 tree 同为 `b881e3f23268f644dcd22a407526c5a481ee8844`。这只是 PR 构建检出，没有合并 main。
+macOS and Windows passed core, unit and native UI tests and installer compilation. Intel and Apple Silicon Mac packages also passed ad-hoc signature verification. Builds use `--publish never`.
 
-macOS 与 Windows 均已通过核心 37 文件、桌面 23 项单元测试和完整原生窗口检查（含新增容量与角色预设）。Mac Intel / Apple Silicon 的 DMG、ZIP 构建及两种架构 ad-hoc 签名检查通过。
+Artifact upload failed with `Artifact storage quota has been hit`. That run produced no downloadable artifacts, so package delivery and local verification of downloaded installers were not completed. The error reported a 6–12-hour storage recalculation cycle; this is not a guaranteed recovery deadline.
 
-安装包上传被 GitHub Actions 拒绝：`Artifact storage quota has been hit`。该次构建未产生可下载制品，因此不能将构建成功描述为安装包已交付，也未做本地安装包校验。GitHub 日志提示额度使用量每 6–12 小时重新计算。未删除历史制品、修改账单额度或改为公开发布；额度恢复后需重跑构建来生成可下载测试包。
+## Main integration and documentation
 
-## 主分支整理（2026-09-08）
+At the owner's explicit request, 0.3.4 and refreshed documentation were merged into `main` at `71e541194ac4618ae4763f2bdee55c7993d38909`. The follow-up changed documentation only, preserving the verified runtime. Repository introductions and current user guides are maintained in English; historical records retain their original version context.
 
-用户明确要求将此累积版本更新到 main。同步整理中文项目首页、文档目录和迁移说明，为早期进度/交接文档标注历史状态。原业务代码与前述验证版本一致。
-
-Windows 安装器/ZIP 的编译也已通过；两平台均在制品上传环节因存储额度失败。用户已清理旧 Actions 记录/制品，后续下载是否可用以新构建实际上传结果为准。主分支更新不等于公开 Release 发布。
+The owner removed older Actions artifacts and runs. The subsequent [main build](https://github.com/Richard202019Wang/pokefleet/actions/runs/34242722471) failed before build steps began; its specific platform-side cause was not available through the connected job logs. Download availability depends on a later successful upload. Updating main does not publish a public Release.

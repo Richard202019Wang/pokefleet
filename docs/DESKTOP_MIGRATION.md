@@ -1,56 +1,58 @@
-# PokeFleet Desktop 迁移与使用
+# Migration and Daily Use
 
-当前源码为 Desktop 0.3.4，复用核心 v1.13.4。支持多个 LPM 独立空间、固定名额多组轮换、共生页、大号/副号互动、独立小号、Research、Candy、仓库、通知及备份。多空间和分组配置见 [使用说明](DESKTOP_MULTI_WORKSPACE.md)。
+Current source: **Desktop 0.3.4 / Core 1.13.4**. The application supports independent LPM workspaces, fixed-slot groups, symbiosis pages, primary/secondary interactions, solo roles, Research, Candy, inventory, notifications and backups. See the [workspace guide](DESKTOP_MULTI_WORKSPACE.md).
 
-已安装桌面版时，结束任务并确认收队后从应用菜单退出：Mac 用对应架构的新版应用替换“应用程序”里的旧版；Windows 运行新版安装器。正常覆盖安装沿用本机数据目录，无需重复迁移。可下载版本以 [当前版本说明](desktop-0.3.4.md) 和 Actions 实际上传结果为准。
+## Updating an existing installation
 
-## 第一次迁移
+Finish tasks and confirm cleanup, then quit through the application menu. On Mac, replace the installed application with the build matching your architecture. On Windows, run the new installer. Normal replacement preserves the local data directory and does not require migration again. Package availability is recorded in the [current version notes](desktop-0.3.4.md) and Actions upload results.
 
-1. 在旧插件中停止轮换，确认收队完成，停止独立作业。迁移后由桌面版运行同一套账号。
-2. 先在旧插件“仓库 → 备份与存储”导出库存 ZIP。解压迁移助手 ZIP，覆盖**当前插件的原文件夹**，在 Chrome 扩展管理页点“重新加载”；不要先卸载旧插件或改用另一目录安装。然后从新增的“桌面迁移”入口导出 `PokeFleetSettings.json`。
-3. 安装/启动桌面版，在“桌面设置”导入配置，登录同一个 LPM 账号，然后在仓库恢复库存 ZIP。
-4. 重新填写 Discord/PushPlus 通知信息；核对保留账号、预设、共生页、执行时段和 Candy 规则。导入的预约默认关闭，核对后再启用。
-5. 先用少量账号完成一批实站验证，再扩大账号范围。当前测试环境未登录真实 LPM、没有实际扣糖或发 Discord 消息。
+## First migration from the extension
 
-便携配置包含预设、账号分配、预设配置页、方案、预约、轮换表单、共生页、保留账号、采集设置、Finder 账号范围、角色预设、容量阈值和清理选项。它不携带登录密码、Token、通知密钥、进行中的会话/作业或扣糖待确认记录。迁移前完成旧任务，避免跨程序接管未确认扣糖结果。
+1. Stop rotations and independent jobs in the old extension and confirm cleanup. Use the desktop application for that account set after migration.
+2. Export an inventory ZIP from the extension's backup panel. If using the historical migration helper, replace files in the existing extension folder and reload that extension in Chrome; do not uninstall it or switch folders first. Export `PokeFleetSettings.json` from its desktop migration entry.
+3. Install the desktop application, import the configuration in Desktop Settings, sign in to the same LPM and restore the inventory ZIP.
+4. Re-enter notification credentials. Review protected accounts, presets, symbiosis pages, execution windows and Candy rules. Imported schedules are disabled until reviewed and re-enabled.
+5. Validate a small batch with real accounts before expanding the pool.
 
-## 日常运行与退出
+Portable settings include presets, assignments, saved configuration pages, schemes, schedules, rotation forms, symbiosis pages, protected accounts, capture settings, Finder scope, shared role presets, capacity thresholds and cleanup options. They exclude passwords, tokens, notification secrets, active sessions/jobs and unresolved Candy transactions. Finish old work before migrating; do not assume another application can safely take over an unconfirmed transaction.
 
-控制台和仓库可以单独打开。关闭控制台窗口会隐藏到后台，可从托盘/应用菜单或再次打开程序返回。电脑休眠、关机或退出程序期间不能执行调度；主进程会请求系统不要自动挂起应用，但无法保证合盖、强制休眠或断电后仍运行。
+## Windows, background work and quitting
 
-从应用菜单退出时，可以取消、停止轮换并退出，或保存断点并退出。停止退出会等到核心确认清理完成；未清理完会保持程序运行并提示。独立作业需要先从任务页停止。保留账号仍遵循原有保护规则。
+The console and inventory can open independently. Closing the console hides it while the engine continues; reopen it through the tray, application menu or application launcher. Sleep, shutdown and full application exit prevent local scheduling. The application requests that the system remain active but cannot guarantee execution through lid closure, forced sleep or power loss.
 
-程序重新启动会读取原有断点与调度；选择“保存断点并退出”不会替你停止服务端正在执行的任务。关闭窗口不重启任务引擎。
+The application menu supports cancelling exit, stopping rotations and quitting, or saving a checkpoint and quitting. Cleanup must finish before a stop-and-quit completes. Independent jobs must be stopped from their task controls. Protected account rules remain in effect.
 
-## 本地 / WPS 自动备份
+Restarting reloads persisted checkpoints and schedules. Saving a checkpoint and quitting does not stop tasks already running on the server. UI navigation does not restart the engine.
 
-在桌面设置或仓库选择一个备份目录。每次完整采集成功后，更新该账号最新 JSON；配置变化后也会保存配置文件。不会把全部账号合并成一个巨大 JSON。
+## Local and synchronized-folder backups
 
-如果目录是 WPS 或 Google Drive 客户端实际同步的文件夹，文件上传由该客户端负责。普通本地目录只生成本地备份。WPS 也保留原有 ZIP 手动上传/下载方式。
+Select a backup directory in Desktop Settings or inventory. Each successful complete capture updates that account's latest JSON; configuration changes also write a settings file. Accounts are not combined into one large JSON.
 
-自动备份路径会显示在桌面设置：`PokeFleetBackup/<LPM空间标识>/accounts/{CID}.json`。同级有 `identity.json` 和 `PokeFleetSettings.json`。恢复库存时选择包含 `accounts` 的那一级；恢复配置时选择配置 JSON。库存恢复只合并较新的有效记录，损坏或跨账号记录不会覆盖已存库存。
+If the selected folder is synchronized by WPS or Google Drive's desktop client, that client handles uploading. A normal local folder provides only a local backup. Manual inventory ZIP export/import remains available.
 
-## 个人 Google Drive
+The displayed backup path follows `PokeFleetBackup/<workspace>/accounts/{CID}.json`, with `identity.json` and `PokeFleetSettings.json` alongside the accounts directory. Restore inventory from the directory containing `accounts`, and restore settings from their JSON file. Only newer valid account snapshots are merged; damaged or mismatched records do not overwrite existing data.
 
-Google API 自动备份继续从仓库控制。桌面程序需要 **Desktop app** 类型的 OAuth 客户端；插件原有 Web 客户端不能直接当作桌面客户端使用。
+## Personal Google Drive
 
-1. 在同一个 Google Cloud 项目中启用 Drive API，配置 OAuth 受众；如应用处于测试状态，把自己的 Google 账号加入测试用户。
-2. 新建 Desktop app 客户端。Client ID 填到仓库 Google Drive 设置。客户端配置如含 `client_secret`，填写到桌面设置对应位置。
-3. 点击“连接 Google Drive”，在系统浏览器授权，再返回桌面程序。回调使用临时 `127.0.0.1` 端口，完成后关闭；不需要安装 Bridge。
-4. 开启自动备份，先确认一轮备份成功。Token 可以续期；授权被撤销、过期或 Google 测试应用限制等情况需要重新授权。
+Google API backups are controlled from inventory and require a **Desktop app** OAuth client. An extension Web client cannot be reused directly as the desktop client.
 
-应用备份区依赖 Google 账号及应用授权。迁移时先保留本地库存 ZIP，不应假定更换 OAuth 项目后还能直接访问旧应用的备份区。
+1. Enable the Drive API and configure the OAuth audience in your Google Cloud project. Add your account as a test user when required by the project's test status.
+2. Create a Desktop app client. Enter its Client ID in the inventory Drive settings and any required client secret in the corresponding desktop field.
+3. Connect through the system browser. The application uses a temporary `127.0.0.1` callback port and closes it afterward; no Bridge is required.
+4. Enable automatic backups and verify the first successful backup. Revoked or expired authorization and application restrictions may require signing in again.
 
-## 数据位置与换电脑
+Keep a local inventory ZIP before migration. Access to prior app backups depends on the Google account and OAuth application; changing projects may affect access.
 
-桌面设置显示实际数据目录。配置和断点使用 SQLite，并通过系统钥匙串/凭据保护加密；库存使用同一桌面空间的持久 IndexedDB。每个账号只保留最近一次成功快照。
+## Data location and moving computers
 
-正常替换应用程序不会主动删除这个数据目录。卸载器配置为保留数据，但系统清理、手工删除和磁盘故障仍需靠外部备份恢复。换电脑请导入便携配置和库存备份并重新登录；直接复制加密 SQLite 不保证能在另一台电脑解密。
+Desktop Settings displays the data directory. SQLite stores settings and checkpoints using system safeStorage encryption; inventories use persistent IndexedDB. Each account retains its latest successful inventory snapshot.
 
-## 验证范围
+Normal application replacement preserves this directory. The uninstaller is configured to retain data, but manual cleanup or disk failure still requires an external backup. On another computer, import portable settings and inventory backups and sign in again; copied encrypted SQLite data may not decrypt there.
 
-0.3.4 已通过核心 37 个测试文件、桌面单元测试 23 项，以及 macOS / Windows 原生 Electron 窗口检查。范围包括模拟 LPM 登录与派发、收队、引擎恢复、多空间/分组隔离、配置和库存备份恢复、应用重启后的数据保留，以及新增阈值、清理预览和角色预设保存/切页。详细结果见 [0.3.4 版本说明](desktop-0.3.4.md)。
+## Validation
 
-Windows x64 安装器与 ZIP、macOS Intel 和 Apple Silicon 的 DMG/ZIP 均由对应系统的 GitHub Actions 构建；两个 Mac 应用通过 ad-hoc 签名检查。此签名不等同于 Apple Developer 公证；首次打开如被系统拦截，可在系统设置的“隐私与安全性”中允许该应用。Windows 包未配置商业代码签名，首次启动可能出现系统提示。
+Version 0.3.4 passed 37 core regression files, 23 desktop unit tests and native macOS/Windows Electron checks, including login and dispatch against mocked services, cleanup, recovery, workspace/group isolation, backups, restart persistence, capacity previews and role preset persistence. See the [version notes](desktop-0.3.4.md).
 
-测试使用模拟 LPM 和测试密钥，未验证你的真实账号、系统钥匙串权限、扣糖结果或个人云盘。Google 授权的 PKCE、state、scope 与刷新路径使用模拟 Token 服务验证；个人 Google 授权、WPS 客户端云端同步和首次实站小批运行仍需在你的设备上验收。它仍是桌面测试版，不应把自动化通过理解为所有实站场景都已验证。
+Windows x64 installers/ZIPs and Intel/Apple Silicon Mac DMGs/ZIPs are built on their respective operating systems. Mac ad-hoc signature verification does not constitute Apple notarization; first launch may require system approval. Windows packages have no commercial code-signing certificate.
+
+Real LPM accounts, personal cloud authorization, system credential access and actual Candy/cleanup outcomes still require testing on the user's device. Automated success does not establish that every live-service scenario has been verified.

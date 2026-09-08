@@ -1,7 +1,7 @@
 # PokeFleet recovery handoff
 
-> 历史记录：以下内容按当时版本保留。当前版本与验证状态请看 [README](../README.md) 和 [0.3.4 说明](desktop-0.3.4.md)。
-> 2026-09-08，Richard 已明确要求整理 GitHub 说明并将现有 0.3.4 更新合入 main；下文此前“尚未授权 main”的描述仅为历史状态。本次没有新增公开 Release 发布授权。
+> Historical record: entries below describe their original versions. See the [README](../README.md) and [0.3.4 notes](desktop-0.3.4.md) for the current source and validation status.
+> On 2026-09-08, Richard explicitly requested documentation cleanup and integration of 0.3.4 into main. Earlier statements withholding main authorization are historical. This request did not add authorization to publish a public Release.
 
 User: Richard. Continue the earlier desktop migration, repair silent Fleet hangs during LPM updates, and save completed stages to GitHub.
 

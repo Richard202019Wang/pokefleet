@@ -1,26 +1,28 @@
-# Desktop 0.2.0：多个车头和 LPM 账号
+# Multiple LPM Workspaces and Rotation Groups
 
-旧版本的登录、仓库和轮换配置保留在「默认 LPM」空间。升级不会自动拆分现有账号池，也不会替你启动新组。
+Available since Desktop 0.2.0. Existing logins, inventories and rotation settings remain in the default LPM workspace after upgrading. Upgrades do not split account pools or start new groups automatically.
 
-## 多个车头
+## Fixed-slot groups
 
-1. 进入控制台 → 轮换 → 车头分组，展开「管理固定名额」。
-2. 为默认组填写名称和固定名额，点击「保存本组」。例如 Apex 20、没有保留号，可先给第一车 10 个名额。
-3. 点「新增分组」，给第二车 10 个名额，点击「创建分组」。
-4. 点击分组卡片，在下方填写该组账号范围、任务、共生页和挂机时间，再启动。每组可以独立启动、停止和完成轮换。
+1. Open rotation group management in the console.
+2. Assign a name and fixed slot count to the default group, then save it. For example, with Apex 20 and no protected accounts, allocate 10 slots to the first group.
+3. Add another group and allocate its slots, such as the remaining 10.
+4. Select a group and configure its account pool, tasks, symbiosis pages and duration. Each group starts, stops and completes independently.
 
-本组固定名额包含本组大号和手动预留。例如固定 10 个、大号 2 个、预留 1 个，则工具号每批最多 7 个。全 LPM 的保留号另占名额；固定分组名额 + 保留号总数不得超过实时 Apex 上限。闲置组不出借名额。开启智能批量时按本组剩余名额计算。
+A group's allocation includes its primary/secondary accounts and manual reserve. With 10 slots, two anchor accounts and one reserved slot, at most seven worker accounts fit in a batch. LPM-wide protected accounts occupy additional slots. Total group allocations plus protected accounts must not exceed the live Apex limit. Idle groups do not lend slots. Automatic batch sizing uses only the selected group's available allocation.
 
-不同运行组不能共用账号或大号，所有共生页都会在启动时检查并冻结。单组内共生页仍按顺序执行，可以重复使用本组账号。运行中和收队中的组不能修改名额或删除；先停止并等待收队完成。普通错误若有残留也需先停止。
+Running groups cannot share worker or anchor accounts. All symbiosis pages are checked and frozen at startup. Pages within a group execute sequentially and may reuse that group's accounts. Stop a group and wait for cleanup before editing its allocation or deleting it. Remaining sessions after an error also require cleanup.
 
-分组卡片显示每组状态和车头。「停止此 LPM 全部组」只收掉当前 LPM 的各组，其他 LPM 继续运行。预约目前属于默认组，其他组使用独立启动和停止。方案、预设、账号列表和仓库在同一 LPM 内共用；各组的轮换表单与共生页分别保存。
+Stopping all groups in one LPM workspace does not stop other LPM workspaces. Scheduled runs currently belong to the default group; other groups start independently. Schemes, presets, account lists and inventory are shared within an LPM workspace, while rotation forms and symbiosis pages are saved per group.
 
-## 多个 LPM
+In 0.3.4, shared role presets can be reused across groups and symbiosis pages in the same LPM workspace. Standalone capacity cleanup is exclusive and cannot run alongside other groups.
 
-1. 左侧「管理账号」→ 桌面设置 → LPM 账号空间。
-2. 填写空间名称，点击「添加并登录」，输入另一套 LPM 站点账号。
-3. 用左侧下拉框切换。所有操作都在同一个窗口，其他空间的后台继续运行。
+## LPM workspaces
 
-每个 LPM 独立保存登录凭据、断点、账号配置、仓库、通知和备份设置，也分别计算自己的 Apex 上限。同一个 LPM 不能重复登录到两个空间；软件会指向已有空间。
+1. Open account management from the sidebar and select LPM workspaces in Desktop Settings.
+2. Add a workspace name and sign in with another LPM site account.
+3. Switch using the sidebar selector. Other workspaces continue running in the background.
 
-导出配置只导出当前 LPM（包括各组配置），不含密码、Token、通知密钥或正在运行的任务。仓库备份也属于当前 LPM。关闭窗口不停止后台；完全退出使用应用菜单。重启安装更新会检查所有空间和所有组，必须先完成收队。
+Each LPM workspace has separate credentials, checkpoints, account configuration, inventory, notifications, backups and Apex capacity. The same LPM login cannot be duplicated across two workspaces; the application directs you to the existing one.
+
+Configuration exports cover the current LPM, including group settings, but exclude passwords, tokens, notification secrets and running tasks. Inventory backups also belong to their LPM workspace. Closing the window leaves the engine running; quit through the application menu. Installing an update requires all workspaces and groups to finish cleanup.
