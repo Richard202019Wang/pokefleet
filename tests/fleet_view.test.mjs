@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import {projectFleetAccounts,captureFleetTasks} from '../extension/lib/fleet_view.js';
+const f={state:'running',phase:'connect',batch:{ids:[1,2],activated:[1],tethered:[2],leaderId:1,taskOwners:{'7':1}},sessionCheckedAt:100};
+assert.deepEqual(projectFleetAccounts(f).rows.map(r=>r.state),['online','connecting']);
+f.phase='dispatch';f.batch.activated=[1,2];assert.equal(projectFleetAccounts(f).rows[1].state,'dispatching');
+f.phase='soak';assert.equal(projectFleetAccounts(f).rows[1].state,'following');
+const captured=captureFleetTasks(f,[{id:7,credential_id:1,type:'stamp_rally',status:'running',config:{token:'never publish'},progress:{message:'Stamping 3/8'}}],1000);
+assert.equal(JSON.stringify(captured.batch.taskSnapshot).includes('token'),false);
+assert.equal(projectFleetAccounts(captured,2000).rows[0].state,'active');
+assert.equal(projectFleetAccounts(captured,100000).rows[0].state,'unknown');
+captured.batch.stampRows={1:{cid:1,state:'active',reason:'盖章 3/8',checkedAt:2000}};
+assert.equal(projectFleetAccounts(captured,2001).rows[0].reason,'盖章 3/8');
+captured.batch.stampRows[1]={cid:1,state:'done',reason:'盖章 8/8',checkedAt:2001};
+assert.equal(projectFleetAccounts(captured,2002).rows[0].state,'done');
+captured.phase='teardown';assert.equal(projectFleetAccounts(captured).rows[0].state,'stopping');
+captured.state='stopped';assert.equal(projectFleetAccounts(captured).rows[0].state,'unknown');
+captured.teardownDone=true;assert.equal(projectFleetAccounts(captured).rows[0].state,'offline');
+console.log('Live account projection: lifecycle, stamp progress, stale state, cleanup and private field boundaries passed');

@@ -1,5 +1,6 @@
-// Deliberately bounded local grammar: every clause must be understood before preview.
-export function parseChineseConfig(text, { current = {}, tasks = [] } = {}) {
+// Local, deterministic quick configuration. Unrecognized clauses remain visible;
+// no setting is applied until the complete request is reviewed.
+export function analyzeChineseConfig(text, { current = {}, tasks = [] } = {}) {
   if (typeof text !== 'string' || !text.trim()) throw Error('请先输入你想要的配置');
   if (text.length > 4000) throw Error('请将需求控制在 4000 字以内');
   const changes = {}, unsupported = [];
@@ -12,8 +13,20 @@ export function parseChineseConfig(text, { current = {}, tasks = [] } = {}) {
     if (tasks.some(t => t[0] === id)) aliases.set(label, id);
   }
   const switches = {'车头模式':'fleet-tether','智能批量':'fleet-auto-size','提前收工':'fleet-early-exit','只抓闪光':'fleet-stamp-shiny','集章通知':'fleet-stamp-notification','发送集章通知':'fleet-stamp-notification','自动挑集章':'fleet-stamp-auto','独立小号模式':'fleet-solo-on'};
-  for (let clause of text.normalize('NFKC').split(/[，,。；;\n]+/).map(s => s.trim()).filter(Boolean)) {
+  const clauses=text.normalize('NFKC').replace(/[–—]/g,'-').split(/[，,。；;\n]+/).map(s=>s.trim()).filter(Boolean);
+  for (let clause of clauses) {
     clause = clause.replace(/^(?:请|帮我)\s*/, '').trim(); let m;
+    clause=clause.replace(/^(?:用|使用|采用)?车头模式(?:来)?(?:运行|执行|做)(.+)$/,'开启车头模式；任务：$1');
+    if(clause.includes('；')){
+      const part=analyzeChineseConfig(clause,{current,tasks});
+      if(part.unsupported.length){unsupported.push(...part.unsupported);continue;}
+      for(const [key,value]of Object.entries(part.changes))put(key,value);continue;
+    }
+    if(/^(?:所有|全部)?(?:没盖完|未盖完|没盖满|未盖满)(?:的活动|的)?(?:都|全部)?(?:盖章|集章|做|执行)?$/.test(clause))clause='所有没盖满的';
+    if(/^(?:用|使用|采用)?车头模式$/.test(clause))clause='开启车头模式';
+    if(/^(?:逐号|每个号)?(?:独立运行|独立执行|不编队)$/.test(clause))clause='关闭车头模式';
+    clause=clause.replace(/^(?:运行|执行|做)(盖章|集章|团战|打团|raid)$/i,'任务：$1');
+    clause=clause.replace(/^盖章(?=按|完成|奖励)/,'集章');
     if ((m = clause.match(/^(?:账号|帐号)(?:范围)?\s*第?\s*(\d+)\s*(?:到|至|-|~)\s*第?\s*(\d+)(?:个|号)?$/))) {
       if (+m[1] < 1 || +m[2] < +m[1]) throw Error('账号范围必须从较小序号到较大序号；倒序请单独写“倒序”');
       put('fleet-pool=range', true); put('fleet-range-from', +m[1]); put('fleet-range-to', +m[2]);
@@ -42,7 +55,12 @@ export function parseChineseConfig(text, { current = {}, tasks = [] } = {}) {
       put('_taskOrder', [...ids, ...(current._taskOrder ?? tasks.map(t=>t[0])).filter(id => !ids.includes(id))]);
     } else unsupported.push(clause);
   }
-  if (unsupported.length) throw Error(`暂不理解：${unsupported.map(s=>`「${s}」`).join('、')}。没有填入任何改动；请按示例拆成短句。`);
-  if (!Object.keys(changes).length) throw Error('没有识别到配置要求');
+  return {changes,unsupported};
+}
+
+export function parseChineseConfig(text, context) {
+  const {changes,unsupported}=analyzeChineseConfig(text,context);
+  if(unsupported.length){const error=Error(`暂不理解：${unsupported.map(s=>`「${s}」`).join('、')}。已识别内容保留在预览中；请补充这些内容后再确认。`);error.changes=changes;error.unsupported=unsupported;throw error;}
+  if(!Object.keys(changes).length)throw Error('没有识别到配置要求');
   return changes;
 }
