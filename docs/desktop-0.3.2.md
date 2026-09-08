@@ -20,4 +20,12 @@ Import interval supports 0–86400 seconds, including decimals, and is stored lo
 
 ## Verification
 
-Core regression: 33 files passed. Desktop unit tests: 23 passed. Native UI tests and installer builds pending at initial candidate commit. No live LPM accounts were modified during tests.
+Core regression: 33 files passed. Desktop unit tests: 23 passed. Publisher tests: 6 passed. Battle fleet integration: 54 assertions passed.
+
+macOS and Windows native UI suites passed, including scheme save/reload, zero/fractional import intervals, twenty-account light/dark layouts, warehouse split view, multi-LPM and multi-group isolation, independent windows and recovery checks. Test services and the labeled twenty-account UI projection use simulated data; no live LPM accounts were modified.
+
+macOS Intel, Apple Silicon and Windows x64 installer builds passed. Both macOS app bundles passed deep strict ad-hoc signature verification. CI run: https://github.com/Richard202019Wang/pokefleet/actions/runs/34185526103 .
+
+Built branch commit: `65e283482eaa9ce4463f983b3f5f0b36fded77b5`. CI merge checkout: `b7c0d413118090f12b6e51bfc3c3e175a706b444`. Both resolve to the verified source tree `9e8f37ccb4009f5682328c78be548acd1d821dad`.
+
+Source changes are committed in stages on the private development branch; main is not merged. The public v0.3.2 update channel has not been published. The standalone installer supports direct cumulative testing; the offline publication kit contains native assets and checksums for upload from the user's authenticated GitHub CLI.
