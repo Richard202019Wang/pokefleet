@@ -262,3 +262,11 @@ html.desktop-root[data-theme="dark"]{--desktop-bg:#111722;--desktop-panel:#1a223
 @media(max-width:1250px){html.desktop-root{--desktop-sidebar:180px}.plan-workspace{grid-template-columns:minmax(0,1fr)}.plan-summary{display:none}.desktop-console #fleet-tasks{grid-template-columns:repeat(3,minmax(0,1fr))}.desktop-console #tab-fleet,.desktop-console #tab-run,.desktop-inventory>main{padding:24px}.desktop-console .fleet-actions{bottom:-24px}}
 @media(max-width:960px){html.desktop-root{--desktop-sidebar:158px}.desktop-sidebar{padding:22px 10px 14px}.desktop-brand strong{font-size:15px}.desktop-brand{margin-left:4px;gap:8px}.desktop-navigation button{padding-left:10px;gap:8px}.desktop-console #topbar,.desktop-page>.topbar{padding:0 18px;gap:8px}.desktop-console #user-info{font-size:11px;max-width:210px}.desktop-console #fleet-tasks{grid-template-columns:repeat(2,minmax(0,1fr))}.plan-steps button{padding:10px 8px;gap:6px}.plan-steps button b{font-size:11px}.desktop-inventory .hero{grid-template-columns:repeat(2,minmax(0,1fr))}.desktop-inventory .backup,.desktop-settings .settings-grid{grid-template-columns:minmax(0,1fr)}.desktop-page-heading h1{font-size:23px}#run-recent-list{grid-template-columns:repeat(2,minmax(0,1fr))}.desktop-console #run-current .fleet-grid{grid-template-columns:90px minmax(0,1fr)}.desktop-console .desktop-page-heading{align-items:flex-start;gap:12px;flex-wrap:wrap}.plan-footer-summary{width:100%;font-size:11px}}
 @media(prefers-reduced-motion:reduce){.desktop-page *{transition:none!important;scroll-behavior:auto!important}}
+.desktop-console details#fleet-symbiosis-box{display:block;padding:14px 18px}
+.desktop-console .sym-summary{display:flex;gap:14px;align-items:center;cursor:pointer;font-size:12px;list-style:none}
+.desktop-console .sym-summary::before{content:'›';color:var(--desktop-muted);font-size:18px;line-height:1}.desktop-console details[open]>.sym-summary::before{transform:rotate(90deg)}
+.desktop-console .sym-summary>label{margin-left:auto}.desktop-console .sym-summary>strong{font-size:13px}.desktop-console details#fleet-symbiosis-box[open]>.dp-row{margin-top:18px}
+.desktop-console .plan-steps{position:sticky;top:-28px;background:var(--desktop-bg);padding:10px 0;z-index:6}
+@media(max-width:1250px){.desktop-console .plan-steps{top:-24px}}
+
+.desktop-console .plan-steps{top:0}

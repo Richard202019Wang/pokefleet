@@ -442,7 +442,7 @@ function publicFleet(fleet) {
       nextCheckAt: fleet.batch.battleMonitor.nextCheckAt ?? null,
       rows: fleet.batch.battleMonitor.summary.rows.map(row => ({ ...row, display: formatAccount(fleet, row.cid) })),
     } : null,
-    stampProgress: { mode: fleet.cfg.stampEndMode, issues: (fleet.batch.stampIssues ?? []).map(i => ({ ...i, display: formatAccount(fleet, i.cid) })), done: fleet.batch.stampDone?.length ?? 0, total: Object.keys(fleet.batch.stampPolicies ?? {}).length },
+    stampProgress: { followers: Object.values(fleet.batch.stampFollowerChecks ?? {}).flatMap(checks => Object.entries(checks).map(([cid, row]) => ({ ...row, display: formatAccount(fleet, cid) }))), mode: fleet.cfg.stampEndMode, issues: (fleet.batch.stampIssues ?? []).map(i => ({ ...i, display: formatAccount(fleet, i.cid) })), done: fleet.batch.stampDone?.length ?? 0, total: Object.keys(fleet.batch.stampPolicies ?? {}).length },
     accountOrder: fleet.cfg.accountOrder,
     stats: { ...fleet.stats },
     canResume: fleet.state === 'error' && fleet.authHalt === true,
@@ -3119,7 +3119,7 @@ async function phaseDispatch(fleet) {
   } catch (error) {
     // Status mode needs a trustworthy pre-dispatch boundary for generated follower
     // tasks. Retry the read before starting work rather than accepting old tasks.
-    if (battle.mode === 'status' && !fleet.batch.battleMonitor) throw error;
+    if (battle.mode === 'status' && !fleet.batch.battleMonitor || hasStampWork(cfg) && fleet.batch.tethered.length && !fleet.batch.stampBoundary) throw error;
   }
 
   if (battle.mode === 'status' && !fleet.batch.battleMonitor) {
@@ -3135,6 +3135,11 @@ async function phaseDispatch(fleet) {
       baselineIds: [...preExistingTaskIds], startedAt: Date.now(), ownedTaskIds: {}, bindings: {},
       candidateSince: null, summary: null, failures: 0,
     } } };
+    if (!(await commitIfActive(fleet.id, fleet))) return;
+  }
+
+  if (hasStampWork(cfg) && fleet.batch.tethered.length && !fleet.batch.stampBoundary && typesFor(fleet.batch.leaderId).includes('stamp_rally')) {
+    fleet = { ...fleet, batch: { ...fleet.batch, stampBoundary: { baselineIds:[...preExistingTaskIds], startedAt:Date.now(), followers:[...fleet.batch.tethered] } } };
     if (!(await commitIfActive(fleet.id, fleet))) return;
   }
 
@@ -3385,6 +3390,57 @@ async function phaseDispatch(fleet) {
  *
  * @returns {{added:number[], exhausted:number[]}} 新起的 taskId、本轮确认没得做了的号
  */
+// Followers may still be collecting when the leader reaches its goal. Bind only
+// fresh records from this batch, check two accounts per tick, and persist cleanup ownership.
+async function checkStampFollowers(fleet, tasks, leaderTask, rallyId, policy, deadline) {
+  const boundary=fleet.batch.stampBoundary;
+  if(!boundary?.followers?.length)return {fleet,done:!fleet.batch.tethered.length};
+  const key=String(leaderTask.id), all=fleet.batch.stampFollowerChecks??{}, checks={...(all[key]??{})};
+  const baseline=new Set(boundary.baselineIds), protectedIds=await keep.protectedIds();
+  const ids=boundary.followers.map(Number).filter(cid=>!protectedIds.has(cid)&&!fleet.cfg.anchorIds.includes(cid));
+  let cursor=fleet.batch.stampFollowerCursor?.[key]??0, visited=0;
+  while(visited<Math.min(2,ids.length)&&Date.now()<deadline){
+    const cid=ids[cursor%ids.length];cursor++;visited++;
+    const prior=checks[cid];if(prior?.done)continue;
+    const candidates=tasks.filter(t=>Number(t.credential_id)===cid && (t.type??t.task_type)==='stamp_rally'
+      && (prior?.taskId?String(t.id)===prior.taskId:!baseline.has(String(t.id))&&Date.parse(t.started_at)>=boundary.startedAt-1000
+        && Date.parse(t.started_at)<=Date.now()+1000 && (!t.config?.rally_id||String(t.config.rally_id)===rallyId)));
+    if(!candidates.length && stampFailed(leaderTask) && !tasks.some(t=>Number(t.credential_id)===cid && (t.type??t.task_type)==='stamp_rally' && !TASK_TERMINAL_STATUSES.has(String(t.status).toLowerCase()))){checks[cid]={done:true,reason:'车头活动失败；没有仍运行的跟随任务'};continue;}
+    if(candidates.length!==1){checks[cid]={...prior,done:false,reason:candidates.length?'跟随账号存在多个本批集章任务':'等待跟随账号本批集章记录'};continue;}
+    const task=candidates[0], taskId=String(task.id), terminal=TASK_TERMINAL_STATUSES.has(String(task.status).toLowerCase());
+    checks[cid]={...prior,taskId,done:false};
+    fleet={...fleet,batch:{...fleet.batch,taskIds:[...new Set([...fleet.batch.taskIds,task.id])],taskOwners:{...fleet.batch.taskOwners,[taskId]:cid}}};
+    if(!(await commitIfActive(fleet.id,fleet)))return {fleet,done:false};
+    if(terminal&&prior?.stopping){checks[cid]={...prior,done:true};continue;}
+    if(stampFailed(leaderTask)){checks[cid]={taskId,done:terminal,stopping:!terminal,reason:'车头活动失败，收掉本活动跟随任务后尝试下一活动'};if(!terminal)await deps.api.stopTask(task.id);continue;}
+    if(stampFailed(task)){
+      const reason=String(task.progress?.message||task.error||task.status);
+      if(fleet.cfg.onBatchFailure!=='skip')return {fleet,error:`${formatAccount(fleet,cid)}：${reason}`};
+      fleet=await recordStampIssue(fleet,cid,reason,rallyId,false);
+      checks[cid]={taskId,done:terminal,stopping:!terminal,reason};
+      if(!terminal)await deps.api.stopTask(task.id);
+      continue;
+    }
+    const picked=await resolveStampConfig(cid,{...policy,stampRallyId:rallyId},deadline);
+    if(picked.error || terminal&&!picked.done){
+      const reason=picked.error||'跟随账号任务已结束，但集章目标尚未完成';
+      if(fleet.cfg.onBatchFailure!=='skip')return {fleet,error:`${formatAccount(fleet,cid)}：${reason}`};
+      fleet=await recordStampIssue(fleet,cid,reason,rallyId,false);
+      checks[cid]={taskId,done:terminal,stopping:!terminal,reason};
+      if(!terminal)await deps.api.stopTask(task.id);
+    }else if(picked.done){
+      checks[cid]={taskId,done:terminal,stopping:!terminal,reason:'目标已完成'};
+      // Save intent first; a restart must verify terminal state before continuing.
+      fleet={...fleet,batch:{...fleet.batch,stampFollowerChecks:{...all,[key]:checks}}};
+      if(!(await commitIfActive(fleet.id,fleet)))return {fleet,done:false};
+      if(!terminal)await deps.api.stopTask(task.id);
+    }else checks[cid]={taskId,done:false,reason:picked.goal?.label||'集章进行中'};
+  }
+  fleet={...fleet,batch:{...fleet.batch,stampFollowerChecks:{...all,[key]:checks},stampFollowerCursor:{...fleet.batch.stampFollowerCursor,[key]:cursor}}};
+  if(!(await commitIfActive(fleet.id,fleet)))return {fleet,done:false};
+  return {fleet,done:ids.every(cid=>checks[cid]?.done)};
+}
+
 // One creation per tick; the ledger is saved before any subsequent request.
 async function tickStampTasks(fleet, tasks, remain) {
   const deadline = Date.now() + remain;
@@ -3421,12 +3477,20 @@ async function tickStampTasks(fleet, tasks, remain) {
         await deps.log('warn', `集章 ${formatAccount(fleet, cid)}「${rallyId}」奖励进度未知；继续收集印章并复查，Timer 仍为上限`);
       }
       if (picked.done || satisfied) {
+        if (Number(cid)===Number(fleet.batch.leaderId)&&fleet.batch.tethered.length) {
+          const followers=await checkStampFollowers(fleet,tasks,task,rallyId,policy,Math.min(deadline,Date.now()+20000));
+          fleet=followers.fleet;if(followers.error)return {fleet,error:followers.error};if(!followers.done)continue;
+        }
         fleet = { ...fleet, batch: { ...fleet.batch, stampSatisfied: [...new Set([...(fleet.batch.stampSatisfied ?? []), String(tid)])] } };
         if (!(await commitIfActive(fleet.id, fleet))) return result(false);
         await deps.api.stopTask(tid);
         await deps.log('info', `集章 ${formatAccount(fleet, cid)} 已达到目标，等待任务停止确认`);
       }
       continue;
+    }
+    if (Number(cid)===Number(fleet.batch.leaderId)&&fleet.batch.tethered.length) {
+      const followers=await checkStampFollowers(fleet,tasks,task,rallyId,policy,Math.min(deadline,Date.now()+20000));
+      fleet=followers.fleet;if(followers.error)return {fleet,error:followers.error};if(!followers.done)continue;
     }
     const canSwitch = policy.stampAuto && !policy.stampRallyId;
     if (!handled && stampFailed(task) && !satisfied) {

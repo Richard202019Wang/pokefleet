@@ -1,9 +1,9 @@
 {
   "name": "pokefleet-desktop",
   "productName": "PokeFleet Desktop",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
-  "description": "PokeFleet desktop runtime for the v1.12.1 stamp lifecycle and multi-group automation and inventory core",
+  "description": "PokeFleet desktop workspace, reviewed configuration and inventory core v1.13.0",
   "author": "Richard",
   "license": "UNLICENSED",
   "main": "src/main.cjs",

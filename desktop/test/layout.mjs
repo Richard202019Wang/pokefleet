@@ -19,7 +19,7 @@ async function noHorizontalOverflow(page,selector){
   const box=await page.locator(selector).evaluate(e=>({client:e.clientWidth,scroll:e.scrollWidth}));
   assert.ok(box.scroll<=box.client+2,`${selector} overflows horizontally: ${JSON.stringify(box)}`);
 }
-async function theme(page,value){await page.evaluate(v=>document.documentElement.dataset.theme=v,value);}
+async function theme(page,value){await page.evaluate(v=>document.documentElement.dataset.theme=v,value);await page.waitForTimeout(200);}
 
 export async function verifyLoginLayout(app,page,qa){
   await page.waitForSelector('#login-form');
@@ -39,6 +39,8 @@ export async function verifyLoginLayout(app,page,qa){
 }
 
 export async function verifyConsoleLayout(app,page,qa){
+  await page.locator('#config-assistant').evaluate(e=>e.open=false);
+  await page.waitForTimeout(5000);
   const select=tab=>page.evaluate(t=>document.querySelector(`#tabs [data-tab="${t}"]`).click(),tab);
   for(const [width,height] of [[840,640],[1400,900],[1920,1080]]){
     await size(app,page,width,height);await fillsWindow(page);
@@ -48,7 +50,7 @@ export async function verifyConsoleLayout(app,page,qa){
     for(const step of ['accounts','formation','tasks','finish']){
       await page.locator(`[data-plan-step="${step}"]`).click();await noHorizontalOverflow(page,'.plan-workspace');
       if(step==='finish')await page.locator('#fleet-battle-mode').selectOption('status');
-      for(const value of ['light','dark']){await theme(page,value);await page.locator('#tab-fleet').evaluate(e=>e.scrollTop=0);if(width===1400)await page.screenshot({path:path.join(qa,`plan-${step}-${value}.png`)});}
+      for(const value of ['light','dark']){await theme(page,value);await page.locator('#tab-fleet').evaluate(e=>e.scrollTop=0);if(width===1400){await page.locator(`[data-plan-panel="${step}"]`).scrollIntoViewIfNeeded();await page.screenshot({path:path.join(qa,`plan-${step}-${value}.png`)});}}
     }
     await page.locator('#btn-fleet-start').scrollIntoViewIfNeeded();assert.ok(await page.locator('#btn-fleet-start').isVisible());
     await select('run');await theme(page,'light');await page.screenshot({path:path.join(qa,`run-${width}.png`)});

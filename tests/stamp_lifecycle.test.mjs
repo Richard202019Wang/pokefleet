@@ -141,3 +141,29 @@ await test('temporary list read failure retries locally without relog',async()=>
  api.listStampRallies=async cid=>{if(++calls<3)throw Error('temporary timeout');return read(cid);};
  await f.startFleet(cfg);await advanceUntil(f,s=>s.phase==='soak');assert.equal(calls,3);assert.deepEqual(api.activated,[1]);await f.stopFleet();
 });
+
+await test('independent solo Bundle keeps its own stamp activity and notification',async()=>{
+ const {f,api,cfg}=setup([rally,{...rally,id:'solo-activity'}]);
+ await f.startFleet({...cfg,poolIds:[1,2],batchSize:2,soloEnabled:true,soloIds:[2],soloTaskTypes:['stamp_rally'],soloConfigSource:'bundle',soloBundleConfigs:{stamp_rally:{rally_id:'solo-activity',catch_only_shiny:true,send_notification:true}}});
+ await advanceUntil(f,s=>s.phase==='soak');const t=api.tasks.find(t=>t.credential_id===2);assert.equal(t.config.rally_id,'solo-activity');assert.equal(t.config.send_notification,true);assert.equal(api.tasks.find(t=>t.credential_id===1).config.rally_id,'admin_suita');await f.stopFleet();
+});
+await test('independent anchor Bundle is not overwritten by the common automatic picker',async()=>{
+ const {f,api,cfg}=setup([rally,{...rally,id:'anchor-activity'}]);
+ await f.startFleet({...cfg,poolIds:[1],anchorIds:[2],anchorPlans:[{slot:'primary',credentialId:2,taskTypes:['stamp_rally'],configSource:'bundle',bundleConfigs:{stamp_rally:{rally_id:'anchor-activity',send_notification:true}}}]});
+ await advanceUntil(f,s=>s.phase==='soak');assert.equal(api.tasks.find(t=>t.credential_id===2).config.rally_id,'anchor-activity');assert.equal(api.tasks.find(t=>t.credential_id===1).config.rally_id,'admin_suita');await f.stopFleet();
+});
+await test('leader completion waits for current follower reward collection',async()=>{
+ let leaderDone=false,followerDone=false;const {f,api,cfg}=setup(cid=>[{...rally,stamped:cid===1?(leaderDone?5:0):(followerDone?5:0)}]);
+ api.tether=async(leader,id)=>{api.sessions.get(id).tethered_to=leader;};
+ // Real API wrapper accepts a list; keep the mock aligned with the public call.
+ await f.startFleet({...cfg,poolIds:[1,2],batchSize:2,tether:true});
+ await advanceUntil(f,s=>s.phase==='soak');
+ const leader=api.tasks.find(t=>t.credential_id===1);api.tasks.push({id:api.next++,credential_id:2,type:'stamp_rally',status:'running',started_at:new Date().toISOString(),config:{rally_id:'admin_suita'}});
+ leaderDone=true;await f.advanceFleet();assert.equal(leader.status,'running');assert.equal((await f.getRawFleet()).phase,'soak');
+ followerDone=true;const end=await advanceUntil(f,s=>s.state==='done');assert.equal(end.stats.failed,0);assert.equal(api.tasks.length,2);assert.equal(api.sessions.size,0);
+});
+await test('failed leader without live followers can switch activity without relogging',async()=>{
+ const {f,api,cfg}=setup([rally,{...rally,id:'lego',stop_count:213,type:'interval'}]);api.tether=async(leader,id)=>{api.sessions.get(id).tethered_to=leader;};
+ await f.startFleet({...cfg,poolIds:[1,2],batchSize:2,tether:true});await advanceUntil(f,s=>s.phase==='soak');api.tasks[0].status='failed';api.tasks[0].progress={message:'rally not registered'};
+ await f.advanceFleet();assert.equal(api.tasks.length,2);assert.equal(api.tasks[1].config.rally_id,'lego');assert.deepEqual(api.activated,[1,2]);await f.stopFleet();
+});

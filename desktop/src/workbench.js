@@ -80,12 +80,20 @@ export function installWorkbench() {
     else target=previous;
     target.append(node);previous=target;
   }
+  const sym=$('fleet-symbiosis-box'), compact=el('details','fleet-sym-box');compact.id=sym.id;
+  const symSummary=el('summary','sym-summary'), enable=$('fleet-sym-enabled').closest('label');
+  symSummary.append(el('strong',null,'共生任务页'),el('span','muted','按页顺序执行'),enable);compact.append(symSummary);
+  const oldTitle=sym.querySelector('.section-head');oldTitle?.remove();
+  compact.append(...sym.childNodes);sym.replaceWith(compact);
+  $('fleet-sym-enabled').addEventListener('change',()=>{compact.open=$('fleet-sym-enabled').checked;});
   const actions=form.querySelector('.fleet-actions');
   const footer=el('span','plan-footer-summary');footer.id='plan-footer-summary';actions.prepend(footer);
   form.insertBefore(stepbar,actions);form.insertBefore(workspace,actions);
   $('plan-summary-check').onclick=()=>$('btn-fleet-start').click();
   const saved=sessionStorage.getItem('pf-plan-step');stepbar.querySelector(`[data-plan-step="${saved}"]`)?.click();
   const updateSummary=()=>{
+    const symEnabled=String($('fleet-sym-enabled').checked);
+    if(compact.dataset.enabled!==symEnabled){compact.dataset.enabled=symEnabled;compact.open=symEnabled==='true';}
     const taskNames=[...$('fleet-tasks').querySelectorAll('input:checked')].map(i=>i.closest('label').textContent.trim());
     const selected=n=>$(n)?.selectedOptions?.[0]?.textContent||'—';
     const poolMode=document.querySelector('[name="fleet-pool"]:checked')?.value;

@@ -59,7 +59,7 @@ try{
  await verifySecondaryLayout(app,settingsWindow,path.join(root,'qa'),'settings');
  assert.ok((await settingsWindow.locator('#installed-version').textContent()).includes(status.version));
  await settingsWindow.locator('#update-check').click();
- await settingsWindow.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('0.2.2'));
+ await settingsWindow.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('0.3.1'));
  assert.equal(await settingsWindow.locator('#update-download').isVisible(),true);
  await settingsWindow.locator('#update-download').click();
  await settingsWindow.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('下载完成'));
@@ -85,6 +85,15 @@ try{
  assert.equal(await detached.locator('#desktop-space-select').isDisabled(),true);
  await ui.evaluate(()=>chrome.storage.local.set({qaDetached:71}));
  assert.equal(await detached.evaluate(async()=>(await chrome.storage.local.get('qaDetached')).qaDetached),71);
+ await ui.evaluate(()=>pfAppearance.set('dark'));
+ await detached.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
+ await ui.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
+ await ui.evaluate(()=>pfAppearance.set('system'));
+ await app.evaluate(({nativeTheme})=>{nativeTheme.themeSource='light';});
+ await detached.waitForFunction(()=>document.documentElement.dataset.theme==='light');
+ await ui.waitForFunction(()=>document.documentElement.dataset.theme==='light');
+ await app.evaluate(({nativeTheme})=>{nativeTheme.themeSource='system';});
+ await ui.evaluate(()=>pfAppearance.set('light'));
  await detached.screenshot({path:path.join(root,'qa/warehouse-independent.png')});
  await detached.close();assert.equal((await app.windows()).length,2);
  assert.equal(await ui.evaluate(()=>globalThis.workspaceSentinel),123);
@@ -107,9 +116,21 @@ try{
  engine=(await app.windows()).find(w=>w.url().includes('engine.html'));
  const stopped=await ui.evaluate(()=>chrome.runtime.sendMessage({cmd:'stopFleet'}));assert.equal(stopped.ok,true,stopped.error);
  await poll(ui,async()=> (await chrome.runtime.sendMessage({cmd:'getFleet'})).data?.stopCleanup?.done===true);
- await engine.evaluate(async()=>{const m=await import('./core/lib/inventory_db.js'.replace('./core','../core'));await m.replaceAccountSnapshot({account:{credentialId:'1',label:'Desktop QA',capturedAt:Date.now()},pokemon:[{key:'1:123',credentialId:'1',speciesId:25,instanceId:'123',name:'Pikachu',nameKey:'pikachu',cp:200,iv:100,shiny:1}],items:{}});});
+ await engine.evaluate(async()=>{const m=await import('./core/lib/inventory_db.js'.replace('./core','../core'));await m.replaceAccountSnapshot({account:{credentialId:'1',label:'Desktop QA',capturedAt:Date.now(),pokemonCount:1,maxPokemonStorage:1,itemCount:100,maxItemStorage:100,itemCountReliable:true,rareCandy:120,rareCandyXl:8},pokemon:[{key:'1:123',credentialId:'1',speciesId:25,instanceId:'123',name:'Pikachu',nameKey:'pikachu',cp:200,iv:100,shiny:1}],items:{}});});
  await navigate('inventory');
  assert.equal(await inventory.evaluate(async()=>{const m=await import('../lib/inventory_db.js');return (await m.getAccountSnapshot('1')).pokemon.length;}),1);
+ await inventory.waitForSelector('#capacity-warning');
+ await inventory.locator('[data-view="capacity"]').click();
+ await inventory.waitForFunction(()=>document.querySelector('#capacity-rule-source').textContent.length>0);
+ assert.equal(await inventory.locator('#capacity-rows tr').count(),1);
+ await inventory.locator('#capacity-rows input[type="checkbox"]').check();
+ await inventory.locator('#capacity-regular-enabled').check();
+ const capacityBefore=await inventory.evaluate(()=>chrome.runtime.sendMessage({cmd:'getFleet'}));
+ await inventory.locator('#capacity-review').click();await inventory.locator('.capacity-confirm').waitFor();
+ assert.match(await inventory.locator('.capacity-confirm').innerText(),/1 个账号/);
+ await inventory.locator('.capacity-confirm button').filter({hasText:'取消'}).click();
+ assert.deepEqual(await inventory.evaluate(()=>chrome.runtime.sendMessage({cmd:'getFleet'})),capacityBefore,'capacity review does not execute');
+ for(const view of ['accounts','finder','capacity','backup']){await inventory.locator(`[data-view="${view}"]`).click();await inventory.screenshot({path:path.join(root,'qa',`warehouse-${view}.png`)});}
  await inventory.locator('[data-view="finder"]').click();await inventory.locator('#finder-run').click();await inventory.screenshot({path:path.join(root,'qa/desktop-inventory.png')});
  const backupPath=path.join(data,'test-backup');fs.mkdirSync(backupPath);
  await app.evaluate(({dialog},p)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[p]});},backupPath);
@@ -157,7 +178,7 @@ try{
  console.log('Full application restart: SQLite settings and inventory retained PASS');
  if(process.platform==='darwin'){
   await reopened.locator('[data-open="settings"]').click();await reopened.waitForURL('**/desktop.html');
-  await reopened.locator('[data-settings-tab="update"]').click();await reopened.locator('#update-check').click();await reopened.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('0.2.2'));
+  await reopened.locator('[data-settings-tab="update"]').click();await reopened.locator('#update-check').click();await reopened.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('0.3.1'));
   await reopened.locator('#update-download').click();await reopened.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('下载完成'));
   assert.equal(await reopened.locator('#update-install').isVisible(),false);
   assert.equal(await reopened.locator('#update-open').isVisible(),true);

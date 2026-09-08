@@ -4303,7 +4303,7 @@ function renderFleet() {
     const sp=f?.stampProgress;
     $('fleet-stamp-progress').hidden=!sp?.total;
     if(sp?.total){$('fleet-stamp-progress-title').textContent=`集章 · ${sp.mode==='timer'?'按 Timer':'按完成状态'} · ${sp.done}/${sp.total} 个任务账号结束 · ${sp.issues.length} 条异常`;
-      $('fleet-stamp-progress-rows').replaceChildren(...sp.issues.map(issue=>{const row=document.createElement('p');row.textContent=`${issue.display} · ${issue.rallyId||'列表读取'} · ${issue.reason}`;return row;}));}
+      $('fleet-stamp-progress-rows').replaceChildren(...(sp.followers ?? []).map(follower=>{const row=document.createElement('p');row.textContent=`${follower.display} · ${follower.done?'已结束':'跟随集章中'} · ${follower.reason||''}`;return row;}),...sp.issues.map(issue=>{const row=document.createElement('p');row.textContent=`${issue.display} · ${issue.rallyId||'列表读取'} · ${issue.reason}`;return row;}));}
   }
   if (!f) return;
   const bp = f.battleProgress;
@@ -4769,7 +4769,7 @@ async function fleetStart() {
   if ($('tab-run')) switchTab('run');
   };
   const pages = cfg.symbiosis?.enabled ? cfg.symbiosis.pages : [{ name: '当前配置', cfg }];
-  if (await reviewStart(pages, id => { const i=S.credentials.findIndex(c=>Number(c.id)===Number(id));return i<0?`CID ${id}`:`#${i+1} ${S.credentials[i].label || S.credentials[i].auth_username || id}`; })) await submit();
+  if (await reviewStart(pages, id => { const i=S.credentials.findIndex(c=>Number(c.id)===Number(id));return i<0?`CID ${id}`:`#${i+1} ${S.credentials[i].label || S.credentials[i].auth_username || id}`; }, TASK_LABELS)) await submit();
 }
 
 function fleetStop() {
@@ -5201,7 +5201,10 @@ async function refreshStampRallies() {
 
 /** 集章面板只在勾了「集章」时出现；rally_id 由引擎按号现算，这里只给策略开关。 */
 function renderFleetStamp() {
-  const on = !!document.querySelector('#tab-fleet input[value="stamp_rally"]:checked');
+  const checked = id => !!$(id)?.querySelector('input[value="stamp_rally"]:checked');
+  const on = checked('fleet-tasks') || ($('fleet-tether').checked && $('fleet-leader-own').checked && checked('fleet-leader-tasks'))
+    || ($('fleet-solo-on').checked && checked('fleet-solo-tasks'))
+    || ($('fleet-anchor-own').checked && (($('fleet-anchor-1').value && checked('fleet-anchor-primary-tasks')) || ($('fleet-anchor-2').value && checked('fleet-anchor-secondary-tasks'))));
   $('fleet-stamp-row').hidden = !on;
   $('fleet-stamp-hint-row').hidden = !on;
   $('fleet-stamp-pick-row').hidden = !on;

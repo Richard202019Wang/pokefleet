@@ -34,7 +34,7 @@ export function installCapacity({ getAccounts, refresh, send, showAccount }) {
     ...Object.fromEntries(['regular','xl'].map(type=>[type,Object.fromEntries(['enabled','mode','amount','reserve','accountCap','budget'].map(key=>[key,key==='enabled'?$(`capacity-${type}-${key}`).checked:key==='mode'?$(`capacity-${type}-${key}`).value:Number($(`capacity-${type}-${key}`).value)]))]))});
   for(const id of ['capacity-full','capacity-percent-on','capacity-percent','capacity-query'])$(id).oninput=()=>{page=1;render();};
   $('capacity-select').onclick=()=>{for(const a of candidates())selected.add(String(a.credentialId));render();};$('capacity-clear').onclick=()=>{selected.clear();render();};$('capacity-prev').onclick=()=>{page--;render();};$('capacity-next').onclick=()=>{page++;render();};$('capacity-refresh').onclick=async()=>{await refresh();render();};
-  $('capacity-warning').onclick=()=>{document.querySelector('[data-view="accounts"]').click();$('capacity-filter').value='pokemon-full';$('capacity-filter').dispatchEvent(new Event('input'));};
+  $('capacity-warning').onclick=()=>{document.querySelector('[data-view="accounts"]').click();$('capacity-filter').value='pokemon-limit';$('capacity-filter').dispatchEvent(new Event('input'));};
   $('capacity-review').onclick=async()=>{try{
     $('capacity-review').disabled=true;message('正在检查候选名单…');
     const response=await send({cmd:'inventoryCandyCapacityPreview',ids:[...selected],filters:filters(),config:collect()});if(!response.ok)throw Error(response.error);
@@ -52,7 +52,7 @@ export function installCapacity({ getAccounts, refresh, send, showAccount }) {
     for(const item of s.results){const a=getAccounts().find(a=>Number(a.credentialId)===item.id),row=document.createElement('div');row.className=`capacity-result ${item.state}`;row.textContent=`${a?.label||item.id} · ${{success:'成功',skipped:'跳过',unknown:'结果未知，需核对',rejected:'服务端拒绝',preview:'预览'}[item.state]||item.state} · ${item.reason||(item.actions??[]).map(a=>`${a.itemId===1302?'XL':'普通'} ${a.count} 个`).join('，')}`;$('capacity-results').append(row);}
     if(lastActive&&!s.active){await refresh();render();}lastActive=s.active;
   }
-  applyConfig(config);send({cmd:'inventoryCandyCapacityDefaults'}).then(r=>{if(r.ok){applyConfig(r.data.config);$('capacity-rule-source').textContent=r.data.source;}});
+  applyConfig(config);let edited=false;host.addEventListener('input',()=>{edited=true;});send({cmd:'inventoryCandyCapacityDefaults'}).then(r=>{if(r.ok){if(!edited)applyConfig(r.data.config);$('capacity-rule-source').textContent=r.data.source;}});
   void status();setInterval(()=>{if(!document.hidden)void status();},5000);
   return render;
 }

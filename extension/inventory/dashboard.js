@@ -165,6 +165,8 @@ function renderAccounts() {
   const rows = accounts.filter((account) => {
     if (q && ![account.credentialId, account.label, account.gameAccount, account.playerName].some((value) => String(value ?? '').toLocaleLowerCase().includes(q))) return false;
     if (health && effectiveAccountHealth(account) !== health) return false;
+    if (capacity === 'pokemon-limit' && !capacityHealth(account).pokemonFull) return false;
+    if (capacity === 'item-limit' && !capacityHealth(account).itemFull) return false;
     if (capacity === 'pokemon-full' && !(usage(account.pokemonCount, account.maxPokemonStorage) >= 95)) return false;
     if (capacity === 'item-full' && !(account.itemCountReliable === true
       && usage(account.itemCount, account.maxItemStorage) >= 95)) return false;

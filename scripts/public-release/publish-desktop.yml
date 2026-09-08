@@ -1,0 +1,22 @@
+name: Publish verified desktop update
+on:
+  push:
+    branches: [main]
+    paths: ['release-request.json', '.github/workflows/publish-desktop.yml', 'publish.py']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: desktop-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'Richard202019Wang/pokefleet-releases'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Verify and publish installer assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 publish.py

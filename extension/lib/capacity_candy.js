@@ -56,7 +56,7 @@ export function createCapacityCandy({ storage, getAccounts, api, keep, fleet, lo
       if (!current?.cfg.capacityCandy) return { active:false, results:[] };
       const journal = (await storage.get(BATCH_CANDY_KEY))[BATCH_CANDY_KEY];
       const results = journal?.runId === current.id ? Object.entries(journal.entries ?? {}).map(([key,value]) => ({ id:Number(key.split(':').at(-1)), ...value })) : [];
-      return { active:!['done','stopped','error'].includes(current.state), state:current.state, message:current.message,
+      return { active:!['done','error'].includes(current.state) && !(current.state==='stopped' && current.teardownDone===true), state:current.state, message:current.message,
         total:current.cfg.poolIds.length, results };
     },
   };
