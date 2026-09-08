@@ -506,7 +506,14 @@
           <input type="file" id="scheme-file" accept=".json,application/json" hidden>
           <button id="btn-schedule" class="btn ghost tiny" title="定时预约启动">⏰ 预约</button>
         </div>
-        <details id="config-assistant" class="config-assistant"><summary>用中文需求生成配置</summary><p class="muted">导出当前配置资料，在聊天中说明需求；把生成的文件导入，检查差异后填入。</p><div class="dp-row"><button id="config-assistant-export" class="btn">导出配置资料</button><button id="config-assistant-import" class="btn">导入修改并预览</button><input type="file" id="config-assistant-file" accept=".json,application/json" hidden data-fleet-transient="true"></div></details>
+        <details id="config-assistant" class="config-assistant"><summary>用中文需求生成配置</summary>
+          <p class="muted">本地规则解析 · 免费 · 不联网。输入短句，检查改动后填入当前任务页；不会自动启动。未提到的设置保持原值。</p>
+          <label for="config-assistant-text">你想怎么运行？</label>
+          <textarea id="config-assistant-text" data-fleet-transient="true" rows="4" maxlength="4000" style="width:100%;box-sizing:border-box" placeholder="账号1到100，倒序，每批20个，开启车头模式，任务：集章，所有没盖满的，集章按完成状态结束，上限20分钟，开启无人值守"></textarea>
+          <p class="muted">也支持：循环2轮；任务顺序：集章→团战；开启集章通知；关闭只抓闪光；恢复无进展2分钟；恢复总上限20分钟。账号范围请写阿拉伯数字。这里的任务指普通小号方案，车头独立方案仍单独设置。</p>
+          <button id="config-assistant-generate" class="btn primary">生成配置预览</button><p id="config-assistant-error" role="alert"></p>
+          <details><summary>高级：配置文件</summary><div class="dp-row"><button id="config-assistant-export" class="btn">导出配置资料</button><button id="config-assistant-import" class="btn">导入修改并预览</button><input type="file" id="config-assistant-file" accept=".json,application/json" hidden data-fleet-transient="true"></div></details>
+        </details>
         <div id="fleet-symbiosis-box" class="fleet-sym-box">
           <div class="section-head fleet-sub">共生任务页（按页顺序执行）</div>
           <div class="dp-row">
@@ -634,6 +641,11 @@
           <label class="inline-num" title="同一批最多整体重做几次">重试
             <input id="fleet-batch-attempts" type="number" value="3" min="1" max="10">
           </label>
+        </div>
+        <div id="fleet-recovery-settings" class="dp-row">
+          <label>恢复无进展（分钟） <input id="fleet-recovery-idle" type="number" min="0.5" max="30" step="0.5" value="2"></label>
+          <label>恢复总上限（分钟） <input id="fleet-recovery-total" type="number" min="2" max="120" step="1" value="20"></label>
+          <p class="muted">先等 LPM 自行恢复；无新增上线或编队进展后，只补本批缺失账号（每号最多 3 次）。超过总上限按异常策略收队；服务不可用时每 5 分钟复查，确认清场前不开下一批。</p>
         </div>
         <div class="dp-row"><span id="fleet-onfail-hint" class="muted"></span></div>
 

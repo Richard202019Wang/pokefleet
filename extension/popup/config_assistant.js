@@ -1,3 +1,4 @@
+import { parseChineseConfig } from '../lib/chinese_config.js';
 import { CONFIG_PATCH_KIND, assertConfigData, configFingerprint, previewConfigPatch } from '../lib/config_patch.js';
 
 export function installConfigAssistant({ capture, apply, elements, fieldKey, accounts, validate, save, download, toast, tasks }) {
@@ -27,22 +28,31 @@ export function installConfigAssistant({ capture, apply, elements, fieldKey, acc
     download('PokeFleet-配置资料.json',JSON.stringify(bundle,null,2),'application/json');toast('配置资料已导出，可以和中文需求一起发给我','ok');
   }catch(e){toast(`导出失败：${e.message}`);}};
   importButton.onclick=()=>file.click();
-  file.onchange=async()=>{const selected=file.files?.[0];file.value='';if(!selected)return;try{
-    if(selected.size>2_000_000)throw Error('配置文件超过 2 MB');
-    const current=capture(),base=await fingerprint(current);
-    const preview=previewConfigPatch(JSON.parse(await selected.text()),{current,base,fields:schema(),accountIds:accounts().map(a=>a.id)});
+  const previewChanges = async (patch, current, base, focusTarget = importButton) => {
+    const preview=previewConfigPatch(patch,{current,base,fields:schema(),accountIds:accounts().map(a=>a.id)});
     // Validate using the real form builder, immediately restoring the original draft.
     try {apply(preview.snapshot);validate();} finally {apply(current);}
     const dialog=document.createElement('dialog');dialog.className='pf-dialog config-preview';
     dialog.innerHTML='<h2>检查配置改动</h2><p>确认后仅填入当前任务页草稿，再由你保存和启动。</p><table><thead><tr><th>设置</th><th>原值</th><th>新值</th></tr></thead><tbody></tbody></table><p class="dialog-error" role="alert"></p><div class="dialog-actions"><button data-cancel>取消</button><button class="primary" data-apply>确认填入</button></div>';
     const display=value=>typeof value==='boolean'?(value?'开启':'关闭'):typeof value==='object'?JSON.stringify(value):String(value??'');
     for(const change of preview.changes){const tr=document.createElement('tr');for(const value of [change.label,display(change.before),display(change.after)]){const td=document.createElement('td');td.textContent=value;tr.append(td);}dialog.querySelector('tbody').append(tr);}
-    const close=()=>{dialog.close();dialog.remove();importButton.focus();};
+    const close=()=>{dialog.close();dialog.remove();focusTarget.focus();};
     dialog.querySelector('[data-cancel]').onclick=close;dialog.oncancel=e=>{e.preventDefault();close();};
     dialog.querySelector('[data-apply]').onclick=async()=>{try{
-      if(await fingerprint(capture())!==base)throw Error('预览期间配置已改变，请重新导入');
+      if(await fingerprint(capture())!==base)throw Error('预览期间配置已改变，请重新生成预览');
       apply(preview.snapshot);save();close();toast(`已填入 ${preview.changes.length} 项改动，尚未启动任务`,'ok');
     }catch(e){dialog.querySelector('.dialog-error').textContent=e.message;}};
     document.body.append(dialog);dialog.showModal();
+  };
+  file.onchange=async()=>{const selected=file.files?.[0];file.value='';if(!selected)return;try{
+    if(selected.size>2_000_000)throw Error('配置文件超过 2 MB');
+    const current=capture(),base=await fingerprint(current);
+    await previewChanges(JSON.parse(await selected.text()),current,base);
   }catch(e){toast(`配置未导入：${e.message}`);}};
+  const input=document.getElementById('config-assistant-text'), generate=document.getElementById('config-assistant-generate'), error=document.getElementById('config-assistant-error');
+  generate.onclick=async()=>{error.textContent='';generate.disabled=true;try{
+    const current=capture(),base=await fingerprint(current);
+    const changes=parseChineseConfig(input.value,{current,tasks});
+    await previewChanges({kind:CONFIG_PATCH_KIND,version:1,base,changes},current,base,generate);
+  }catch(e){error.textContent=e.message;}finally{generate.disabled=false;}};
 }

@@ -74,7 +74,7 @@ export function installWorkbench() {
     else if(node.id.startsWith('fleet-stamp-'))target=stamps;
     else if(has(node,'fleet-window-on')||node.id==='fleet-window-box')target=windowCard;
     else if(has(node,'fleet-coord-on')||node.id==='fleet-coord-box')target=coord;
-    else if(node.querySelector('[name="fleet-onfail"]'))target=failure;
+    else if(node.id==='fleet-recovery-settings'||node.querySelector('[name="fleet-onfail"]'))target=failure;
     else if(node.id==='fleet-tasks'||node.classList.contains('fleet-sub'))target=tasks;
     else if(node.querySelector('[name="fleet-cfg-src"]')||node.id==='fleet-preset-rows'||has(node,'fleet-preset-page'))target=source;
     else target=previous;

@@ -4695,6 +4695,8 @@ function collectFleetConfig(snapshot = null) {
     presetIds,
     ...leaderCfg,
     // Chrome alarm 的可靠下限是 30 秒，所以允许从 0.5 分钟开始，并保留小数。
+    recoveryIdleMs: (+$('fleet-recovery-idle').value || 2) * 60000,
+    recoveryTotalMs: (+$('fleet-recovery-total').value || 20) * 60000,
     soakMs: Math.max(0.5, +$('fleet-soak-min').value || 15) * 60_000,
     earlyExit: $('fleet-early-exit').checked,
     battleFinish: collectBattleFinish(),
@@ -4865,7 +4867,7 @@ function applyFleetSnapshot(snapshot) {
   snapshot = migrateLegacyTaskIds(snapshot);
   // Old pages lack Candy fields: restore safe defaults instead of inheriting the
   // previous page's enabled/execute state. Only the new add-on is reset here.
-  snapshot = { ...Object.fromEntries(Object.entries(defaultFleetSnapshot ?? {}).filter(([k]) => k.startsWith('fleet-candy-') || k.startsWith('fleet-battle-') || ['fleet-window-prelogin', 'fleet-stamp-end', 'fleet-stamp-notification', 'fleet-account-order'].includes(k))), ...snapshot };
+  snapshot = { ...Object.fromEntries(Object.entries(defaultFleetSnapshot ?? {}).filter(([k]) => k.startsWith('fleet-recovery-') || k.startsWith('fleet-candy-') || k.startsWith('fleet-battle-') || ['fleet-window-prelogin', 'fleet-stamp-end', 'fleet-stamp-notification', 'fleet-account-order'].includes(k))), ...snapshot };
   for (const slot of Object.keys(ANCHOR_SLOTS)) {
     const sourceName = anchorDef(slot).sourceName;
     for (const value of ['bundle', 'inherit', 'server', 'preset', 'assigned']) {
