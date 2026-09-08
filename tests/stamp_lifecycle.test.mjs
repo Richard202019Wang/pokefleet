@@ -167,3 +167,44 @@ await test('failed leader without live followers can switch activity without rel
  await f.startFleet({...cfg,poolIds:[1,2],batchSize:2,tether:true});await advanceUntil(f,s=>s.phase==='soak');api.tasks[0].status='failed';api.tasks[0].progress={message:'rally not registered'};
  await f.advanceFleet();assert.equal(api.tasks.length,2);assert.equal(api.tasks[1].config.rally_id,'lego');assert.deepEqual(api.activated,[1,2]);await f.stopFleet();
 });
+await test('failed follower switches the active leader to next rally without stopping other tasks or resetting Timer',async()=>{
+ const {f,api,cfg,logs}=setup([rally,{...rally,id:'lego',stop_count:213,type:'interval'}]);
+ api.tether=async(leader,id)=>{api.sessions.get(id).tethered_to=leader;};
+ await f.startFleet({...cfg,poolIds:[1,2],batchSize:2,tether:true,taskTypes:['stamp_rally','raider']});await advanceUntil(f,s=>s.phase==='soak');
+ const before=await f.getRawFleet(),until=before.soakUntil;
+ api.tasks.push({id:900,credential_id:2,type:'stamp_rally',config:{rally_id:rally.id},started_at:new Date().toISOString(),status:'failed',progress:{message:'not registered: 0 open stops'}});
+ await advanceUntil(f,()=>api.tasks.some(t=>t.config?.rally_id==='lego'));
+ assert.equal(api.tasks[0].status,'stopped');assert.equal(api.tasks.find(t=>t.type==='raider').status,'running');
+ assert.deepEqual(api.activated,[1,2]);assert.equal((await f.getRawFleet()).soakUntil,until);
+ assert.ok(logs.some(m=>m.includes('account2')));await f.stopFleet();
+});
+await test('rally disappearing after dispatch excludes it for this group and continues LEGO',async()=>{
+ let gone=false;const {f,api,cfg}=setup(()=>[...(!gone?[rally]:[]),{...rally,id:'lego',stop_count:213,type:'interval'}]);
+ api.tether=async(leader,id)=>{api.sessions.get(id).tethered_to=leader;};
+ await f.startFleet({...cfg,poolIds:[1,2],batchSize:2,tether:true});await advanceUntil(f,s=>s.phase==='soak');gone=true;
+ await advanceUntil(f,()=>api.tasks.some(t=>t.config?.rally_id==='lego'));assert.deepEqual(api.activated,[1,2]);await f.stopFleet();
+});
+await test('partial LPM recovery waits, supplements only missing member and repairs original leader tether',async()=>{
+ const {f,api,cfg}=setup([rally]);api.tether=async(leader,id)=>{api.sessions.get(id).tethered_to=leader;};
+ await f.startFleet({...cfg,poolIds:[1,2],batchSize:2,tether:true});await advanceUntil(f,s=>s.phase==='soak');
+ const before=await f.getRawFleet(),until=before.soakUntil;before.sessionCheckedAt=0;api.sessions.delete(2);
+ await f.advanceFleet();assert.deepEqual(api.activated,[1,2]);assert.ok((await f.getRawFleet()).sessionRecovery);
+ (await f.getRawFleet()).sessionRecovery.lastProgressAt=Date.now()-121000;
+ await f.advanceFleet();assert.deepEqual(api.activated,[1,2,2]);
+ await f.advanceFleet();
+ (await f.getRawFleet()).sessionRecovery.lastProgressAt=Date.now()-121000;
+ await f.advanceFleet();await f.advanceFleet();
+ const after=await f.getRawFleet();assert.equal(after.sessionRecovery,null);assert.equal(api.sessions.get(2).tethered_to,1);assert.equal(api.tasks.length,1);assert.equal(after.soakUntil,until);await f.stopFleet();
+});
+await test('lost POST response is reconciled from journal and never submitted twice',async()=>{
+ const {f,api,cfg}=setup([rally]);const create=api.createTaskEnsured.bind(api);let calls=0;
+ api.createTaskEnsured=async(...args)=>{calls++;await create(...args);const e=Error('connection lost after server accepted');e.transport=true;throw e;};
+ await f.startFleet(cfg);await f.advanceFleet();
+ let state=await f.getRawFleet();assert.equal(state.maintenanceHalt,true);assert.equal(api.tasks.length,1);state.serviceRetryAt=0;
+ await advanceUntil(f,s=>s.phase==='soak');assert.equal(calls,1);assert.equal((await f.getRawFleet()).batch.taskIds[0],api.tasks[0].id);await f.stopFleet();
+});
+await test('manual stop during a recovery wait never reconnects the missing member',async()=>{
+ const {f,api,cfg}=setup([rally]);await f.startFleet(cfg);await advanceUntil(f,s=>s.phase==='soak');
+ (await f.getRawFleet()).sessionCheckedAt=0;api.sessions.clear();await f.advanceFleet();assert.ok((await f.getRawFleet()).sessionRecovery);
+ await f.stopFleet();await f.advanceFleet();assert.deepEqual(api.activated,[1]);assert.equal((await f.getRawFleet()).state,'stopped');
+});

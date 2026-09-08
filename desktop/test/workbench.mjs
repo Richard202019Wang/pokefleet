@@ -23,6 +23,7 @@ export async function verifyWorkbench(page,qa){
   // Capture an actual exported context; suppress just the browser's file download.
   await page.evaluate(()=>{const make=URL.createObjectURL;URL.createObjectURL=blob=>{globalThis.qaExport=blob;return make(blob);};document.addEventListener('click',e=>{if(e.target.closest('a[download]'))e.preventDefault();},true);});
   await page.locator('#config-assistant').evaluate(e=>e.open=true);
+  await page.locator('#config-assistant details').evaluate(e=>e.open=true);
   await page.locator('#config-assistant-export').click();
   await page.waitForFunction(()=>globalThis.qaExport);
   const context=await page.evaluate(async()=>JSON.parse(await qaExport.text()));
@@ -37,6 +38,16 @@ export async function verifyWorkbench(page,qa){
   await page.locator('#config-assistant-file').setInputFiles(file);await page.locator('.config-preview [data-apply]').click();
   assert.equal(await page.locator('#fleet-account-order').inputValue(),'reverse');
   assert.equal(await page.locator('#fleet-stamp-notification').isChecked(),false);
+  await page.locator('#config-assistant-text').fill('开启集章通知，恢复无进展3分钟，恢复总上限25分钟');
+  await page.locator('#config-assistant-generate').click();await page.locator('.config-preview').waitFor();
+  assert.equal(await page.locator('#fleet-stamp-notification').isChecked(),false);
+  await page.locator('.config-preview [data-apply]').click();
+  assert.equal(await page.locator('#fleet-stamp-notification').isChecked(),true);
+  assert.equal(await page.locator('#fleet-recovery-idle').inputValue(),'3');
+  await page.locator('#config-assistant-text').fill('每批20个，帮我自动优化全部');
+  await page.locator('#config-assistant-generate').click();
+  await page.waitForFunction(()=>document.querySelector('#config-assistant-error').textContent.includes('暂不理解'));
+  assert.equal(await page.locator('.config-preview').count(),0);
   const state=await page.evaluate(()=>chrome.runtime.sendMessage({cmd:'getState'}));assert.equal(state.data.sessions.length,0,'configuration fill does not log in game accounts');
   const before=await page.evaluate(()=>chrome.runtime.sendMessage({cmd:'getFleet'}));
   await page.locator('#btn-fleet-start').click();await page.locator('.start-dialog').waitFor();

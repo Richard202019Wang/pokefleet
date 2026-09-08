@@ -29,7 +29,7 @@ export function chooseStampRally(list, cfg, { excluded = [], now = Date.now() } 
   if (list.some(r => !r || typeof r !== 'object' || !r.id)) return { error: '集章列表包含无效活动记录，不能判定为没有活动' };
   const available = list.filter(r => r.expired !== true && !(Number(r.expires_at_ms) > 0 && Number(r.expires_at_ms) <= now));
   const selected = cfg.stampRallyId ? available.filter(r => String(r.id) === String(cfg.stampRallyId)) : available;
-  if (cfg.stampRallyId && !selected.length) return { error: `指定集章 ${cfg.stampRallyId} 不存在或已过期` };
+  if (cfg.stampRallyId && !selected.length) return { unavailable: true, error: `指定集章 ${cfg.stampRallyId} 不存在或已过期` };
   const excludedSet = new Set(excluded.map(String));
   const candidates = [], invalid = [];
   for (const r of selected) {

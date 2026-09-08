@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import {inspectRecovery,recoveryLimits} from '../extension/lib/session_recovery.js';
+const args={ids:[1,2],followers:[2],leaderId:1,cfg:{}};
+let r=inspectRecovery(null,{...args,sessions:[],now:0});
+r=inspectRecovery(r.state,{...args,sessions:[],now:120000});assert.equal(r.supplement,true);assert.equal(r.state.lastProgressAt,0);
+r=inspectRecovery(r.state,{...args,sessions:[{credential_id:1}],now:130000});assert.equal(r.supplement,false);
+r=inspectRecovery(r.state,{...args,sessions:[{credential_id:1},{credential_id:2}],now:200000});assert.equal(r.complete,false);
+r=inspectRecovery(r.state,{...args,sessions:[{credential_id:1},{credential_id:2,tethered_to:1}],now:201000});assert.equal(r.complete,true);
+r=inspectRecovery(r.state,{...args,sessions:[{credential_id:99}],now:1200000});assert.equal(r.expired,true);assert.deepEqual(r.missing,[1,2]);assert.equal(r.state.lastProgressAt,201000);
+assert.throws(()=>inspectRecovery(null,{...args,sessions:[{}]}));assert.deepEqual(recoveryLimits(),{idleMs:120000,totalMs:1200000});
+console.log('Session recovery progress, limits, foreign sessions and invalid status passed');

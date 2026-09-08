@@ -8,6 +8,7 @@ const {stopAndWait}=require('./shutdown.cjs');
 const {DesktopFiles}=require('./files.cjs');
 const {UpdateService,idleForUpdate}=require('./updater.cjs');
 const {DmgUpdater}=require('./dmg-updater.cjs');
+const {stalledReason,restartAllowance}=require('./engine-watchdog.cjs');
 protocol.registerSchemesAsPrivileged([{scheme:'app',privileges:{standard:true,secure:true,supportFetchAPI:true,stream:true}}]);
 const root=path.resolve(__dirname,'..');const PROFILE='primary';
 const coreVersion=JSON.parse(fs.readFileSync(path.join(root,'core','manifest.json'),'utf8')).version;
@@ -79,13 +80,29 @@ function showInventoryWindow(profile){
  if(w.isMinimized())w.restore();w.show();w.focus();
 }
 function showConsole(){return showWorkspace();}
+function restartEngine(profile,entry,reason){
+ if(quitting||closingForUpdate||closingForCleanup||engines.get(profile)!==entry||entry.restarting)return;
+ entry.restarting=true;entry.ready=false;scheduler.profiles.delete(profile);failPending(profile);
+ const allowance=restartAllowance(entry.restartHistory??[]);entry.restartHistory=allowance.history;
+ const owner=entry.window.webContents.id;
+ network.abortOwner(owner);entry.window.destroy();
+ // The old renderer cannot write anymore. Preserve all task intents and manual stops.
+ const data=store.get(profile,'local');
+ for(const [key,fleet] of Object.entries(data)){
+  if((key==='pokefleet_fleet'||key.startsWith('pokefleet_fleet_group_'))&&fleet&&!['done','error','stopped'].includes(fleet.state)){
+   store.set(profile,'local',{[key]:{...fleet,sessionCheckedAt:0,sessionRecovery:fleet.sessionRecovery??{startedAt:Date.now(),lastProgressAt:Date.now(),seen:[],attempts:{}},message:'任务引擎已重启：'+reason+'；复核原批账号与任务后继续'}});
+  }
+ }
+ fs.mkdirSync(path.join(app.getPath('userData'),'logs'),{recursive:true});
+ fs.appendFileSync(path.join(app.getPath('userData'),'logs','engine-recovery.log'),JSON.stringify({at:new Date().toISOString(),profile,reason,restart:allowance.allowed})+'\n');
+ if(allowance.allowed)setTimeout(()=>{if(!quitting)startEngine(profile);},3000);
+ else dialog.showErrorBox('任务引擎已暂停',profiles.get(profile).name+' 在 20 分钟内连续异常 3 次，已停止重启。断点已保存，其他 LPM 继续运行。请重新打开软件后检查此空间。');
+}
 function startEngine(profile=profiles.active){
- const previous=engines.get(profile);const entry={ready:false,restarts:previous?.restarts??0};
+ const previous=engines.get(profile);const entry={ready:false,restartHistory:previous?.restartHistory??[],lastHeartbeat:Date.now(),work:new Map()};
  scheduler?.profiles.delete(profile);
  const engine=secureWindow('engine','engine.html',false,profile);entry.window=engine;engines.set(profile,entry);
- engine.webContents.on('render-process-gone',()=>{entry.ready=false;failPending(profile);scheduler.profiles.delete(profile);if(quitting)return;
-  if(entry.restarts++<3)setTimeout(()=>{engine.destroy();startEngine(profile);},3000);
-  else dialog.showErrorBox('任务引擎异常',profiles.get(profile).name+' 连续崩溃，已停止自动重启。其他 LPM 继续运行，断点仍保留。');});
+ engine.webContents.on('render-process-gone',()=>restartEngine(profile,entry,'后台进程退出'));
 }
 function verify(event,source) {
  const ctx=contexts.get(event.sender.id),url=event.senderFrame?.url;
@@ -125,6 +142,8 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
    return new Response(response.body,{status:response.status,headers});
   });
   scheduler=new DurableScheduler(store,async(profile,alarm)=>{const entry=engines.get(profile);if(!entry?.ready)return;entry.window.webContents.send('pf:event',{name:'alarm',args:[alarm]});});
+  const engineWatchdog=setInterval(()=>{if(quitting||closingForUpdate||closingForCleanup)return;for(const [profile,entry]of engines){if(entry.restarting)continue;const reason=stalledReason(entry,store.get(profile,'local'));if(reason)restartEngine(profile,entry,reason);}},15000);
+  engineWatchdog.unref();
   scheduler.start();blocker=powerSaveBlocker.start('prevent-app-suspension');
   async function assertUpdateIdle(){
    // Check every saved worker before incidental UI reads or capture polling.
@@ -198,6 +217,12 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
     }
    }
    if(method==='platform')return {os:process.platform,arch:process.arch};
+   if(method==='engine.heartbeat'||method==='engine.progress'){
+    if(c.role!=='engine')throw new Error('Only engine');const entry=engines.get(p);
+    if(method==='engine.heartbeat')entry.lastHeartbeat=Date.now();
+    else if(typeof args.key==='string'&&args.key.startsWith('pokefleet_fleet'))entry.work.set(args.key,{busy:args.busy===true,at:Date.now()});
+    return true;
+   }
    if(method==='ready'){if(c.role!=='engine')throw new Error('Only engine');const entry=engines.get(p);entry.ready=true;scheduler.enable(p);entry.window.webContents.send('pf:event',{name:'startup'});return true;}
    if(method==='message'){
     if(c.role==='engine'){for(const [id,ctx] of contexts)if(ctx.profile===p&&ctx.role==='ui'){const wc=require('electron').webContents.fromId(id);if(args.evt!=='fleet'||(args.groupId??'default')===(new URL(wc.getURL()).searchParams.get('group')??'default'))wc?.send('pf:event',{name:'message',args:[args]});}return;}

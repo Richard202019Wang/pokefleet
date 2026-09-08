@@ -35,7 +35,7 @@ async function setup(listTasks, value = checkpoint()) {
   for (const key of Object.keys(data)) delete data[key];
   data.pokefleet_fleet = structuredClone(value);
   fleet.resetFleetCacheForTests(); keep.resetKeepCacheForTests();
-  fleet.initFleet({ api: { listTasks }, log: async (_, text) => logs.push(text), emit: () => {},
+  fleet.initFleet({ api: { listTasks, sessionStatus: async()=>({max_sessions:20,sessions:ids.map(credential_id=>({credential_id}))}) }, log: async (_, text) => logs.push(text), emit: () => {},
     restoreToken: async () => {}, renewOperation: async () => {}, startHeartbeat: () => null, stopHeartbeat: () => {},
     classifyFailure: e => ({ kind: e.status === 401 ? 'auth' : 'network', message: e.message, temporary: true }),
   });
