@@ -24,7 +24,7 @@ const bool = (value) => value === true || value === 1 || value === '1' || value 
 const capacityRatio = (current, max) => Number(max) > 0 && Number.isFinite(Number(current))
   ? Number(current) / Number(max) : 0;
 
-export function accountStorageState(account = {}) {
+export function accountStorageState(account = {}, thresholds = {}) {
   const ratios = [
     capacityRatio(account.pokemonCount, account.maxPokemonStorage),
   ];
@@ -37,15 +37,16 @@ export function accountStorageState(account = {}) {
   }
   if (ratios.some((ratio) => ratio > 1)) return 'overflow';
   if (ratios.some((ratio) => ratio >= 1)) return 'full';
-  if (ratios.some((ratio) => ratio >= 0.95)) return 'near-full';
+  if (ratios[0] * 100 >= (thresholds.pokemon ?? 95)
+      || ratios.length > 1 && ratios[1] * 100 >= (thresholds.item ?? 95)) return 'near-full';
   return 'healthy';
 }
 
-export function effectiveAccountHealth(account = {}) {
+export function effectiveAccountHealth(account = {}, thresholds = {}) {
   if (account.banned || account.health === 'banned') return 'banned';
   if (account.suspended || account.health === 'suspended') return 'suspended';
   if (account.warned || account.health === 'warned') return 'warned';
-  return accountStorageState(account);
+  return accountStorageState(account, thresholds);
 }
 
 function unwrap(payload) {

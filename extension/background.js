@@ -32,6 +32,8 @@ import { createInventoryActions } from './lib/inventory_actions.js';
 import { createBatchCandy } from './lib/fleet_candy.js';
 import { updateAccountItems, getAccounts } from './lib/inventory_db.js';
 import { createCapacityCandy } from './lib/capacity_candy.js';
+import { createCapacityCleanup } from './lib/capacity_cleanup.js';
+import * as rolePresets from './lib/role_presets.js';
 import { mapConcurrent } from './lib/util.js';
 import {
   saveAuthCredentials, loadAuthCredentials, getAuthVaultStatus, clearAuthCredentials,
@@ -57,6 +59,7 @@ keep.installKeepGuard(api, {
 });
 
 const capacityCandy = createCapacityCandy({ storage: chrome.storage.local, getAccounts, api, keep, fleet, lock: operationLock, restoreToken });
+const capacityCleanup = createCapacityCleanup({ storage: chrome.storage.local, getAccounts, api, keep, fleet, lock: operationLock, restoreToken, presets });
 
 const TOKEN_KEY = 'pokefleet_token';
 const USER_KEY = 'pokefleet_user';
@@ -1672,6 +1675,14 @@ const handlers = {
 
   async inventoryDriveStatus() { return inventoryDrive.driveStatus(); },
   async inventoryCandyCapacityDefaults() { return capacityCandy.defaults(); },
+  async inventoryCleanupDefaults() { return capacityCleanup.defaults(); },
+  async inventoryCleanupPreview(args) { return capacityCleanup.preview(args); },
+  async inventoryCleanupStart(args) { return capacityCleanup.start(args); },
+  async inventoryCleanupStatus() { return capacityCleanup.status(); },
+  async inventoryCleanupStop() { const f = await fleet.getRawFleet(); if (f?.cfg.capacityCleanup) return fleet.stopFleet({ waitForCleanup:false }); return { stopped:false }; },
+  async listRolePresets() { return rolePresets.listRolePresets(); },
+  async readRolePreset({ ref }) { return rolePresets.readRolePreset(ref); },
+  async saveRolePreset(args) { return rolePresets.saveRolePreset(args); },
   async inventoryCandyCapacityPreview(args) { return capacityCandy.preview(args); },
   async inventoryCandyCapacityStart(args) { return capacityCandy.start(args); },
   async inventoryCandyCapacityStatus() { return capacityCandy.status(); },
@@ -2404,14 +2415,15 @@ const LONG_COMMANDS = new Set([
   'inventoryDriveAuthorize', 'inventoryDriveStart', 'inventoryDriveResume',
   'inventoryCandyPrepare', 'inventoryCandyUse', 'inventoryCandyAcknowledge', 'inventoryCandyCapacityStart', 'inventoryCandyCapacityStop',
   'startInventoryOnly', 'stopInventoryCapture', 'captureOnlineInventory',
+  'inventoryCleanupStart', 'inventoryCleanupStop',
 ]);
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   // F18：只认自有 handler，杜绝 cmd:'toString' 之类取到原型方法。
   const cmd = msg?.cmd;
   if (!cmd || !Object.hasOwn(handlers, cmd)) return false;
-  if (cmd.startsWith('inventoryCandy') && _sender.url?.split(/[?#]/)[0] !== chrome.runtime.getURL('inventory/dashboard.html')) {
-    sendResponse({ ok: false, error: '请从仓库中心使用 Candy' }); return false;
+  if ((cmd.startsWith('inventoryCandy') || cmd.startsWith('inventoryCleanup')) && _sender.url?.split(/[?#]/)[0] !== chrome.runtime.getURL('inventory/dashboard.html')) {
+    sendResponse({ ok: false, error: '请从仓库中心执行容量整理' }); return false;
   }
 
   if (msg.groupId && msg.groupId !== 'default' && ['saveSchedule','toggleSchedule'].includes(cmd)) { sendResponse({ ok: false, error: '预约属于默认组，请切换默认组管理；本组使用独立启动和停止' }); return false; }

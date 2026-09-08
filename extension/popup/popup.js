@@ -1,3 +1,4 @@
+import { installRolePresetControls } from './role_presets.js';
 import { installConfigAssistant } from './config_assistant.js';
 import { askName, withButtons, reviewStart } from './dialogs.js';
 'use strict';
@@ -1733,6 +1734,8 @@ async function hydratePresets() {
   buildFleetPresetRows();
   for (const slot of Object.keys(ANCHOR_SLOTS)) buildAnchorPresetRows(slot);
   renderPresetPageSelect();
+  buildSoloPresetRows();
+  void rolePresetControls?.refresh().catch(e=>toast(e.message));
 }
 
 function renderPresets() {
@@ -2766,10 +2769,12 @@ function collectLeaderCfg(tether) {
   };
 }
 
-function collectAnchorPlan(slot) {
+function collectAnchorPlan(slot, localOnly = false) {
   const def = anchorDef(slot);
   const credentialId = +$(def.accountId).value;
   if (!Number.isFinite(credentialId) || credentialId <= 0) return null;
+  const shared = !localOnly && rolePresetControls?.selection(slot);
+  if (shared) return { slot, role: slot, credentialId, ...shared };
   const taskTypes = anchorTaskOrder(slot);
   if (!taskTypes.length) throw new Error(`${def.label}已启用，请至少手动勾选一个任务`);
   const src = document.querySelector(`input[name="${def.sourceName}"]:checked`)?.value ?? 'inherit';
@@ -2975,9 +2980,11 @@ function moveSoloTask(btn) {
   saveFleetForm();
 }
 
+let pendingSoloPresetIds = {};
 function buildSoloPresetRows() {
   const box = $('fleet-solo-presets');
   const src = document.querySelector('input[name="fleet-solo-src"]:checked')?.value ?? 'inherit';
+  const kept = new Map([...box.querySelectorAll('select[data-solotask]')].map(sel => [sel.dataset.solotask,sel.value]));
   box.innerHTML = '';
   if (src !== 'preset') { box.hidden = true; return; }
   box.hidden = false;
@@ -2998,6 +3005,12 @@ function buildSoloPresetRows() {
       o.value = pr.id; o.textContent = pr.name;
       sel.appendChild(o);
     }
+    const desired = kept.get(task) ?? pendingSoloPresetIds[task];
+    if (desired) {
+      if (![...sel.options].some(o => o.value === desired)) sel.append(new Option('预设尚未载入或已删除', desired));
+      sel.value = desired;
+    }
+    sel.addEventListener('change', () => { pendingSoloPresetIds[task] = sel.value; saveFleetForm(); });
     row.append(lab, sel);
     box.appendChild(row);
   }
@@ -3020,7 +3033,7 @@ function soloIdsFromIndexInput() {
   return { ids: [...new Set(out)], bad };
 }
 
-function collectSoloCfg() {
+function collectSoloCfg(localOnly = false) {
   if (!$('fleet-solo-on').checked) {
     return { soloEnabled: false, soloIds: [], soloCount: 0, soloTaskTypes: [], soloConfigSource: 'inherit', soloPresetIds: {} };
   }
@@ -3035,6 +3048,8 @@ function collectSoloCfg() {
   } else {
     soloCount = Math.max(1, +$('fleet-solo-count').value || 1);
   }
+  const shared = !localOnly && rolePresetControls?.selection('solo');
+  if (shared) return { soloEnabled:true, soloIds, soloCount, soloTaskTypes:shared.taskTypes, soloConfigSource:'bundle', soloPresetIds:{}, soloBundleConfigs:shared.bundleConfigs, soloRolePresetRef:shared.rolePresetRef };
   const soloPresetIds = {};
   for (const sel of document.querySelectorAll('#fleet-solo-presets select[data-solotask]')) {
     if (sel.value) soloPresetIds[sel.dataset.solotask] = sel.value;
@@ -4824,6 +4839,7 @@ const FLEET_SYM_KEY = 'pokefleet_symbiosis_pages_v1';
 let savedFleetForm = null;
 let fleetFormRestored = false;
 let saveFormTimer = null;
+let rolePresetControls = null;
 let defaultFleetSnapshot = null;
 let symState = { enabled: false, loops: 1, pages: [], activeId: null };
 
@@ -4836,6 +4852,7 @@ function fleetFormEls() {
 function fleetFormKey(el) {
   if (el.type === 'radio') return el.name ? `${el.name}=${el.value}` : null;
   if (el.dataset.task && el.tagName === 'SELECT') return `fleet-preset=${el.dataset.task}`;
+  if (el.dataset.solotask && el.tagName === 'SELECT') return `fleet-solo-preset=${el.dataset.solotask}`;
   if (el.dataset.ltask && el.tagName === 'SELECT') return `fleet-leader-preset=${el.dataset.ltask}`;
   if (el.dataset.atask && el.tagName === 'SELECT') {
     return `fleet-anchor-${el.dataset.anchorSlot || 'primary'}-preset=${el.dataset.atask}`;
@@ -4881,6 +4898,8 @@ function captureFleetSnapshot() {
 function applyFleetSnapshot(snapshot) {
   if (!snapshot) return;
   snapshot = migrateLegacyTaskIds(snapshot);
+  pendingSoloPresetIds = { ...snapshot._resolvedCfg?.soloPresetIds,
+    ...Object.fromEntries(Object.entries(snapshot).filter(([key]) => key.startsWith('fleet-solo-preset=')).map(([key,value]) => [key.slice('fleet-solo-preset='.length),value])) };
   // Old pages lack Candy fields: restore safe defaults instead of inheriting the
   // previous page's enabled/execute state. Only the new add-on is reset here.
   snapshot = { ...Object.fromEntries(Object.entries(defaultFleetSnapshot ?? {}).filter(([k]) => k.startsWith('fleet-recovery-') || k.startsWith('fleet-candy-') || k.startsWith('fleet-battle-') || ['fleet-window-prelogin', 'fleet-stamp-end', 'fleet-stamp-notification', 'fleet-account-order'].includes(k))), ...snapshot };
@@ -4990,6 +5009,7 @@ function applyFleetSnapshot(snapshot) {
   // 「预设配置页」的 option 来自 S.presetPages，是动态创建的。必须先重建再回填；
   // 否则给不存在的 option 赋值时浏览器会把 value 清空，造成共生页选择保存了却不生效。
   renderFleetPresetPageSelect(snapshot['fleet-preset-page'] ?? snapshot._resolvedCfg?.presetPageId ?? '');
+  rolePresetControls?.restore(snapshot);
 
   // v1.7.4 只有“车头独立 Bundle”开关。升级后把它平滑迁移成完整独立方案，
   // 已导入的配置和任务不会丢失。
@@ -5033,6 +5053,7 @@ function persistSymState() {
 }
 
 function saveActiveSymPage() {
+  clearTimeout(saveFormTimer);
   const page = activeSymPage();
   if (!page) return;
   const name = $('fleet-sym-page-name').value.trim() || page.name || '任务页';
@@ -5040,7 +5061,8 @@ function saveActiveSymPage() {
   page.snapshot = captureFleetSnapshot();
   symState.enabled = $('fleet-sym-enabled').checked;
   symState.loops = Math.max(1, +$('fleet-sym-loops').value || 1);
-  persistSymState();
+  savedFleetForm = page.snapshot;
+  chrome.storage.local.set({ [FLEET_FORM_KEY]: page.snapshot, [FLEET_SYM_KEY]: symState }).catch(() => {});
   renderSymPages();
 }
 
@@ -5131,10 +5153,9 @@ function saveFleetForm() {
       page.name = $('fleet-sym-page-name').value.trim() || page.name;
       symState.enabled = $('fleet-sym-enabled').checked;
       symState.loops = Math.max(1, +$('fleet-sym-loops').value || 1);
-      persistSymState();
       renderSymPages();
     }
-    chrome.storage.local.set({ [FLEET_FORM_KEY]: out }).catch(() => {});
+    chrome.storage.local.set({ [FLEET_FORM_KEY]: out, [FLEET_SYM_KEY]: symState }).catch(() => {});
   }, 300);
 }
 
@@ -5399,6 +5420,35 @@ function renderFleetRange() {
 }
 
 function bindFleet() {
+  rolePresetControls = installRolePresetControls({ send, taskLabel, toast,
+    save: () => { saveActiveSymPage(); saveFleetForm(); },
+    collectLocal: slot => {
+      let plan;
+      if(slot==='solo'){
+        const c=collectSoloCfg(true);plan={taskTypes:c.soloTaskTypes.length?c.soloTaskTypes:fleetCheckedTasks(),configSource:c.soloConfigSource,presetIds:c.soloPresetIds,bundleConfigs:c.soloBundleConfigs};
+      } else plan=collectAnchorPlan(slot,true);
+      if(!plan)throw Error('请先选择该角色的账号并启用任务');
+      if(plan.configSource==='inherit'){
+        const source=fleetCfgSource();
+        const presetIds=Object.fromEntries([...document.querySelectorAll('#fleet-preset-rows select[data-task]')].map(e=>[e.dataset.task,e.value]));
+        plan={...plan,configSource:source,presetIds};
+      }
+      return {plan,presetPageId:$('fleet-preset-page').value};
+    },
+    applyLocal: (slot,plan) => {
+      if(slot==='solo'){
+        S.soloBundleConfigs=structuredClone(plan.bundleConfigs);buildSoloTaskGrid();setSoloTaskOrder(plan.taskTypes);
+        for(const cb of $('fleet-solo-tasks').querySelectorAll('input[data-solotask]'))cb.checked=plan.taskTypes.includes(cb.value);
+        document.querySelector('input[name="fleet-solo-src"][value="bundle"]').checked=true;
+        renderSoloBundleResult();buildSoloPresetRows();
+      }else{
+        S.anchorBundleConfigs[slot]=structuredClone(plan.bundleConfigs);buildAnchorTaskGrid(slot);setAnchorTaskOrder(slot,plan.taskTypes);
+        for(const cb of $(anchorDef(slot).tasksId).querySelectorAll('input[data-atask]'))cb.checked=plan.taskTypes.includes(cb.value);
+        document.querySelector(`input[name="${anchorDef(slot).sourceName}"][value="bundle"]`).checked=true;
+        renderAnchorBundleResult(slot);buildAnchorPresetRows(slot);
+      }
+    }
+  });
   installConfigAssistant({ capture: captureFleetSnapshot, apply: applyFleetSnapshot, elements: fleetFormEls, fieldKey: fleetFormKey,
     accounts: () => S.credentials, validate: buildRunnableCfg, save: () => { saveActiveSymPage(); saveFleetForm(); }, download: downloadText, toast, tasks: TASK_TYPES });
   buildCandyControls();

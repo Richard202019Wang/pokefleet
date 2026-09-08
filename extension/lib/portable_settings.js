@@ -1,6 +1,7 @@
 // User-portable configuration only. Never export tokens, passwords, live task
 // IDs, pending jobs, Candy spend journals or automatic restart checkpoints.
 export const PORTABLE_KEYS=['pokefleet_presets','pokefleet_assignments','pokefleet_preset_pages_v1',
+ 'pokefleet_role_presets_v1','pokefleet_capacity_settings_v1','pokefleet_capacity_cleanup_settings_v1',
  'pokefleet_groups_v1','pokefleet_schemes_v1','pokefleet_schedules_v1','pokefleet_fleet_form','pokefleet_symbiosis_pages_v1',
  'pokefleet_capacity_candy_config_v1','pokefleet_keep','pokefleet_theme','pokefleet_inventory_capture_settings_v1',
  'pokefleet_inventory_excluded_accounts_v1','pokefleet_inventory_included_accounts_v1'];

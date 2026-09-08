@@ -11,6 +11,7 @@ export function createCapacityCandy({ storage, getAccounts, api, keep, fleet, lo
       return { config: normalizeCandyConfig(stored ?? prior?.cfg?.candy ?? {}), source: stored ? '上次容量整理规则' : prior?.cfg?.candy ? '最近轮换的 Candy 规则' : '请先设置喂糖果规则' };
     },
     async preview({ ids, filters, config }) {
+      if (filters?.kind && filters.kind !== 'item') throw new Error('喂糖果只适用于道具容量整理');
       if (!Array.isArray(ids) || !ids.length || ids.length > 10000 || ids.some(id => !Number.isSafeInteger(Number(id)) || Number(id) < 1)) throw new Error('请选择有效的候选账号');
       const candidates = capacityCandidates(await getAccounts(), filters);
       const selected = [...new Set(ids.map(String))].map(id => candidates.find(a => String(a.credentialId) === id));

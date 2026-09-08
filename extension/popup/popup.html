@@ -690,7 +690,14 @@
               导入 Bundle 只保存配置，不会自动勾任务或改顺序。
             </div>
 
-            <div class="anchor-bundle-box">
+            <div class="role-preset-toolbar">
+              <label>使用已保存预设<select id="fleet-role-solo-preset"><option value="">本页单独设置</option></select></label>
+              <button id="fleet-role-solo-refresh" type="button" class="btn tiny">刷新列表</button>
+              <button id="fleet-role-solo-edit" type="button" class="btn tiny" hidden>载入编辑</button>
+              <button id="fleet-role-solo-save" type="button" class="btn tiny">另存为角色预设</button>
+              <button id="fleet-role-solo-update" type="button" class="btn tiny" hidden>更新共享预设</button>
+            </div><p id="fleet-role-solo-hint" class="muted role-preset-hint"></p>
+            <div id="fleet-role-solo-local"><div class="anchor-bundle-box">
               <div class="dp-row">
                 <span class="muted">独立小号 Bundle</span><span class="spacer"></span>
                 <button id="btn-solo-bundle-file" type="button" class="btn tiny">选择文件…</button>
@@ -717,7 +724,7 @@
               <label class="radio"><input type="radio" name="fleet-solo-src" value="preset">指定预设</label>
               <label class="radio"><input type="radio" name="fleet-solo-src" value="assigned">按号分配</label>
             </div>
-            <div id="fleet-solo-presets" class="preset-rows"></div>
+            <div id="fleet-solo-presets" class="preset-rows"></div></div>
           </div>
 
           <div class="dp-row"><span id="fleet-solo-hint" class="muted"></span></div>
@@ -903,7 +910,14 @@
           <section class="anchor-plan-box" data-anchor-slot="primary">
             <div class="anchor-plan-title">主大号独立方案</div>
             <div class="muted anchor-plan-note">只应用于上方选中的“主大号”，任务、顺序和 Bundle 均与副大号分开保存。导入 Bundle 只保存配置，不会自动勾选任务或改变顺序。</div>
-            <div class="anchor-bundle-box">
+            <div class="role-preset-toolbar">
+              <label>使用已保存预设<select id="fleet-role-primary-preset"><option value="">本页单独设置</option></select></label>
+              <button id="fleet-role-primary-refresh" type="button" class="btn tiny">刷新列表</button>
+              <button id="fleet-role-primary-edit" type="button" class="btn tiny" hidden>载入编辑</button>
+              <button id="fleet-role-primary-save" type="button" class="btn tiny">另存为角色预设</button>
+              <button id="fleet-role-primary-update" type="button" class="btn tiny" hidden>更新共享预设</button>
+            </div><p id="fleet-role-primary-hint" class="muted role-preset-hint"></p>
+            <div id="fleet-role-primary-local"><div class="anchor-bundle-box">
               <div class="dp-row">
                 <span class="muted">主大号 Bundle</span><span class="spacer"></span>
                 <button id="btn-anchor-primary-bundle-file" type="button" class="btn tiny">选择文件…</button>
@@ -929,13 +943,20 @@
             </div>
             <div class="dp-row"><span class="muted">主大号任务（可多选，↑↓ 调顺序）</span></div>
             <div id="fleet-anchor-primary-tasks" class="task-grid"></div>
-            <div id="fleet-anchor-primary-presets" class="preset-rows"></div>
+            <div id="fleet-anchor-primary-presets" class="preset-rows"></div></div>
           </section>
 
           <section class="anchor-plan-box" data-anchor-slot="secondary">
             <div class="anchor-plan-title">副大号独立方案</div>
             <div class="muted anchor-plan-note">只应用于上方选中的“副大号”，不会读取主大号 Bundle 或任务顺序。导入 Bundle 只保存配置，不会自动勾选任务或改变顺序。</div>
-            <div class="anchor-bundle-box">
+            <div class="role-preset-toolbar">
+              <label>使用已保存预设<select id="fleet-role-secondary-preset"><option value="">本页单独设置</option></select></label>
+              <button id="fleet-role-secondary-refresh" type="button" class="btn tiny">刷新列表</button>
+              <button id="fleet-role-secondary-edit" type="button" class="btn tiny" hidden>载入编辑</button>
+              <button id="fleet-role-secondary-save" type="button" class="btn tiny">另存为角色预设</button>
+              <button id="fleet-role-secondary-update" type="button" class="btn tiny" hidden>更新共享预设</button>
+            </div><p id="fleet-role-secondary-hint" class="muted role-preset-hint"></p>
+            <div id="fleet-role-secondary-local"><div class="anchor-bundle-box">
               <div class="dp-row">
                 <span class="muted">副大号 Bundle</span><span class="spacer"></span>
                 <button id="btn-anchor-secondary-bundle-file" type="button" class="btn tiny">选择文件…</button>
@@ -961,7 +982,7 @@
             </div>
             <div class="dp-row"><span class="muted">副大号任务（可多选，↑↓ 调顺序）</span></div>
             <div id="fleet-anchor-secondary-tasks" class="task-grid"></div>
-            <div id="fleet-anchor-secondary-presets" class="preset-rows"></div>
+            <div id="fleet-anchor-secondary-presets" class="preset-rows"></div></div>
           </section>
         </div>
 

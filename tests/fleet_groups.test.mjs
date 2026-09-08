@@ -141,3 +141,24 @@ await test('a stopped group cannot activate later when its queued connection gat
     await groups.stop('default', { waitForCleanup: true });
   } finally { globalThis.setTimeout = timer; }
 });
+
+await test('capacity cleanup excludes disjoint parallel groups, including pending starts', async () => {
+  for (const key of Object.keys(data)) delete data[key]; alarms.clear(); fleet.resetFleetCacheForTests(); keep.resetKeepCacheForTests();
+  const api = new Api(), groups = new FleetGroups(depsFor(api)); await groups.ready;
+  await groups.save({ id: 'default', name: 'Cleanup', slots: 2 });
+  const b = (await groups.save({ name: 'Other', slots: 2 })).id;
+  const cleanup = { ...cfg([1, 2]), batchSize: 1, autoBatchSize: false, tether: false,
+    taskTypes: ['box_cleanup'], configSource: 'bundle', bundleConfigs: { box_cleanup: { keepShiny: true } },
+    capacityCleanup: { filters: { kind: 'pokemon', threshold: 95 } } };
+  const result = await Promise.allSettled([groups.start('default', cleanup), groups.start(b, cfg([3, 4]))]);
+  assert.equal(result.filter(r => r.status === 'fulfilled').length, 1);
+  assert.match(result.find(r => r.status === 'rejected').reason.message, /容量整理为独立任务/);
+  await Promise.all((await groups.raw()).map(row => groups.stop(row.id, { waitForCleanup: true })));
+  await groups.start(b, cfg([3, 4]));
+  await assert.rejects(groups.start('default', cleanup), /容量整理为独立任务/);
+  await groups.stop(b, { waitForCleanup: true });
+  await groups.start('default', cleanup);
+  await assert.rejects(groups.start(b, cfg([3, 4])), /容量整理为独立任务/);
+  await groups.stop('default', { waitForCleanup: true });
+  assert.equal(api.calls.filter(([op]) => op === 'activate').length, 0);
+});

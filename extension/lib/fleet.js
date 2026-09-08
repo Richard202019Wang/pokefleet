@@ -1,4 +1,6 @@
 import { recoveryLimits, inspectRecovery } from './session_recovery.js';
+import { resolveRolePresets } from './role_presets.js';
+import { readCleanupCapacity, cleanupTask } from './capacity_cleanup.js';
 /**
  * 编队轮换引擎（SPEC §3）：connect → tether → dispatch → soak → teardown → gap 阶段机。
  *
@@ -99,7 +101,7 @@ const SPECIAL_RESEARCH_READY_MS = 2_000;
 const SPECIAL_RESEARCH_SWEEPS = 3;
 
 const TERMINAL = new Set(['done', 'stopped', 'error']);
-const CFG_SOURCES = new Set(['server', 'assigned', 'preset']);
+const CFG_SOURCES = new Set(['server', 'assigned', 'preset', 'bundle']);
 
 /** cfg 缺省值（SPEC §2）。skipCooldownMs=0 表示不跳冷却号。 */
 const CFG_DEFAULTS = {
@@ -651,6 +653,8 @@ function normalizeCfg(raw) {
   cfg.battleFinish = normalizeBattleFinish(raw?.battleFinish);
   cfg.inventoryOnly = raw?.inventoryOnly === true;
   cfg.capacityCandy = raw?.capacityCandy === true;
+  cfg.capacityCleanup = raw?.capacityCleanup ?? null;
+  cfg.bundleConfigs = normalizeTaskMap(raw?.bundleConfigs);
   if (cfg.inventoryOnly) Object.assign(cfg, { taskTypes: [], anchorIds: [], anchorPlans: [], anchorTaskTypes: [],
     leaderPlanEnabled: false, leaderTaskTypes: [], tether: false, onboardEnabled: false,
     specialResearchEnabled: false, coordEnabled: false, soloEnabled: false, soloTaskTypes: [], leaderBundleEnabled: false });
@@ -732,6 +736,7 @@ function normalizeCfg(raw) {
       configSource: validAnchorSources.has(rawPlan?.configSource) ? rawPlan.configSource : 'inherit',
       presetIds: normalizeTaskMap(rawPlan?.presetIds),
       bundleConfigs: normalizeTaskMap(rawPlan?.bundleConfigs),
+      rolePresetRef: String(rawPlan?.rolePresetRef ?? ''),
     };
   }).filter((plan) => {
     if (!Number.isFinite(plan.credentialId) || !cfg.anchorIds.includes(plan.credentialId)
@@ -801,8 +806,11 @@ function normalizeCfg(raw) {
  * popup 收到「message port closed」。这份数据全页共用，缓存一次就够。
  */
 async function prepareCfg(rawCfg, creds, protectedSet, pageName = '', configCache = null) {
-  const cfg = normalizeCfg(rawCfg);
+  const cfg = normalizeCfg(await resolveRolePresets(rawCfg, configCache?.rolePresets));
   const prefix = pageName ? `共生任务页「${pageName}」：` : '';
+  if (cfg.configSource === 'bundle' && cfg.taskTypes.some(t => !cfg.bundleConfigs[t])) throw new Error(`${prefix}任务 Bundle 缺少配置`);
+  if (cfg.capacityCleanup && (cfg.taskTypes.length !== 1 || cfg.taskTypes[0] !== cleanupTask(cfg.capacityCleanup.filters?.kind)
+      || cfg.configSource !== 'bundle' || cfg.tether || cfg.soloEnabled || cfg.anchorIds.length || cfg.candy.enabled || cfg.coordEnabled || cfg.onboardEnabled || cfg.specialResearchEnabled)) throw new Error('容量清理必须独立执行且只包含对应清理任务');
   validateCandyConfig(cfg.candy);
   if (cfg.inventoryOnly) cfg.battleFinish.mode = 'timer';
   if (cfg.battleFinish.mode === 'status') {
@@ -968,7 +976,7 @@ async function beginFleet(rawCfg, epoch) {
   const protectedSet = await keep.protectedIds();
 
   // 全页共用一份服务端配置缓存：共生 5 页原来要打 5 次同样的请求
-  const configCache = { loaded: false, value: null };
+  const configCache = { loaded: false, value: null, rolePresets: new Map() };
 
   const symRaw = rawCfg?.symbiosis?.enabled ? rawCfg.symbiosis : null;
   let symbiosis = null;
@@ -1717,6 +1725,11 @@ function throwIfAuth(results) {
  * 账号游标不再向前推进。phaseTeardown 负责真正执行收队和决定重试/停下。
  */
 async function failCurrentBatch(fleet, reason, { retry = true } = {}) {
+  if (fleet.cfg.capacityCleanup) {
+    const results = { ...fleet.capacityResults };
+    for (const id of fleet.batch?.ids ?? []) if (!['success','skipped'].includes(results[id]?.state)) results[id] = { state:'failed', reason };
+    fleet = { ...fleet, capacityResults:results };
+  }
   const attempt = Math.max(1, fleet.batchAttempt || 1);
   const final = !retry || attempt >= fleet.cfg.batchAttempts;
   await deps.log('warn', final
@@ -3079,7 +3092,7 @@ async function confirmTaskStarted(credId, taskType, taskId, sinceTaskIds = null)
  * 载入第 2 页就把第 1 页的冲掉了。
  */
 function resolveWithPage(cfg, credIds, taskType, opts) {
-  return presets.resolveFromPage(cfg?.presetPageId || '', credIds, taskType, opts);
+  return presets.resolveFromPage(opts?.config != null ? '' : cfg?.presetPageId || '', credIds, taskType, opts);
 }
 
 async function phaseDispatch(fleet) {
@@ -3133,7 +3146,7 @@ async function phaseDispatch(fleet) {
 
   for (const taskType of cfg.taskTypes) {
     if (!crewIds.length) break;
-    for (const it of await resolveWithPage(cfg, crewIds, taskType, optsFor(cfg.configSource, cfg.presetIds, taskType))) {
+    for (const it of await resolveWithPage(cfg, crewIds, taskType, optsFor(cfg.configSource, cfg.presetIds, taskType, cfg.bundleConfigs))) {
       configOf.set(`${it.id}:${taskType}`, it.config ?? null);
     }
   }
@@ -3363,6 +3376,18 @@ async function phaseDispatch(fleet) {
   // 外层按号、内层按任务：保证"一个号的任务全部起完，再起下一个号"，这正是打团要的顺序
   for (const credId of order) {
     abortIfStopping(); // 派发一批要走很多号，每个号开头给一个出口
+    if (cfg.capacityCleanup && !cur.batch.dispatchedIds.includes(`${credId}:${cfg.taskTypes[0]}`)) {
+      const ref = accountRef(cur, credId);
+      const check = await readCleanupCapacity(deps.api, { id: credId, label: ref.label, auth_username: ref.username }, cfg.capacityCleanup.filters);
+      abortIfStopping();
+      if (!check.allowed) {
+        cur = { ...cur, capacityResults: { ...cur.capacityResults, [credId]: { state: 'skipped', reason: check.reason } },
+          batch: { ...cur.batch, dispatchedIds: [...cur.batch.dispatchedIds, `${credId}:${cfg.taskTypes[0]}`] } };
+        if (!(await commitIfActive(cur.id, cur))) return;
+        await deps.log('info', `容量清理：${formatAccount(cur, credId)} · ${check.reason}`);
+        continue;
+      }
+    }
     // 每起够一组就歇一会儿，别让 20 个号在几秒内全部启动
     if (cfg.dispatchGroupSize > 0 && cfg.dispatchGapMs > 0
         && started > 0 && started % cfg.dispatchGroupSize === 0) {
@@ -3547,6 +3572,9 @@ async function phaseDispatch(fleet) {
   }
 
   if (!cur.batch.taskIds.length) {
+    if (cfg.capacityCleanup && order.every(cid => cur.capacityResults?.[cid]?.state === 'skipped')) {
+      await transition(fleet.id, { ...cur, phase: 'teardown', message: '实时容量无需清理，收队换号' }); return;
+    }
     if (unresolvedStampIssues(cur).length) { await failCurrentBatch(cur, stampIssuesText(cur), { retry: false }); return; }
     if ((cur.batch.stampNoWork ?? []).length && order.every(cid => typesFor(cid).every(type => cur.batch.stampNoWork.includes(`${cid}:${type}`)))) {
       await deps.log('info', `第 ${fleet.batchNo} 批无符合条件的集章活动，正常收队并进入下一批，不计失败`);
@@ -3900,6 +3928,16 @@ async function phaseSoak(fleet) {
         const task = byId.get(String(id));
         return task && TASK_TERMINAL_STATUSES.has(String(task.status).toLowerCase());
       });
+      if (fleet.cfg.capacityCleanup) {
+        const results = { ...fleet.capacityResults };
+        for (const id of fleet.batch.taskIds) {
+          const task = byId.get(String(id)), cid = fleet.batch.taskOwners?.[String(id)];
+          if (cid == null || !task) continue;
+          const state = String(task.status).toLowerCase();
+          results[cid] = { state: state === 'completed' ? 'success' : TASK_TERMINAL_STATUSES.has(state) ? 'failed' : 'running', reason: `清理任务：${state}` };
+        }
+        fleet = { ...fleet, capacityResults: results };
+      }
       allDone = (fleet.cfg.earlyExit || stampWork) && stampsDone && othersDone && (!stampWork || fleet.cfg.stampEndMode !== 'timer');
     } catch (err) {
       if (deps.classifyFailure(err).kind === 'auth') throw new AuthHalt(err?.message ?? String(err));
@@ -3918,6 +3956,16 @@ async function phaseSoak(fleet) {
   }
   if (fleet.cfg.battleFinish?.mode === 'status') return phaseBattleSoak(fleet, stampsDone && fleet.cfg.stampEndMode !== 'timer');
   if (allDone || remain <= 0) {
+    if (fleet.cfg.capacityCleanup) {
+      const results = { ...fleet.capacityResults };
+      for (const cid of fleet.batch.activated) {
+        if (!['success', 'failed', 'skipped'].includes(results[cid]?.state)) results[cid] = { state: 'unknown', reason: '达到时间上限，未确认清理完成，请核对仓库' };
+        try { const ref = accountRef(fleet, cid); await deps.captureStandalone({ id: cid, label: ref.label, auth_username: ref.username, fleetId: fleet.id, batchNo: fleet.batchNo }); }
+        catch (err) { results[cid] = { ...results[cid], reason: results[cid].reason + '；快照更新失败，稍后重查' }; }
+        abortIfStopping();
+      }
+      fleet = { ...fleet, capacityResults: results };
+    }
     if (unresolvedStampIssues(fleet).length) { await failCurrentBatch(fleet, stampIssuesText(fleet), { retry: false }); return; }
     if (allDone && remain > 0) await deps.log('info', `第 ${fleet.batchNo} 批任务全部完成，提前 ${Math.round(remain / 60000)} 分钟收队`);
     await transition(fleet.id, { ...fleet, phase: 'teardown', state: 'running', message: allDone ? '任务全部完成，提前收队' : 'Timer 结束，开始收队' }); return;

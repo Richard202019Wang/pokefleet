@@ -1,5 +1,5 @@
 import { installCapacity } from './capacity.js';
-import { capacityHealth } from '../lib/inventory_capacity.js';
+import { capacityHealth, capacitySettings, CAPACITY_SETTINGS_KEY } from '../lib/inventory_capacity.js';
 import {
   getAccounts, getAccountPokemonPage, searchPokemonPage, inventoryStats, clearInventoryIndex,
   setBackupDirectory, getBackupDirectory, backupAll, restoreFromDirectory, replaceAccountSnapshot,
@@ -14,6 +14,16 @@ const $ = (id) => document.getElementById(id);
 const PAGE_SIZE = 60;
 let accounts = [];
 let renderCapacity = () => {};
+let thresholds = capacitySettings(), thresholdEdited = false, thresholdSave = Promise.resolve();
+function setThresholds(patch) {
+  thresholds = capacitySettings({ ...thresholds, ...patch }); thresholdEdited = true;
+  for (const kind of ['pokemon', 'item']) $('health-' + kind + '-threshold').value = thresholds[kind];
+  const saved = { ...thresholds };
+  thresholdSave = thresholdSave.catch(() => {}).then(() => chrome.storage.local.set({ [CAPACITY_SETTINGS_KEY]: saved }));
+  thresholdSave.catch(error => { $('health-threshold-message').textContent = '保存失败：' + error.message; });
+  renderAccounts(); renderCapacity();
+  $('health-count').textContent = accounts.filter(a => effectiveAccountHealth(a, thresholds) === 'healthy').length.toLocaleString();
+}
 let locationAssets = [];
 let excludedCredentialIds = [];
 const EXCLUDE_KEY = 'pokefleet_inventory_excluded_accounts_v1';
@@ -133,7 +143,7 @@ function accountCard(account) {
   const head = node('div', 'card-head');
   head.append(node('h3', '', account.label || account.gameAccount || `账号 ${account.credentialId}`), node('span', 'cid', `CID ${account.credentialId}`));
   body.append(head);
-  const health = effectiveAccountHealth(account);
+  const health = effectiveAccountHealth(account, thresholds);
   const status = node('div', `health ${health}`, healthLabel(health));
   status.append(node('span', 'muted', ` · ${account.accountStatus || '快照'} · ${account.playerName || '未知训练师名'}`));
   body.append(status);
@@ -141,18 +151,18 @@ function accountCard(account) {
   const meta = node('div', 'meta');
   meta.append(chip(teamLabel(account.team)), chip(`🍬 ${account.rareCandy ?? 0}`), chip(`XL ${account.rareCandyXl ?? 0}`));
   body.append(meta);
-  const pokePct = usage(account.pokemonCount, account.maxPokemonStorage);
+  const pokePct = capacityHealth(account).pokemonPercent;
   const itemKnown = account.itemCountReliable === true && Number.isFinite(Number(account.itemCount));
-  const itemPct = itemKnown ? usage(account.itemCount, account.maxItemStorage) : null;
+  const itemPct = capacityHealth(account).itemPercent;
   const storage = node('div', 'storage');
-  const poke = node('strong', pokePct >= 95 ? 'full' : '', `Pokémon ${account.pokemonCount ?? '?'} / ${account.maxPokemonStorage ?? '?'}`);
-  const item = node('strong', itemPct != null && itemPct >= 95 ? 'full' : '',
+  const poke = node('strong', pokePct != null && pokePct >= thresholds.pokemon ? 'full' : '', `Pokémon ${account.pokemonCount ?? '?'} / ${account.maxPokemonStorage ?? '?'}`);
+  const item = node('strong', itemPct != null && itemPct >= thresholds.item ? 'full' : '',
     `道具 ${itemKnown ? account.itemCount : '?'} / ${account.maxItemStorage ?? '?'}`);
   if (!itemKnown) item.title = 'LPM 本次没有返回真实道具背包占用量；不会把其他 Inventory 资源相加猜测';
   storage.append(poke, document.createTextNode(' · '), item, node('div', 'muted', `${account.pokemonIndexed ?? 0} 只已索引 · ${timeLabel(account.capturedAt)}`));
   if (globalThis.pfDesktop) {
-    for(const [label,pct] of [['精灵容量',pokePct],['道具容量',itemPct]]) {
-      const meter=node('div','capacity-meter');meter.dataset.full=String(pct!=null&&pct>=95);
+    for(const [label,pct,threshold] of [['精灵容量',pokePct,thresholds.pokemon],['道具容量',itemPct,thresholds.item]]) {
+      const meter=node('div','capacity-meter');meter.dataset.full=String(pct!=null&&pct>=threshold);
       const bar=document.createElement('progress');bar.max=100;bar.setAttribute('aria-label',label);
       if(pct!=null)bar.value=Math.max(0,Math.min(100,pct));else bar.value=0;
       meter.append(node('span',null,`${label} · ${pct!=null?Math.round(pct)+'%':'待采集'}`),bar);storage.append(meter);
@@ -172,12 +182,13 @@ function renderAccounts() {
   const capacity = $('capacity-filter').value;
   const rows = accounts.filter((account) => {
     if (q && ![account.credentialId, account.label, account.gameAccount, account.playerName].some((value) => String(value ?? '').toLocaleLowerCase().includes(q))) return false;
-    if (health && effectiveAccountHealth(account) !== health) return false;
+    const state = effectiveAccountHealth(account, thresholds);
+    if (health === 'unhealthy' ? !['near-full', 'full', 'overflow'].includes(state) : health && state !== health) return false;
     if (capacity === 'pokemon-limit' && !capacityHealth(account).pokemonFull) return false;
     if (capacity === 'item-limit' && !capacityHealth(account).itemFull) return false;
-    if (capacity === 'pokemon-full' && !(usage(account.pokemonCount, account.maxPokemonStorage) >= 95)) return false;
+    if (capacity === 'pokemon-full' && !(capacityHealth(account).pokemonPercent >= thresholds.pokemon)) return false;
     if (capacity === 'item-full' && !(account.itemCountReliable === true
-      && usage(account.itemCount, account.maxItemStorage) >= 95)) return false;
+      && capacityHealth(account).itemPercent >= thresholds.item)) return false;
     return true;
   });
   $('account-result').textContent = `${rows.length} 个匹配 · 点击账号查看最新仓库`;
@@ -495,7 +506,7 @@ async function refresh() {
   renderCapacity();
   $('account-count').textContent = stats.accounts.toLocaleString();
   $('pokemon-count').textContent = stats.pokemon.toLocaleString();
-  $('health-count').textContent = rows.filter((row) => effectiveAccountHealth(row) === 'healthy').length.toLocaleString();
+  $('health-count').textContent = rows.filter((row) => effectiveAccountHealth(row, thresholds) === 'healthy').length.toLocaleString();
   if (status.ok) {
     $('queue-count').textContent = Number(status.data.pending || 0).toLocaleString();
     if (document.activeElement !== $('capture-gap')) $('capture-gap').value = status.data.gapMs ?? 1500;
@@ -760,5 +771,18 @@ chrome.runtime.onMessage.addListener(message => {
 });
 setInterval(() => { if (!document.hidden) void refresh().catch(() => {}); }, 5000);
 
-renderCapacity = installCapacity({ getAccounts: () => accounts, refresh, send, showAccount });
+renderCapacity = installCapacity({ getAccounts: () => accounts, refresh, send, showAccount, getThresholds: () => thresholds, setThresholds });
+for (const kind of ['pokemon', 'item']) $('health-' + kind + '-threshold').addEventListener('change', event => {
+  try { setThresholds({ [kind]: event.target.value }); $('health-threshold-message').textContent = '达到阈值即标记；设置已保存。'; }
+  catch (error) { $('health-threshold-message').textContent = error.message; }
+});
+$('health-clean-pokemon').onclick = () => renderCapacity.open('pokemon');
+$('health-clean-items').onclick = () => renderCapacity.open('item');
+chrome.storage.local.get(CAPACITY_SETTINGS_KEY).then(got => {
+  if (!thresholdEdited) {
+    thresholds = capacitySettings(got[CAPACITY_SETTINGS_KEY] ?? {});
+    for (const kind of ['pokemon', 'item']) $('health-' + kind + '-threshold').value = thresholds[kind];
+    renderAccounts(); renderCapacity();
+  }
+}).catch(error => toast('容量设置读取失败：' + error.message));
 renderCapacity();
