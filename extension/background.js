@@ -1,3 +1,4 @@
+import { normalizeImportGap, importRetryWait } from './lib/import_timing.js';
 /**
  * PokeFleet service worker —— 指令路由 + 作业调度。
  *
@@ -20,6 +21,7 @@ import {
 } from './lib/jobs.js';
 import * as presets from './lib/presets.js';
 import * as fleet from './lib/fleet.js';
+import { FleetGroups, GROUP_OWNER, needsCleanup } from './lib/fleet_groups.js';
 import * as keep from './lib/keep.js';
 import * as notify from './lib/notify.js';
 import * as schemes from './lib/schemes.js';
@@ -28,7 +30,10 @@ import * as inventoryCapture from './lib/inventory_capture.js';
 import * as inventoryDrive from './lib/inventory_drive.js';
 import { createInventoryActions } from './lib/inventory_actions.js';
 import { createBatchCandy } from './lib/fleet_candy.js';
-import { updateAccountItems } from './lib/inventory_db.js';
+import { updateAccountItems, getAccounts } from './lib/inventory_db.js';
+import { createCapacityCandy } from './lib/capacity_candy.js';
+import { createCapacityCleanup } from './lib/capacity_cleanup.js';
+import * as rolePresets from './lib/role_presets.js';
 import { mapConcurrent } from './lib/util.js';
 import {
   saveAuthCredentials, loadAuthCredentials, getAuthVaultStatus, clearAuthCredentials,
@@ -49,9 +54,12 @@ const batchCandy = createBatchCandy({ api, storage: chrome.storage.local, saveIt
  */
 keep.installKeepGuard(api, {
   log: (lvl, txt) => log(lvl, txt),
-  allowTaskControl: async (credentialId) => (await fleet.listAnchorIds())
+  allowTaskControl: async (credentialId) => (await groups.anchors())
     .some((id) => Number(id) === Number(credentialId)),
 });
+
+const capacityCandy = createCapacityCandy({ storage: chrome.storage.local, getAccounts, api, keep, fleet, lock: operationLock, restoreToken });
+const capacityCleanup = createCapacityCleanup({ storage: chrome.storage.local, getAccounts, api, keep, fleet, lock: operationLock, restoreToken, presets });
 
 const TOKEN_KEY = 'pokefleet_token';
 const USER_KEY = 'pokefleet_user';
@@ -61,9 +69,9 @@ const AUTH_RECOVERY_ALARM = 'pokefleet_auth_recovery';
 const AUTH_WATCHDOG_ALARM = 'pokefleet_auth_watchdog';
 const AUTH_RETRY_DELAYS_MS = [30_000, 60_000, 120_000, 300_000, 600_000];
 
-/** 加号限速：站点硬下限 60s，且打包扩展 alarm <30s 会被拉到 30s。默认与下限同为 60s（F6）。 */
+/** Sequential import pacing is user controlled; actual server rate limits override it. */
 const ADD_GAP_MS_DEFAULT = 60_000;
-const ADD_GAP_MS_MIN = 60_000;
+
 
 /**
  * 单步兜底：安全 alarm 必须排在 fetch 超时**之后**，否则每次长请求超时都会跟安全 alarm 抢跑。
@@ -430,9 +438,10 @@ function emit(payload) {
 
 inventoryCapture.initInventoryCapture({ api, log, emit, startHeartbeat, stopHeartbeat,
   policy: async (item, standalone = false) => {
-    const current = await fleet.getRawFleet();
+    const rows = await groups.raw();
+    const current = rows.find(row => item.fleetId ? row.fleet?.id === item.fleetId : row.fleet?.batch?.activated?.includes(Number(item.id)))?.fleet ?? await fleet.getRawFleet();
     const operation = await operationLock.currentOperation();
-    if (operation && (operation.kind !== 'fleet' || operation.owner !== `fleet:${current?.id}`)) return { allow: false };
+    if (operation && operation.owner !== GROUP_OWNER && (operation.kind !== 'fleet' || operation.owner !== `fleet:${current?.id}`)) return { allow: false };
     if (item.fleetId && (item.fleetId !== current?.id || item.batchNo !== current?.batchNo)) return { allow: false, drop: true };
     if (current && (!['done', 'stopped'].includes(current.state) || (current.state === 'stopped' && !current.teardownDone))) {
       const valid = ['running', 'waiting'].includes(current.state) && !current.authHalt
@@ -488,9 +497,9 @@ async function resumeAuthPausedWork() {
   authResumePromise = (async () => {
     let resumed = 0;
     try {
-      const currentFleet = await fleet.getPublicFleet();
-      if (currentFleet?.canResume) {
-        await fleet.resumeFleet();
+      const resumable = (await groups.raw()).some(row => row.fleet?.state === 'error' && row.fleet.authHalt);
+      if (resumable) {
+        await groups.resumeAuth();
         resumed += 1;
         await log('info', '登录自愈：轮换已从冻结断点自动继续');
       }
@@ -542,7 +551,8 @@ function stopHeartbeat(hb) {
 
 // ——— 轮换引擎接线：基础设施注入而非复制（SPEC §3.1） ———
 
-fleet.initFleet({
+const groups = new FleetGroups({
+  lock: operationLock, keep,
   api, log, emit, restoreToken, classifyFailure, startHeartbeat, stopHeartbeat,
   acquireOperation: operationLock.acquireOperation,
   renewOperation: operationLock.renewOperation,
@@ -569,7 +579,7 @@ async function stripKeepIds(credentialIds) {
   const { ids: afterKeep, removed } = await keep.strip(credentialIds);
   // 打团大号原来只在轮换内部受保护，手动批量路径完全裸奔：
   // 主界面全选 → 批量下号，大号照样被踢。这里一并剔除。
-  const anchors = new Set(await fleet.listAnchorIds());
+  const anchors = new Set(await groups.anchors());
   const ids = afterKeep.filter((id) => !anchors.has(id));
   const anchorRemoved = afterKeep.length - ids.length;
 
@@ -775,7 +785,7 @@ async function processChunk(spec, job, items, start, count) {
       failures.push({
         ...spec.failureBase(item), error: info.message, kind: info.kind,
         retryable: info.retryable, temporary: info.temporary === true,
-        reasonLabel: info.reasonLabel, at: Date.now(),
+        reasonLabel: info.reasonLabel, retryAfterMs: Number(r.error?.retryAfterMs) || 0, at: Date.now(),
       });
       await log('warn', `✗ ${spec.label} [${spec.describe(item)}] 失败（${info.reasonLabel}）：${info.message}`);
     }
@@ -851,6 +861,10 @@ async function runJob(jobId) {
         return;
       }
 
+      if (spec.gated && job.retryNotBefore > Date.now()) {
+        await chrome.alarms.create(JOB_ALARM_PREFIX + jobId, { when: job.retryNotBefore, persistAcrossSessions: true });
+        return;
+      }
       const chunkStart = job.cursor;
       const chunkCount = Math.min(job.chunkSize, job.total - chunkStart);
 
@@ -926,19 +940,21 @@ async function runJob(jobId) {
         // 失败记录本身就带账号信息，直接用它。
         const who = fail.label || fail.username || fail.item || '该账号';
         if (fail.retryable !== false && tried < perItemMax) {
-          const waitSec = Math.round(fresh.gapMs / 1000);
+          const waitMs = importRetryWait(fresh.gapMs, fail, tried);
+          const waitSec = waitMs / 1000;
           await log('warn',
             `↻ ${who} 第 ${tried}/${perItemMax} 次失败（${fail.reasonLabel}），`
             + `${waitSec}s 后重试同一个账号`);
           await updateJob(jobId, {
             itemAttempt: tried + 1,
+            retryNotBefore: Date.now() + waitMs,
             attemptedAt: null,
             lastStepAt: Date.now(),
             state: 'waiting',
             message: `重试 ${tried + 1}/${perItemMax}：${who}（等待 ${waitSec}s）`,
           });
           await chrome.alarms.create(JOB_ALARM_PREFIX + jobId, {
-            when: Date.now() + fresh.gapMs, persistAcrossSessions: true,
+            when: Date.now() + Math.max(50, waitMs), persistAcrossSessions: true,
           });
           return;   // cursor 不动，下一个 alarm 还跑这个号
         }
@@ -968,9 +984,11 @@ async function runJob(jobId) {
 
       if (spec.gated) {
         // 用同名 alarm 覆盖重排到"下一步"（F1 第三层），然后让出等 alarm 唤醒。
-        const waitSec = Math.round(fresh.gapMs / 1000);
-        await updateJob(jobId, { ...patch, state: 'waiting', message: `等待限速 ${waitSec}s（${newCursor}/${fresh.total}）` });
-        await chrome.alarms.create(JOB_ALARM_PREFIX + jobId, { when: Date.now() + fresh.gapMs, persistAcrossSessions: true });
+        const waitMs = Math.max(fresh.gapMs, ...result.failures.map(f => importRetryWait(fresh.gapMs, f, fresh.itemAttempt)));
+        const waitSec = waitMs / 1000;
+        await updateJob(jobId, { ...patch, retryNotBefore: Date.now() + waitMs, state: 'waiting', message: `${waitMs > fresh.gapMs ? '服务端要求等待' : '导入间隔'} ${waitSec}s（${newCursor}/${fresh.total}）` });
+        if (waitMs === 0) continue;
+        await chrome.alarms.create(JOB_ALARM_PREFIX + jobId, { when: Date.now() + Math.max(50, waitMs), persistAcrossSessions: true });
         await operationLock.renewOperation(`job:${jobId}`);
         return;
       }
@@ -1115,8 +1133,11 @@ async function authWatchdog() {
 }
 
 chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name.startsWith('pokefleet_fleet')) {
+    void groups.alarm(alarm.name).catch(e => log('error', `分组唤醒失败：${e?.message ?? e}`)); return;
+  }
   if (alarm.name === fleet.FLEET_WATCHDOG_ALARM) {
-    void fleet.rehydrateFleet().catch(e => log('error', `轮换自检失败：${e?.message ?? e}`).catch(() => {}));
+    void groups.recover().catch(e => log('error', `轮换自检失败：${e?.message ?? e}`).catch(() => {}));
     return;
   }
   if (alarm.name === inventoryCapture.CAPTURE_ALARM) { void inventoryCapture.processInventoryQueue(); return; }
@@ -1149,12 +1170,12 @@ async function rehydrate() {
     const existing = await chrome.alarms.get(name);
     if (existing) continue;
     const base = job.attemptedAt ?? job.lastStepAt ?? Date.now();
-    const when = Math.max(Date.now() + 1000, base + (job.gapMs ?? 0));
+    const when = Math.max(Date.now() + 1000, job.retryNotBefore ?? 0, base + (job.gapMs ?? 0));
     await chrome.alarms.create(name, { when, persistAcrossSessions: true });
     await log('info', `恢复作业 ${job.id}（${job.state}），已重排唤醒 alarm`);
   }
   // 轮换未结束但 alarm 丢失（更新/重启清掉）→ 重排，从当前 phase 续跑
-  await fleet.rehydrateFleet();
+  await groups.recover();
 }
 
 /**
@@ -1173,6 +1194,10 @@ async function reconcileOperationLock() {
 
 async function reconcileOne(resource, lock) {
   const drop = () => operationLock.clearOperationLock(resource);
+  if (lock.owner === GROUP_OWNER) {
+    if ((await groups.raw()).some(row => needsCleanup(row.fleet))) return;
+    return drop();
+  }
 
   if (lock.kind === 'job' && String(lock.owner).startsWith('job:')) {
     const id = String(lock.owner).slice(4);
@@ -1334,7 +1359,7 @@ async function appendProfileRow(credentialId, gameName) {
 }
 
 async function startImportJob(rows, gapMs, itemAttempts) {
-  const gap = Math.max(ADD_GAP_MS_MIN, Number(gapMs) || ADD_GAP_MS_DEFAULT);
+  const gap = normalizeImportGap(gapMs, ADD_GAP_MS_DEFAULT);
   const attempts = Math.max(1, Math.min(ITEM_ATTEMPTS_MAX,
     Number(itemAttempts) || ITEM_ATTEMPTS_DEFAULT));
   const job = await startJob('import', rows, {
@@ -1346,7 +1371,7 @@ async function startImportJob(rows, gapMs, itemAttempts) {
     },
   });
   await log('info',
-    `批量导入已建立：${rows.length} 个账号，间隔 ${Math.round(gap / 1000)}s`
+    `批量导入已建立：${rows.length} 个账号，间隔 ${gap / 1000}s`
     + `${attempts > 1 ? `，每个号最多试 ${attempts} 次` : ''}`);
   return job;
 }
@@ -1649,6 +1674,19 @@ const handlers = {
   },
 
   async inventoryDriveStatus() { return inventoryDrive.driveStatus(); },
+  async inventoryCandyCapacityDefaults() { return capacityCandy.defaults(); },
+  async inventoryCleanupDefaults() { return capacityCleanup.defaults(); },
+  async inventoryCleanupPreview(args) { return capacityCleanup.preview(args); },
+  async inventoryCleanupStart(args) { return capacityCleanup.start(args); },
+  async inventoryCleanupStatus() { return capacityCleanup.status(); },
+  async inventoryCleanupStop() { const f = await fleet.getRawFleet(); if (f?.cfg.capacityCleanup) return fleet.stopFleet({ waitForCleanup:false }); return { stopped:false }; },
+  async listRolePresets() { return rolePresets.listRolePresets(); },
+  async readRolePreset({ ref }) { return rolePresets.readRolePreset(ref); },
+  async saveRolePreset(args) { return rolePresets.saveRolePreset(args); },
+  async inventoryCandyCapacityPreview(args) { return capacityCandy.preview(args); },
+  async inventoryCandyCapacityStart(args) { return capacityCandy.start(args); },
+  async inventoryCandyCapacityStatus() { return capacityCandy.status(); },
+  async inventoryCandyCapacityStop() { const f = await fleet.getRawFleet(); if (f?.cfg.capacityCandy) return fleet.stopFleet({ waitForCleanup:false }); return { stopped:false }; },
   async inventoryCandyPrepare(args) { await restoreToken(); return inventoryActions.prepare(args); },
   async inventoryCandyUse(args) { await restoreToken(); return inventoryActions.use(args); },
   async inventoryCandyAcknowledge(args) { return inventoryActions.acknowledge(args); },
@@ -1778,7 +1816,7 @@ const handlers = {
     if (skippedDuplicate || skippedExisting) {
       await log('info', `导入预处理：去重 ${skippedDuplicate} 个，跳过已存在 ${skippedExisting} 个，实际导入 ${prepared.length} 个`);
     }
-    const job = await startImportJob(prepared, gapMs);
+    const job = await startImportJob(prepared, gapMs, itemAttempts);
     return { jobId: job.id, total: prepared.length, skippedDuplicate, skippedExisting };
   },
 
@@ -1975,7 +2013,8 @@ const handlers = {
     const lines = await readLog();
     const head = `PokeFleet 运行日志导出\n导出时间：${new Date().toLocaleString('zh-CN')}\n共 ${lines.length} 条\n${'='.repeat(50)}\n`;
     const body = lines.map((l) => {
-      const t = l.at ? new Date(l.at).toLocaleString('zh-CN', { hour12: false }) : '';
+      const stamp = l.ts ?? l.at;
+      const t = stamp ? new Date(stamp).toLocaleString('zh-CN', { hour12: false }) : '';
       return `${t} [${l.level ?? 'info'}] ${l.text ?? ''}`;
     }).join('\n');
     return { filename: `pokefleet-log-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '')}.txt`, content: head + body };
@@ -2294,7 +2333,16 @@ const handlers = {
 
   // ——— 编队轮换 / 保留账号（SPEC §1） ———
 
-  async startFleet({ cfg }) {
+  async listFleetGroups() { return groups.list(); },
+  async saveFleetGroup(args) { return groups.save(args); },
+  async removeFleetGroup({ id }) { return groups.remove(id); },
+  async getAllFleets() { return (await groups.raw()).map(row => ({ id: row.id, fleet: groups.instance(row.id).publicFleet(row.fleet) })); },
+  async stopAllFleets() { return groups.stopAll(); },
+  async stopFleetGroup({ id }) { return groups.stop(id); },
+
+  async startFleet({ cfg, groupId = 'default' }) {
+    await groups.ready;
+    if (groups.catalog.length || groupId !== 'default') return groups.start(groupId, cfg);
     const cur = await fleet.getRawFleet().catch(() => null);
     const dirtyTerminal = cur && (
       (cur.state === 'stopped' && cur.teardownDone !== true)
@@ -2316,16 +2364,16 @@ const handlers = {
     return fleet.startFleet(cfg);
   },
 
-  async resumeFleet() {
-    return fleet.resumeFleet();
+  async resumeFleet({ groupId = 'default' } = {}) {
+    return groups.resume(groupId);
   },
 
-  async stopFleet() {
-    return fleet.stopFleet({ waitForCleanup: false });
+  async stopFleet({ groupId = 'default' } = {}) {
+    return groups.stop(groupId);
   },
 
-  async getFleet() {
-    return fleet.getPublicFleet();
+  async getFleet({ groupId = 'default' } = {}) {
+    await groups.ready; return groups.instance(groupId).getPublicFleet();
   },
 
   async listKeepIds() {
@@ -2365,18 +2413,20 @@ const LONG_COMMANDS = new Set([
   'refresh', 'getState', 'diagnose', 'batchActivate', 'batchDeactivate',
   'dispatchTask', 'stopTasks', 'importAccounts', 'retryFailed',
   'inventoryDriveAuthorize', 'inventoryDriveStart', 'inventoryDriveResume',
-  'inventoryCandyPrepare', 'inventoryCandyUse', 'inventoryCandyAcknowledge',
+  'inventoryCandyPrepare', 'inventoryCandyUse', 'inventoryCandyAcknowledge', 'inventoryCandyCapacityStart', 'inventoryCandyCapacityStop',
   'startInventoryOnly', 'stopInventoryCapture', 'captureOnlineInventory',
+  'inventoryCleanupStart', 'inventoryCleanupStop',
 ]);
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   // F18：只认自有 handler，杜绝 cmd:'toString' 之类取到原型方法。
   const cmd = msg?.cmd;
   if (!cmd || !Object.hasOwn(handlers, cmd)) return false;
-  if (cmd.startsWith('inventoryCandy') && _sender.url?.split(/[?#]/)[0] !== chrome.runtime.getURL('inventory/dashboard.html')) {
-    sendResponse({ ok: false, error: '请从仓库中心的精灵详情使用 Candy' }); return false;
+  if ((cmd.startsWith('inventoryCandy') || cmd.startsWith('inventoryCleanup')) && _sender.url?.split(/[?#]/)[0] !== chrome.runtime.getURL('inventory/dashboard.html')) {
+    sendResponse({ ok: false, error: '请从仓库中心执行容量整理' }); return false;
   }
 
+  if (msg.groupId && msg.groupId !== 'default' && ['saveSchedule','toggleSchedule'].includes(cmd)) { sendResponse({ ok: false, error: '预约属于默认组，请切换默认组管理；本组使用独立启动和停止' }); return false; }
   const stop = LONG_COMMANDS.has(cmd) ? keepAlive() : null;
   handlers[cmd](msg)
     .then((data) => { stop?.(); sendResponse({ ok: true, data }); })
@@ -2417,4 +2467,4 @@ chrome.runtime.onStartup.addListener(() => {
 
 // A normal MV3 worker revival does not fire onStartup/onInstalled. Repair only
 // Fleet's local alarms here; do not rerun the import pipeline or any game API.
-void fleet.rehydrateFleet().catch(e => appendLog('error', `轮换唤醒检查失败：${e?.message ?? e}`).catch(() => {}));
+void groups.recover().catch(e => appendLog('error', `轮换唤醒检查失败：${e?.message ?? e}`).catch(() => {}));

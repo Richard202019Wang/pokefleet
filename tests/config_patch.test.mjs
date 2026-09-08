@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';import {test} from 'node:test';
+import {previewConfigPatch,configFingerprint} from '../extension/lib/config_patch.js';
+const current={count:'20',shiny:false,raid:true,modeA:true,modeB:false,_selectedIds:[1]};
+const fields={count:{type:'number',label:'每批数量',min:1,max:100,integer:true},shiny:{type:'boolean',label:'闪光'},raid:{type:'boolean'},modeA:{type:'boolean',radioGroup:'mode'},modeB:{type:'boolean',radioGroup:'mode'},_selectedIds:{type:'array'}};
+const run=changes=>previewConfigPatch({kind:'pokefleet-config-patch',version:1,base:'revision',changes},{current,fields,base:'revision',accountIds:[1,2]});
+await test('sparse patch preserves unrelated values and original draft',()=>{const r=run({shiny:true});assert.equal(r.snapshot.raid,true);assert.equal(current.shiny,false);assert.equal(r.changes.length,1);});
+await test('radio change clears previous member and previews both changes',()=>{const r=run({modeB:true});assert.equal(r.snapshot.modeA,false);assert.equal(r.changes.length,2);assert.throws(()=>run({modeA:true,modeB:true}),/互斥/);});
+await test('reject invalid counts, unknown fields, missing accounts and sensitive data',()=>{for(const patch of [{count:0},{shiny:'false'},{startFleet:true},{_selectedIds:[99]},{client_secret:'secret'},JSON.parse('{"__proto__":{"polluted":true}}')])assert.throws(()=>run(patch));assert.equal({}.polluted,undefined);});
+await test('stale base never overwrites newer edits',()=>assert.throws(()=>previewConfigPatch({kind:'pokefleet-config-patch',version:1,base:'old',changes:{shiny:true}},{current,fields,base:'new'}),/不同/));
+await test('fingerprint stable under object key reordering',async()=>{assert.equal(await configFingerprint({a:1,b:2}),await configFingerprint({b:2,a:1}));assert.notEqual(await configFingerprint(current),await configFingerprint({...current,count:'21'}));});

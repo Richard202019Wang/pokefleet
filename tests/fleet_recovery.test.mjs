@@ -62,7 +62,8 @@ try {
   for (let i = 0; i < 10 && !unblock; i++) await Promise.resolve();
   assert.ok(unblock); checks++;
   alarms.delete(fleet.FLEET_ALARM);
-  await fleet.rehydrateFleet(); eq(alarms.has(fleet.FLEET_ALARM), false, 'never overlaps an in-flight phase');
+  await fleet.rehydrateFleet(); eq(alarms.has(fleet.FLEET_ALARM), true, 'in-flight phase retains a future safety wake');
+  eq(fleet.advanceFleet(), operation, 'rearmed wake keeps the same in-flight phase promise');
   now += 301000; (await fleet.getRawFleet()).serviceRetryAt = now + 120000;
   await fleet.rehydrateFleet(); eq(logs.some(l => /长时间未返回/.test(l.msg)), true, 'stalled operation is not silent');
   await fleet.rehydrateFleet(); eq(logs.filter(l => /长时间未返回/.test(l.msg)).length, 1, 'busy warning deduplicated');

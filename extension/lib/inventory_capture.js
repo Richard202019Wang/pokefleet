@@ -207,9 +207,9 @@ export async function captureStandalone(item) {
   if (!(await policy(item, true)).allow) throw cancelled();
   return captureOne(item, true);
 }
-export function onCaptureFleetState(fleet) {
+export function onCaptureFleetState(fleet, { grouped = false } = {}) {
   if (fleet?.phase !== 'soak' || !['running', 'waiting'].includes(fleet?.state)) interruptInventoryCapture();
-  void mutateQueue(q => q.filter(item => !item.fleetId ||
+  void mutateQueue(q => q.filter(item => !item.fleetId || (grouped && item.fleetId !== fleet?.id) ||
     (item.fleetId === fleet?.id && item.batchNo === fleet?.batchNo && fleet.phase === 'soak' && ['running', 'waiting'].includes(fleet.state))))
     .catch(() => {});
 }

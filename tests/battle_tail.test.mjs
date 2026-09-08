@@ -1,0 +1,25 @@
+import assert from 'node:assert/strict';
+import { normalizeBattleFinish, evaluateBattleTail } from '../extension/lib/battle_finish.js';
+const cfg=normalizeBattleFinish({tailEnabled:true,tailThresholdValue:18,tailMaxMs:60000,confirmMs:1000});
+const row=(cid,reason='Paused',state=reason==='Paused'?'done':'active')=>({cid,taskId:String(cid),state,reason});
+const summary=(rows,more={})=>({type:'raider',total:rows.length,done:rows.filter(r=>r.state==='done').length,unknown:rows.filter(r=>r.state==='unknown').length,errors:rows.filter(r=>r.state==='error').length,rows,...more});
+const step=(prior,rows,t,more={})=>evaluateBattleTail(prior,summary(rows,more),cfg,t);
+const done=n=>Array.from({length:n},(_,i)=>row(i+1));
+let rows=[...done(18),row(19,'Battle in progress...'),row(20,'Catching raid boss...')];
+let tail=step(null,rows,0);assert.equal(tail.waitForBattle,false);assert.deepEqual(tail.targets.map(r=>r.cid),[20]);
+rows[19]=row(20,'In lobby (0 players) — waiting...');tail=step(tail,rows,1000);assert.equal(tail.ready,false);
+tail=step(JSON.parse(JSON.stringify(tail)),rows,2000);assert.equal(tail.ready,true);assert.equal(tail.deadline,60000);
+rows=[...done(15),row(16,'Battle in progress...'),row(17,'Rejoining battle (1)...'),row(18,'Catching raid boss...'),row(19,'Catching raid boss...'),row(20,'Listen mode — waiting for Richard...')];
+tail=step(null,rows,0);assert.equal(tail.waitForBattle,true);assert.deepEqual(tail.targets.map(r=>r.cid),[16,17,18,19]);
+rows[15]=row(16,'Catching raid boss...');rows[19]=row(20,'Battle in progress...');tail=step(tail,rows,1000);assert.equal(tail.targets.find(r=>r.cid===16).released,false);assert.equal(tail.targets.some(r=>r.cid===20),false);
+rows[15]=row(16);tail=step(tail,rows,2000);tail=step(tail,rows,3000);assert.equal(tail.targets[0].released,true);
+rows[15]=row(16,'Battle in progress...');tail=step(tail,rows,4000);assert.equal(tail.targets[0].released,true,'released account never rejoins');
+tail=step(tail,rows,60000);assert.equal(tail.expired,true);
+// An outage, missing task, new task ID or unfamiliar Max catching status cannot count as safe.
+rows=[row(1,'HTTP 503','unknown')];tail=step(null,rows,0);assert.equal(tail.waitForBattle,null);assert.equal(tail.ready,false);
+tail=step(tail,[row(1,'Battle in progress...')],1000);assert.equal(tail.waitForBattle,true);
+tail=step(tail,[{...row(1),taskId:'replacement'}],2000);assert.equal(tail.targets[0].activity,'unknown');
+tail=step(null,[row(1,'Catching max boss...')],0,{type:'max_battler'});assert.equal(tail.targets[0].activity,'unknown');assert.equal(tail.ready,false);
+assert.equal(step(null,done(2),0).ready,true,'short batch needs no nonexistent accounts');
+assert.equal(normalizeBattleFinish().tailEnabled,false,'old configuration retains explicit hard cap');
+console.log('Battle deadline: thresholds, catching transitions, frozen list, reload, unknown states and bounded wait passed');

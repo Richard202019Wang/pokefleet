@@ -52,7 +52,7 @@ try {
   at('02:21:00');let h=await setup(wc),f=await fleet.getRawFleet();
   const start=f.soakClock.updatedAt;
   eq(f.soakClock.paused,false,'allowed timer starts after dispatch');
-  eq(alarms.get(fleet.FLEET_ALARM).when,Date.parse('2026-09-07T02:23:00Z'),'wake exactly at closing boundary');
+  eq(alarms.get(fleet.FLEET_ALARM).when,Math.min(start+15000,Date.parse('2026-09-07T02:23:00Z')),'health wake stays within the closing boundary');
   f=await advanceAt('02:23:00');
   const saved=f.soakClock.remainingMs;
   eq(saved,600000-(clock-start),'only active window elapsed');

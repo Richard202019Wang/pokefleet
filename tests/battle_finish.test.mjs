@@ -42,3 +42,14 @@ eq(evaluateBattleBatch(rotate,[task(1,'Battle in progress...'),task(2),task(3)],
 const restored=JSON.parse(JSON.stringify(batch));
 eq(evaluateBattleBatch(restored,[task(1),task(2),task(3)],cfg,now+10000).summary.confirmed,true,'confirmation survives worker reload');
 console.log(`Battle finish decisions: ${checks} assertions passed`);
+const protectedCfg={...cfg,thresholdEnabled:true,thresholdValue:2,waitForBattle:true};
+const catchingBatch=base();
+let catchingMonitor=evaluateBattleBatch(catchingBatch,[task(1),task(2),task(3,'Catching raid boss...')],protectedCfg,now);
+assert.equal(catchingMonitor.summary.catching,1);assert.equal(catchingMonitor.summary.done,2);assert.equal(catchingMonitor.summary.ready,false);
+catchingBatch.battleMonitor=catchingMonitor;
+catchingMonitor=evaluateBattleBatch(catchingBatch,[task(1),task(2),task(3,'Paused')],protectedCfg,now+1000);
+assert.equal(catchingMonitor.summary.catching,0);assert.equal(catchingMonitor.summary.confirmed,false);
+catchingBatch.battleMonitor=catchingMonitor;
+assert.equal(evaluateBattleBatch(catchingBatch,[task(1),task(2),task(3)],protectedCfg,now+5000).summary.confirmed,true);
+assert.equal(evaluateBattleBatch(base(),[task(1),task(2),task(3,'Catching raid boss...')],{...protectedCfg,waitForBattle:false},now).summary.ready,true);
+console.log('Catching raid boss protection and confirmation passed');

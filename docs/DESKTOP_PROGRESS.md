@@ -1,5 +1,7 @@
 # 桌面迁移进度
 
+> 历史记录：以下内容按当时版本保留。当前版本与验证状态请看 [README](../README.md) 和 [0.3.4 说明](desktop-0.3.4.md)。
+
 ## 阶段一：运行基础
 
 已实现 Electron 主进程、隔离 preload、独立任务引擎与窗口导航、按 LPM 空间命名的持久会话、SQLite 配置/断点存储、系统加密及主进程调度。适配器测试验证空间隔离、临时 Token 生命周期、断点与 alarm 恢复。
@@ -27,3 +29,11 @@ WPS 使用本地同步目录或原有手动 ZIP；Google 使用系统浏览器 D
 四阶段均已提交 GitHub。源码与构建方式见 [desktop](../desktop/README.md)，首次迁移见 [使用说明](DESKTOP_MIGRATION.md)，验证记录见 [Desktop build and verification](https://github.com/Richard202019Wang/pokefleet/actions/workflows/desktop.yml)。真实 LPM 和个人云盘的首次授权、实站结果仍待用户设备验收。
 
 设计参考：[Electron context isolation](https://www.electronjs.org/docs/latest/tutorial/context-isolation)、[session partition](https://www.electronjs.org/docs/latest/api/session)、[safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage)、[custom protocol](https://www.electronjs.org/docs/latest/api/protocol)。
+
+## 后续恢复修复：0.1.2 / 核心 1.11.12
+
+在原四阶段完成后，整合 main 的 b10e167、d6aa0f7 及本次补强：独立轮换自检、在飞安全唤醒补排、完整请求截止时间、桌面 IPC 取消、延迟检查提示和可见恢复日志。24 个核心回归脚本及 12 项桌面适配器测试通过；原生构建与安装文件见 [0.1.2 交付记录](DESKTOP_RELEASE_0.1.2.md)。代码保存在 [PR #1](https://github.com/Richard202019Wang/pokefleet/pull/1)，等待对具体整合版本的主分支发布确认。
+
+## 桌面 UI 修复：0.1.3
+
+修正从插件继承的固定页面尺寸，改为完整桌面工作区；统一导航、登录页和设置页，重新分区轮换参数。保留原业务核心、应用标识和数据目录。版本与系统对应的手动覆盖更新说明已加入设置页；界面验证和安装文件见 [0.1.3 交付记录](DESKTOP_RELEASE_0.1.3.md)。

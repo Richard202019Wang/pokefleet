@@ -9,6 +9,7 @@
  * 注意 error 是对象而非字符串。
  */
 
+import { retryAfterMs } from './import_timing.js';
 import { delay } from './util.js';
 import { withRequestDeadline } from './request_deadline.js';
 
@@ -125,11 +126,12 @@ export class LpmApi {
     }
   }
 
-  async #requestOnce(path, { method = 'GET', body, credentialId, signal, skipAuth = false } = {}) {
-    const timeoutMs = /^(GET|HEAD)$/i.test(method) ? READ_TIMEOUT_MS : DEFAULT_TIMEOUT_MS;
+  async #requestOnce(path, { method = 'GET', body, credentialId, signal, skipAuth = false, timeoutMs } = {}) {
+    const limit = /^(GET|HEAD)$/i.test(method) ? READ_TIMEOUT_MS : DEFAULT_TIMEOUT_MS;
+    timeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.min(timeoutMs, limit) : limit;
     return withRequestDeadline(effectiveSignal => this.#fetchResponse(path,
       { method, body, credentialId, signal: effectiveSignal, skipAuth }),
-    { signal, timeoutMs, label: `${method} ${path}` });
+    { signal, timeoutMs, label: `${method} ${path.split('?')[0]}` });
   }
 
   async #fetchResponse(path, { method, body, credentialId, signal, skipAuth }) {
@@ -160,10 +162,13 @@ export class LpmApi {
       throw err;
     }
 
+    if (signal.aborted) throw signal.reason;
+    if (res.ok && (method === 'HEAD' || res.status === 204 || res.status === 205)) return null;
     let json = null;
     try {
       json = await res.json();
     } catch (cause) {
+      if (signal.aborted) throw signal.reason;
       // Body timeouts/cancellation are failures too; never convert them to a
       // successful null response. Maintenance HTML with HTTP 200 is not API data.
       if (cause?.name === 'AbortError' || cause?.name === 'TimeoutError') throw cause;
@@ -174,10 +179,14 @@ export class LpmApi {
       }
     }
 
+    if (signal.aborted) throw signal.reason;
+
     if (!res.ok || json?.success === false) {
       const err = json?.error;
       const message = (typeof err === 'string' ? err : err?.message) || `HTTP ${res.status}`;
-      throw new ApiError(message, { status: res.status, code: err?.code });
+      const failure = new ApiError(message, { status: res.status, code: err?.code });
+      failure.retryAfterMs = Math.max(retryAfterMs(res.headers?.get?.('retry-after')), retryAfterMs(err?.retry_after));
+      throw failure;
     }
 
     return json?.data !== undefined ? json.data : json;
@@ -389,8 +398,8 @@ export class LpmApi {
    * 榜单每周增删都不会让已保存的引用错位——所以派 stamp_rally 一律按 id，绝不按列表序号。
    * @returns {Promise<Array<{id,name,type,stop_count,stamped,progress,rewards_possible,rewards_claimed,expires_at_ms?}>>}
    */
-  listStampRallies(credentialId) {
-    return this.request('/api/game/stamp_rallies', { credentialId });
+  listStampRallies(credentialId, { timeoutMs = 10000 } = {}) {
+    return this.request('/api/game/stamp_rallies', { credentialId, timeoutMs });
   }
 
   /**

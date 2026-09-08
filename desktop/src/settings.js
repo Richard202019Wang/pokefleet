@@ -1,6 +1,23 @@
 import './renderer-adapter.js';
+function showUpdate(s){
+ document.querySelector('#update-state').textContent=s.message+(s.phase==='downloading'?` ${s.percent.toFixed(1)}%`:'');
+ document.querySelector('#update-hint').textContent=s.installHint;
+ document.querySelector('#update-checked').textContent=s.lastCheckedAt?`最近检查：${new Date(s.lastCheckedAt).toLocaleString()}`:'';
+ const progress=document.querySelector('#update-progress');progress.hidden=s.phase!=='downloading';progress.value=s.percent;
+ const check=document.querySelector('#update-check');check.disabled=!s.enabled||s.busy||['downloaded','installing'].includes(s.phase);
+ const download=document.querySelector('#update-download');download.hidden=!s.version||!['available','error'].includes(s.phase);download.disabled=!s.canDownload||s.busy;
+ const install=document.querySelector('#update-install');install.hidden=s.manualInstall||!['downloaded','installing'].includes(s.phase);install.disabled=s.busy||s.phase==='installing';
+ const open=document.querySelector('#update-open');open.hidden=!s.manualInstall||s.phase!=='downloaded';open.disabled=s.busy;
+}
+pfDesktop.on.addListener(event=>{if(event.type==='update')showUpdate(event.state);});
+for(const name of ['check','download','install','open'])document.querySelector('#update-'+name).addEventListener('click',async e=>{
+ e.currentTarget.disabled=true;
+ try{showUpdate(await pfDesktop.call('update.'+name));}catch(error){showUpdate(await pfDesktop.call('update.status'));document.querySelector('#update-state').textContent=error.message;}
+});
+showUpdate(await pfDesktop.call('update.status'));
 async function refresh(){const s=await pfDesktop.call('desktop.status');
  document.querySelector('#status').textContent=`Desktop ${s.version} · Core ${s.core} · ${s.ready?'引擎就绪':'引擎启动中'}`;
+ document.querySelector('#installed-version').textContent=`Desktop ${s.version} · 插件核心 ${s.core}`;
  document.querySelector('#identity').textContent=`LPM 空间：${s.identity||'首次登录后绑定'}`;
  document.querySelector('#data-path').textContent=`本机数据目录：${s.dataPath}`;
  document.querySelector('#backup-state').textContent=s.backup.directory?`自动文件备份已开启 · 最近成功：${s.backup.lastSuccessAt?new Date(s.backup.lastSuccessAt).toLocaleString():'尚未备份'}${s.backup.lastError?' · 上次失败：'+s.backup.lastError:''}`:'尚未选择自动备份目录';

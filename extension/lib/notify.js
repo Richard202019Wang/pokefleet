@@ -1,3 +1,57 @@
+function makeEnqueue(gapMs) {
+  const queue = [];
+  let draining = false;
+  // 距上次真正发送的时间。限速必须按"上次发出去是什么时候"算，
+  // 而不是"队列里两条之间隔多久" —— 后者在逐条慢慢入队时形同虚设：
+  // 每条进来时队列都是空的，于是每条都立刻发出去，一分钟能发几十条。
+  let lastSentAt = 0;
+  const drain = async () => {
+    draining = true;
+    try {
+      while (queue.length) {
+        const wait = lastSentAt + gapMs - Date.now();
+        if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+        // 等待期间队列可能被合并/追加，所以在这里才取任务，取到的一定是最新的
+        const item = queue.shift();
+        if (!item) break;
+        lastSentAt = Date.now();
+        try {
+          await item.run();
+        } catch {
+          // 通知失败绝不能写业务日志、抛给阶段机或阻断另一个通知通道。
+        }
+      }
+    } finally {
+      draining = false;
+      // finally 与新入队刚好交错时再补一次，避免队列里有任务却无人消费。
+      if (queue.length) void drain();
+    }
+  };
+  /**
+   * @param {Function} task
+   * @param {string|null} coalesceKey
+   *   给了这个键，队列里同键的旧任务会被**替换**而不是排队。
+   *   状态卡这类"只关心最新值"的消息必须用它 —— 12 秒间隔下，
+   *   一批 6 个阶段变化会排成 72 秒的队，等推完早就过时了，
+   *   而真正要紧的告警还堵在后面。合并之后队列里同类只留最新一条。
+   */
+  return (task, coalesceKey = null) => {
+    if (coalesceKey) {
+      const i = queue.findIndex((q) => q.key === coalesceKey);
+      if (i >= 0) { queue[i] = { key: coalesceKey, run: task }; if (!draining) void drain(); return; }
+      queue.push({ key: coalesceKey, run: task });
+    } else {
+      queue.push({ key: null, run: task });
+    }
+    if (!draining) void drain();
+  };
+}
+
+// One transport budget per LPM; scoped keys keep different group cards distinct.
+const sharedDiscord = makeEnqueue(400);
+const sharedPushPlus = makeEnqueue(12_000);
+
+export function createNotifier({ suffix = "", scope = "" } = {}) {
 /**
  * Discord + PushPlus 通知总闸。
  *
@@ -14,8 +68,8 @@
 // 沿用旧 key，升级后原 Discord 配置可直接继承。通知配置只放 chrome.storage.local，
 // 不进入 fleet / scheme / preset 的任何导出结构。
 const CFG_KEY = 'pokefleet_discord';
-const CARD_KEY = 'pokefleet_discord_card';
-const PUSHPLUS_STATE_KEY = 'pokefleet_pushplus_state';
+const CARD_KEY = 'pokefleet_discord_card' + suffix;
+const PUSHPLUS_STATE_KEY = 'pokefleet_pushplus_state' + suffix;
 const PUSHPLUS_URL = 'https://www.pushplus.plus/send';
 
 const DEFAULTS = {
@@ -74,6 +128,7 @@ function normalizeConfig(raw = {}) {
 }
 
 async function load() {
+  if (scope) { cache = null; loadPromise = null; }
   if (cache) return cache;
   if (!loadPromise) {
     loadPromise = (async () => {
@@ -86,11 +141,11 @@ async function load() {
   return loadPromise;
 }
 
-export async function getConfig() {
+async function getConfig() {
   return { ...(await load()) };
 }
 
-export async function setConfig(patch) {
+async function setConfig(patch) {
   const cur = await load();
   const next = normalizeConfig({ ...cur, ...(patch ?? {}) });
   const discordChanged = cur.webhookUrl !== next.webhookUrl;
@@ -133,56 +188,7 @@ function channelAllows(cfg, channel, kind) {
 
 // ——— 两条完全独立的发送队列 ———
 
-function makeEnqueue(gapMs) {
-  const queue = [];
-  let draining = false;
-  // 距上次真正发送的时间。限速必须按"上次发出去是什么时候"算，
-  // 而不是"队列里两条之间隔多久" —— 后者在逐条慢慢入队时形同虚设：
-  // 每条进来时队列都是空的，于是每条都立刻发出去，一分钟能发几十条。
-  let lastSentAt = 0;
-  const drain = async () => {
-    draining = true;
-    try {
-      while (queue.length) {
-        const wait = lastSentAt + gapMs - Date.now();
-        if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-        // 等待期间队列可能被合并/追加，所以在这里才取任务，取到的一定是最新的
-        const item = queue.shift();
-        if (!item) break;
-        lastSentAt = Date.now();
-        try {
-          await item.run();
-        } catch {
-          // 通知失败绝不能写业务日志、抛给阶段机或阻断另一个通知通道。
-        }
-      }
-    } finally {
-      draining = false;
-      // finally 与新入队刚好交错时再补一次，避免队列里有任务却无人消费。
-      if (queue.length) void drain();
-    }
-  };
-  /**
-   * @param {Function} task
-   * @param {string|null} coalesceKey
-   *   给了这个键，队列里同键的旧任务会被**替换**而不是排队。
-   *   状态卡这类"只关心最新值"的消息必须用它 —— 12 秒间隔下，
-   *   一批 6 个阶段变化会排成 72 秒的队，等推完早就过时了，
-   *   而真正要紧的告警还堵在后面。合并之后队列里同类只留最新一条。
-   */
-  return (task, coalesceKey = null) => {
-    if (coalesceKey) {
-      const i = queue.findIndex((q) => q.key === coalesceKey);
-      if (i >= 0) { queue[i] = { key: coalesceKey, run: task }; if (!draining) void drain(); return; }
-      queue.push({ key: coalesceKey, run: task });
-    } else {
-      queue.push({ key: null, run: task });
-    }
-    if (!draining) void drain();
-  };
-}
-
-const enqueueDiscord = makeEnqueue(400);
+const enqueueDiscord = (task, key) => sharedDiscord(task, key ? suffix + ':' + key : null);
 /**
  * PushPlus 免费额度是**每分钟 5 次**。原来固定 800ms 一条，高峰期（阶段快速变化时）
  * 会超额，服务端把多余的丢掉 —— 表现就是"有些通知收不到"，而且丢的往往是
@@ -191,7 +197,7 @@ const enqueueDiscord = makeEnqueue(400);
  * 12 秒 = 每分钟 5 条，正好卡在额度上。
  */
 const PUSHPLUS_MIN_GAP_MS = 12_000;
-const enqueuePushPlus = makeEnqueue(PUSHPLUS_MIN_GAP_MS);
+const enqueuePushPlus = (task, key) => sharedPushPlus(task, key ? suffix + ':' + key : null);
 
 /** Discord：带 429 退避，最多重试 3 次。 */
 async function postDiscord(url, body, method = 'POST') {
@@ -373,7 +379,7 @@ function expandWideField(field) {
   }));
 }
 
-export function buildStateEmbed(f, extra = {}) {
+function buildStateEmbed(f, extra = {}) {
   const st = f.state ?? 'idle';
   const color = st === 'error' ? COLOR.error
     : st === 'done' ? COLOR.ok
@@ -421,7 +427,7 @@ export function buildStateEmbed(f, extra = {}) {
   }
   if (f.battleProgress) {
     const bp = f.battleProgress;
-    fields.push({name:'战斗追踪',value:`${bp.observeOnly ? '仅观察 · ' : ''}已满足 ${bp.done}/${bp.total} · 门槛 ${bp.required}\n战斗中 ${bp.battling ?? 0} · 未知 ${bp.unknown} · 异常 ${bp.errors}\n${bp.waitingForBattle ? '达到门槛，等待战斗收尾／状态确认' : bp.confirmed ? '复核通过' : '继续监控'}\n已检查 ${bp.checkCount ?? 0} 次 · 最近成功：${bp.lastSuccessAt ? new Date(bp.lastSuccessAt).toISOString() : '尚未读取'}\n${f.phase === 'soak' && bp.nextCheckAt ? `计划下次：${new Date(bp.nextCheckAt).toISOString()}` : '本批已离开等待阶段'}`,inline:false});
+    fields.push({name:'战斗追踪',value:`${bp.observeOnly ? '仅观察 · ' : ''}已满足 ${bp.done}/${bp.total} · 门槛 ${bp.required}\n战斗中 ${bp.battling ?? 0} · 抓奖励 ${bp.catching ?? 0} · 未知 ${bp.unknown} · 异常 ${bp.errors}\n${bp.waitingForBattle ? '达到门槛，等待战斗收尾／状态确认' : bp.confirmed ? '复核通过' : '继续监控'}\n已检查 ${bp.checkCount ?? 0} 次 · 最近成功：${bp.lastSuccessAt ? new Date(bp.lastSuccessAt).toISOString() : '尚未读取'}\n${f.phase === 'soak' && bp.nextCheckAt ? `计划下次：${new Date(bp.nextCheckAt).toISOString()}` : '本批已离开等待阶段'}`,inline:false});
     const lines = (bp.rows ?? []).map(r => `${String(r.display ?? `CID ${r.cid}`).slice(0,70)} · ${String(r.reason ?? r.state).slice(0,90)}`);
     let chunks = 0, chunk = '', included = 0;
     for (const line of lines) {
@@ -533,9 +539,11 @@ async function reservePushPlusState(f, extra) {
 
 // ——— 常驻状态 / 阶段状态 ———
 
-export async function pushState(publicFleet, extra = {}) {
+async function pushState(publicFleet, extra = {}) {
   try {
-    const cfg = await load();
+    const base = await load();
+    const label = typeof scope === "function" ? scope() : scope;
+    const cfg = label ? { ...base, prefix: [label, base.prefix].filter(Boolean).join(" · ") } : base;
     if (!publicFleet) return;
     const embed = buildStateEmbed(publicFleet, extra);
     embed.title = withPrefix(cfg, embed.title);
@@ -577,9 +585,11 @@ export async function pushState(publicFleet, extra = {}) {
  * @param {'alert'|'summary'|'job'} kind
  * @param {'ok'|'info'|'warn'|'error'} level
  */
-export async function pushMessage(kind, level, title, description, fields = []) {
+async function pushMessage(kind, level, title, description, fields = []) {
   try {
-    const cfg = await load();
+    const base = await load();
+    const label = typeof scope === "function" ? scope() : scope;
+    const cfg = label ? { ...base, prefix: [label, base.prefix].filter(Boolean).join(" · ") } : base;
     const embed = buildMessageEmbed(level, withPrefix(cfg, title), description, fields);
 
     if (discordReady(cfg) && channelAllows(cfg, 'discord', kind)) {
@@ -602,7 +612,7 @@ export async function pushMessage(kind, level, title, description, fields = []) 
 }
 
 /** 新一轮轮换：清掉 Discord 旧卡 ID 与 PushPlus 状态去重指纹。 */
-export async function resetCard() {
+async function resetCard() {
   try {
     pushplusStateCache = null;
     await chrome.storage.local.remove([CARD_KEY, PUSHPLUS_STATE_KEY]);
@@ -612,7 +622,7 @@ export async function resetCard() {
 }
 
 /** 设置页测试；测试失败要返回 UI，但错误消息绝不包含 token。 */
-export async function sendTest(channel, cfg) {
+async function sendTest(channel, cfg) {
   const c = normalizeConfig({ ...DEFAULTS, ...(cfg ?? {}) });
   if (channel === 'discord') {
     if (!/^https:\/\/(discord|discordapp)\.com\/api\/webhooks\//.test(c.webhookUrl)) {
@@ -644,3 +654,8 @@ export async function sendTest(channel, cfg) {
 
   throw new Error('未知通知通道');
 }
+
+return { getConfig, setConfig, buildStateEmbed, pushState, pushMessage, resetCard, sendTest };
+}
+const singleton = createNotifier();
+export const { getConfig, setConfig, buildStateEmbed, pushState, pushMessage, resetCard, sendTest } = singleton;

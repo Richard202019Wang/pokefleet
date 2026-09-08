@@ -15,7 +15,55 @@ export function normalizeBattleFinish(raw = {}) {
     confirmMs: integer(raw?.confirmMs, 1000, 60_000, 3000),
     observeOnly: raw?.observeOnly === true,
     waitForBattle: raw?.waitForBattle === true,
+    tailEnabled: raw?.tailEnabled === true,
+    tailThresholdKind: raw?.tailThresholdKind === 'percent' ? 'percent' : 'count',
+    tailThresholdValue: integer(raw?.tailThresholdValue, 1, raw?.tailThresholdKind === 'percent' ? 100 : 10000, 18),
+    tailMaxMs: integer(raw?.tailMaxMs, 1000, 86_400_000, 300_000),
   };
+}
+
+// An unfamiliar running message is deliberately NOT evidence of safe cleanup.
+// Max has no captured catching phrase yet, so such messages remain uncertain.
+export function battleActivity(row, type) {
+  if (row.state === 'done') return 'settled';
+  if (row.state !== 'active') return 'unknown';
+  const message = String(row.reason ?? '').trim();
+  if (/^(battle in progress\.{0,3}|rejoining battle \(\d+\)\.{0,3})$/i.test(message)) return 'battle';
+  if (type === 'raider' && /^catching raid boss\.{0,3}$/i.test(message)) return 'catching';
+  if (/^(in lobby\b|listen mode\b|raid complete\s*[—–-]\s*scanning\b|waiting for .+\(CD\s|scanning\b)/i.test(message)) return 'settled';
+  return 'unknown';
+}
+
+/** A bounded, durable wait set. Once released, an account never joins it again. */
+export function evaluateBattleTail(previous, summary, cfg, now = Date.now()) {
+  const first = !previous?.initialized;
+  const required = battleThreshold(summary.total, { thresholdEnabled: true,
+    thresholdKind: cfg.tailThresholdKind, thresholdValue: cfg.tailThresholdValue });
+  // Do not decide that the threshold failed just because the first read failed.
+  const reliable = summary.unknown === 0 && summary.errors === 0;
+  const waitForBattle = previous?.waitForBattle ?? (reliable ? summary.done < required : null);
+  const rows = new Map(summary.rows.map(row => [String(row.cid), row]));
+  let targets = first ? summary.rows.filter(row => {
+    const activity = battleActivity(row, summary.type);
+    return activity === 'catching' || activity === 'unknown' || activity === 'battle' && waitForBattle !== false;
+  }).map(row => ({ cid: row.cid, taskId: row.taskId, released: false })) : previous.targets;
+  targets = targets.map(target => {
+    if (target.released) return target;
+    const row = rows.get(String(target.cid));
+    const sameTask = row && (target.taskId == null || String(target.taskId) === String(row.taskId));
+    const activity = sameTask ? battleActivity(row, summary.type) : 'unknown';
+    // Below the frozen threshold, a battle -> catching transition stays protected.
+    const clear = activity === 'settled' || activity === 'battle' && waitForBattle === false;
+    const clearSince = clear ? target.clearSince ?? now : null;
+    return { ...target, taskId: target.taskId ?? row?.taskId ?? null, activity,
+      reason: row?.reason || '未找到本批任务记录', clearSince,
+      released: clear && now - clearSince >= cfg.confirmMs };
+  });
+  const startedAt = previous?.startedAt ?? now;
+  const deadline = previous?.deadline ?? startedAt + cfg.tailMaxMs;
+  return { signature: previous?.signature, startedAt, deadline, initialized: true, waitForBattle, required,
+    doneAtStart: previous?.doneAtStart ?? (reliable ? summary.done : null), targets,
+    ready: targets.every(target => target.released), expired: now >= deadline };
 }
 
 export function battleThreshold(total, cfg) {
@@ -72,14 +120,17 @@ export function evaluateBattleBatch(batch, tasks, cfg, now = Date.now(), readErr
     }
     const task = candidates[0];
     bindings[cid] = String(task.id);
-    return { ...target, taskId: String(task.id), ...classifyBattleTask(task, monitor.type) };
+    const classified = classifyBattleTask(task, monitor.type);
+    return { ...target, taskId: String(task.id), ...classified, activity: battleActivity(classified, monitor.type) };
   });
   const done = rows.filter(r => r.state === 'done').length;
   const battling = rows.filter(r => r.state === 'active' && /^(battle in progress\.{0,3}|rejoining battle \(\d+\)\.{0,3})$/i.test(String(r.reason).trim())).length;
+  const catching = monitor?.type === 'raider' ? rows.filter(r => r.state === 'active'
+    && /^catching raid boss\.{0,3}$/i.test(String(r.reason).trim())).length : 0;
   const uncertain = rows.filter(r => r.state === 'unknown' || r.state === 'error').length;
   const required = battleThreshold(rows.length, cfg);
   const qualifies = required > 0 && done >= required;
-  const ready = qualifies && (!cfg.waitForBattle || (battling === 0 && uncertain === 0));
+  const ready = qualifies && (!cfg.waitForBattle || (battling === 0 && catching === 0 && uncertain === 0));
   const previousDone = new Map((monitor?.summary?.rows ?? []).filter(r => r.state === 'done').map(r => [String(r.cid), String(r.taskId)]));
   const stableDone = rows.filter(r => r.state === 'done' && previousDone.get(String(r.cid)) === String(r.taskId)).length;
   const candidateSince = ready ? (monitor?.candidateSince ?? now) : null;
@@ -91,7 +142,7 @@ export function evaluateBattleBatch(batch, tasks, cfg, now = Date.now(), readErr
     active: rows.filter(r => r.state === 'active').length,
     unknown: rows.filter(r => r.state === 'unknown').length,
     errors: rows.filter(r => r.state === 'error').length,
-    rows, checkedAt: now, qualifies, ready, confirmed, battling, uncertain,
+    rows, checkedAt: now, qualifies, ready, confirmed, battling, catching, uncertain,
     waitingForBattle: cfg.waitForBattle && qualifies && !ready,
     checkCount: (monitor?.summary?.checkCount ?? 0) + 1,
     lastSuccessAt: readError ? monitor?.summary?.lastSuccessAt ?? null : now,
@@ -101,5 +152,6 @@ export function evaluateBattleBatch(batch, tasks, cfg, now = Date.now(), readErr
 
 export function battleProgressText(summary) {
   return `战斗状态：已满足 ${summary.done}/${summary.total}（门槛 ${summary.required}）· 进行中 ${summary.active} · 未知 ${summary.unknown} · 异常 ${summary.errors}`
-    + (summary.waitingForBattle ? ` · 等待收尾：${summary.battling} 个战斗中，${summary.uncertain} 个状态待确认` : '');
+    + ` · 抓奖励 ${summary.catching ?? 0}`
+    + (summary.waitingForBattle ? ` · 等待收尾：${summary.battling} 个战斗中，${summary.catching ?? 0} 个抓奖励，${summary.uncertain} 个状态待确认` : '');
 }

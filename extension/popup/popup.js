@@ -1,3 +1,6 @@
+import { installRolePresetControls } from './role_presets.js';
+import { installConfigAssistant } from './config_assistant.js';
+import { askName, withButtons, reviewStart } from './dialogs.js';
 'use strict';
 
 /* ========================================================================
@@ -90,7 +93,7 @@ const TERMINAL_STATES = new Set(['done', 'stopped', 'error']);
 const POOL_SIZE = 30;          // 600px 视口 20 行 + overscan
 const LOG_MAX = 500;
 const IMPORT_PREVIEW_MAX = 150;
-const MIN_GAP_SEC = 60;        // 站点加号限速硬下限，与 background 口径一致
+
 
 let ROW_H = 30;                // init() 时从 CSS --row-h 读取，单一来源
 
@@ -402,8 +405,10 @@ let hydrated = false;
 async function loadState({ viaRefresh = false } = {}) {
   const btn = $('btn-refresh');
   btn.disabled = true;
+  if(viaRefresh)document.dispatchEvent(new CustomEvent('pokefleet:refresh',{detail:{state:'loading'}}));
   const resp = await send({ cmd: viaRefresh ? 'refresh' : 'getState' });
   btn.disabled = false;
+  if(viaRefresh)document.dispatchEvent(new CustomEvent('pokefleet:refresh',{detail:{state:resp.ok?'success':'error',at:Date.now(),error:resp.error}}));
 
   if (!resp.ok) {
     toast(`获取状态失败：${resp.error}`);
@@ -443,6 +448,7 @@ async function hydrateLogs() {
   if (!resp.ok || !Array.isArray(resp.data)) return;
   S.logs = resp.data.slice(-LOG_MAX);
   const view = $('log-view');
+  document.dispatchEvent(new CustomEvent('pokefleet:logs',{detail:S.logs}));
   view.textContent = '';
   const frag = document.createDocumentFragment();
   for (const line of S.logs) frag.appendChild(buildLogLine(line));
@@ -465,6 +471,7 @@ function switchTab(name) {
   for (const btn of document.querySelectorAll('.tab-btn')) {
     btn.classList.toggle('active', btn.dataset.tab === name);
   }
+  if ($('tab-run')) $('tab-run').hidden = name !== 'run';
   $('tab-accounts').hidden = name !== 'accounts';
   $('tab-inventory').hidden = name !== 'inventory';
   $('tab-import').hidden = name !== 'import';
@@ -476,6 +483,7 @@ function switchTab(name) {
   if (name === 'inventory') refreshInventorySummary();
   if (name === 'presets' && !S.presetsLoaded) hydratePresets();
   if (name === 'jobs') scrollLogToBottom(true);
+  if (name === 'run') renderFleet();
   if (name === 'fleet') {
     // 预设列表还没加载完就切过来的话，「预设配置页」下拉是空的，
     // 你选过的那个会显示成"— 用当前生效的那套 —"。补一次。
@@ -489,6 +497,7 @@ function switchTab(name) {
   }
   syncTicker();
   syncFleetTicker();
+  document.dispatchEvent(new CustomEvent('pokefleet:tab', { detail: name }));
 }
 
 function renderTopbar() {
@@ -1206,8 +1215,8 @@ function parseImportText() {
 }
 
 function effectiveGapSec() {
-  const v = Math.floor(+$('import-gap').value || 0);
-  return Math.min(3600, Math.max(MIN_GAP_SEC, v));
+  const v = Number($('import-gap').value);
+  return Number.isFinite(v) ? Math.min(86400, Math.max(0, v)) : 90;
 }
 
 function renderImportInfo() {
@@ -1222,11 +1231,8 @@ function renderImportInfo() {
     : '粘贴账号数据后自动解析';
 
   const gapSec = effectiveGapSec();
-  const clamped = (+$('import-gap').value || 0) < MIN_GAP_SEC;
   $('import-eta').textContent = rows.length > 1
-    ? `预计耗时 ${fmtDuration((rows.length - 1) * gapSec)}${
-        clamped ? `（间隔按站点下限 ${MIN_GAP_SEC}s 计）` : ''}`
-    : '';
+    ? `间隔合计 ${fmtDuration((rows.length - 1) * gapSec)} · 另计请求耗时` : '';
 
   const inv = $('import-invalid');
   if (invalid.length) {
@@ -1295,7 +1301,8 @@ function bindImport() {
     timer = setTimeout(parseImportText, 150);
   });
   // 间隔只影响 ETA，改密码可见性只影响预览表，都不必重新解析全文
-  $('import-gap').addEventListener('input', renderImportInfo);
+  $('import-gap').addEventListener('input', () => { renderImportInfo(); if ($('import-gap').validity.valid && $('import-gap').value !== '') chrome.storage.local.set({pokefleet_import_gap_sec: effectiveGapSec()}); });
+  chrome.storage.local.get('pokefleet_import_gap_sec').then(got => { if (Number.isFinite(got.pokefleet_import_gap_sec)) $('import-gap').value = got.pokefleet_import_gap_sec; renderImportInfo(); });
   $('import-showpw').addEventListener('change', renderImportTable);
 
   // 表格导入：解析成三列后回填到文本框，之后完全走原来那条解析/预览/导入链路，
@@ -1656,12 +1663,17 @@ function buildLogLine(line) {
   const tx = document.createElement('span');
   tx.className = 'log-tx';
   tx.textContent = line.text || '';
+  if (globalThis.pfDesktop && (line.text || '').length > 110) {
+    const detail=document.createElement('details'),summary=document.createElement('summary'),body=document.createElement('p');
+    summary.textContent=line.text.slice(0,110)+'…';body.textContent=line.text;detail.append(summary,body);tx.replaceChildren(detail);
+  }
   el.append(ts, tx);
   return el;
 }
 
 function onLogEvent(line) {
   S.logs.push(line);
+  document.dispatchEvent(new CustomEvent('pokefleet:logs',{detail:S.logs}));
   const view = $('log-view');
   const nearBottom = view.scrollHeight - view.scrollTop - view.clientHeight < 30;
 
@@ -1722,6 +1734,8 @@ async function hydratePresets() {
   buildFleetPresetRows();
   for (const slot of Object.keys(ANCHOR_SLOTS)) buildAnchorPresetRows(slot);
   renderPresetPageSelect();
+  buildSoloPresetRows();
+  void rolePresetControls?.refresh().catch(e=>toast(e.message));
 }
 
 function renderPresets() {
@@ -1982,7 +1996,7 @@ async function savePresetPage(saveAs) {
   const current = (S.presetPages ?? []).find((p) => p.id === sel.value);
   let name = current?.name ?? '';
   if (saveAs || !current) {
-    name = prompt('预设配置页名称', current ? `${current.name} 副本` : '新配置页');
+    name = await askName('预设配置页名称', current ? `${current.name} 副本` : '新配置页');
     if (name == null) return;
     name = name.trim();
     if (!name) { toast('配置页名称不能为空'); return; }
@@ -2053,8 +2067,8 @@ async function importPresetPages(file) {
 
 function bindPresetPages() {
   $('preset-page-load').addEventListener('click', loadPresetPage);
-  $('preset-page-save').addEventListener('click', () => savePresetPage(false));
-  $('preset-page-saveas').addEventListener('click', () => savePresetPage(true));
+  $('preset-page-save').addEventListener('click', () => withButtons(['preset-page-save','preset-page-saveas'], () => savePresetPage(false), e => toast(`保存失败：${e}`)));
+  $('preset-page-saveas').addEventListener('click', () => withButtons(['preset-page-save','preset-page-saveas'], () => savePresetPage(true), e => toast(`保存失败：${e}`)));
   $('preset-page-delete').addEventListener('click', deletePresetPage);
   $('preset-page-export').addEventListener('click', exportPresetPages);
   $('preset-page-import').addEventListener('click', () => $('preset-page-file').click());
@@ -2755,10 +2769,12 @@ function collectLeaderCfg(tether) {
   };
 }
 
-function collectAnchorPlan(slot) {
+function collectAnchorPlan(slot, localOnly = false) {
   const def = anchorDef(slot);
   const credentialId = +$(def.accountId).value;
   if (!Number.isFinite(credentialId) || credentialId <= 0) return null;
+  const shared = !localOnly && rolePresetControls?.selection(slot);
+  if (shared) return { slot, role: slot, credentialId, ...shared };
   const taskTypes = anchorTaskOrder(slot);
   if (!taskTypes.length) throw new Error(`${def.label}已启用，请至少手动勾选一个任务`);
   const src = document.querySelector(`input[name="${def.sourceName}"]:checked`)?.value ?? 'inherit';
@@ -2964,9 +2980,11 @@ function moveSoloTask(btn) {
   saveFleetForm();
 }
 
+let pendingSoloPresetIds = {};
 function buildSoloPresetRows() {
   const box = $('fleet-solo-presets');
   const src = document.querySelector('input[name="fleet-solo-src"]:checked')?.value ?? 'inherit';
+  const kept = new Map([...box.querySelectorAll('select[data-solotask]')].map(sel => [sel.dataset.solotask,sel.value]));
   box.innerHTML = '';
   if (src !== 'preset') { box.hidden = true; return; }
   box.hidden = false;
@@ -2987,6 +3005,12 @@ function buildSoloPresetRows() {
       o.value = pr.id; o.textContent = pr.name;
       sel.appendChild(o);
     }
+    const desired = kept.get(task) ?? pendingSoloPresetIds[task];
+    if (desired) {
+      if (![...sel.options].some(o => o.value === desired)) sel.append(new Option('预设尚未载入或已删除', desired));
+      sel.value = desired;
+    }
+    sel.addEventListener('change', () => { pendingSoloPresetIds[task] = sel.value; saveFleetForm(); });
     row.append(lab, sel);
     box.appendChild(row);
   }
@@ -3009,7 +3033,7 @@ function soloIdsFromIndexInput() {
   return { ids: [...new Set(out)], bad };
 }
 
-function collectSoloCfg() {
+function collectSoloCfg(localOnly = false) {
   if (!$('fleet-solo-on').checked) {
     return { soloEnabled: false, soloIds: [], soloCount: 0, soloTaskTypes: [], soloConfigSource: 'inherit', soloPresetIds: {} };
   }
@@ -3024,6 +3048,8 @@ function collectSoloCfg() {
   } else {
     soloCount = Math.max(1, +$('fleet-solo-count').value || 1);
   }
+  const shared = !localOnly && rolePresetControls?.selection('solo');
+  if (shared) return { soloEnabled:true, soloIds, soloCount, soloTaskTypes:shared.taskTypes, soloConfigSource:'bundle', soloPresetIds:{}, soloBundleConfigs:shared.bundleConfigs, soloRolePresetRef:shared.rolePresetRef };
   const soloPresetIds = {};
   for (const sel of document.querySelectorAll('#fleet-solo-presets select[data-solotask]')) {
     if (sel.value) soloPresetIds[sel.dataset.solotask] = sel.value;
@@ -3426,6 +3452,7 @@ function bindV183() {
 const THEME_KEY = 'pokefleet_theme';
 
 async function initTheme() {
+  if (globalThis.pfAppearance) { await pfAppearance.ready; pfAppearance.apply(); return; }
   let theme = 'dark';
   try {
     const got = await chrome.storage.local.get(THEME_KEY);
@@ -3446,6 +3473,7 @@ function applyTheme(theme) {
 }
 
 async function toggleTheme() {
+  if (globalThis.pfAppearance) return pfAppearance.toggle();
   const next = document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
   applyTheme(next);
   try { await chrome.storage.local.set({ [THEME_KEY]: next }); } catch { /* 不致命 */ }
@@ -3621,9 +3649,10 @@ function buildRunnableCfg() {
   try {
     const pages = [];
     for (const page of symState.pages) {
-      applyFleetSnapshot(page.snapshot);
+      const snapshot = page.id === symState.activeId ? restore : page.snapshot;
+      applyFleetSnapshot(snapshot);
       try {
-        pages.push({ id: page.id, name: page.name, cfg: collectFleetConfig(page.snapshot) });
+        pages.push({ id: page.id, name: page.name, cfg: collectFleetConfig(snapshot) });
       } catch (err) {
         // 指明是哪一页出的问题，否则共生 5 页时报错等于没报
         throw new Error(`任务页「${page.name}」：${err?.message ?? err}`);
@@ -3641,12 +3670,12 @@ function buildRunnableCfg() {
   }
 }
 
-async function doSaveScheme(askName) {
+async function doSaveScheme(saveAs) {
   let name = '';
   const sel = $('scheme-select');
   const cur = S.schemes.find((x) => x.id === sel.value);
-  if (askName || !cur) {
-    name = prompt('方案名', cur ? `${cur.name} 副本` : '新方案');
+  if (saveAs || !cur) {
+    name = await askName('方案名称', cur ? `${cur.name} 副本` : '新方案');
     if (name == null) return;
     name = name.trim();
     if (!name) { toast('方案名不能为空'); return; }
@@ -3680,7 +3709,7 @@ async function doSaveScheme(askName) {
 
   const resp = await send({
     cmd: 'saveScheme',
-    id: (askName || !cur) ? null : cur.id,
+    id: (saveAs || !cur) ? null : cur.id,
     name,
     snapshot,
     symbiosis: symState,
@@ -3980,8 +4009,8 @@ function bindV13() {
   bindLeaderBundle();
   $('scheme-select').addEventListener('change', renderSchemeStatus);
   $('scheme-load').addEventListener('click', doLoadScheme);
-  $('scheme-save').addEventListener('click', () => doSaveScheme(false));
-  $('scheme-saveas').addEventListener('click', () => doSaveScheme(true));
+  $('scheme-save').addEventListener('click', () => withButtons(['scheme-save','scheme-saveas'], () => doSaveScheme(false), e => toast(`保存失败：${e}`)));
+  $('scheme-saveas').addEventListener('click', () => withButtons(['scheme-save','scheme-saveas'], () => doSaveScheme(true), e => toast(`保存失败：${e}`)));
   $('scheme-del').addEventListener('click', doDeleteScheme);
   bindTwoClick($('scheme-default'), '确认恢复', restoreBuiltInDefaults);
   $('scheme-export').addEventListener('click', doExportSchemes);
@@ -4284,18 +4313,25 @@ function onFleetEvent(fleet) {
 /** 运行态面板：DOM 结构固定在 HTML 里，事件到达只改文本，不重建（U9 同款教训）。 */
 function renderFleet() {
   const f = S.fleet;
+  document.dispatchEvent(new CustomEvent('pokefleet:fleet', {detail:f}));
   const active = !!f && FLEET_ACTIVE_STATES.has(f.state);
   $('btn-fleet-start').disabled = active;
-  $('btn-fleet-start').textContent = f?.canResume ? '登录后继续断点' : '启动轮换';
+  $('btn-fleet-start').textContent = f?.canResume ? '登录后继续断点' : '检查并启动';
   $('btn-fleet-stop').disabled = !active;
   $('fleet-dot').hidden = !active;
   $('fleet-status').hidden = !f;
   $('fleet-battle-progress').hidden = !f?.battleProgress;
+  if ($('fleet-stamp-progress')) {
+    const sp=f?.stampProgress;
+    $('fleet-stamp-progress').hidden=!sp?.total;
+    if(sp?.total){$('fleet-stamp-progress-title').textContent=`集章 · ${sp.mode==='timer'?'按 Timer':'按完成状态'} · ${sp.done}/${sp.total} 个任务账号结束 · ${sp.issues.length} 条异常`;
+      $('fleet-stamp-progress-rows').replaceChildren(...(sp.followers ?? []).map(follower=>{const row=document.createElement('p');row.textContent=`${follower.display} · ${follower.done?'已结束':'跟随集章中'} · ${follower.reason||''}`;return row;}),...sp.issues.map(issue=>{const row=document.createElement('p');row.textContent=`${issue.display} · ${issue.rallyId||'列表读取'} · ${issue.reason}`;return row;}));}
+  }
   if (!f) return;
   const bp = f.battleProgress;
   if (bp) {
     $('fleet-battle-progress-title').textContent = `${bp.observeOnly ? '仅观察 · ' : ''}战斗已满足 ${bp.done}/${bp.total}（门槛 ${bp.required}）· 进行中 ${bp.active} · 未知 ${bp.unknown} · 异常 ${bp.errors}`;
-    $('fleet-battle-progress-title').textContent += `${bp.waitingForBattle ? ` · 等待 ${bp.battling} 个战斗中账号，${bp.uncertain} 个状态待确认` : ''} · 已检查 ${bp.checkCount ?? 0} 次 · 最近成功 ${bp.lastSuccessAt ? new Date(bp.lastSuccessAt).toLocaleTimeString() : '尚未读取'}`;
+    $('fleet-battle-progress-title').textContent += `${bp.waitingForBattle ? ` · 等待 ${bp.battling} 个战斗中账号，${bp.catching ?? 0} 个抓奖励，${bp.uncertain} 个状态待确认` : ''} · 已检查 ${bp.checkCount ?? 0} 次 · 最近成功 ${bp.lastSuccessAt ? new Date(bp.lastSuccessAt).toLocaleTimeString() : '尚未读取'}`;
     const rows = $('fleet-battle-progress-rows'); rows.textContent = '';
     const states = { done: '已满足', active: '进行中', unknown: '未知', error: '异常' };
     for (const row of bp.rows ?? []) {
@@ -4335,7 +4371,9 @@ function renderFleet() {
 function renderFleetSoak() {
   const f = S.fleet;
   const el = $('fleet-st-soak');
-  if (f?.phase === 'await_window') {
+  if (f?.phase === 'soak' && f.battleProgress?.tail) {
+    el.textContent = `收尾剩余 ${fmtCountdown(f.battleProgress.tail.deadline - Date.now())}`;
+  } else if (f?.phase === 'await_window') {
     el.textContent = f.preloginUntil ? `待开工 ${fmtCountdown(f.preloginUntil - Date.now())} · 未派任务` : '等待允许时段 · 未派任务';
   } else if (f?.phase === 'soak' && f.soakClock?.paused) {
     el.textContent = `已暂停 · 剩余 ${fmtCountdown(f.soakClock.remainingMs)}${f.soakClock.until ? ` · ${new Date(f.soakClock.until).toLocaleTimeString()} 恢复` : ''}`;
@@ -4359,7 +4397,7 @@ function renderFleetSoak() {
 let fleetTickerId = null;
 
 function syncFleetTicker() {
-  const need = !$('view-main').hidden && !$('tab-fleet').hidden
+  const need = !$('view-main').hidden && (!$('tab-fleet').hidden || $('tab-run')?.hidden === false)
     && S.fleet && ['soak', 'await_window'].includes(S.fleet.phase)
     && FLEET_ACTIVE_STATES.has(S.fleet.state)
     && (S.fleet.preloginUntil > Date.now() || S.fleet.soakUntil > Date.now() || S.fleet.battleProgress?.nextCheckAt != null);
@@ -4400,20 +4438,21 @@ function renderFleetForm() {
     infoEl.textContent = '';
     return;
   }
-  const max = S.user?.max_sessions;
+  const groupSlots = globalThis.pfDesktopGroupBudget?.slots;
+  const max = groupSlots ?? S.user?.max_sessions;
   if (max == null) {
     infoEl.textContent = '= ?（未取到会话上限）';
     return;
   }
   // 不能只扣“当前在线保留号”：离线保留号会被补上线，离线互动大号会在派发时
   // 补上线。二者都必须提前占位；集合取并集避免同一个号既钉选又当大号时扣两遍。
-  const residentIds = new Set([...S.keepProtected, ...fleetAnchorIds()]);
+  const residentIds = new Set([...(groupSlots == null ? S.keepProtected : []), ...fleetAnchorIds()]);
   const reserve = Math.max(0, +$('fleet-reserve').value || 0);
   const cap = Math.max(0, max - residentIds.size - reserve);
   // 勾上就把“这批实际会用多少”写进输入框，而不是让旧手填值继续显示造成误解。
   // 引擎在每批开始仍会按实时 session 状态重算，这个值是当前可见快照。
   batchInput.value = String(cap);
-  infoEl.textContent = `当前使用 ${cap} = 上限 ${max} − 保留/大号占位 ${residentIds.size} − 预留 ${reserve}（每批动态重算）`;
+  infoEl.textContent = `当前使用 ${cap} = ${groupSlots == null ? '上限' : '本组固定名额'} ${max} − 保留/大号占位 ${residentIds.size} − 预留 ${reserve}（每批动态重算）`;
   infoEl.classList.toggle('err-text', cap <= 0);
 }
 
@@ -4590,6 +4629,10 @@ function collectBattleFinish() {
     confirmMs: (+$('fleet-battle-confirm').value || 3) * 1000,
     observeOnly: $('fleet-battle-observe').checked,
     waitForBattle: $('fleet-battle-wait').checked,
+    tailEnabled: $('fleet-battle-tail-on').checked,
+    tailThresholdKind: $('fleet-battle-tail-kind').value,
+    tailThresholdValue: Number($('fleet-battle-tail-value').value),
+    tailMaxMs: Number($('fleet-battle-tail-min').value) * 60000,
   };
 }
 
@@ -4601,12 +4644,15 @@ function renderBattleControls() {
   $('fleet-soak-min').disabled = active && !cfg.observeOnly;
   $('fleet-battle-timeout').disabled = cfg.observeOnly;
   $('fleet-battle-max-min').disabled = cfg.observeOnly || !cfg.timeoutEnabled;
+  $('fleet-battle-tail').hidden = cfg.observeOnly || !cfg.timeoutEnabled;
+  $('fleet-battle-tail-settings').hidden = !cfg.tailEnabled;
+  $('fleet-battle-tail-value').max = cfg.tailThresholdKind === 'percent' ? '100' : '10000';
   $('fleet-battle-value').disabled = !cfg.thresholdEnabled;
   $('fleet-battle-kind').disabled = !cfg.thresholdEnabled;
   $('fleet-battle-value').max = cfg.thresholdKind === 'percent' ? '100' : '10000';
   $('fleet-battle-hint').textContent = cfg.observeOnly
     ? '仅展示状态判定，不触发提前收队；使用上方“挂机(分)”作为本批时间。'
-    : `${cfg.thresholdEnabled ? '达到设定人数／比例' : '整组全部满足'}后复核收队；${cfg.timeoutEnabled ? '时间上限从本批派发完成开始，时间与状态先满足哪个就收队。' : '无时间上限，可随时手动停止。'}`;
+    : `${cfg.thresholdEnabled ? '达到设定人数／比例' : '整组全部满足'}后复核收队；${cfg.timeoutEnabled ? cfg.tailEnabled ? '到时进入保护收尾，最长收尾等待到期后强制收队。' : '到达时间上限立即收队。' : '无时间上限，可随时手动停止。'}`;
 }
 
 function collectFleetConfig(snapshot = null) {
@@ -4680,6 +4726,8 @@ function collectFleetConfig(snapshot = null) {
     presetIds,
     ...leaderCfg,
     // Chrome alarm 的可靠下限是 30 秒，所以允许从 0.5 分钟开始，并保留小数。
+    recoveryIdleMs: (+$('fleet-recovery-idle').value || 2) * 60000,
+    recoveryTotalMs: (+$('fleet-recovery-total').value || 20) * 60000,
     soakMs: Math.max(0.5, +$('fleet-soak-min').value || 15) * 60_000,
     earlyExit: $('fleet-early-exit').checked,
     battleFinish: collectBattleFinish(),
@@ -4693,6 +4741,9 @@ function collectFleetConfig(snapshot = null) {
     stampScope: document.querySelector('input[name="fleet-stamp-scope"]:checked')?.value ?? 'rewarded',
     stampRallyId: $('fleet-stamp-rally').value,
     stampCatchOnlyShiny: $('fleet-stamp-shiny').checked,
+    stampSendNotification: $('fleet-stamp-notification').checked,
+    stampEndMode: $('fleet-stamp-end').value,
+    accountOrder: $('fleet-account-order').value,
     onboardEnabled: $('fleet-onboard').checked,
     onboardTeam: +$('fleet-onboard-team').value || 0,
     onboardNickname: $('fleet-onboard-name').value,
@@ -4711,6 +4762,7 @@ function collectFleetConfig(snapshot = null) {
 
 async function fleetStart() {
   const btn = $('btn-fleet-start');
+  if (document.querySelector('.start-dialog')) return;
 
   // Token 失效时只恢复已经冻结的断点，绝不重读表单或另起一轮。
   if (S.fleet?.canResume) {
@@ -4747,15 +4799,10 @@ async function fleetStart() {
     return;
   }
   toast(`${symState.enabled ? '共生轮换' : '轮换'}已启动 #${resp.data?.fleetId ?? '?'}`, 'ok');
+  if ($('tab-run')) switchTab('run');
   };
   const pages = cfg.symbiosis?.enabled ? cfg.symbiosis.pages : [{ name: '当前配置', cfg }];
-  const spenders = pages.filter(page => page.cfg.candy?.enabled && !page.cfg.candy.preview);
-  if (spenders.length) {
-    const summary = spenders.map(page => `${page.name}：` + [['普通', page.cfg.candy.regular], ['XL', page.cfg.candy.xl]]
-      .filter(([, c]) => c.enabled).map(([label, c]) => `${label}每号≤${c.accountCap}，每批≤${c.budget}，每号保留${c.reserve}`).join('；')).join('\n');
-    showConfirm(`将实际消耗 Candy（不可撤销）。以下上限在每个新批次重新计算：\n${summary}\n确认按这些规则开始？`, submit);
-    $('confirm-bar').scrollIntoView({ block: 'center', behavior: 'smooth' });
-  } else await submit();
+  if (await reviewStart(pages, id => { const i=S.credentials.findIndex(c=>Number(c.id)===Number(id));return i<0?`CID ${id}`:`#${i+1} ${S.credentials[i].label || S.credentials[i].auth_username || id}`; }, TASK_LABELS)) await submit();
 }
 
 function fleetStop() {
@@ -4792,6 +4839,7 @@ const FLEET_SYM_KEY = 'pokefleet_symbiosis_pages_v1';
 let savedFleetForm = null;
 let fleetFormRestored = false;
 let saveFormTimer = null;
+let rolePresetControls = null;
 let defaultFleetSnapshot = null;
 let symState = { enabled: false, loops: 1, pages: [], activeId: null };
 
@@ -4804,6 +4852,7 @@ function fleetFormEls() {
 function fleetFormKey(el) {
   if (el.type === 'radio') return el.name ? `${el.name}=${el.value}` : null;
   if (el.dataset.task && el.tagName === 'SELECT') return `fleet-preset=${el.dataset.task}`;
+  if (el.dataset.solotask && el.tagName === 'SELECT') return `fleet-solo-preset=${el.dataset.solotask}`;
   if (el.dataset.ltask && el.tagName === 'SELECT') return `fleet-leader-preset=${el.dataset.ltask}`;
   if (el.dataset.atask && el.tagName === 'SELECT') {
     return `fleet-anchor-${el.dataset.anchorSlot || 'primary'}-preset=${el.dataset.atask}`;
@@ -4849,9 +4898,11 @@ function captureFleetSnapshot() {
 function applyFleetSnapshot(snapshot) {
   if (!snapshot) return;
   snapshot = migrateLegacyTaskIds(snapshot);
+  pendingSoloPresetIds = { ...snapshot._resolvedCfg?.soloPresetIds,
+    ...Object.fromEntries(Object.entries(snapshot).filter(([key]) => key.startsWith('fleet-solo-preset=')).map(([key,value]) => [key.slice('fleet-solo-preset='.length),value])) };
   // Old pages lack Candy fields: restore safe defaults instead of inheriting the
   // previous page's enabled/execute state. Only the new add-on is reset here.
-  snapshot = { ...Object.fromEntries(Object.entries(defaultFleetSnapshot ?? {}).filter(([k]) => k.startsWith('fleet-candy-') || k.startsWith('fleet-battle-') || k === 'fleet-window-prelogin')), ...snapshot };
+  snapshot = { ...Object.fromEntries(Object.entries(defaultFleetSnapshot ?? {}).filter(([k]) => k.startsWith('fleet-recovery-') || k.startsWith('fleet-candy-') || k.startsWith('fleet-battle-') || ['fleet-window-prelogin', 'fleet-stamp-end', 'fleet-stamp-notification', 'fleet-account-order'].includes(k))), ...snapshot };
   for (const slot of Object.keys(ANCHOR_SLOTS)) {
     const sourceName = anchorDef(slot).sourceName;
     for (const value of ['bundle', 'inherit', 'server', 'preset', 'assigned']) {
@@ -4958,6 +5009,7 @@ function applyFleetSnapshot(snapshot) {
   // 「预设配置页」的 option 来自 S.presetPages，是动态创建的。必须先重建再回填；
   // 否则给不存在的 option 赋值时浏览器会把 value 清空，造成共生页选择保存了却不生效。
   renderFleetPresetPageSelect(snapshot['fleet-preset-page'] ?? snapshot._resolvedCfg?.presetPageId ?? '');
+  rolePresetControls?.restore(snapshot);
 
   // v1.7.4 只有“车头独立 Bundle”开关。升级后把它平滑迁移成完整独立方案，
   // 已导入的配置和任务不会丢失。
@@ -5001,6 +5053,7 @@ function persistSymState() {
 }
 
 function saveActiveSymPage() {
+  clearTimeout(saveFormTimer);
   const page = activeSymPage();
   if (!page) return;
   const name = $('fleet-sym-page-name').value.trim() || page.name || '任务页';
@@ -5008,7 +5061,8 @@ function saveActiveSymPage() {
   page.snapshot = captureFleetSnapshot();
   symState.enabled = $('fleet-sym-enabled').checked;
   symState.loops = Math.max(1, +$('fleet-sym-loops').value || 1);
-  persistSymState();
+  savedFleetForm = page.snapshot;
+  chrome.storage.local.set({ [FLEET_FORM_KEY]: page.snapshot, [FLEET_SYM_KEY]: symState }).catch(() => {});
   renderSymPages();
 }
 
@@ -5099,10 +5153,9 @@ function saveFleetForm() {
       page.name = $('fleet-sym-page-name').value.trim() || page.name;
       symState.enabled = $('fleet-sym-enabled').checked;
       symState.loops = Math.max(1, +$('fleet-sym-loops').value || 1);
-      persistSymState();
       renderSymPages();
     }
-    chrome.storage.local.set({ [FLEET_FORM_KEY]: out }).catch(() => {});
+    chrome.storage.local.set({ [FLEET_FORM_KEY]: out, [FLEET_SYM_KEY]: symState }).catch(() => {});
   }, 300);
 }
 
@@ -5178,7 +5231,7 @@ async function refreshStampRallies() {
   for (const r of resp.data ?? []) {
     const o = document.createElement('option');
     o.value = r.id;
-    o.textContent = `${r.name}（${r.stop_count} 站，奖励 ${r.rewards_claimed}/${r.rewards_possible}）`;
+    o.textContent = `${r.name}（${r.stop_count} 站，${r.type === 'interval' && Number(r.rewards_possible) === 0 ? '奖励进度未知' : `奖励 ${r.rewards_claimed}/${r.rewards_possible}`}）`;
     sel.appendChild(o);
   }
   sel.value = keep;
@@ -5187,26 +5240,30 @@ async function refreshStampRallies() {
 
 /** 集章面板只在勾了「集章」时出现；rally_id 由引擎按号现算，这里只给策略开关。 */
 function renderFleetStamp() {
-  const on = !!document.querySelector('#fleet-tasks input[value="stamp_rally"]:checked');
+  const checked = id => !!$(id)?.querySelector('input[value="stamp_rally"]:checked');
+  const on = checked('fleet-tasks') || ($('fleet-tether').checked && $('fleet-leader-own').checked && checked('fleet-leader-tasks'))
+    || ($('fleet-solo-on').checked && checked('fleet-solo-tasks'))
+    || ($('fleet-anchor-own').checked && (($('fleet-anchor-1').value && checked('fleet-anchor-primary-tasks')) || ($('fleet-anchor-2').value && checked('fleet-anchor-secondary-tasks'))));
   $('fleet-stamp-row').hidden = !on;
   $('fleet-stamp-hint-row').hidden = !on;
   $('fleet-stamp-pick-row').hidden = !on;
+  $('fleet-stamp-end-row').hidden = !on;
   if (!on) return;
   const auto = $('fleet-stamp-auto').checked;
   const pinned = $('fleet-stamp-rally').value;
   // 关掉自动挑选后引擎根本不读 rally_id，下拉留着能点只会误导
   $('fleet-stamp-rally').disabled = !auto;
   $('btn-stamp-refresh').disabled = !auto;
-  // 点名了具体活动，自动挑的范围开关就没意义了
-  for (const r of document.querySelectorAll('input[name="fleet-stamp-scope"]')) r.disabled = !auto || !!pinned;
+  // 完成目标也适用于指定活动及预设活动。
+  for (const r of document.querySelectorAll('input[name="fleet-stamp-scope"]')) r.disabled = false;
   const scope = document.querySelector('input[name="fleet-stamp-scope"]:checked')?.value ?? 'rewarded';
-  $('fleet-stamp-hint').textContent = !auto
-    ? '关闭自动挑选后，集章会用下面「配置来源」里那份写死的 config（需自带 rally_id）。'
+  $('fleet-stamp-hint').textContent = $('fleet-stamp-end').value === 'timer' ? '按设定时长运行；活动完成后可继续其他活动，无活动不重试。异常会记录并按无人值守规则处理。' : !auto
+    ? '使用「配置来源」里的活动（需自带 rally_id），按上方目标判断完成；Timer 是运行上限。'
     : pinned
-      ? '已点名指定集章：每个号都只做这一个，做完就不再往下接。适合专攻 Poké Lid（475 站）这类长期收集。'
+      ? '仅执行指定活动，按上方目标完成后收队；要盖满所有站点，请选择「所有没盖满的」。Timer 是运行上限。'
       : (scope === 'rewarded'
-        ? '每次派发前拉该号的集章列表，挑一个「奖励还没领完」的去做，站点少的优先。每周新出的活动会自动被接上，不用改配置。'
-        : '挑一个「还没盖满」的去做，站点少的优先 —— 所以 Poké Lid(475)、LEGO(213) 这类会排在队尾，想专攻请在下面点名。');
+        ? '每次派发前拉该号的集章列表，挑一个「奖励还没领完」的去做，站点少的优先。奖励领完后接下一个，无活动则正常换批；Timer 仅作上限。'
+        : '挑一个「还没盖满」的去做，站点少的优先 —— 所以 Poké Lid(476)、LEGO(213) 这类会排在队尾，想专攻请在下面点名。');
 }
 
 /** 打团大号：主/副角色固定，配置与任务分别保存；账号 ID 仍按停止顺序返回。 */
@@ -5363,6 +5420,37 @@ function renderFleetRange() {
 }
 
 function bindFleet() {
+  rolePresetControls = installRolePresetControls({ send, taskLabel, toast,
+    save: () => { saveActiveSymPage(); saveFleetForm(); },
+    collectLocal: slot => {
+      let plan;
+      if(slot==='solo'){
+        const c=collectSoloCfg(true);plan={taskTypes:c.soloTaskTypes.length?c.soloTaskTypes:fleetCheckedTasks(),configSource:c.soloConfigSource,presetIds:c.soloPresetIds,bundleConfigs:c.soloBundleConfigs};
+      } else plan=collectAnchorPlan(slot,true);
+      if(!plan)throw Error('请先选择该角色的账号并启用任务');
+      if(plan.configSource==='inherit'){
+        const source=fleetCfgSource();
+        const presetIds=Object.fromEntries([...document.querySelectorAll('#fleet-preset-rows select[data-task]')].map(e=>[e.dataset.task,e.value]));
+        plan={...plan,configSource:source,presetIds};
+      }
+      return {plan,presetPageId:$('fleet-preset-page').value};
+    },
+    applyLocal: (slot,plan) => {
+      if(slot==='solo'){
+        S.soloBundleConfigs=structuredClone(plan.bundleConfigs);buildSoloTaskGrid();setSoloTaskOrder(plan.taskTypes);
+        for(const cb of $('fleet-solo-tasks').querySelectorAll('input[data-solotask]'))cb.checked=plan.taskTypes.includes(cb.value);
+        document.querySelector('input[name="fleet-solo-src"][value="bundle"]').checked=true;
+        renderSoloBundleResult();buildSoloPresetRows();
+      }else{
+        S.anchorBundleConfigs[slot]=structuredClone(plan.bundleConfigs);buildAnchorTaskGrid(slot);setAnchorTaskOrder(slot,plan.taskTypes);
+        for(const cb of $(anchorDef(slot).tasksId).querySelectorAll('input[data-atask]'))cb.checked=plan.taskTypes.includes(cb.value);
+        document.querySelector(`input[name="${anchorDef(slot).sourceName}"][value="bundle"]`).checked=true;
+        renderAnchorBundleResult(slot);buildAnchorPresetRows(slot);
+      }
+    }
+  });
+  installConfigAssistant({ capture: captureFleetSnapshot, apply: applyFleetSnapshot, elements: fleetFormEls, fieldKey: fleetFormKey,
+    accounts: () => S.credentials, validate: buildRunnableCfg, save: () => { saveActiveSymPage(); saveFleetForm(); }, download: downloadText, toast, tasks: TASK_TYPES });
   buildCandyControls();
   renderCandyControls();
   $('fleet-candy-addon').addEventListener('change', renderCandyControls);
@@ -5385,6 +5473,7 @@ function bindFleet() {
   $('fleet-special-research-retry-sec').addEventListener('input', renderSpecialResearchHint);
   $('fleet-special-research-focus-gap-sec').addEventListener('input', renderSpecialResearchHint);
   $('fleet-stamp-auto').addEventListener('change', renderFleetStamp);
+  $('fleet-stamp-end').addEventListener('change', renderFleetStamp);
   $('fleet-stamp-rally').addEventListener('change', renderFleetStamp);
   $('btn-stamp-refresh').addEventListener('click', refreshStampRallies);
   for (const r of document.querySelectorAll('input[name="fleet-stamp-scope"]')) {
@@ -5543,6 +5632,7 @@ function init() {
   $('btn-clear-log').addEventListener('click', async () => {
     S.logs.length = 0;
     $('log-view').textContent = '';
+    document.dispatchEvent(new CustomEvent('pokefleet:logs',{detail:[]}));
     renderStatusbar();
     const resp = await send({ cmd: 'clearLog' });
     if (!resp.ok) toast(`清空后台日志失败：${resp.error}`);

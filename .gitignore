@@ -32,3 +32,6 @@ credentials/
 oauth-client*.json
 *.pem
 *.key
+
+# Python tooling cache
+__pycache__/

@@ -100,6 +100,21 @@ try {
   h=await setup({battleFinish:{mode:'status',waitForBattle:true,timeoutEnabled:true,timeoutMs:30000,thresholdEnabled:true,thresholdValue:2}});
   h.pause([1,2]);await tick();f=await tick();eq(f.state,'done','hard deadline overrides battle guard');
 
+  h=await setup({battleFinish:{mode:'status',timeoutEnabled:true,timeoutMs:10000,tailEnabled:true,tailThresholdValue:2,tailMaxMs:30000,confirmMs:1000}});
+  h.pause([1,2]);h.pause([3],'Catching raid boss...');f=await tick();
+  eq(f.phase,'soak','deadline now waits for catch despite threshold');
+  eq(f.batch.battleMonitor.tail.targets.map(r=>r.cid),[3],'only catcher frozen above threshold');
+  const tailDeadline=f.batch.battleMonitor.tail.deadline;
+  fleet.resetFleetCacheForTests();h.pause([3]);await tick();f=await tick();
+  eq(f.state,'done','catch completes after persisted confirmation');
+  eq(f.batch.battleMonitor.tail.deadline,tailDeadline,'reload cannot extend grace');
+
+  h=await setup({battleFinish:{mode:'status',timeoutEnabled:true,timeoutMs:10000,tailEnabled:true,tailThresholdValue:3,tailMaxMs:10000,confirmMs:1000}});
+  h.pause([1]);f=await tick();eq(f.batch.battleMonitor.tail.waitForBattle,true,'below threshold waits battle');
+  h.fail(true);fleet.resetFleetCacheForTests();f=await tick();eq(f.phase,'soak','outage is not battle completion');
+  h.fail(false);clock=f.batch.battleMonitor.tail.deadline;f=await tick();eq(f.state,'done','tail cap still forces strict cleanup');
+  eq(h.logs.some(line=>line.includes('收尾等待达到上限')),true,'forced cleanup names outstanding accounts');
+
   h=await setup();h.pause([1,2,3]);await tick();
   const follower=h.tasks.find(t=>t.credential_id===3&&t.type==='raider');h.tasks.splice(h.tasks.indexOf(follower),1);
   f=await tick();eq(f.batch.battleMonitor.summary.unknown,1,'record rolling out invalidates completion');eq(f.phase,'soak','missing follower cannot end unbounded wait');

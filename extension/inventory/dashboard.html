@@ -26,18 +26,29 @@
       <div><strong id="health-count">0</strong><span>Healthy</span></div>
     </section>
 
+    <button id="capacity-warning" class="capacity-warning" hidden><span id="capacity-warning-text"></span></button>
     <nav>
       <button class="nav active" data-view="accounts">Account Health</button>
       <button class="nav" data-view="finder">Smart Finder</button>
+      <button class="nav" data-view="capacity">容量整理</button>
       <button class="nav" data-view="backup">备份与存储</button>
     </nav>
 
     <section id="view-accounts" class="view">
+      <div class="panel capacity-thresholds">
+        <strong>Unhealthy 容量阈值</strong>
+        <label>精灵占用 ≥ <input id="health-pokemon-threshold" type="number" min="1" max="100" step="0.1" value="95"> %</label>
+        <label>道具占用 ≥ <input id="health-item-threshold" type="number" min="1" max="100" step="0.1" value="95"> %</label>
+        <button id="health-clean-pokemon" class="ghost">筛选并清理精灵</button>
+        <button id="health-clean-items" class="ghost">筛选并整理道具</button>
+        <span id="health-threshold-message" class="muted" role="status">达到阈值即标记；修改后自动保存。</span>
+      </div>
       <div class="filters">
         <input id="account-query" type="search" placeholder="搜索 LPM 名称 / 游戏账号 / 训练师名 / ID">
         <select id="health-filter">
           <option value="">全部状态</option>
           <option value="healthy">Healthy</option>
+          <option value="unhealthy">Unhealthy · 容量达到阈值</option>
           <option value="near-full">接近满仓</option>
           <option value="full">已满仓</option>
           <option value="overflow">已超容量</option>
@@ -47,8 +58,10 @@
         </select>
         <select id="capacity-filter">
           <option value="">全部容量</option>
-          <option value="pokemon-full">宝可梦仓库 ≥ 95%</option>
-          <option value="item-full">道具背包 ≥ 95%</option>
+          <option value="pokemon-limit">精灵仓库已满</option>
+          <option value="item-limit">道具背包已满</option>
+          <option value="pokemon-full">精灵容量达到阈值</option>
+          <option value="item-full">道具容量达到阈值</option>
         </select>
       </div>
       <p id="account-result" class="muted"></p>
@@ -109,6 +122,7 @@
       <div id="pokemon-list" class="pokemon-grid"></div>
     </section>
 
+    <section id="view-capacity" class="view" hidden></section>
     <section id="view-backup" class="view backup" hidden>
       <article class="panel">
         <h2>浏览器存储</h2>
@@ -150,7 +164,7 @@
         <button id="archive-restore">从下载的备份包恢复</button>
         <input id="archive-file" type="file" accept=".zip,application/zip" hidden>
         <p id="archive-state" class="muted" role="status">备份不包含密码或 Token；恢复不覆盖本地更新的数据。</p>
-        <a href="help.html#wps" target="_blank">WPS 备份与恢复说明</a>
+
       </article>
       <article class="panel capture-controls">
         <h2>后台采集节奏</h2>

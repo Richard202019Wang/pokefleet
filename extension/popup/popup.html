@@ -355,8 +355,8 @@
           <div class="toolbar">
             <input id="import-file" type="file" accept=".xlsx,.xlsm,.csv,.tsv,.txt" hidden>
             <button id="btn-import-file" class="btn tiny" title="Excel 直接读，也支持 CSV / TSV / TXT">导入表格…</button>
-            <label class="inline-num" title="站点硬性下限 60 秒，低于将按 60 秒执行">间隔(秒)
-              <input id="import-gap" type="number" value="90" min="60" max="3600">
+            <label class="inline-num" title="上一个请求完成后的等待时间；0 秒立即继续。服务端限流时自动延后。">间隔(秒)
+              <input id="import-gap" type="number" value="90" min="0" max="86400" step="any">
             </label>
             <label class="inline-num" title="同一个账号最多试几次。加号失败率本来就高（上游繁忙、限速），一次不成就判死太浪费。每次重试同样等满限速间隔。">每号重试
               <input id="import-attempts" type="number" value="3" min="1" max="10">
@@ -506,6 +506,14 @@
           <input type="file" id="scheme-file" accept=".json,application/json" hidden>
           <button id="btn-schedule" class="btn ghost tiny" title="定时预约启动">⏰ 预约</button>
         </div>
+        <details id="config-assistant" class="config-assistant"><summary>中文快捷配置</summary>
+          <p class="muted">描述账号和任务，预览后填入本页。免费、本地解析；未提到的设置保持原值，不会自动启动。</p>
+          <label for="config-assistant-text">你想怎么运行？</label>
+          <textarea id="config-assistant-text" data-fleet-transient="true" rows="4" maxlength="4000" style="width:100%;box-sizing:border-box" placeholder="账号1-100，正序，车头模式运行盖章，没盖完的都盖章"></textarea>
+          <p class="muted">支持常见的账号范围、编队、任务、时间和开关表达；不清楚的部分会单独列出。任务默认填入普通小号方案，车头独立方案在「编队与角色」设置。</p>
+          <button id="config-assistant-generate" class="btn primary">生成配置预览</button><p id="config-assistant-error" role="alert"></p>
+          <details><summary>高级：配置文件</summary><div class="dp-row"><button id="config-assistant-export" class="btn">导出配置资料</button><button id="config-assistant-import" class="btn">导入修改并预览</button><input type="file" id="config-assistant-file" accept=".json,application/json" hidden data-fleet-transient="true"></div></details>
+        </details>
         <div id="fleet-symbiosis-box" class="fleet-sym-box">
           <div class="section-head fleet-sub">共生任务页（按页顺序执行）</div>
           <div class="dp-row">
@@ -581,16 +589,25 @@
             </select></label>
           </div>
           <div id="fleet-battle-settings" hidden>
-            <div class="dp-row"><label class="cb-label"><input id="fleet-battle-wait" type="checkbox">达到门槛后，等待正在战斗／重新加入战斗的账号结束</label></div>
+            <div class="dp-row"><label class="cb-label"><input id="fleet-battle-wait" type="checkbox">提前达标后保护战斗与抓奖励</label></div>
             <div class="dp-row">
-              <label class="cb-label"><input id="fleet-battle-timeout" type="checkbox" checked>最长等待</label>
+              <label class="cb-label"><input id="fleet-battle-timeout" type="checkbox" checked>时间上限</label>
               <label class="inline-num"><input id="fleet-battle-max-min" type="number" min="0.1" max="1440" step="0.1" value="15" aria-label="战斗最长等待分钟">分钟</label>
             </div>
             <div class="dp-row">
-              <label class="cb-label"><input id="fleet-battle-threshold" type="checkbox">完成达到门槛就收队</label>
+              <label class="cb-label"><input id="fleet-battle-threshold" type="checkbox">提前收队门槛</label>
               <input id="fleet-battle-value" type="number" min="1" max="10000" step="1" value="18" aria-label="战斗完成门槛">
               <select id="fleet-battle-kind" aria-label="战斗完成门槛单位"><option value="count">个账号</option><option value="percent">% 账号</option></select>
             </div>
+            <section id="fleet-battle-tail" class="tail-controls">
+              <div class="dp-row"><label class="cb-label"><input id="fleet-battle-tail-on" type="checkbox">到时保护收尾</label></div>
+              <div id="fleet-battle-tail-settings" hidden>
+                <div class="dp-row"><label class="inline-num">到时收尾门槛<input id="fleet-battle-tail-value" type="number" min="1" max="10000" step="1" value="18"></label><select id="fleet-battle-tail-kind" aria-label="到时收尾门槛单位"><option value="count">个账号</option><option value="percent">% 账号</option></select></div>
+                <div class="dp-row"><label class="inline-num">最长收尾等待（分）<input id="fleet-battle-tail-min" type="number" min="0.1" max="1440" step="0.1" value="5"></label></div>
+                <div class="tail-policy"><span>抓奖励保护</span><b>开启</b><span>固定等待名单</span><b>开启</b><span>状态异常重查</span><b>开启</b></div>
+                <details class="control-help"><summary>收尾规则与 Max 说明</summary><p>到时已满足门槛，只等当前抓奖励；未达门槛，还等当前战斗及后续抓奖励。名单固定，已收尾账号不重新加入；没有需要保护的账号就收队。超出最长收尾等待会强制收队并记录未结束账号。未知或读取失败不会视为已完成。Max 暂无已验证的抓奖励文字，陌生状态会保留到复核或收尾上限。</p></details>
+              </div>
+            </section>
             <div class="dp-row">
               <label class="inline-num">检查间隔(秒)<input id="fleet-battle-poll" type="number" min="5" max="300" step="1" value="15"></label>
               <label class="inline-num">复核间隔(秒)<input id="fleet-battle-confirm" type="number" min="1" max="60" step="1" value="3"></label>
@@ -634,6 +651,11 @@
             <input id="fleet-batch-attempts" type="number" value="3" min="1" max="10">
           </label>
         </div>
+        <div id="fleet-recovery-settings" class="dp-row">
+          <label>恢复无进展（分钟） <input id="fleet-recovery-idle" type="number" min="0.5" max="30" step="0.5" value="2"></label>
+          <label>恢复总上限（分钟） <input id="fleet-recovery-total" type="number" min="2" max="120" step="1" value="20"></label>
+          <p class="muted">先等 LPM 自行恢复；无新增上线或编队进展后，只补本批缺失账号（每号最多 3 次）。超过总上限按异常策略收队；服务不可用时每 5 分钟复查，确认清场前不开下一批。</p>
+        </div>
         <div class="dp-row"><span id="fleet-onfail-hint" class="muted"></span></div>
 
         <div class="dp-row">
@@ -668,7 +690,14 @@
               导入 Bundle 只保存配置，不会自动勾任务或改顺序。
             </div>
 
-            <div class="anchor-bundle-box">
+            <div class="role-preset-toolbar">
+              <label>使用已保存预设<select id="fleet-role-solo-preset"><option value="">本页单独设置</option></select></label>
+              <button id="fleet-role-solo-refresh" type="button" class="btn tiny">刷新列表</button>
+              <button id="fleet-role-solo-edit" type="button" class="btn tiny" hidden>载入编辑</button>
+              <button id="fleet-role-solo-save" type="button" class="btn tiny">另存为角色预设</button>
+              <button id="fleet-role-solo-update" type="button" class="btn tiny" hidden>更新共享预设</button>
+            </div><p id="fleet-role-solo-hint" class="muted role-preset-hint"></p>
+            <div id="fleet-role-solo-local"><div class="anchor-bundle-box">
               <div class="dp-row">
                 <span class="muted">独立小号 Bundle</span><span class="spacer"></span>
                 <button id="btn-solo-bundle-file" type="button" class="btn tiny">选择文件…</button>
@@ -695,7 +724,7 @@
               <label class="radio"><input type="radio" name="fleet-solo-src" value="preset">指定预设</label>
               <label class="radio"><input type="radio" name="fleet-solo-src" value="assigned">按号分配</label>
             </div>
-            <div id="fleet-solo-presets" class="preset-rows"></div>
+            <div id="fleet-solo-presets" class="preset-rows"></div></div>
           </div>
 
           <div class="dp-row"><span id="fleet-solo-hint" class="muted"></span></div>
@@ -839,12 +868,14 @@
           <label class="radio"><input type="radio" name="fleet-stamp-scope" value="rewarded" checked>只领奖励没领完的</label>
           <label class="radio"><input type="radio" name="fleet-stamp-scope" value="all">所有没盖满的</label>
           <label class="cb-label"><input id="fleet-stamp-shiny" type="checkbox">只抓闪光</label>
+          <label class="cb-label"><input id="fleet-stamp-notification" type="checkbox">发送通知</label>
         </div>
         <div id="fleet-stamp-pick-row" class="dp-row" hidden>
           <span class="muted">指定集章</span>
           <select id="fleet-stamp-rally"><option value="">— 自动挑（按上面的规则）—</option></select>
           <button id="btn-stamp-refresh" class="btn tiny">拉取列表</button>
         </div>
+        <div id="fleet-stamp-end-row" class="dp-row" hidden><label>结束方式 <select id="fleet-stamp-end"><option value="status">按完成状态（Timer 为上限）</option><option value="timer">按 Timer 运行</option></select></label><span class="muted">最长时间沿用本页挂机分钟数；奖励进度未知时继续盖章并复查。</span></div>
         <div id="fleet-stamp-hint-row" class="dp-row" hidden>
           <span id="fleet-stamp-hint" class="muted"></span>
         </div>
@@ -879,7 +910,14 @@
           <section class="anchor-plan-box" data-anchor-slot="primary">
             <div class="anchor-plan-title">主大号独立方案</div>
             <div class="muted anchor-plan-note">只应用于上方选中的“主大号”，任务、顺序和 Bundle 均与副大号分开保存。导入 Bundle 只保存配置，不会自动勾选任务或改变顺序。</div>
-            <div class="anchor-bundle-box">
+            <div class="role-preset-toolbar">
+              <label>使用已保存预设<select id="fleet-role-primary-preset"><option value="">本页单独设置</option></select></label>
+              <button id="fleet-role-primary-refresh" type="button" class="btn tiny">刷新列表</button>
+              <button id="fleet-role-primary-edit" type="button" class="btn tiny" hidden>载入编辑</button>
+              <button id="fleet-role-primary-save" type="button" class="btn tiny">另存为角色预设</button>
+              <button id="fleet-role-primary-update" type="button" class="btn tiny" hidden>更新共享预设</button>
+            </div><p id="fleet-role-primary-hint" class="muted role-preset-hint"></p>
+            <div id="fleet-role-primary-local"><div class="anchor-bundle-box">
               <div class="dp-row">
                 <span class="muted">主大号 Bundle</span><span class="spacer"></span>
                 <button id="btn-anchor-primary-bundle-file" type="button" class="btn tiny">选择文件…</button>
@@ -905,13 +943,20 @@
             </div>
             <div class="dp-row"><span class="muted">主大号任务（可多选，↑↓ 调顺序）</span></div>
             <div id="fleet-anchor-primary-tasks" class="task-grid"></div>
-            <div id="fleet-anchor-primary-presets" class="preset-rows"></div>
+            <div id="fleet-anchor-primary-presets" class="preset-rows"></div></div>
           </section>
 
           <section class="anchor-plan-box" data-anchor-slot="secondary">
             <div class="anchor-plan-title">副大号独立方案</div>
             <div class="muted anchor-plan-note">只应用于上方选中的“副大号”，不会读取主大号 Bundle 或任务顺序。导入 Bundle 只保存配置，不会自动勾选任务或改变顺序。</div>
-            <div class="anchor-bundle-box">
+            <div class="role-preset-toolbar">
+              <label>使用已保存预设<select id="fleet-role-secondary-preset"><option value="">本页单独设置</option></select></label>
+              <button id="fleet-role-secondary-refresh" type="button" class="btn tiny">刷新列表</button>
+              <button id="fleet-role-secondary-edit" type="button" class="btn tiny" hidden>载入编辑</button>
+              <button id="fleet-role-secondary-save" type="button" class="btn tiny">另存为角色预设</button>
+              <button id="fleet-role-secondary-update" type="button" class="btn tiny" hidden>更新共享预设</button>
+            </div><p id="fleet-role-secondary-hint" class="muted role-preset-hint"></p>
+            <div id="fleet-role-secondary-local"><div class="anchor-bundle-box">
               <div class="dp-row">
                 <span class="muted">副大号 Bundle</span><span class="spacer"></span>
                 <button id="btn-anchor-secondary-bundle-file" type="button" class="btn tiny">选择文件…</button>
@@ -937,7 +982,7 @@
             </div>
             <div class="dp-row"><span class="muted">副大号任务（可多选，↑↓ 调顺序）</span></div>
             <div id="fleet-anchor-secondary-tasks" class="task-grid"></div>
-            <div id="fleet-anchor-secondary-presets" class="preset-rows"></div>
+            <div id="fleet-anchor-secondary-presets" class="preset-rows"></div></div>
           </section>
         </div>
 
@@ -1012,6 +1057,7 @@
             <input type="radio" name="fleet-pool" value="selected">只用当前选中（<span id="fleet-pool-selected-n">0</span> 个）
           </label>
           <label class="radio"><input type="radio" name="fleet-pool" value="range">序号范围</label>
+          <label>执行顺序 <select id="fleet-account-order"><option value="forward">正序</option><option value="reverse">倒序</option></select></label>
         </div>
 
         <div id="fleet-range-row" class="dp-row" hidden>
