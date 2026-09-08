@@ -404,8 +404,10 @@ let hydrated = false;
 async function loadState({ viaRefresh = false } = {}) {
   const btn = $('btn-refresh');
   btn.disabled = true;
+  if(viaRefresh)document.dispatchEvent(new CustomEvent('pokefleet:refresh',{detail:{state:'loading'}}));
   const resp = await send({ cmd: viaRefresh ? 'refresh' : 'getState' });
   btn.disabled = false;
+  if(viaRefresh)document.dispatchEvent(new CustomEvent('pokefleet:refresh',{detail:{state:resp.ok?'success':'error',at:Date.now(),error:resp.error}}));
 
   if (!resp.ok) {
     toast(`获取状态失败：${resp.error}`);

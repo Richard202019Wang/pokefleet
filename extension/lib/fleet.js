@@ -3767,7 +3767,7 @@ async function tickStampTasks(fleet, tasks, remain) {
       fleet=checked.fleet;const picked=checked.decision;
       if(checked.waiting)continue;
       if (picked.error) {
-        if(groupAuto){const group=await switchGroupStamp(fleet,tasks,task,policy,{text:picked.error,temporary:picked.temporary});fleet=group.fleet;return result(false);}
+        if(groupAuto){const group=await switchGroupStamp(fleet,tasks,task,policy,{text:picked.error,temporary:picked.temporary});fleet=group.fleet;return group.error?{fleet,error:group.error}:result(false);}
         if (fleet.cfg.onBatchFailure !== 'skip') return { fleet, error: picked.error };
         // Never retire an active task without stopping it; cleanup still owns it.
         fleet=await stopStampTask(fleet,task);
@@ -4244,6 +4244,9 @@ async function runTeardown(fleet, { dedicatedStop = false } = {}) {
 /** teardown phase：执行收队后进 gap，批次计数在这里归账。 */
 async function phaseTeardown(fleet) {
   const { leaked, leakedIds = [], verified } = await runTeardown(fleet);
+  // Keep the display's final online count tied to the actual cleanup readback.
+  // This snapshot does not change cleanup gates or task ownership.
+  if(verified)fleet={...fleet,batch:{...fleet.batch,cleanupSnapshot:{at:Date.now(),ids:leakedIds}}};
 
   // 状态接口读不回来时，“没看见残留”不等于“已经干净”。这里必须停在 teardown
   // 继续复核，不能带着未知状态推进下一批或释放全局互斥锁。

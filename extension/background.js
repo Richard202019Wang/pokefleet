@@ -2002,7 +2002,8 @@ const handlers = {
     const lines = await readLog();
     const head = `PokeFleet 运行日志导出\n导出时间：${new Date().toLocaleString('zh-CN')}\n共 ${lines.length} 条\n${'='.repeat(50)}\n`;
     const body = lines.map((l) => {
-      const t = l.at ? new Date(l.at).toLocaleString('zh-CN', { hour12: false }) : '';
+      const stamp = l.ts ?? l.at;
+      const t = stamp ? new Date(stamp).toLocaleString('zh-CN', { hour12: false }) : '';
       return `${t} [${l.level ?? 'info'}] ${l.text ?? ''}`;
     }).join('\n');
     return { filename: `pokefleet-log-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '')}.txt`, content: head + body };

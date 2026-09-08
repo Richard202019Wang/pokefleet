@@ -12,6 +12,14 @@ captured.batch.stampRows={1:{cid:1,state:'active',reason:'盖章 3/8',checkedAt:
 assert.equal(projectFleetAccounts(captured,2001).rows[0].reason,'盖章 3/8');
 captured.batch.stampRows[1]={cid:1,state:'done',reason:'盖章 8/8',checkedAt:2001};
 assert.equal(projectFleetAccounts(captured,2002).rows[0].state,'done');
+captured.batch.taskOwners['8']=1;
+const mixed=captureFleetTasks(captured,[{id:8,credential_id:1,type:'raider',status:'running',progress:{message:'Battle in progress...'}}],2002);
+assert.equal(projectFleetAccounts(mixed,2003).rows[0].state,'active','finished stamps cannot hide another active task');
+const cleaned={...captured,state:'done',phase:'gap',batch:{...captured.batch,cleanupSnapshot:{at:2500,ids:[]}}};
+assert.equal(projectFleetAccounts(cleaned,2501).rows[0].state,'offline');
+assert.equal(projectFleetAccounts(cleaned,2501).onlineCount,0);
+cleaned.batch.cleanupSnapshot.ids=[1];
+assert.equal(projectFleetAccounts(cleaned,2501).rows[0].state,'error','verified cleanup leftovers stay visible');
 captured.phase='teardown';assert.equal(projectFleetAccounts(captured).rows[0].state,'stopping');
 captured.state='stopped';assert.equal(projectFleetAccounts(captured).rows[0].state,'unknown');
 captured.teardownDone=true;assert.equal(projectFleetAccounts(captured).rows[0].state,'offline');

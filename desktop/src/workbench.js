@@ -90,6 +90,11 @@ export function installWorkbench() {
   const actions=form.querySelector('.fleet-actions');
   const footer=el('span','plan-footer-summary');footer.id='plan-footer-summary';actions.prepend(footer);
   form.insertBefore(stepbar,actions);form.insertBefore(workspace,actions);
+  // Navigation and actions own real space outside the only scrolling region.
+  // No negative sticky offsets and no scroll-under controls.
+  const scroll=el('div','plan-scroll');scroll.id='plan-scroll';
+  for(const child of [...form.children])if(child!==stepbar&&child!==actions)scroll.append(child);
+  form.replaceChildren(stepbar,scroll,actions);
   $('plan-summary-check').onclick=()=>$('btn-fleet-start').click();
   const saved=sessionStorage.getItem('pf-plan-step');stepbar.querySelector(`[data-plan-step="${saved}"]`)?.click();
   const updateSummary=()=>{

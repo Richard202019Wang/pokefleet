@@ -161,7 +161,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
   function releaseUpdate(){if(!closingForUpdate)return;closingForUpdate=false;quitting=false;for(const [profile,entry] of engines)if(entry.ready)scheduler.enable(profile);}
   const fakeUpdates=TEST_MODE&&process.env.POKEFLEET_FAKE_UPDATES==='1';
   const updateConfig=require('../package.json').pokefleetUpdates??{};
-  updates=new UpdateService({updater:fakeUpdates?new (require('../test/fake-updater.cjs'))():TEST_MODE?null:process.platform==='darwin'&&updateConfig.macSigned!==true?new DmgUpdater():require('electron-updater').autoUpdater,packaged:fakeUpdates||app.isPackaged,platform:process.platform,
+  updates=new UpdateService({updater:fakeUpdates?new (require('../test/fake-updater.cjs'))():TEST_MODE?null:process.platform==='darwin'&&updateConfig.macSigned!==true?new DmgUpdater():require('electron-updater').autoUpdater,packaged:fakeUpdates||app.isPackaged,platform:fakeUpdates&&process.platform==='linux'?'win32':process.platform,
    config:fakeUpdates?{repository:'qa/releases',macSigned:process.env.POKEFLEET_FAKE_DMG!=='1'}:updateConfig,version:app.getVersion(),logFile:path.join(app.getPath('userData'),'logs','updater.log'),
    openInstaller:async file=>{
     if(!file||path.extname(file).toLowerCase()!=='.dmg'||!fs.existsSync(file))throw new Error('下载的 DMG 已被移动或删除，请重新检查下载。');

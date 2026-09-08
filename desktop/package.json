@@ -1,9 +1,9 @@
 {
   "name": "pokefleet-desktop",
   "productName": "PokeFleet Desktop",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "private": true,
-  "description": "PokeFleet desktop workspace, bounded battle finish and live dashboard core v1.13.2",
+  "description": "PokeFleet desktop workspace, resilient stamp lifecycle and live account status core v1.13.3",
   "author": "Richard",
   "license": "UNLICENSED",
   "main": "src/main.cjs",

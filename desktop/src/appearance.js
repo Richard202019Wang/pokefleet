@@ -5,7 +5,8 @@ function apply(next){
   const resolved=mode==='system'?(media.matches?'dark':'light'):mode;
   document.documentElement.dataset.theme=resolved;
   document.documentElement.dataset.appearance=mode;
-  for(const id of ['btn-theme','theme','desktop-theme']){const button=document.getElementById(id);if(button){button.textContent=resolved==='dark'?'☾':'☀';button.title='切换明亮 / 深色；跟随系统可在桌面设置中选择';button.setAttribute('aria-label',button.title);}}
+  for(const id of ['btn-theme','theme','desktop-theme']){const button=document.getElementById(id);if(button){if(!button.classList.contains('utility-action'))button.textContent=resolved==='dark'?'☾':'☀';button.title=button.classList.contains('utility-action')?'外观：明亮、深色或跟随系统':'切换明亮 / 深色；跟随系统可在桌面设置中选择';button.setAttribute('aria-label',button.title);}}
+  document.dispatchEvent(new CustomEvent('pokefleet:appearance',{detail:{mode,resolved}}));
   const picker=document.getElementById('appearance-mode');if(picker)picker.value=mode;
 }
 async function set(next){await pfDesktop.call('appearance.set',{mode:next});apply(next);}

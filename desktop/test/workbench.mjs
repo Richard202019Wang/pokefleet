@@ -48,6 +48,11 @@ export async function verifyWorkbench(page,qa){
   await page.locator('#config-assistant-generate').click();
   await page.waitForFunction(()=>document.querySelector('#config-assistant-error').textContent.includes('暂不理解'));
   assert.equal(await page.locator('.config-preview').count(),0);
+  assert.match(await page.locator('.quick-config-recognized').innerText(),/20/,'recognized fields remain visible when another clause is unsupported');
+  await page.locator('#config-assistant-text').fill('账号1-3，正序，车头模式运行盖章，没盖完的都盖章');
+  await page.locator('#config-assistant-generate').click();await page.locator('.config-preview').waitFor();
+  assert.match(await page.locator('.quick-config-recognized').innerText(),/集章|盖满/);
+  await page.locator('.config-preview [data-cancel]').click();
   const state=await page.evaluate(()=>chrome.runtime.sendMessage({cmd:'getState'}));assert.equal(state.data.sessions.length,0,'configuration fill does not log in game accounts');
   const before=await page.evaluate(()=>chrome.runtime.sendMessage({cmd:'getFleet'}));
   await page.locator('#btn-fleet-start').click();await page.locator('.start-dialog').waitFor();

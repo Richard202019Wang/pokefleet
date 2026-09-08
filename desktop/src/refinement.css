@@ -1,0 +1,102 @@
+/* Workspace chrome only. LPM Pokémon thumbnails, backgrounds and badges remain
+   wholly owned by core/inventory/styles.css and its original asset renderer. */
+.pf-icon{width:20px;height:20px;flex:none;vertical-align:middle}
+.desktop-brand-mark .pf-icon{width:32px;height:32px;stroke-width:1.5}
+.desktop-page .desktop-brand-mark,.desktop-page .desktop-login-mark{border-radius:50%;background:linear-gradient(160deg,#ec626d 0 43%,#253750 44% 52%,#f4f8fe 53%);color:#fff;box-shadow:0 0 0 4px var(--desktop-panel),0 5px 18px #2446741a}
+.desktop-page .desktop-login-mark{width:44px;height:44px}.desktop-login-mark .pf-icon{width:30px;height:30px;filter:drop-shadow(0 1px 1px #273649)}
+.desktop-page .desktop-brand-mark svg{filter:drop-shadow(0 1px 1px #273649);width:29px;height:29px}
+.desktop-page button:focus-visible,.desktop-page [role=button]:focus-visible,.desktop-page summary:focus-visible{outline:3px solid color-mix(in srgb,var(--desktop-accent) 50%,transparent);outline-offset:3px}
+.desktop-console #topbar.utility-header{height:76px;min-height:76px;padding:8px 24px 19px;gap:12px;overflow:visible}
+.desktop-console:has(.utility-header){grid-template-rows:76px minmax(0,1fr)}
+.desktop-console #view-login{scrollbar-gutter:stable both-edges}
+.desktop-console .utility-header #user-info{min-width:0;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+.utility-header #app-title{white-space:nowrap;flex:none}
+.utility-tools,.utility-main{display:flex;align-items:center;gap:7px;min-width:0}
+.utility-tools{margin-left:auto;flex:none}
+.desktop-console .utility-action{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:38px;min-height:38px;border:1px solid var(--desktop-line);border-radius:9px;background:var(--desktop-soft);padding:0 11px;color:var(--desktop-text);font-family:inherit;font-size:12px;font-weight:500;line-height:1.2;cursor:pointer;white-space:nowrap;box-shadow:0 2px 4px #152b4510}
+.desktop-console .utility-action:hover{background:var(--desktop-tint);border-color:var(--desktop-accent)}
+.desktop-console .utility-action:disabled{cursor:wait;opacity:.65}
+.utility-action .pf-icon{width:18px;height:18px;color:var(--desktop-muted)}
+.utility-action #keep-count{color:var(--desktop-accent);font-weight:650;font-variant-numeric:tabular-nums}
+.desktop-console #btn-refresh.utility-action{border-color:var(--desktop-accent);color:var(--desktop-accent);background:var(--desktop-tint)}
+.desktop-console #btn-refresh .pf-icon{color:inherit}
+.utility-status{position:absolute;right:24px;bottom:3px;max-width:65%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--desktop-muted);font-size:10px;line-height:15px;font-variant-numeric:tabular-nums}
+.utility-status[data-state=error]{color:var(--live-amber)}
+.utility-overflow,.utility-appearance{position:absolute;right:24px;top:calc(100% - 5px);padding:10px;min-width:210px;max-width:calc(100vw - 36px);border:1px solid var(--desktop-line);border-radius:14px;background:var(--desktop-panel);box-shadow:0 15px 45px #0b214733;z-index:90}
+.utility-overflow .utility-action{width:100%;justify-content:flex-start;border:0;background:transparent;box-shadow:none;margin:3px 0}
+.utility-appearance{width:300px;padding:18px}
+.utility-appearance>strong{display:block;font-size:14px;margin-bottom:15px}
+.utility-appearance>p{font-size:11px;color:var(--desktop-muted);margin:13px 0 0}
+.appearance-choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.appearance-choice{display:flex;flex-direction:column;align-items:center;gap:9px;padding:13px 4px;border:1px solid var(--desktop-line);border-radius:9px;background:var(--desktop-soft);font:inherit;font-size:12px;color:var(--desktop-text);cursor:pointer}
+.appearance-choice[aria-pressed=true]{background:var(--desktop-tint);border-color:var(--desktop-accent);color:var(--desktop-accent)}
+.utility-tabs{display:flex;gap:6px;padding:4px;margin:14px 0 18px;background:var(--desktop-soft);border-radius:10px;border:1px solid var(--desktop-line)}
+.utility-tab{flex:1;padding:10px;border:0;border-radius:7px;background:transparent;color:var(--desktop-muted);font:inherit;cursor:pointer}
+.utility-tab[aria-current=page]{background:var(--desktop-panel);color:var(--desktop-accent);box-shadow:0 2px 6px #20375516}
+.desktop-console .pop-panel{top:83px;right:22px;padding:24px;border-radius:16px;border:1px solid var(--desktop-line);background:var(--desktop-panel);color:var(--desktop-text);box-shadow:0 20px 70px #10223840;max-height:calc(100vh - 108px);overflow:auto;overscroll-behavior:contain}
+.desktop-console .pop-panel h4{font-size:18px;margin:0 0 14px}
+.desktop-console .pop-panel .hint{font-size:12px;line-height:1.7;color:var(--desktop-muted)}
+.desktop-console .pop-panel .notify-channel-box{border:1px solid var(--desktop-line);border-radius:12px;background:var(--desktop-soft)}
+.desktop-console .pop-panel .actions{position:static;margin-top:18px}
+.desktop-console #tab-fleet{display:flex;flex-direction:column;overflow:hidden;min-height:0;padding:20px 24px 0}
+.desktop-console #tab-fleet>.desktop-page-heading{flex:none;margin-bottom:10px}
+.desktop-console #tab-fleet>.toolbar{flex:none;line-height:1.5;margin-bottom:8px}
+.desktop-console #fleet-form{display:flex;flex-direction:column;align-items:stretch;flex:1;min-height:0;gap:0;margin:0;overflow:hidden}
+.desktop-console .plan-steps{position:static;flex:none;top:auto;z-index:auto;padding:8px 0 14px;margin:0;border-radius:0;background:transparent;gap:10px}
+.desktop-console .plan-steps button{min-height:48px;padding:10px 12px;gap:9px}
+.desktop-console .plan-steps button span{display:grid;place-content:center;border-radius:50%;width:23px;height:23px;background:var(--desktop-soft);font-size:10px}
+.desktop-console .plan-steps button[aria-selected=true] span{background:var(--desktop-accent);color:white}
+.desktop-console .plan-steps button b{white-space:normal;line-height:1.4;text-align:left;font-size:12px}
+.desktop-console .plan-scroll{overflow:auto;overscroll-behavior:contain;min-height:0;flex:1;padding:2px 6px 22px 0;scrollbar-gutter:stable}
+.desktop-console .plan-workspace{gap:18px;align-items:start}
+.desktop-console .plan-summary{position:sticky;top:0;z-index:1;max-height:none}
+.desktop-console .fleet-actions{position:static;bottom:auto;flex:none;z-index:auto;padding:12px 0;margin:0;background:var(--desktop-bg);border-top:1px solid var(--desktop-line)}
+.desktop-console .workbench-card{border-radius:16px;padding:22px;margin-bottom:16px}
+.desktop-console .workbench-card h3{font-size:15px}
+.desktop-console .workbench-card .row,.desktop-console .workbench-card .dp-row{flex-wrap:wrap;row-gap:12px;min-width:0}
+.desktop-console .workbench-card input:not([type=checkbox]):not([type=radio]),.desktop-console .workbench-card select{max-width:100%;min-width:0}
+.desktop-console .workbench-card .hint,.desktop-console .control-help{line-height:1.7;overflow-wrap:anywhere}
+.desktop-console #config-assistant{margin:0 0 15px;border-radius:14px;background:var(--desktop-panel);padding:16px 18px;border:1px solid var(--desktop-line)}
+.desktop-console #config-assistant>summary{font-size:14px}
+.desktop-console #config-assistant-text{height:86px;min-height:70px;max-height:220px;line-height:1.6}
+.quick-config-examples{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0}
+.quick-config-examples button{font:inherit;font-size:11px;border-radius:16px;padding:6px 11px;background:var(--desktop-soft);border:1px solid var(--desktop-line);color:var(--desktop-muted);cursor:pointer}
+.quick-config-examples button:hover{color:var(--desktop-accent);border-color:var(--desktop-accent)}
+.quick-config-recognized{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px}
+.quick-config-recognized span{padding:5px 9px;border-radius:7px;background:var(--desktop-tint);color:var(--desktop-accent);font-size:12px;overflow-wrap:anywhere}
+.quick-config-recognized:empty{display:none}
+.desktop-console #config-assistant-error{font-size:12px;line-height:1.7;overflow-wrap:anywhere}
+.live-section-heading{align-items:flex-start;gap:12px}
+.live-section-heading .muted{text-align:right;line-height:1.6}
+.live-tiles{grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px;max-height:540px}
+.account-tile{border-radius:11px;border-top:3px solid color-mix(in srgb,var(--state) 45%,var(--desktop-line));transition:border-color .2s,background .2s}
+.account-tile summary{padding:11px 9px;gap:7px}
+.account-name{font-size:12px;font-variant-numeric:tabular-nums;letter-spacing:-.2px;direction:rtl;text-align:center}
+.account-progress{font-size:10px;line-height:1.5;color:var(--desktop-muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:30px;overflow-wrap:anywhere}
+.account-tile[data-state=online],.account-tile[data-state=following]{--state:var(--live-green)}
+.account-tile[data-state=active],.account-tile[data-state=connecting],.account-tile[data-state=dispatching],.account-tile[data-state=forming]{--state:var(--desktop-accent)}
+.account-tile[data-state=retry],.account-tile[data-state=recovering],.account-tile[data-state=stopping]{--state:var(--live-amber)}
+.account-tile[data-state=offline]{--state:var(--desktop-muted)}
+.account-tile[open]{grid-column:span 2;background:var(--desktop-panel)}
+.account-detail{padding:10px;line-height:1.7;white-space:pre-wrap}
+.live-timeline{justify-content:flex-start;gap:22px;padding:24px 16px;align-self:start}
+.live-timeline li{position:relative;padding-left:22px;font-size:12px;color:var(--desktop-muted)}
+.live-timeline li::before{content:'';position:absolute;width:9px;height:9px;border-radius:50%;border:2px solid var(--desktop-line);background:var(--desktop-panel);left:0;top:13px}
+.live-timeline li[data-complete=true]::before{background:var(--live-green);border-color:var(--live-green)}
+.live-timeline li[data-current=true]{color:var(--desktop-accent);font-weight:650}
+.live-timeline li[data-current=true]::before{background:var(--desktop-accent);border-color:var(--desktop-accent);box-shadow:0 0 0 4px var(--desktop-tint)}
+.live-timeline li[data-skipped=true]::before{background:var(--desktop-panel);border-style:dashed}
+.desktop-settings .settings-tabs,.desktop-inventory main>nav{padding:6px;gap:6px;border-radius:13px;background:var(--desktop-panel);border:1px solid var(--desktop-line)}
+.desktop-settings .settings-tabs button,.desktop-inventory main>nav button{min-height:38px;border-radius:9px}
+.desktop-settings .settings-tabs button[aria-current=page]{background:var(--desktop-tint);color:var(--desktop-accent)}
+.desktop-settings .settings-grid>section{padding:26px;border-radius:17px;border-top:1px solid var(--desktop-line)}
+.desktop-settings .settings-grid h2{font-size:18px;margin-bottom:16px}
+.desktop-settings .settings-grid p{font-size:13px;line-height:1.8}
+.desktop-inventory .hero{gap:14px;margin:20px 0}
+.desktop-inventory .hero>div{border-radius:14px;border:1px solid var(--desktop-line);background:var(--desktop-panel);padding:18px}
+.desktop-inventory .panel>h2{font-size:18px;margin-bottom:18px}
+.desktop-inventory .finder-primary{gap:10px;margin-bottom:12px}
+@media(max-width:1100px){.desktop-console #tab-fleet{padding:14px 16px 0}.desktop-console .plan-workspace{grid-template-columns:minmax(0,1fr)}.desktop-console .plan-summary{display:none}.desktop-console .utility-header{padding-left:16px;padding-right:16px}.desktop-console .utility-header #user-info{max-width:210px}.utility-tools{gap:4px}.live-tiles{grid-template-columns:repeat(auto-fill,minmax(108px,1fr))}}
+@media(max-width:850px){.desktop-console .plan-steps{gap:5px}.desktop-console .plan-steps button{padding:8px 5px;gap:5px}.desktop-console .plan-steps button span{display:none}.desktop-console .utility-action{padding:0 9px}.desktop-console .utility-header #user-info{max-width:150px}.desktop-console .workbench-card{padding:16px}.live-timeline{gap:16px}.account-tile[open]{grid-column:span 2}}
+@media(prefers-reduced-motion:reduce){.account-tile{transition:none}}
+@media(max-height:720px){.desktop-console #tab-fleet>.desktop-page-heading{display:none}.desktop-console #tab-fleet{padding-top:10px}.desktop-console .plan-steps{padding-bottom:10px}.desktop-console .fleet-actions{padding:8px 0}.desktop-sidebar{padding-top:16px}.desktop-brand{margin-bottom:18px}.desktop-navigation button{min-height:35px;padding-top:6px;padding-bottom:6px}.desktop-separate-window{margin-top:10px}}

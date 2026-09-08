@@ -2,6 +2,8 @@ import './renderer-adapter.js';
 import { installWorkspaces } from './workspaces.js';
 import { installWorkbench, finishWorkbenchSetup, organizeSettings, organizeWarehouse, compactExplanations } from './workbench.js';
 import { bindAppearance } from './appearance.js';
+import { installUtilityToolbar } from './utility-toolbar.js';
+import { icon } from './ui-icons.js';
 
 const page = document.body.dataset.desktopPage;
 const detachedInventory = new URL(location.href).searchParams.get('detached') === 'inventory';
@@ -20,6 +22,7 @@ sidebar.innerHTML = `<div class="desktop-brand"><span class="desktop-brand-mark"
   <nav class="desktop-navigation" aria-label="桌面导航">${Object.entries(labels).map(([key, label]) => `<button type="button" data-open="${key}"${consoleTabs[key]?` data-console="${consoleTabs[key]}"`:""}${key === page ? ' aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${icons[key]}</svg><span>${label}</span></button>`).join('')}</nav>
   <div class="desktop-sidebar-bottom"><div class="desktop-engine"><i aria-hidden="true"></i><span id="desktop-engine-state">正在连接后台</span></div><p>关闭窗口后继续运行<br>退出请使用应用菜单</p><span id="desktop-version">PokeFleet Desktop</span></div>`;
 document.body.prepend(sidebar);
+sidebar.querySelector('.desktop-brand-mark').innerHTML=icon('ball');
 document.querySelectorAll('[data-open]').forEach(button => button.addEventListener('click', () => {
   const tab=consoleTabs[button.dataset.open];
   if(tab&&page==='console'){document.querySelector(`#tabs [data-tab="${tab}"]`)?.click();return;}
@@ -38,12 +41,13 @@ if (page === 'console') {
   login.querySelector('h2').textContent = '登录你的工作空间';
   login.querySelector('p').textContent = '使用 LivePokemap 站点账号继续';
   const mark = document.createElement('span');
-  mark.className = 'desktop-login-mark'; mark.textContent = 'P'; mark.setAttribute('aria-hidden', 'true'); login.prepend(mark);
+  mark.className = 'desktop-login-mark'; mark.innerHTML = icon('ball'); mark.setAttribute('aria-hidden', 'true'); login.prepend(mark);
   const note = document.createElement('p'); note.className = 'desktop-login-note'; note.textContent = '登录信息加密保存在本机'; login.append(note);
   for (const [id, name] of [['btn-diag', '诊断'], ['btn-notify', '登录与通知']]) {
     const button = document.querySelector('#' + id); button.textContent = name; button.classList.add('desktop-text-action');
   }
   installWorkbench();
+  installUtilityToolbar();
 }
 if(page==='inventory')organizeWarehouse();
 const separate = document.createElement('button');

@@ -1,6 +1,6 @@
 import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import assert from 'node:assert/strict';import {spawn} from 'node:child_process';import {createRequire} from 'node:module';import {fileURLToPath} from 'node:url';
 import {verifyWorkbench} from './workbench.mjs';
-import {verifyLoginLayout,verifyConsoleLayout,verifySecondaryLayout} from './layout.mjs';
+import {verifyLoginLayout,verifyConsoleLayout,verifySecondaryLayout,verifyUtilityLayout} from './layout.mjs';
 const require=createRequire(import.meta.url);const {_electron:electron}=require('playwright-core');
 const root=path.resolve(fileURLToPath(new URL('..',import.meta.url))),data=fs.mkdtempSync(path.join(os.tmpdir(),'pf-electron-')),display=150+Math.floor(Math.random()*300);let x,app;
 fs.mkdirSync(path.join(root,'qa'),{recursive:true});
@@ -39,6 +39,7 @@ try{
  await ui.screenshot({path:path.join(root,'qa/desktop-console.png')});
  await verifyWorkbench(ui,path.join(root,'qa'));
  await verifyConsoleLayout(app,ui,path.join(root,'qa'));
+ await verifyUtilityLayout(app,ui,path.join(root,'qa'));
  await ui.evaluate(()=>chrome.storage.local.set({qa:42}));await ui.reload();assert.equal(await ui.evaluate(async()=>(await chrome.storage.local.get('qa')).qa),42);
  const blocked=await ui.evaluate(async()=>{try{await pfDesktop.fetch({id:'test',url:'https://play.livepokemap.com/api/auth/login',method:'POST',body:'{}'});return false;}catch{return true;}});assert.equal(blocked,true);
  const workspaceId=await app.evaluate(()=>global.__pfTest.getConsole().id);
@@ -59,7 +60,7 @@ try{
  await verifySecondaryLayout(app,settingsWindow,path.join(root,'qa'),'settings');
  assert.ok((await settingsWindow.locator('#installed-version').textContent()).includes(status.version));
  await settingsWindow.locator('#update-check').click();
- await settingsWindow.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('0.3.2'));
+ await settingsWindow.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('0.99.0'));
  assert.equal(await settingsWindow.locator('#update-download').isVisible(),true);
  await settingsWindow.locator('#update-download').click();
  await settingsWindow.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('下载完成'));
@@ -111,10 +112,26 @@ try{
  await ui.evaluate(()=>document.querySelector('#tabs [data-tab="run"]').click());
  await ui.locator('#live-dashboard').waitFor();
  assert.equal(await ui.locator('#live-dashboard .account-tile').count(),1);
+ assert.notEqual(await ui.locator('#live-dashboard .account-state').innerText(),'待执行','non-battle monitor runs expose actual lifecycle state');
+ const dynamic=await ui.evaluate(original=>{
+   const board=document.querySelector('#live-dashboard'),f=structuredClone(original);f.battleProgress=null;
+   const row={cid:f.batch.accounts[0].id,checkedAt:Date.now(),state:'active',reason:'盖章 2/8',rallyId:'qa-nagasaki',name:'QA 集章'};
+   f.accountProgress={rows:[row],onlineCount:1,checkedAt:row.checkedAt};f.phase='soak';
+   const render=()=>document.dispatchEvent(new CustomEvent('pokefleet:fleet',{detail:f}));render();
+   const tile=board.querySelector('.account-tile');tile.open=true;
+   row.state='retry';row.reason='等待活动列表更新，稍后复查';render();
+   const retry=tile.dataset.state==='retry'&&tile.open&&tile===board.querySelector('.account-tile');
+   row.state='done';row.reason='奖励目标已完成';render();
+   const done=tile.dataset.state==='done'&&board.querySelector('.metric-done strong').textContent==='1/1';
+   f.phase='teardown';row.state='stopping';render();
+   const phase=board.querySelector('[data-current="true"]').dataset.phase;
+   return {retry,done,phase};
+ },beforeCrash);
+ assert.deepEqual(dynamic,{retry:true,done:true,phase:'teardown'});
  await ui.screenshot({path:path.join(root,'qa/live-run.png')});
  // Twenty-account projection fixture; never dispatches or changes the engine.
  await ui.evaluate(original=>{
-   const f=structuredClone(original);f.taskSummary='Raid · 界面测试数据';f.cursor=20;f.poolTotal=100;f.batch.size=20;f.batch.activatedCount=20;
+   const f=structuredClone(original);delete f.accountProgress;f.taskSummary='Raid · 界面测试数据';f.cursor=20;f.poolTotal=100;f.batch.size=20;f.batch.activatedCount=20;
    f.batch.accounts=Array.from({length:20},(_,i)=>({id:i+1,index:i+1,label:'QA '+String(i+1).padStart(2,'0'),display:'测试账号 '+(i+1)}));
    f.battleProgress={type:'raider',done:15,total:20,required:20,battling:3,catching:2,active:5,unknown:0,errors:0,checkCount:12,lastSuccessAt:Date.now(),tail:{deadline:Date.now()+120000,targets:[16,17,18,19,20].map(cid=>({cid,released:false}))},rows:f.batch.accounts.map((a,i)=>({cid:a.id,taskId:String(a.id),state:i<15?'done':'active',activity:i<15?'settled':i<18?'battle':'catching',reason:i<15?'Paused':i<18?'Battle in progress...':'Catching raid boss...'}))};
    document.dispatchEvent(new CustomEvent('pokefleet:fleet',{detail:f}));
@@ -199,7 +216,7 @@ try{
  console.log('Full application restart: SQLite settings and inventory retained PASS');
  if(process.platform==='darwin'){
   await reopened.locator('[data-open="settings"]').click();await reopened.waitForURL('**/desktop.html');
-  await reopened.locator('[data-settings-tab="update"]').click();await reopened.locator('#update-check').click();await reopened.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('0.3.2'));
+  await reopened.locator('[data-settings-tab="update"]').click();await reopened.locator('#update-check').click();await reopened.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('0.99.0'));
   await reopened.locator('#update-download').click();await reopened.waitForFunction(()=>document.querySelector('#update-state').textContent.includes('下载完成'));
   assert.equal(await reopened.locator('#update-install').isVisible(),false);
   assert.equal(await reopened.locator('#update-open').isVisible(),true);
@@ -207,4 +224,4 @@ try{
  }
 
  await quitApplication();
-}catch(error){console.error(error);throw error;}finally{if(app)app.process().kill('SIGKILL');x?.kill();}
+}catch(error){if(app)for(const [i,w]of (await app.windows()).entries())if(!w.url().includes('engine.html'))await w.screenshot({path:path.join(root,'qa',`failure-${i}.png`),timeout:5000}).catch(()=>{});console.error(error);throw error;}finally{if(app)app.process().kill('SIGKILL');x?.kill();}

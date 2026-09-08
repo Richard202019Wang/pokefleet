@@ -1,22 +1,22 @@
 const $=id=>document.getElementById(id);
 const node=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;};
 const phaseNames={connect:'上号',await_window:'待开工',onboard:'初始化',candy:'喂糖果',tether:'编队',dispatch:'派发',soak:'执行',teardown:'下号',gap:'换批'};
-const stateNames={done:'已满足',battle:'战斗中',catching:'抓奖励',active:'进行中',error:'异常',unknown:'待确认',waiting:'待执行'};
+const stateNames={done:'已满足',battle:'战斗中',catching:'抓奖励',active:'进行中',error:'异常',unknown:'待确认',waiting:'待执行',connecting:'上号中',online:'已上线',initializing:'初始化',forming:'编队中',dispatching:'派发中',following:'跟随中',retry:'待复查',recovering:'恢复中',stopping:'收队中',offline:'已下线'};
 const glyphs={online:'◎',done:'✓',battle:'⚔',catching:'◇'};
 const terminal=new Set(['done','stopped','error']);
 export function createLiveBoard(host,{compact=false}={}){
   host.classList.add('live-board');if(compact)host.classList.add('compact-board');
   const heading=node('div','live-heading'),title=node('h2',null,'本批运行'),phase=node('span','live-phase','准备就绪');heading.append(title,phase);
-  const metrics=node('div','live-metrics'),values={};
+  const metrics=node('div','live-metrics'),values={},metricLabels={};
   for(const [key,label]of [['online','在线'],['done','已满足'],['battle','战斗中'],['catching','抓奖励']]){
-    const card=node('div','live-metric metric-'+key);card.append(node('span','metric-icon',glyphs[key]));const copy=node('div');values[key]=node('strong',null,'—');copy.append(node('span',null,label),values[key]);card.append(copy);metrics.append(card);
+    const card=node('div','live-metric metric-'+key);card.append(node('span','metric-icon',glyphs[key]));const copy=node('div');values[key]=node('strong',null,'—');metricLabels[key]=node('span',null,label);copy.append(metricLabels[key],values[key]);card.append(copy);metrics.append(card);
   }
   const pool=node('div','live-pool'),poolText=node('span'),progress=node('progress');progress.max=100;pool.append(node('span',null,'账号池已处理'),poolText,progress);
   const banner=node('div','live-banner'),bannerText=node('strong'),countdown=node('span');banner.append(bannerText,countdown);
   const layout=node('div','live-layout'),accountPanel=node('section','live-accounts'),head=node('div','live-section-heading'),accountTitle=node('h3',null,'账号状态'),details=node('span','muted');head.append(accountTitle,details);const tiles=node('div','live-tiles');accountPanel.append(head,tiles);
   const timeline=node('ol','live-timeline');for(const [key,label]of [['connect','上号'],['tether','编队'],['dispatch','派发'],['soak','执行'],['tail','收尾'],['teardown','下号']]){const li=node('li',null,label);li.dataset.phase=key;timeline.append(li);}layout.append(accountPanel,timeline);
   const check=node('div','live-check');host.append(heading,metrics,pool,banner,layout,check);
-  let current=null,signature='';
+  let current=null,signature='',generation='';const tileMap=new Map();
   const timer=()=>{if(!current)return;const bp=current.battleProgress,tail=bp?.tail,until=tail?.deadline??current.soakUntil;
     countdown.textContent=until?`${tail?'收尾上限':'剩余时间'} ${Math.max(0,Math.ceil((until-Date.now())/1000))} 秒`:'';
     if(terminal.has(current.state))countdown.textContent='';
@@ -25,20 +25,40 @@ export function createLiveBoard(host,{compact=false}={}){
     current=f;host.hidden=!f;if(!f)return;
     const bp=f.battleProgress,tail=bp?.tail,finished=terminal.has(f.state);title.textContent=`第 ${f.batchNo} 批 · ${f.group?.name||f.taskSummary||'轮换'}`;
     phase.textContent=finished?({done:'已结束',stopped:'已停止',error:'需处理'}[f.state]):tail?'收尾中':phaseNames[f.phase]||f.phase;
-    host.dataset.running=String(!finished);values.online.textContent=finished?'—':`${f.batch.activatedCount}/${f.batch.size}`;
-    values.done.textContent=bp?`${bp.done}/${bp.total}`:'—';values.battle.textContent=bp?.battling??'—';values.catching.textContent=bp?.type==='max_battler'?'待识别':bp?.catching??'—';
+    const ar=f.accountProgress?.rows??[],count=states=>ar.filter(r=>states.includes(r.state)).length;
+    host.dataset.running=String(!finished);values.online.textContent=`${f.accountProgress?.onlineCount??(finished?0:f.batch.activatedCount)}/${f.batch.size}`;
+    metricLabels.done.textContent=bp?'已满足':'已完成';metricLabels.battle.textContent=bp?'战斗中':'执行中';metricLabels.catching.textContent=bp?'抓奖励':'待确认';
+    values.done.textContent=bp?`${bp.done}/${bp.total}`:`${count(['done'])}/${f.batch.size}`;values.battle.textContent=bp?.battling??count(['active','following']);values.catching.textContent=bp?.type==='max_battler'?'待识别':bp?.catching??count(['unknown','retry','recovering']);
     const processed=Math.max(0,Math.min(f.poolTotal??0,(f.cursor??0)-(finished||f.phase==='gap'?0:f.batch.size??0)));
     poolText.textContent=`${processed} / ${f.poolTotal} · 第 ${f.loop}/${f.loops} 轮`;progress.value=f.poolTotal?processed/f.poolTotal*100:0;
     banner.dataset.tail=String(!!tail&&!finished);bannerText.textContent=finished?phase.textContent:tail?`已到时 · 等待 ${tail.targets?.filter(r=>!r.released).length??'—'} 个账号收尾`:bp?.waitingForBattle?'已达门槛 · 等待战斗与抓奖励':f.message||'任务运行中';
     bannerText.title=f.message||'';timer();
     details.textContent=bp?`已满足门槛 ${bp.required} · 异常 ${bp.errors} · 待确认 ${bp.unknown}`:`${f.batch.taskCount} 个任务 · ${f.batch.tetheredCount} 个跟随`;
-    const byId=new Map((bp?.rows??[]).map(r=>[String(r.cid),r]));
-    const accounts=f.batch.accounts??[],sig=JSON.stringify([accounts,bp?.rows,tail?.targets]);
-    if(sig!==signature){signature=sig;tiles.replaceChildren(...accounts.map(a=>{const row=byId.get(String(a.id));const state=row?.state==='active'?(['battle','catching'].includes(row.activity)?row.activity:'active'):row?.state||'waiting';
-      const tile=node('details','account-tile');tile.dataset.state=state;const summary=node('summary');summary.append(node('span','account-index',`#${a.index??a.id}${a.id===f.batch.leaderId?' · 车头':''}`),node('span','account-name',a.label||a.username||String(a.id)),node('span','account-state',stateNames[state]||state));
-      tile.append(summary,node('div','account-detail',`${a.display||a.username||a.id}\n${row?.reason||'尚未取得本批战斗状态'}`));return tile;}));}
-    const activePhase=tail?'tail':f.phase;let reached=false;for(const li of timeline.children){li.dataset.current=String(li.dataset.phase===activePhase&&!finished);if(li.dataset.phase===activePhase)reached=true;li.dataset.complete=String(finished||!reached);}
-    check.textContent=bp?`已检查 ${bp.checkCount??0} 次 · 最近读到 ${bp.lastSuccessAt?new Date(bp.lastSuccessAt).toLocaleTimeString():'等待状态'}${bp.type==='max_battler'?' · Max 抓奖励状态尚未验证':''}`:'状态来自当前工作组';
+    const byId=new Map((ar.length?ar:bp?.rows??[]).map(r=>[String(r.cid),r]));
+    const accounts=f.batch.accounts??[],sig=JSON.stringify([f.state,f.phase,accounts,ar,bp?.rows,tail?.targets]);
+    const nextGeneration=`${f.id}:${f.batchNo}:${f.loop}`;if(generation!==nextGeneration){generation=nextGeneration;tileMap.clear();tiles.replaceChildren();}
+    if(sig!==signature){signature=sig;const live=new Set(accounts.map(a=>String(a.id)));for(const [id,tile]of tileMap)if(!live.has(id)){tile.remove();tileMap.delete(id);}
+      for(const a of accounts){const id=String(a.id),row=byId.get(id);const state=row?.state==='active'?(['battle','catching'].includes(row.activity)?row.activity:'active'):row?.state||'unknown';
+        let tile=tileMap.get(id);if(!tile){tile=node('details','account-tile');tile.dataset.cid=id;const summary=node('summary');summary.append(node('span','account-index'),node('span','account-name'),node('span','account-state'),node('span','account-progress'));tile.append(summary,node('div','account-detail'));tileMap.set(id,tile);tiles.append(tile);}
+        tile.dataset.state=state;tile.querySelector('.account-index').textContent=`#${a.index??a.id}${String(a.id)===String(f.batch.leaderId)?' · 车头':''}`;
+        const name=tile.querySelector('.account-name');name.textContent=a.username||a.label||id;name.title=a.display||a.label||a.username||id;
+        tile.querySelector('.account-state').textContent=stateNames[state]||'待确认';
+        tile.querySelector('.account-progress').textContent=row?.reason||'等待本批任务状态';
+        tile.querySelector('.account-detail').textContent=`${a.display||a.username||id}\n${row?.name?row.name+'\n':''}${row?.rallyId?'活动 '+row.rallyId+'\n':''}${row?.reason||'等待状态'}${row?.checkedAt?'\n最近读取 '+new Date(row.checkedAt).toLocaleTimeString():''}`;
+      }
+    }
+    const phases=['connect','tether','dispatch','soak','tail','teardown'];
+    const mapped=tail?'tail':({onboard:'connect',candy:'connect',await_window:'connect',gap:'teardown'}[f.phase]||f.phase);
+    const activeIndex=phases.indexOf(mapped);
+    for(const [index,li]of [...timeline.children].entries()){
+      const skipped=li.dataset.phase==='tail'&&!tail&&activeIndex>4;
+      const complete=!skipped&&(f.state==='done'||f.phase==='gap'||activeIndex>=0&&index<activeIndex);
+      const active=index===activeIndex&&!finished&&f.phase!=='gap';
+      li.dataset.current=String(active);li.dataset.complete=String(complete);li.dataset.skipped=String(skipped);
+      li.setAttribute('aria-label',`${li.textContent}：${active?'进行中':skipped?'未进入':complete?'已完成':finished?'未执行':'等待中'}`);
+    }
+    const last=bp?.lastSuccessAt??f.accountProgress?.checkedAt;
+    check.textContent=`${bp?'已检查 '+(bp.checkCount??0)+' 次 · ':''}最近读取 ${last?new Date(last).toLocaleTimeString():'等待状态'} · 点击账号展开详情${bp?.type==='max_battler'?' · Max 抓奖励状态待识别':''}`;
   };
 }
 export function installLiveDashboard(){

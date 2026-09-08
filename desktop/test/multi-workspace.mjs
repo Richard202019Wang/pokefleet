@@ -4,11 +4,12 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
 const require = createRequire(import.meta.url), { _electron: electron } = require('playwright-core');
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url))), data = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-multi-'));
-let app;
-const launch = () => electron.launch({ executablePath: require('electron'), args: [...(process.platform === 'linux' ? ['--no-sandbox', '--disable-gpu'] : []), root],
-  env: { ...process.env, POKEFLEET_TEST_MODE: '1', POKEFLEET_FAKE_API: '1', POKEFLEET_FAKE_UPDATES: '1', POKEFLEET_MULTI_QA: '1', POKEFLEET_TEST_DATA: data }, timeout: 30000 });
+let app,x;const display=150+Math.floor(Math.random()*300);
+const launch = () => electron.launch({ executablePath: require('electron'), args: [...(process.platform === 'linux' ? ['--no-sandbox', '--no-zygote', '--disable-gpu'] : []), root],
+  env: { ...process.env, DISPLAY:process.env.POKEFLEET_XVFB?'127.0.0.1:'+display:process.env.DISPLAY, POKEFLEET_TEST_MODE: '1', POKEFLEET_FAKE_API: '1', POKEFLEET_FAKE_UPDATES: '1', POKEFLEET_MULTI_QA: '1', POKEFLEET_TEST_DATA: data }, timeout: 30000 });
 const cmd = async (page, cmd, args = {}) => { const r = await page.evaluate(msg => chrome.runtime.sendMessage(msg), { cmd, ...args }); assert.equal(r.ok, true, r.error); return r.data; };
 const engineCmd = async (profile, cmd) => {
   const r = await app.evaluate((_, { profile, cmd }) => global.__pfTest.sendEngine({ cmd }, undefined, profile), { profile, cmd });
@@ -22,6 +23,7 @@ async function quit() {
   await Promise.all([app.evaluate(() => global.__pfTest.quit()).catch(() => {}), exited]); await app.close(); app = null;
 }
 try {
+  if(process.env.POKEFLEET_XVFB){x=spawn(process.env.POKEFLEET_XVFB,[':'+display,'-screen','0','1600x1000x24','-listen','tcp','-nolisten','unix','-nolisten','local','-ac'],{env:{...process.env,LD_LIBRARY_PATH:'/tmp/pokefleet-xvfb/usr/lib/x86_64-linux-gnu'},stdio:'ignore'});await new Promise(r=>setTimeout(r,1000));}
   app = await launch(); await app.firstWindow();
   const ui = (await app.windows()).find(w => w.url().includes('popup.html'));
   ui.setDefaultTimeout(20000);
@@ -102,4 +104,4 @@ try {
   const spaces = await reopened.evaluate(() => pfDesktop.call('desktop.status')); assert.equal(spaces.spaces.length, 2);
   assert.equal((await cmd(reopened, 'listFleetGroups')).groups.length, 2);
   await quit(); console.log('Multi-workspace native QA: independent leaders, cleanup, LPM login isolation, one-window navigation, IndexedDB isolation, engine crash, update guard and restart PASS');
-} finally { if (app) app.process().kill('SIGKILL'); }
+} finally { if (app) app.process().kill('SIGKILL'); x?.kill(); }
