@@ -28,3 +28,11 @@
 原生 Electron 新增检查覆盖保存/重开、共生复制/新增/切页、小号逐任务预设保留、两种阈值和清理确认预览。测试仅使用模拟服务与账号，不向真实 LPM 派发任务。真实清理预设和服务端行为仍需在用户设备验收。
 
 安装包由私有仓库现有 macOS / Windows CI 构建，使用 `--publish never`；正式公开更新不在本次范围内。
+
+## GitHub 原生验证与交付状态（2026-09-08）
+
+源提交 `b29927254c9ff84cfecd7a119b436c06e9b28e2c`；构建 [Actions 34239236275](https://github.com/Richard202019Wang/pokefleet/actions/runs/34239236275)。CI 合并检出 `b5bcd476decc0dab19d48dfce633a247080901fd` 与本地验证源码的 tree 同为 `b881e3f23268f644dcd22a407526c5a481ee8844`。这只是 PR 构建检出，没有合并 main。
+
+macOS 与 Windows 均已通过核心 37 文件、桌面 23 项单元测试和完整原生窗口检查（含新增容量与角色预设）。Mac Intel / Apple Silicon 的 DMG、ZIP 构建及两种架构 ad-hoc 签名检查通过。
+
+安装包上传被 GitHub Actions 拒绝：`Artifact storage quota has been hit`。该次构建未产生可下载制品，因此不能将构建成功描述为安装包已交付，也未做本地安装包校验。GitHub 日志提示额度使用量每 6–12 小时重新计算。未删除历史制品、修改账单额度或改为公开发布；额度恢复后需重跑构建来生成可下载测试包。
