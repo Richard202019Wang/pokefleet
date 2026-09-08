@@ -67,7 +67,10 @@ def publish(request):
             target = root / (item['sha256'] + '.zip')
             # No URL or response body is printed: these are short-lived binary links.
             try:
-                with urllib.request.urlopen(url, timeout=60) as response, target.open('wb') as out:
+                download_request = urllib.request.Request(url, headers={
+                    'User-Agent': 'Mozilla/5.0', 'Accept': 'application/zip',
+                })
+                with urllib.request.urlopen(download_request, timeout=60) as response, target.open('wb') as out:
                     total = 0
                     while block := response.read(1024 * 1024):
                         total += len(block)

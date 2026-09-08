@@ -138,8 +138,15 @@ try{
  },beforeCrash);
  assert.equal(await ui.locator('#live-dashboard .account-tile').count(),20);
  assert.equal(await ui.locator('#live-dashboard .metric-catching strong').innerText(),'2');
- for(const theme of ['light','dark']){await ui.evaluate(t=>document.documentElement.dataset.theme=t,theme);await ui.screenshot({path:path.join(root,'qa','live-preview-'+theme+'.png')});}
- await ui.evaluate(f=>{document.documentElement.dataset.theme='light';document.dispatchEvent(new CustomEvent('pokefleet:fleet',{detail:f}));},beforeCrash);
+ for(const theme of ['light','dark']){
+   await ui.evaluate(t=>pfAppearance.set(t),theme);
+   // Finish theme transitions before capture; a mid-transition frame can show
+   // dark text colors over the still-light card and button backgrounds.
+   await ui.screenshot({path:path.join(root,'qa','live-preview-'+theme+'.png'),animations:'disabled'});
+   assert.equal(await ui.locator('.account-tile').nth(1).evaluate(el=>getComputedStyle(el).backgroundColor),theme==='dark'?'rgb(21, 38, 57)':'rgb(247, 249, 253)');
+ }
+ await ui.evaluate(()=>pfAppearance.set('light'));
+ await ui.evaluate(f=>document.dispatchEvent(new CustomEvent('pokefleet:fleet',{detail:f})),beforeCrash);
 
 
  await navigate('inventory');await navigate('settings');await navigate('console');

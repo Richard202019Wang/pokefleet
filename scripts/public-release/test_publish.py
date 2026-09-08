@@ -41,6 +41,12 @@ class PublicationTests(unittest.TestCase):
     def run_publication(self, request, responses, existing=None):
         events = []
         uploaded = []
+        def fake_urlopen(resource, timeout):
+            if isinstance(resource, publisher.urllib.request.Request):
+                self.assertEqual(resource.get_header('Accept'), 'application/zip')
+                self.assertEqual(resource.get_header('User-agent'), 'Mozilla/5.0')
+                resource = resource.full_url
+            return io.BytesIO(responses[resource])
         def fake_gh(*args, allow_missing=False):
             events.append(args)
             if args[:2] == ('release', 'view'):
@@ -56,7 +62,7 @@ class PublicationTests(unittest.TestCase):
                 self.assertEqual({a['name'] for a in uploaded}, set(request['assets']))
             return ''
         with patch.dict(os.environ, {'GITHUB_REPOSITORY': publisher.REPOSITORY}), patch.object(publisher, 'gh', fake_gh), \
-                patch.object(publisher.urllib.request, 'urlopen', lambda url, timeout: io.BytesIO(responses[url])), \
+                patch.object(publisher.urllib.request, 'urlopen', fake_urlopen), \
                 contextlib.redirect_stdout(io.StringIO()):
             publisher.publish(request)
         return events
