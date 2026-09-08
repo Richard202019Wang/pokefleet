@@ -427,7 +427,7 @@ function buildStateEmbed(f, extra = {}) {
   }
   if (f.battleProgress) {
     const bp = f.battleProgress;
-    fields.push({name:'战斗追踪',value:`${bp.observeOnly ? '仅观察 · ' : ''}已满足 ${bp.done}/${bp.total} · 门槛 ${bp.required}\n战斗中 ${bp.battling ?? 0} · 未知 ${bp.unknown} · 异常 ${bp.errors}\n${bp.waitingForBattle ? '达到门槛，等待战斗收尾／状态确认' : bp.confirmed ? '复核通过' : '继续监控'}\n已检查 ${bp.checkCount ?? 0} 次 · 最近成功：${bp.lastSuccessAt ? new Date(bp.lastSuccessAt).toISOString() : '尚未读取'}\n${f.phase === 'soak' && bp.nextCheckAt ? `计划下次：${new Date(bp.nextCheckAt).toISOString()}` : '本批已离开等待阶段'}`,inline:false});
+    fields.push({name:'战斗追踪',value:`${bp.observeOnly ? '仅观察 · ' : ''}已满足 ${bp.done}/${bp.total} · 门槛 ${bp.required}\n战斗中 ${bp.battling ?? 0} · 抓奖励 ${bp.catching ?? 0} · 未知 ${bp.unknown} · 异常 ${bp.errors}\n${bp.waitingForBattle ? '达到门槛，等待战斗收尾／状态确认' : bp.confirmed ? '复核通过' : '继续监控'}\n已检查 ${bp.checkCount ?? 0} 次 · 最近成功：${bp.lastSuccessAt ? new Date(bp.lastSuccessAt).toISOString() : '尚未读取'}\n${f.phase === 'soak' && bp.nextCheckAt ? `计划下次：${new Date(bp.nextCheckAt).toISOString()}` : '本批已离开等待阶段'}`,inline:false});
     const lines = (bp.rows ?? []).map(r => `${String(r.display ?? `CID ${r.cid}`).slice(0,70)} · ${String(r.reason ?? r.state).slice(0,90)}`);
     let chunks = 0, chunk = '', included = 0;
     for (const line of lines) {

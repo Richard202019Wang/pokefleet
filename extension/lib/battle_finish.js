@@ -76,10 +76,12 @@ export function evaluateBattleBatch(batch, tasks, cfg, now = Date.now(), readErr
   });
   const done = rows.filter(r => r.state === 'done').length;
   const battling = rows.filter(r => r.state === 'active' && /^(battle in progress\.{0,3}|rejoining battle \(\d+\)\.{0,3})$/i.test(String(r.reason).trim())).length;
+  const catching = monitor?.type === 'raider' ? rows.filter(r => r.state === 'active'
+    && /^catching raid boss\.{0,3}$/i.test(String(r.reason).trim())).length : 0;
   const uncertain = rows.filter(r => r.state === 'unknown' || r.state === 'error').length;
   const required = battleThreshold(rows.length, cfg);
   const qualifies = required > 0 && done >= required;
-  const ready = qualifies && (!cfg.waitForBattle || (battling === 0 && uncertain === 0));
+  const ready = qualifies && (!cfg.waitForBattle || (battling === 0 && catching === 0 && uncertain === 0));
   const previousDone = new Map((monitor?.summary?.rows ?? []).filter(r => r.state === 'done').map(r => [String(r.cid), String(r.taskId)]));
   const stableDone = rows.filter(r => r.state === 'done' && previousDone.get(String(r.cid)) === String(r.taskId)).length;
   const candidateSince = ready ? (monitor?.candidateSince ?? now) : null;
@@ -91,7 +93,7 @@ export function evaluateBattleBatch(batch, tasks, cfg, now = Date.now(), readErr
     active: rows.filter(r => r.state === 'active').length,
     unknown: rows.filter(r => r.state === 'unknown').length,
     errors: rows.filter(r => r.state === 'error').length,
-    rows, checkedAt: now, qualifies, ready, confirmed, battling, uncertain,
+    rows, checkedAt: now, qualifies, ready, confirmed, battling, catching, uncertain,
     waitingForBattle: cfg.waitForBattle && qualifies && !ready,
     checkCount: (monitor?.summary?.checkCount ?? 0) + 1,
     lastSuccessAt: readError ? monitor?.summary?.lastSuccessAt ?? null : now,
@@ -101,5 +103,6 @@ export function evaluateBattleBatch(batch, tasks, cfg, now = Date.now(), readErr
 
 export function battleProgressText(summary) {
   return `战斗状态：已满足 ${summary.done}/${summary.total}（门槛 ${summary.required}）· 进行中 ${summary.active} · 未知 ${summary.unknown} · 异常 ${summary.errors}`
-    + (summary.waitingForBattle ? ` · 等待收尾：${summary.battling} 个战斗中，${summary.uncertain} 个状态待确认` : '');
+    + ` · 抓奖励 ${summary.catching ?? 0}`
+    + (summary.waitingForBattle ? ` · 等待收尾：${summary.battling} 个战斗中，${summary.catching ?? 0} 个抓奖励，${summary.uncertain} 个状态待确认` : '');
 }

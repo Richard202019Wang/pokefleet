@@ -19,6 +19,7 @@ import * as keep from './keep.js';
 import * as timewin from './windows.js';
 import { normalizeCandyConfig, validateCandyConfig } from './fleet_candy.js';
 import { BATTLE_TYPES, normalizeBattleFinish, evaluateBattleBatch, battleProgressText } from './battle_finish.js';
+import { chooseStampRally } from './stamp_policy.js';
 
 /** Independent state machines share the API, never caches, alarms or checkpoints. */
 export function createFleet({ stateKey = "pokefleet_fleet" } = {}) {
@@ -98,6 +99,7 @@ const CFG_SOURCES = new Set(['server', 'assigned', 'preset']);
 /** cfg 缺省值（SPEC §2）。skipCooldownMs=0 表示不跳冷却号。 */
 const CFG_DEFAULTS = {
   poolIds: [],
+  accountOrder: 'forward',
   batchSize: 20,
   autoBatchSize: true,
   reserve: 0,
@@ -208,6 +210,8 @@ const CFG_DEFAULTS = {
    */
   stampRallyId: '',
   stampCatchOnlyShiny: false,
+  stampSendNotification: false,
+  stampEndMode: 'status',
 
   /**
    * 账号初始化（onboarding）。开启后每批上号之后、编队/派任务之前，
@@ -438,6 +442,8 @@ function publicFleet(fleet) {
       nextCheckAt: fleet.batch.battleMonitor.nextCheckAt ?? null,
       rows: fleet.batch.battleMonitor.summary.rows.map(row => ({ ...row, display: formatAccount(fleet, row.cid) })),
     } : null,
+    stampProgress: { mode: fleet.cfg.stampEndMode, issues: (fleet.batch.stampIssues ?? []).map(i => ({ ...i, display: formatAccount(fleet, i.cid) })), done: fleet.batch.stampDone?.length ?? 0, total: Object.keys(fleet.batch.stampPolicies ?? {}).length },
+    accountOrder: fleet.cfg.accountOrder,
     stats: { ...fleet.stats },
     canResume: fleet.state === 'error' && fleet.authHalt === true,
     stopCleanup: fleet.state === 'stopped' ? {
@@ -746,6 +752,9 @@ function normalizeCfg(raw) {
   cfg.earlyExit = Boolean(cfg.earlyExit);
   cfg.stampAuto = Boolean(cfg.stampAuto);
   cfg.stampCatchOnlyShiny = Boolean(cfg.stampCatchOnlyShiny);
+  cfg.stampSendNotification = cfg.stampSendNotification === true;
+  cfg.stampEndMode = cfg.stampEndMode === 'timer' ? 'timer' : 'status';
+  cfg.accountOrder = cfg.accountOrder === 'reverse' ? 'reverse' : 'forward';
   cfg.stampScope = STAMP_SCOPES.has(cfg.stampScope) ? cfg.stampScope : 'rewarded';
   cfg.stampRallyId = typeof cfg.stampRallyId === 'string' ? cfg.stampRallyId.trim() : '';
   cfg.onboardEnabled = Boolean(cfg.onboardEnabled);
@@ -875,6 +884,8 @@ async function prepareCfg(rawCfg, creds, protectedSet, pageName = '', configCach
   let poolIds = cfg.poolIds.length ? cfg.poolIds.slice() : creds.map((c) => c.id);
   poolIds = poolIds.filter((id) => !protectedSet.has(id) && !cfg.anchorIds.includes(id));
   if (!poolIds.length) throw new Error(`${prefix}账号池为空（保留账号与打团大号已剔除）`);
+  // Apply once while preparing a new run. The persisted pool is the frozen order.
+  if (cfg.accountOrder === 'reverse') poolIds.reverse();
   cfg.poolIds = poolIds;
 
   // configSource='server' 时 config 传 null，完全依赖服务端已存的那份全局配置。
@@ -2779,50 +2790,41 @@ async function phaseTether(fleet) {
  *
  * @returns {{config?:object, pick?:object, done?:true, error?:string}}
  */
-async function resolveStampConfig(credId, cfg, deadline = Infinity) {
-  let list;
-  for (let attempt = 0; ; attempt++) {
+async function resolveStampConfig(credId, cfg, deadline = Infinity, excluded = []) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     try {
       if (Date.now() >= deadline) return { error: '达到集章 Timer 上限' };
-      list = await deps.api.listStampRallies(credId, { timeoutMs: Math.max(1, Math.min(10000, deadline - Date.now())) });
-      break;
+      const list = await deps.api.listStampRallies(credId, { timeoutMs: Math.max(1, Math.min(10000, deadline - Date.now())) });
+      return chooseStampRally(list, cfg, { excluded });
     } catch (err) {
-      if (deps.classifyFailure(err).kind === 'auth') throw new AuthHalt(String(err?.message ?? err));
-      if (!(err instanceof ApiError) || !err.noSession) {
-        return { error: `拉集章列表失败：${err?.message ?? err}` };
-      }
-      // "号不在线"有两种截然不同的成因，不能一概当成"没得做"：
-      //   ① 刚并发 activate 完就来查，session 还没就绪 —— 重试一次就好，
-      //      否则慢一拍的号会被静默跳过、一个任务都派不到（20 个号一起上时尤其明显）；
-      //   ② 真的已经下线（续跑时号被收掉了）—— 重试也是同样结果，只多花 1.5 秒。
-      if (attempt === 0) {
-        await delay(1500);
-        continue;
-      }
-      return { error: '账号会话尚未就绪或已离线（重查后仍不可用）' };
+      const info = deps.classifyFailure(err);
+      if (info.kind === 'auth') throw new AuthHalt(String(err?.message ?? err));
+      if (attempt === 2) return { error: `拉集章列表失败（已重查 3 次）：${err?.message ?? err}` };
+      abortIfStopping();
+      await delay(1000 * (attempt + 1));
     }
   }
-  if (!Array.isArray(list)) return { error: '集章列表格式无效，不能判定为没有活动' };
-  if (list.some(r => !r || typeof r !== 'object' || !r.id)) return { error: '集章列表包含无效活动记录，不能判定为没有活动' };
-  const available = list.filter(r => r && r.expired !== true
-    && !(Number(r.expires_at_ms) > 0 && Number(r.expires_at_ms) <= Date.now()));
-  const selected = cfg.stampRallyId ? available.filter(r => r.id === cfg.stampRallyId) : available;
-  if (cfg.stampRallyId && !selected.length) return { error: `指定集章 ${cfg.stampRallyId} 不存在或已过期` };
-  const fields = cfg.stampScope === 'all' ? ['stamped', 'stop_count'] : ['rewards_claimed', 'rewards_possible'];
-  for (const r of selected) {
-    if (!r.id || fields.some(k => r[k] == null || r[k] === '' || !Number.isFinite(Number(r[k])) || Number(r[k]) < 0)) {
-      return { error: `集章「${r.name || r.id || '未知'}」缺少有效的 ${fields.join('/')}，无法判断完成情况` };
-    }
-  }
-  const undone = selected.filter(r => Number(r[fields[0]]) < Number(r[fields[1]]));
-  if (!undone.length) return { done: true };
-
-  // 站点少的先做：先把短活动快速清干净，别一上来就卡在 213/475 站那种上面。
-  // 代价是 Poké Lid(475)/LEGO(213) 这种永远排队尾——想专攻它们请用 stampRallyId 点名。
-  undone.sort((a, b) => (a.stop_count ?? 0) - (b.stop_count ?? 0));
-  const pick = undone[0];
-  return { config: { rally_id: pick.id, catch_only_shiny: cfg.stampCatchOnlyShiny }, pick };
 }
+
+async function recordStampIssue(fleet, cid, reason, rallyId = '', exhausted = false) {
+  const issue = { cid: Number(cid), rallyId: String(rallyId), reason: String(reason), at: Date.now() };
+  const duplicate = (fleet.batch.stampIssues ?? []).some(i => i.cid === issue.cid && i.rallyId === issue.rallyId && i.reason === issue.reason);
+  const excluded = [...new Set([...(fleet.batch.stampExcluded?.[cid] ?? []), ...(rallyId ? [String(rallyId)] : [])])];
+  fleet = { ...fleet, batch: { ...fleet.batch,
+    stampIssues: duplicate ? fleet.batch.stampIssues : [...(fleet.batch.stampIssues ?? []), issue],
+    stampExcluded: { ...(fleet.batch.stampExcluded ?? {}), [cid]: excluded },
+    stampDone: exhausted ? [...new Set([...(fleet.batch.stampDone ?? []), Number(cid)])] : fleet.batch.stampDone,
+  } };
+  if (!(await commitIfActive(fleet.id, fleet))) { abortIfStopping(); return fleet; }
+  if (!duplicate) {
+    const text = `${formatAccount(fleet, cid)}${rallyId ? ` · 活动 ${rallyId}` : ''}：${reason}`;
+    await deps.log('error', `集章异常：${text}；${exhausted ? '本账号集章已跳过，其他任务继续' : '本批排除此活动，自动尝试下一个'}`);
+    deps.pushSummary?.('warn', `第 ${fleet.batchNo} 批集章异常`, text);
+  }
+  return fleet;
+}
+
+const stampIssuesText = fleet => (fleet.batch.stampIssues ?? []).map(i => `${formatAccount(fleet, i.cid)} · ${i.rallyId || '集章列表'}：${i.reason}`).join('；');
 
 /**
  * POST 成功只代表服务器接收了请求，不代表任务已经出现在任务表。
@@ -3188,14 +3190,17 @@ async function phaseDispatch(fleet) {
         if (picked.error) {
           const reason = `集章配置失败 ${formatAccount(fleet, credId)}：${picked.error}`;
           await deps.log('warn', reason);
-          await failCurrentBatch(cur, reason);
-          return;
+          if (cfg.onBatchFailure !== 'skip') { await failCurrentBatch(cur, reason, { retry: false }); return; }
+          cur = await recordStampIssue(cur, credId, picked.error, cfg.stampRallyId, true);
+          cur = { ...cur, batch: { ...cur.batch, dispatchedIds: [...cur.batch.dispatchedIds, key] } };
+          if (!(await commitIfActive(cur.id, cur))) return;
+          continue;
         }
         taskConfig = picked.config;
         stampPick = picked.pick;
         await deps.log('info',
           `集章：${formatAccount(fleet, credId)} → 「${picked.pick.name}」`
-          + `（${picked.pick.stop_count} 站，奖励 ${picked.pick.rewards_claimed}/${picked.pick.rewards_possible}）`);
+          + `（${picked.pick.stop_count} 站，${picked.goal?.label ?? '进度待查询'}）`);
       }
 
       let data = null;
@@ -3219,8 +3224,14 @@ async function phaseDispatch(fleet) {
 
       if (data == null) {
         const reason = `任务 ${TASK_LABELS[taskType] ?? taskType} → ${formatAccount(fleet, credId)} 连续 ${cfg.taskAttempts} 次未能创建：${lastError || '未知错误'}`;
+        if (taskType === 'stamp_rally' && cfg.onBatchFailure === 'skip') {
+          cur = await recordStampIssue(cur, credId, reason, taskConfig?.rally_id, true);
+          cur = { ...cur, batch: { ...cur.batch, dispatchedIds: [...cur.batch.dispatchedIds, key] } };
+          if (!(await commitIfActive(cur.id, cur))) return;
+          continue;
+        }
         if (cfg.strictBatch || taskType === 'stamp_rally') {
-          await failCurrentBatch(cur, reason);
+          await failCurrentBatch(cur, reason, { retry: taskType !== 'stamp_rally' });
           return;
         }
         cur = { ...cur, stats: { ...cur.stats, failed: cur.stats.failed + 1 } };
@@ -3232,8 +3243,14 @@ async function phaseDispatch(fleet) {
       if (!confirmed) {
         const reason = `任务 ${TASK_LABELS[taskType] ?? taskType} → ${formatAccount(fleet, credId)} 已提交但未能从任务列表读回确认`;
         await deps.log('warn', `✗ ${reason}`);
+        if (taskType === 'stamp_rally' && cfg.onBatchFailure === 'skip') {
+          cur = await recordStampIssue(cur, credId, reason, taskConfig?.rally_id, true);
+          cur = { ...cur, batch: { ...cur.batch, dispatchedIds: [...cur.batch.dispatchedIds, key] } };
+          if (!(await commitIfActive(cur.id, cur))) return;
+          continue;
+        }
         if (cfg.strictBatch || taskType === 'stamp_rally') {
-          await failCurrentBatch(cur, reason);
+          await failCurrentBatch(cur, reason, { retry: taskType !== 'stamp_rally' });
           return;
         }
         cur = { ...cur, stats: { ...cur.stats, failed: cur.stats.failed + 1 } };
@@ -3256,7 +3273,7 @@ async function phaseDispatch(fleet) {
             && cur.batch.battleMonitor.targets.some(target => target.cid === Number(credId))
             ? { ...cur.batch.battleMonitor, ownedTaskIds: { ...cur.batch.battleMonitor.ownedTaskIds, [credId]: String(taskId) } }
             : cur.batch.battleMonitor,
-          stampPolicies: taskType === 'stamp_rally' ? { ...(cur.batch.stampPolicies ?? {}), [credId]: { stampScope: cfg.stampScope, stampCatchOnlyShiny: cfg.stampCatchOnlyShiny, stampRallyId: stampPick ? cfg.stampRallyId : String(taskConfig?.rally_id ?? confirmed.config?.rally_id ?? ''), stampAuto: !!stampPick } } : (cur.batch.stampPolicies ?? {}),
+          stampPolicies: taskType === 'stamp_rally' ? { ...(cur.batch.stampPolicies ?? {}), [credId]: { stampScope: cfg.stampScope, stampCatchOnlyShiny: taskConfig?.catch_only_shiny ?? cfg.stampCatchOnlyShiny, stampSendNotification: taskConfig?.send_notification ?? cfg.stampSendNotification, stampEndMode: cfg.stampEndMode, stampRallyId: stampPick ? cfg.stampRallyId : String(taskConfig?.rally_id ?? confirmed.config?.rally_id ?? ''), stampAuto: !!stampPick } } : (cur.batch.stampPolicies ?? {}),
           stampSelections: stampPick ? { ...(cur.batch.stampSelections ?? {}), [credId]: stampProgress(stampPick) } : (cur.batch.stampSelections ?? {}),
           stampOwners: (taskType === 'stamp_rally' && taskId != null)
             ? { ...(cur.batch.stampOwners ?? {}), [String(taskId)]: credId }
@@ -3266,8 +3283,9 @@ async function phaseDispatch(fleet) {
         message: `已确认 ${TASK_LABELS[taskType] ?? taskType} → ${formatAccount(fleet, credId)}${anchorRole ? `（${anchorRole}）` : ''}`,
       };
       if (taskType === 'stamp_rally' && stampFailed(confirmed)) {
-        await failCurrentBatch(cur, `集章 ${formatAccount(fleet, credId)}：${confirmed.progress?.message || confirmed.error || confirmed.status}`);
-        return;
+        // Persist this task and finish dispatching the other work. The stamp
+        // monitor handles this activity once, without restarting the batch.
+        await deps.log('warn', `集章已返回失败，等待活动切换处理：${formatAccount(fleet, credId)}：${confirmed.progress?.message || confirmed.error || confirmed.status}`);
       }
       await deps.log(
         'info',
@@ -3299,6 +3317,7 @@ async function phaseDispatch(fleet) {
   }
 
   if (!cur.batch.taskIds.length) {
+    if (cur.batch.stampIssues?.length) { await failCurrentBatch(cur, stampIssuesText(cur), { retry: false }); return; }
     if ((cur.batch.stampNoWork ?? []).length && order.every(cid => typesFor(cid).every(type => cur.batch.stampNoWork.includes(`${cid}:${type}`)))) {
       await deps.log('info', `第 ${fleet.batchNo} 批无符合条件的集章活动，正常收队并进入下一批，不计失败`);
       await transition(fleet.id, { ...cur, phase: 'teardown', message: '本批无需集章，正常收队换批' });
@@ -3362,190 +3381,153 @@ async function phaseDispatch(fleet) {
  *
  * @returns {{added:number[], exhausted:number[]}} 新起的 taskId、本轮确认没得做了的号
  */
-async function refillStampTasks(fleet, tasks, remain) {
-  const cfg = fleet.cfg;
+// One creation per tick; the ledger is saved before any subsequent request.
+async function tickStampTasks(fleet, tasks, remain) {
   const deadline = Date.now() + remain;
-  const none = { added: [], exhausted: [], selections: {} };
-  // 车头独立方案可能只给车头选择“集章”，而通用小号任务里没有。
-  // 续跑必须看本批真正执行的车头/小号任务，不能只看通用任务栏。
-  if (!hasStampWork(cfg)) return none;
-  // 剩余时间太短就别派了，刚起来就会被 teardown 掐掉，白白留个半截任务
-  if (remain <= 0) return { ...none, pending: true };
-
-  // 只续派已确认完成或因目标达成而主动停止的任务；缺失记录保持未知。
-  const stampOwner = new Map(Object.entries(fleet.batch.stampOwners ?? {}));
-  const done = new Set(fleet.batch.taskIds.filter((tid) => {
-    const t = tasks.get(String(tid));
-    if (t) {
-      return String(t.type) === 'stamp_rally'
-        && (String(t.status).toLowerCase() === 'completed' || ((fleet.batch.stampSatisfied ?? []).includes(String(tid)) && TASK_TERMINAL_STATUSES.has(String(t.status).toLowerCase())));
-    }
-    return false; // 列表滚出只代表未知，不能据此再发任务。
-  }));
-  if (!done.size) return none;
-
-  // 该号是否还有别的集章在跑：有就别叠加，站点不允许同号并行
-  const busy = new Set();
-  for (const tid of fleet.batch.taskIds) {
-    const t = tasks.get(String(tid));
-    if (t && String(t.type) === 'stamp_rally'
-        && !TASK_TERMINAL_STATUSES.has(String(t.status).toLowerCase())) {
-      busy.add(Number(t.credential_id));
-    }
-  }
-
-  // 已经问过、确认没得做的号直接跳过：轮询每 60s 一次，不记住就会反复拉同一份列表
-  const spent = new Set((fleet.batch.stampDone ?? []).map(Number));
-  const creds = [...new Set(
-    [...done].map((tid) => tasks.get(String(tid))?.credential_id ?? stampOwner.get(String(tid))).filter((v) => v != null).map(Number),
-  )].filter((cid) => !busy.has(cid) && !spent.has(cid));
-
-  const added = [];
-  const exhausted = [];
-  const selections = {};
-  for (const cid of creds) {
-    const policy = fleet.batch.stampPolicies?.[cid] ?? cfg;
-    if (!policy.stampAuto && !policy.stampRallyId) return { added, exhausted, selections, error: `集章 ${formatAccount(fleet, cid)} 缺少活动 ID，无法判断完成情况` };
-    const picked = await resolveStampConfig(cid, policy, deadline);
-    if (picked.done || picked.error) {
-      if (picked.done) exhausted.push(cid); // 记下来，后续轮询不再问它
-      if (picked.error) return { added, exhausted, selections, error: `集章续跑 ${formatAccount(fleet, cid)}：${picked.error}` };
+  const byId = new Map(tasks.map(t => [String(t.id), t]));
+  const policies = fleet.batch.stampPolicies ?? {};
+  const owners = fleet.batch.stampOwners ?? {};
+  const cids = [...new Set([...Object.keys(policies), ...Object.values(owners)].map(Number))];
+  const result = done => ({ fleet, done });
+  if (remain <= 0) return result(false);
+  for (const cid of cids) {
+    abortIfStopping();
+    if ((fleet.batch.stampDone ?? []).map(Number).includes(cid)) continue;
+    const policy = policies[cid] ?? fleet.cfg;
+    const owned = fleet.batch.taskIds.filter(id => Number(owners[String(id)]) === cid);
+    const tid = owned.at(-1), task = byId.get(String(tid));
+    if (!task) continue; // Missing current records remain unknown until the limit.
+    const rallyId = String(task.config?.rally_id || policy.stampRallyId || '');
+    const terminal = TASK_TERMINAL_STATUSES.has(String(task.status).toLowerCase());
+    const satisfied = (fleet.batch.stampSatisfied ?? []).includes(String(tid));
+    const handled = (fleet.batch.stampHandled ?? []).includes(String(tid));
+    if (!terminal) {
+      if (policy.stampEndMode === 'timer') continue;
+      const picked = rallyId ? await resolveStampConfig(cid, { ...policy, stampRallyId: rallyId }, deadline)
+        : { error: '缺少活动 ID，无法判断完成情况' };
+      if (picked.error) {
+        if (fleet.cfg.onBatchFailure !== 'skip') return { fleet, error: picked.error };
+        // Never retire an active task without stopping it; cleanup still owns it.
+        await deps.api.stopTask(tid);
+        fleet = await recordStampIssue(fleet, cid, picked.error, rallyId, true);
+        return result(false);
+      }
+      if (picked.goal?.rewardUnknown && !(fleet.batch.stampWarnings ?? []).includes(`${cid}:${rallyId}`)) {
+        fleet = { ...fleet, batch: { ...fleet.batch, stampWarnings: [...(fleet.batch.stampWarnings ?? []), `${cid}:${rallyId}`] } };
+        await deps.log('warn', `集章 ${formatAccount(fleet, cid)}「${rallyId}」奖励进度未知；继续收集印章并复查，Timer 仍为上限`);
+      }
+      if (picked.done || satisfied) {
+        fleet = { ...fleet, batch: { ...fleet.batch, stampSatisfied: [...new Set([...(fleet.batch.stampSatisfied ?? []), String(tid)])] } };
+        if (!(await commitIfActive(fleet.id, fleet))) return result(false);
+        await deps.api.stopTask(tid);
+        await deps.log('info', `集章 ${formatAccount(fleet, cid)} 已达到目标，等待任务停止确认`);
+      }
       continue;
     }
-    if (!policy.stampAuto) return { added, exhausted, selections, error: `集章 ${formatAccount(fleet, cid)}「${picked.pick.name}」任务结束但目标尚未完成` };
-    if (fleet.batch.stampSelections?.[cid] === stampProgress(picked.pick)) {
-      return { added, exhausted, selections, error: `集章 ${formatAccount(fleet, cid)}「${picked.pick.name}」任务结束但进度未变化，停止重复派发` };
+    const canSwitch = policy.stampAuto && !policy.stampRallyId;
+    if (!handled && stampFailed(task) && !satisfied) {
+      const reason = task.progress?.message || task.error || task.status;
+      if (fleet.cfg.onBatchFailure !== 'skip') return { fleet, error: `${formatAccount(fleet, cid)}：${reason}` };
+      fleet = await recordStampIssue(fleet, cid, reason, rallyId, !canSwitch);
+      fleet = { ...fleet, batch: { ...fleet.batch, stampHandled: [...(fleet.batch.stampHandled ?? []), String(tid)] } };
+      if (!(await commitIfActive(fleet.id, fleet))) return result(false);
+      if (!canSwitch) continue;
     }
-    if (deadline - Date.now() < STAMP_REFILL_MIN_MS) return { added, exhausted, selections, pending: true };
-    try {
-      const data = await deps.api.createTaskEnsured(cid, 'stamp_rally', picked.config);
-      if (data?.id == null) return { added, exhausted, selections, error: `集章续跑 ${formatAccount(fleet, cid)} 未返回任务 ID，无法确认派发结果` };
-      if (data?.id != null) {
-        added.push({ id: data.id, cid });
-        selections[cid] = stampProgress(picked.pick);
-        await deps.log('info',
-          `集章续跑：${cid} → 「${picked.pick.name}」`
-          + `（${picked.pick.stop_count} 站，奖励 ${picked.pick.rewards_claimed}/${picked.pick.rewards_possible}）`);
-        return { added, exhausted, selections };
-      }
-    } catch (err) {
-      if (deps.classifyFailure(err).kind === 'auth') throw new AuthHalt(String(err?.message ?? err));
-      return { added, exhausted, selections, error: `集章续跑失败 ${formatAccount(fleet, cid)}：${err?.message ?? err}` };
+    if (!policy.stampAuto && !policy.stampRallyId && !rallyId) {
+      fleet = await recordStampIssue(fleet, cid, '缺少活动 ID，无法判断完成情况', '', true);
+      continue;
     }
+    const selectedPolicy = policy.stampAuto ? policy : { ...policy, stampRallyId: rallyId };
+    const picked = await resolveStampConfig(cid, selectedPolicy, deadline, fleet.batch.stampExcluded?.[cid] ?? []);
+    if (picked.error) {
+      if (fleet.cfg.onBatchFailure !== 'skip') return { fleet, error: picked.error };
+      fleet = await recordStampIssue(fleet, cid, picked.error, rallyId, true);
+      continue;
+    }
+    if (picked.done) {
+      fleet = { ...fleet, batch: { ...fleet.batch, stampDone: [...new Set([...(fleet.batch.stampDone ?? []), cid])] } };
+      continue;
+    }
+    if (!policy.stampAuto || fleet.batch.stampSelections?.[cid] === stampProgress(picked.pick)) {
+      const reason = !policy.stampAuto ? '指定活动任务已结束，但目标尚未完成' : '任务结束但进度未变化，停止重复派发';
+      if (fleet.cfg.onBatchFailure !== 'skip') return { fleet, error: reason };
+      fleet = await recordStampIssue(fleet, cid, reason, picked.pick.id, !canSwitch);
+      // Persist the exclusion and re-evaluate the next activity on the next tick.
+      return result(false);
+    }
+    if (deadline - Date.now() < STAMP_REFILL_MIN_MS) return result(false);
+    let created;
+    try { created = await deps.api.createTaskEnsured(cid, 'stamp_rally', picked.config); }
+    catch (error) {
+      if (deps.classifyFailure(error).kind === 'auth') throw new AuthHalt(error.message);
+      // An ambiguous write is never blindly replayed as another activity.
+      fleet = await recordStampIssue(fleet, cid, `集章续跑失败：${error?.message ?? error}`, picked.pick.id, true);
+      return result(false);
+    }
+    if (created?.id == null) {
+      fleet = await recordStampIssue(fleet, cid, '集章续跑未返回任务 ID，无法确认派发结果', picked.pick.id, true);
+      return result(false);
+    }
+    fleet = { ...fleet, batch: { ...fleet.batch,
+      taskIds: [...fleet.batch.taskIds, created.id],
+      taskOwners: { ...fleet.batch.taskOwners, [String(created.id)]: cid },
+      stampOwners: { ...fleet.batch.stampOwners, [String(created.id)]: cid },
+      stampSelections: { ...fleet.batch.stampSelections, [cid]: stampProgress(picked.pick) },
+    }, stats: { ...fleet.stats, tasksStarted: fleet.stats.tasksStarted + 1 } };
+    if (!(await commitIfActive(fleet.id, fleet))) return result(false);
+    await deps.log('info', `集章续跑：${formatAccount(fleet, cid)} → 「${picked.pick.name}」（${picked.goal.label}）`);
+    return result(false);
   }
-  return { added, exhausted, selections };
+  const done = cids.every(cid => (fleet.batch.stampDone ?? []).map(Number).includes(cid));
+  // Retired tasks must really be terminal before another task can finish the batch.
+  const settled = Object.keys(owners).every(id => byId.has(id) && TASK_TERMINAL_STATUSES.has(String(byId.get(id).status).toLowerCase()));
+  return result(done && settled);
 }
 
 async function phaseSoak(fleet) {
   fleet = await refreshSoakClock(fleet);
   const stampWork = hasStampWork(fleet.cfg);
   if (fleet.cfg.battleFinish?.mode === 'status' && !stampWork) return phaseBattleSoak(fleet);
-  let remain = soakRemaining(fleet);
-  const deadline = Date.now() + remain;
-  let allDone = false, stampsDone = !stampWork;
-  let refill = { added: [], exhausted: [] };
-
-  if ((fleet.cfg.earlyExit || hasStampWork(fleet.cfg)) && fleet.batch.taskIds.length) {
+  let remain = soakRemaining(fleet), allDone = false, stampsDone = !stampWork;
+  if ((fleet.cfg.earlyExit || stampWork) && fleet.batch.taskIds.length && remain > 0) {
     try {
       const tasks = await deps.api.listTasks({ timeoutMs: Math.max(1, Math.min(10000, remain)) });
       if (!Array.isArray(tasks)) throw new Error('任务列表返回格式异常');
-      const byId = new Map(tasks.map((t) => [String(t.id), t]));
-
-      const failedStamps = fleet.batch.taskIds.map(id => byId.get(String(id))).filter(t => t?.type === 'stamp_rally'
-        && stampFailed(t) && !(fleet.batch.stampSatisfied ?? []).includes(String(t.id)));
-      if (failedStamps.length) {
-        const reasons = failedStamps.map(t => `${formatAccount(fleet, Number(t.credential_id))}：${t.progress?.message || t.error || t.status}`);
-        for (const reason of reasons) await deps.log('error', `集章任务失败：${reason}`);
-        deps.pushSummary?.('warn', `第 ${fleet.batchNo} 批集章失败`, reasons.join('\n'));
-        await failCurrentBatch(fleet, reasons.join('；'));
-        return;
+      fleet = { ...fleet, batch: { ...fleet.batch, stampReadFailures: 0 } };
+      if (stampWork) {
+        const checked = await tickStampTasks(fleet, tasks, remain);
+        fleet = checked.fleet;
+        if (checked.error) { await failCurrentBatch(fleet, checked.error, { retry: false }); return; }
+        stampsDone = checked.done;
       }
-      // Running tasks may keep scanning after the chosen goal is reached.
-      // Confirm the selected rally's goal, persist intent, then stop only that task.
-      for (const tid of fleet.batch.taskIds) {
-        if (Date.now() >= deadline) break;
-        const task = byId.get(String(tid));
-        if (task?.type !== 'stamp_rally' || TASK_TERMINAL_STATUSES.has(String(task.status).toLowerCase())) continue;
-        const cid = Number(task.credential_id), policy = fleet.batch.stampPolicies?.[cid] ?? fleet.cfg;
-        const rallyId = task.config?.rally_id || policy.stampRallyId;
-        if (!rallyId) throw new Error(`集章 ${formatAccount(fleet, cid)} 缺少活动 ID，无法判断完成情况`);
-        const picked = await resolveStampConfig(cid, { ...policy, stampRallyId: String(rallyId) }, deadline);
-        if (picked.error) throw new Error(`集章 ${formatAccount(fleet, cid)}：${picked.error}`);
-        if (picked.done || (fleet.batch.stampSatisfied ?? []).includes(String(tid))) {
-          fleet = { ...fleet, batch: { ...fleet.batch, stampSatisfied: [...new Set([...(fleet.batch.stampSatisfied ?? []), String(tid)])] } };
-          if (!(await commitIfActive(fleet.id, fleet))) return;
-          await deps.api.stopTask(tid);
-          await deps.log('info', `集章 ${formatAccount(fleet, cid)} 已达到目标，已请求停止并等待确认`);
-        }
-      }
-      // 先把跑完的集章号接上下一个，再判断是否整批都结束了
-      refill = await refillStampTasks(fleet, byId, Math.max(0, deadline - Date.now()));
-
-      // Missing records are unknown: the recent-task window is not proof of completion.
-      stampsDone = !refill.error && !refill.pending && !refill.added.length && fleet.batch.taskIds.every(tid => {
-        const t = byId.get(String(tid));
-        if (!t) return !Object.hasOwn(fleet.batch.stampOwners ?? {}, String(tid));
-        return t.type !== 'stamp_rally' || TASK_TERMINAL_STATUSES.has(String(t.status).toLowerCase());
+      const byId = new Map(tasks.map(t => [String(t.id), t]));
+      const othersDone = fleet.batch.taskIds.every(id => {
+        if (Object.hasOwn(fleet.batch.stampOwners ?? {}, String(id))) return true;
+        const task = byId.get(String(id));
+        return task && TASK_TERMINAL_STATUSES.has(String(task.status).toLowerCase());
       });
-      allDone = !refill.error && !refill.pending && refill.added.length === 0 && fleet.batch.taskIds.every((tid) => {
-        const t = byId.get(String(tid));
-        return !!t && TASK_TERMINAL_STATUSES.has(String(t.status).toLowerCase());
-      });
+      allDone = stampsDone && othersDone && (!stampWork || fleet.cfg.stampEndMode !== 'timer');
     } catch (err) {
       if (deps.classifyFailure(err).kind === 'auth') throw new AuthHalt(err?.message ?? String(err));
-      if (stampWork) refill.error = `集章状态检查失败：${err?.message ?? err}`;
-      else await deps.log('warn', `轮询任务状态失败（继续挂机）：${err?.message ?? err}`);
+      const attempts = (fleet.batch.stampReadFailures ?? 0) + 1;
+      fleet = { ...fleet, batch: { ...fleet.batch, stampReadFailures: attempts } };
+      const reason = `任务状态读取失败 ${attempts}/3：${err?.message ?? err}`;
+      await deps.log('warn', reason);
+      if (stampWork && attempts >= 3) { await failCurrentBatch(fleet, reason, { retry: false }); return; }
     }
-  }
-
-  if (refill.added.length || refill.exhausted.length) {
-    const addedOwners = { ...(fleet.batch.stampOwners ?? {}) };
-    const taskOwners = { ...(fleet.batch.taskOwners ?? {}) };
-    for (const a of refill.added) {
-      addedOwners[String(a.id)] = a.cid;
-      taskOwners[String(a.id)] = a.cid;
-    }
-    fleet = {
-      ...fleet,
-      batch: {
-        ...fleet.batch,
-        taskIds: [...fleet.batch.taskIds, ...refill.added.map((a) => a.id)],
-        taskOwners,
-        stampOwners: addedOwners,
-        stampSelections: { ...(fleet.batch.stampSelections ?? {}), ...refill.selections },
-        stampDone: [...(fleet.batch.stampDone ?? []), ...refill.exhausted],
-      },
-      stats: { ...fleet.stats, tasksStarted: fleet.stats.tasksStarted + refill.added.length },
-    };
-  }
-
-  if (refill.error) {
-    await deps.log('error', refill.error);
-    deps.pushSummary?.('warn', `第 ${fleet.batchNo} 批集章异常`, refill.error);
-    await failCurrentBatch(fleet, refill.error, { retry: Date.now() < deadline });
-    return;
   }
   fleet = await refreshSoakClock(fleet);
   remain = soakRemaining(fleet);
-  if (stampWork && !stampsDone && remain <= 0) {
-    await failCurrentBatch(fleet, `集章达到 Timer 上限，尚未确认目标完成；涉及 ${formatAccountRange(fleet, fleet.batch.ids)}`, { retry: false });
-    return;
+  if (stampWork && remain <= 0 && !stampsDone && fleet.cfg.stampEndMode !== 'timer') {
+    await failCurrentBatch(fleet, `集章达到 Timer 上限，尚未确认目标完成；涉及 ${formatAccountRange(fleet, fleet.batch.ids)}${stampIssuesText(fleet) ? '；' + stampIssuesText(fleet) : ''}`, { retry: false }); return;
   }
-  if (fleet.cfg.battleFinish?.mode === 'status') return phaseBattleSoak(fleet, stampsDone);
+  if (fleet.cfg.battleFinish?.mode === 'status') return phaseBattleSoak(fleet, stampsDone && fleet.cfg.stampEndMode !== 'timer');
   if (allDone || remain <= 0) {
-    if (fleet.cfg.windowEnabled) await windowEvent(fleet, '开始收队', allDone ? '本批任务全部完成，正常收队；后续按下一批执行时段设置处理。' : 'Timer 已用完允许时段内的等待时间，开始正常收队。');
-    if (allDone && remain > 0) {
-      await deps.log('info', `第 ${fleet.batchNo} 批任务全部完成，${Number.isFinite(remain) ? `提前 ${Math.round(remain / 60000)} 分钟` : '休息期间正常'}收队`);
-    }
-    await transition(fleet.id, {
-      ...fleet, phase: 'teardown', state: 'running',
-      message: allDone && remain > 0 ? '任务全部完成，提前收队' : '挂机结束，开始收队',
-    });
-    return;
+    if (fleet.batch.stampIssues?.length) { await failCurrentBatch(fleet, stampIssuesText(fleet), { retry: false }); return; }
+    if (allDone && remain > 0) await deps.log('info', `第 ${fleet.batchNo} 批任务全部完成，提前 ${Math.round(remain / 60000)} 分钟收队`);
+    await transition(fleet.id, { ...fleet, phase: 'teardown', state: 'running', message: allDone ? '任务全部完成，提前收队' : 'Timer 结束，开始收队' }); return;
   }
-
-  // 继续挂机：只更新唤醒时间，phase 不变（本次 alarm 没有推进 phase，属正常轮询）
-  const wakeAt = timewin.timerWake(fleet.cfg, fleet.soakClock, hasStampWork(fleet.cfg) ? STAMP_POLL_MS : fleet.cfg.earlyExit ? SOAK_POLL_MS : Infinity);
+  const wakeAt = timewin.timerWake(fleet.cfg, fleet.soakClock, stampWork ? STAMP_POLL_MS : fleet.cfg.earlyExit ? SOAK_POLL_MS : Infinity);
   await transition(fleet.id, { ...fleet, message: fleet.soakClock?.paused ? '休息期间 Timer 暂停；任务继续运行' : '挂机中…' }, wakeAt);
 }
 
@@ -3553,6 +3535,7 @@ async function phaseBattleSoak(fleet, stampsDone = true) {
   const cfg = normalizeBattleFinish(fleet.cfg.battleFinish);
   const remaining = () => soakRemaining(fleet);
   const finish = async reason => {
+    if (fleet.batch.stampIssues?.length) return failCurrentBatch(fleet, stampIssuesText(fleet), { retry: false });
     await deps.log('info', `第 ${fleet.batchNo} 批：${reason}，开始正常收队（停任务 → 解编队 → 下号）`);
     if (fleet.cfg.windowEnabled) await windowEvent(fleet, '开始收队', reason);
     return transition(fleet.id, { ...fleet, phase: 'teardown', state: 'running', message: reason });
@@ -3600,7 +3583,7 @@ async function phaseBattleSoak(fleet, stampsDone = true) {
     : monitor.summary.ready && !monitor.summary.confirmed ? cfg.confirmMs : cfg.pollMs;
   const nextCheckAt = timewin.timerWake(fleet.cfg, fleet.soakClock, hasStampWork(fleet.cfg) ? Math.min(STAMP_POLL_MS, delayMs) : delayMs);
   monitor = { ...monitor, nextCheckAt };
-  const signature = summary => summary && [summary.done, summary.total, summary.unknown, summary.errors, summary.confirmed, summary.battling, summary.waitingForBattle].join(':');
+  const signature = summary => summary && [summary.done, summary.total, summary.unknown, summary.errors, summary.confirmed, summary.battling, summary.catching, summary.waitingForBattle].join(':');
   if (signature(old.summary) !== signature(monitor.summary) || readError || old.failures) {
     await deps.log(readError ? 'warn' : 'info', `${battleProgressText(monitor.summary)}${readError ? `；${readError}，${Math.ceil((nextCheckAt - Date.now()) / 1000)}s 后重查（第 ${monitor.failures} 次）` : old.failures ? '；状态读取已恢复' : ''}`);
     if (fleet.cfg.windowEnabled && monitor.summary.waitingForBattle && !old.summary?.waitingForBattle)

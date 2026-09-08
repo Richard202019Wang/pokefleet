@@ -1,3 +1,4 @@
+import { askName, withButtons } from './dialogs.js';
 'use strict';
 
 /* ========================================================================
@@ -1982,7 +1983,7 @@ async function savePresetPage(saveAs) {
   const current = (S.presetPages ?? []).find((p) => p.id === sel.value);
   let name = current?.name ?? '';
   if (saveAs || !current) {
-    name = prompt('预设配置页名称', current ? `${current.name} 副本` : '新配置页');
+    name = await askName('预设配置页名称', current ? `${current.name} 副本` : '新配置页');
     if (name == null) return;
     name = name.trim();
     if (!name) { toast('配置页名称不能为空'); return; }
@@ -2053,8 +2054,8 @@ async function importPresetPages(file) {
 
 function bindPresetPages() {
   $('preset-page-load').addEventListener('click', loadPresetPage);
-  $('preset-page-save').addEventListener('click', () => savePresetPage(false));
-  $('preset-page-saveas').addEventListener('click', () => savePresetPage(true));
+  $('preset-page-save').addEventListener('click', () => withButtons(['preset-page-save','preset-page-saveas'], () => savePresetPage(false), e => toast(`保存失败：${e}`)));
+  $('preset-page-saveas').addEventListener('click', () => withButtons(['preset-page-save','preset-page-saveas'], () => savePresetPage(true), e => toast(`保存失败：${e}`)));
   $('preset-page-delete').addEventListener('click', deletePresetPage);
   $('preset-page-export').addEventListener('click', exportPresetPages);
   $('preset-page-import').addEventListener('click', () => $('preset-page-file').click());
@@ -3646,7 +3647,7 @@ async function doSaveScheme(askName) {
   const sel = $('scheme-select');
   const cur = S.schemes.find((x) => x.id === sel.value);
   if (askName || !cur) {
-    name = prompt('方案名', cur ? `${cur.name} 副本` : '新方案');
+    name = await askName('方案名称', cur ? `${cur.name} 副本` : '新方案');
     if (name == null) return;
     name = name.trim();
     if (!name) { toast('方案名不能为空'); return; }
@@ -3980,8 +3981,8 @@ function bindV13() {
   bindLeaderBundle();
   $('scheme-select').addEventListener('change', renderSchemeStatus);
   $('scheme-load').addEventListener('click', doLoadScheme);
-  $('scheme-save').addEventListener('click', () => doSaveScheme(false));
-  $('scheme-saveas').addEventListener('click', () => doSaveScheme(true));
+  $('scheme-save').addEventListener('click', () => withButtons(['scheme-save','scheme-saveas'], () => doSaveScheme(false), e => toast(`保存失败：${e}`)));
+  $('scheme-saveas').addEventListener('click', () => withButtons(['scheme-save','scheme-saveas'], () => doSaveScheme(true), e => toast(`保存失败：${e}`)));
   $('scheme-del').addEventListener('click', doDeleteScheme);
   bindTwoClick($('scheme-default'), '确认恢复', restoreBuiltInDefaults);
   $('scheme-export').addEventListener('click', doExportSchemes);
@@ -4295,7 +4296,7 @@ function renderFleet() {
   const bp = f.battleProgress;
   if (bp) {
     $('fleet-battle-progress-title').textContent = `${bp.observeOnly ? '仅观察 · ' : ''}战斗已满足 ${bp.done}/${bp.total}（门槛 ${bp.required}）· 进行中 ${bp.active} · 未知 ${bp.unknown} · 异常 ${bp.errors}`;
-    $('fleet-battle-progress-title').textContent += `${bp.waitingForBattle ? ` · 等待 ${bp.battling} 个战斗中账号，${bp.uncertain} 个状态待确认` : ''} · 已检查 ${bp.checkCount ?? 0} 次 · 最近成功 ${bp.lastSuccessAt ? new Date(bp.lastSuccessAt).toLocaleTimeString() : '尚未读取'}`;
+    $('fleet-battle-progress-title').textContent += `${bp.waitingForBattle ? ` · 等待 ${bp.battling} 个战斗中账号，${bp.catching ?? 0} 个抓奖励，${bp.uncertain} 个状态待确认` : ''} · 已检查 ${bp.checkCount ?? 0} 次 · 最近成功 ${bp.lastSuccessAt ? new Date(bp.lastSuccessAt).toLocaleTimeString() : '尚未读取'}`;
     const rows = $('fleet-battle-progress-rows'); rows.textContent = '';
     const states = { done: '已满足', active: '进行中', unknown: '未知', error: '异常' };
     for (const row of bp.rows ?? []) {
@@ -4694,6 +4695,9 @@ function collectFleetConfig(snapshot = null) {
     stampScope: document.querySelector('input[name="fleet-stamp-scope"]:checked')?.value ?? 'rewarded',
     stampRallyId: $('fleet-stamp-rally').value,
     stampCatchOnlyShiny: $('fleet-stamp-shiny').checked,
+    stampSendNotification: $('fleet-stamp-notification').checked,
+    stampEndMode: $('fleet-stamp-end').value,
+    accountOrder: $('fleet-account-order').value,
     onboardEnabled: $('fleet-onboard').checked,
     onboardTeam: +$('fleet-onboard-team').value || 0,
     onboardNickname: $('fleet-onboard-name').value,
@@ -5179,7 +5183,7 @@ async function refreshStampRallies() {
   for (const r of resp.data ?? []) {
     const o = document.createElement('option');
     o.value = r.id;
-    o.textContent = `${r.name}（${r.stop_count} 站，奖励 ${r.rewards_claimed}/${r.rewards_possible}）`;
+    o.textContent = `${r.name}（${r.stop_count} 站，${r.type === 'interval' && Number(r.rewards_possible) === 0 ? '奖励进度未知' : `奖励 ${r.rewards_claimed}/${r.rewards_possible}`}）`;
     sel.appendChild(o);
   }
   sel.value = keep;
@@ -5188,10 +5192,11 @@ async function refreshStampRallies() {
 
 /** 集章面板只在勾了「集章」时出现；rally_id 由引擎按号现算，这里只给策略开关。 */
 function renderFleetStamp() {
-  const on = !!document.querySelector('#fleet-tasks input[value="stamp_rally"]:checked');
+  const on = !!document.querySelector('#panel-fleet input[value="stamp_rally"]:checked');
   $('fleet-stamp-row').hidden = !on;
   $('fleet-stamp-hint-row').hidden = !on;
   $('fleet-stamp-pick-row').hidden = !on;
+  $('fleet-stamp-end-row').hidden = !on;
   if (!on) return;
   const auto = $('fleet-stamp-auto').checked;
   const pinned = $('fleet-stamp-rally').value;
@@ -5201,13 +5206,13 @@ function renderFleetStamp() {
   // 完成目标也适用于指定活动及预设活动。
   for (const r of document.querySelectorAll('input[name="fleet-stamp-scope"]')) r.disabled = false;
   const scope = document.querySelector('input[name="fleet-stamp-scope"]:checked')?.value ?? 'rewarded';
-  $('fleet-stamp-hint').textContent = !auto
+  $('fleet-stamp-hint').textContent = $('fleet-stamp-end').value === 'timer' ? '按设定时长运行；活动完成后可继续其他活动，无活动不重试。异常会记录并按无人值守规则处理。' : !auto
     ? '使用「配置来源」里的活动（需自带 rally_id），按上方目标判断完成；Timer 是运行上限。'
     : pinned
       ? '仅执行指定活动，按上方目标完成后收队；要盖满所有站点，请选择「所有没盖满的」。Timer 是运行上限。'
       : (scope === 'rewarded'
         ? '每次派发前拉该号的集章列表，挑一个「奖励还没领完」的去做，站点少的优先。奖励领完后接下一个，无活动则正常换批；Timer 仅作上限。'
-        : '挑一个「还没盖满」的去做，站点少的优先 —— 所以 Poké Lid(475)、LEGO(213) 这类会排在队尾，想专攻请在下面点名。');
+        : '挑一个「还没盖满」的去做，站点少的优先 —— 所以 Poké Lid(476)、LEGO(213) 这类会排在队尾，想专攻请在下面点名。');
 }
 
 /** 打团大号：主/副角色固定，配置与任务分别保存；账号 ID 仍按停止顺序返回。 */
@@ -5386,6 +5391,7 @@ function bindFleet() {
   $('fleet-special-research-retry-sec').addEventListener('input', renderSpecialResearchHint);
   $('fleet-special-research-focus-gap-sec').addEventListener('input', renderSpecialResearchHint);
   $('fleet-stamp-auto').addEventListener('change', renderFleetStamp);
+  $('fleet-stamp-end').addEventListener('change', renderFleetStamp);
   $('fleet-stamp-rally').addEventListener('change', renderFleetStamp);
   $('btn-stamp-refresh').addEventListener('click', refreshStampRallies);
   for (const r of document.querySelectorAll('input[name="fleet-stamp-scope"]')) {

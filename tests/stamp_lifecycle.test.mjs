@@ -57,11 +57,11 @@ await test('reward goal stops a still-running stamp without cancelling another t
  await f.advanceFleet();assert.equal((await f.getRawFleet()).phase,'soak');
  api.tasks[1].status='completed';const s=await advanceUntil(f,s=>s.state==='done');assert.equal(s.stats.failed,0);
 });
-await test('bounded unattended retries then advance to next batch',async()=>{
+await test('failed activity never relogs the same batch even with three batch attempts',async()=>{
  const {f,api,cfg,logs}=setup(cid=>cid===1?[rally]:[]);const create=api.createTaskEnsured.bind(api);
  api.createTaskEnsured=async(...a)=>{const t=await create(...a);t.status='failed';t.progress={message:'not registered: 0 open stops'};return t;};
  await f.startFleet({...cfg,poolIds:[1,2],batchAttempts:3});const s=await advanceUntil(f,s=>s.state==='done');
- assert.equal(api.tasks.length,3);assert.deepEqual(api.activated,[1,1,1,2]);assert.equal(s.stats.skippedBatches,1);assert.ok(logs.some(m=>m.includes('account1')));
+ assert.equal(api.tasks.length,1);assert.deepEqual(api.activated,[1,2]);assert.equal(s.stats.skippedBatches,1);assert.ok(logs.some(m=>m.includes('account1')));
 });
 await test('Timer expiry forces cleanup and does not restart the same batch',async()=>{
  const {f,api,cfg,logs}=setup([rally]);await f.startFleet({...cfg,batchAttempts:3});const s=await advanceUntil(f,s=>s.phase==='soak');
@@ -89,10 +89,13 @@ await test('non-auto preset keeps its chosen activity and still checks reward co
  await f.startFleet({...cfg,stampAuto:false,stampScope:'rewarded',configSource:'preset',presetIds:{stamp_rally:preset.preset.id}});await advanceUntil(f,s=>s.phase==='soak');assert.equal(api.tasks[0].config.rally_id,'manual');
  claimed=1;const s=await advanceUntil(f,s=>s.state==='done');assert.equal(s.stats.failed,0);assert.equal(api.tasks.length,1);
 });
-await test('battle status mode still catches stamp failure and keeps a finite Timer',async()=>{
+await test('stamp failure leaves mixed battle running until it finishes or reaches finite Timer',async()=>{
  const {f,api,cfg}=setup([rally]);await f.startFleet({...cfg,taskTypes:['stamp_rally','raider'],battleFinish:{mode:'status',timeoutEnabled:false}});
  const active=await advanceUntil(f,s=>s.phase==='soak');assert.ok(active.soakClock?.remainingMs>0);
- api.tasks.find(t=>t.type==='stamp_rally').status='failed';const s=await advanceUntil(f,s=>s.state==='done');assert.equal(s.stats.skippedBatches,1);
+ api.tasks.find(t=>t.type==='stamp_rally').status='failed';await f.advanceFleet();
+ assert.equal(api.tasks.find(t=>t.type==='raider').status,'running');assert.equal((await f.getRawFleet()).phase,'soak');
+ const clock=Date.now;Date.now=()=>clock()+cfg.soakMs+1000;
+ try {const s=await advanceUntil(f,s=>s.state==='done');assert.equal(s.stats.skippedBatches,1);} finally {Date.now=clock;}
 });
 await test('refill response without ID is an error, not successful completion',async()=>{
  let first=false;const {f,api,cfg}=setup(()=>[{...rally,stamped:first?5:0},{...rally,id:'next',stop_count:8}]);
@@ -102,4 +105,39 @@ await test('refill response without ID is an error, not successful completion',a
 await test('missing task record stays unknown and never refills',async()=>{
  const {f,api,cfg}=setup([rally]);await f.startFleet(cfg);await advanceUntil(f,s=>s.phase==='soak');const tasks=api.tasks;api.tasks=[];
  await f.advanceFleet();assert.equal((await f.getRawFleet()).phase,'soak');assert.equal(api.next,2);api.tasks=tasks;await f.stopFleet();
+});
+await test('failed Suita switches to LEGO and preserves notification without reconnecting',async()=>{
+ let complete=false;const {f,api,cfg,logs}=setup(()=>[rally,{...rally,id:'lego',name:'LEGO',type:'interval',stop_count:213,stamped:complete?213:0}]);
+ await f.startFleet({...cfg,stampSendNotification:true});await advanceUntil(f,s=>s.phase==='soak');
+ api.tasks[0].status='failed';api.tasks[0].progress={message:'not registered after 0 open stops'};
+ await f.advanceFleet();assert.equal(api.tasks.length,2);assert.equal(api.tasks[1].config.rally_id,'lego');assert.equal(api.tasks[1].config.send_notification,true);assert.deepEqual(api.activated,[1]);
+ complete=true;api.tasks[1].status='completed';const end=await advanceUntil(f,s=>s.state==='done');assert.equal(end.stats.skippedBatches,1);assert.ok(logs.some(s=>s.includes('admin_suita')));
+});
+await test('manual pinned failure never switches to another rally',async()=>{
+ const {f,api,cfg}=setup([rally,{...rally,id:'next'}]);await f.startFleet({...cfg,stampRallyId:rally.id});await advanceUntil(f,s=>s.phase==='soak');api.tasks[0].status='failed';
+ await advanceUntil(f,s=>s.state==='done');assert.equal(api.tasks.length,1);
+});
+await test('interval 0/0 is eligible in rewarded mode and does not finish immediately',async()=>{
+ const {f,api,cfg,logs}=setup([{...rally,type:'interval',stop_count:476,id:'POKELID_COLLECTION'}]);
+ await f.startFleet({...cfg,stampScope:'rewarded'});await advanceUntil(f,s=>s.phase==='soak');await f.advanceFleet();
+ assert.equal(api.tasks[0].status,'running');assert.ok(logs.some(m=>m.includes('奖励进度未知')));await f.stopFleet();
+});
+await test('pure Timer does not stop a running stamp on reward completion',async()=>{
+ let claimed=0;const {f,api,cfg}=setup(()=>[{...rally,rewards_possible:2,rewards_claimed:claimed}]);
+ await f.startFleet({...cfg,stampScope:'rewarded',stampEndMode:'timer'});await advanceUntil(f,s=>s.phase==='soak');claimed=2;await f.advanceFleet();assert.equal(api.tasks[0].status,'running');
+ api.tasks[0].status='completed';await f.advanceFleet();assert.equal((await f.getRawFleet()).phase,'soak');await f.stopFleet();
+});
+await test('reverse order freezes reversed pool and activates last account first',async()=>{
+ const {f,api,cfg}=setup([]);await f.startFleet({...cfg,poolIds:[1,2],accountOrder:'reverse'});
+ assert.deepEqual((await f.getRawFleet()).cfg.poolIds,[2,1]);await advanceUntil(f,s=>s.state==='done');assert.deepEqual(api.activated,[2,1]);
+});
+await test('unattended malformed stamp list still dispatches other planned tasks',async()=>{
+ const {f,api,cfg}=setup([{id:'bad'}]);await f.startFleet({...cfg,taskTypes:['stamp_rally','raider']});
+ await advanceUntil(f,s=>s.phase==='soak');assert.deepEqual(api.tasks.map(t=>t.type),['raider']);assert.equal(api.tasks[0].status,'running');
+ api.tasks[0].status='completed';const end=await advanceUntil(f,s=>s.state==='done');assert.equal(end.stats.skippedBatches,1);
+});
+await test('temporary list read failure retries locally without relog',async()=>{
+ const {f,api,cfg}=setup([rally]);const read=api.listStampRallies.bind(api);let calls=0;
+ api.listStampRallies=async cid=>{if(++calls<3)throw Error('temporary timeout');return read(cid);};
+ await f.startFleet(cfg);await advanceUntil(f,s=>s.phase==='soak');assert.equal(calls,3);assert.deepEqual(api.activated,[1]);await f.stopFleet();
 });
