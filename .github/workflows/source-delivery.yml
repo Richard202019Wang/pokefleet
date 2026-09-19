@@ -1,0 +1,14 @@
+name: Source delivery preflight
+on:
+  push:
+    branches: ['delivery/desktop-0.3.35']
+    paths: ['.github/workflows/source-delivery.yml']
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Verify source transfer runner availability
+        run: printf '%s\n' 'Source delivery runner available. No source files or main refs changed.'
