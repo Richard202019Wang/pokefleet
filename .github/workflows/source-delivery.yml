@@ -1,4 +1,5 @@
 name: Deliver PokeFleet 0.3.35 to main
+# trigger-final-delivery-2026-09-19
 on:
   push:
     branches: ['delivery/desktop-0.3.35']
