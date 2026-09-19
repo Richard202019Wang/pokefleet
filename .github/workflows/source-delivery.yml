@@ -91,7 +91,7 @@ jobs:
           python - <<'PY'
           import json, pathlib
           v=json.loads(pathlib.Path("SOURCE-VERSION.json").read_text())
-          assert v.get("version")=="0.3.35", v
+          assert v.get("desktop")=="0.3.35", v
           PY
           git add -A
           COUNT="$(git ls-files | wc -l | tr -d ' ')"
