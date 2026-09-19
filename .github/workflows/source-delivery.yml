@@ -1,4 +1,4 @@
-name: Source delivery preflight
+name: Source delivery preparation
 on:
   push:
     branches: ['delivery/desktop-0.3.35']
@@ -6,9 +6,22 @@ on:
 permissions:
   contents: read
 jobs:
-  preflight:
+  prepare:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 5
     steps:
-      - name: Verify source transfer runner availability
-        run: printf '%s\n' 'Source delivery runner available. No source files or main refs changed.'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Export the immutable current source baseline
+        run: |
+          mkdir -p /tmp/pokefleet-delivery
+          git archive c44e0d992c84dd9f5846ef5e9eaba1666b4180bd -o /tmp/pokefleet-delivery/baseline.tar
+          git ls-tree -r c44e0d992c84dd9f5846ef5e9eaba1666b4180bd > /tmp/pokefleet-delivery/baseline-tree.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pokefleet-source-baseline
+          path: /tmp/pokefleet-delivery/*
+          retention-days: 1
+          if-no-files-found: error
