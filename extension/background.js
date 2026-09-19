@@ -1,3 +1,5 @@
+import {createCollectionAuditor} from './lib/collection_audit.js';
+import {Reservations,RESERVATION_ALARM} from './lib/reservations.js';
 import { normalizeImportGap, importRetryWait } from './lib/import_timing.js';
 /**
  * PokeFleet service worker —— 指令路由 + 作业调度。
@@ -29,8 +31,10 @@ import * as operationLock from './lib/operation_lock.js';
 import * as inventoryCapture from './lib/inventory_capture.js';
 import * as inventoryDrive from './lib/inventory_drive.js';
 import { createInventoryActions } from './lib/inventory_actions.js';
+import { createTraining, TRAINING_ALARM } from './lib/training.js';
+import { getStoredPokemon, applyTrainingSnapshot } from './lib/inventory_db.js';
 import { createBatchCandy } from './lib/fleet_candy.js';
-import { updateAccountItems, getAccounts } from './lib/inventory_db.js';
+import { updateAccountItems, getAccounts, replaceAccountSnapshot } from './lib/inventory_db.js';
 import { createCapacityCandy } from './lib/capacity_candy.js';
 import { createCapacityCleanup } from './lib/capacity_cleanup.js';
 import * as rolePresets from './lib/role_presets.js';
@@ -40,9 +44,19 @@ import {
 } from './lib/auth_vault.js';
 
 const api = new LpmApi();
-const inventoryActions = createInventoryActions({ api, storage: chrome.storage.local,
+let trainingHeartbeat=null, trainingTimer=null;
+const training=createTraining({api,storage:chrome.storage.local,lock:operationLock,getPokemon:getStoredPokemon,
+  isProtected:async cid=>(await keep.protectedIds()).has(Number(cid)),
+  saveSnapshot:applyTrainingSnapshot,interruptCapture:inventoryCapture.interruptInventoryCapture,emit,
+  loadCatalog:async()=>{const r=await fetch(chrome.runtime.getURL('inventory/catalogs/training.json'));if(!r.ok)throw Error('培养资料读取失败');return r.json();},
+  wake:async ms=>{clearTimeout(trainingTimer);trainingTimer=setTimeout(()=>{void training.tick();},ms);await chrome.alarms.create(TRAINING_ALARM,{when:Date.now()+ms});},
+  heartbeat:active=>{if(active&&!trainingHeartbeat)trainingHeartbeat=startHeartbeat();if(!active){stopHeartbeat(trainingHeartbeat);trainingHeartbeat=null;}},
+});
+const saveFreshItems = async (...args) => { await updateAccountItems(...args); emit({ evt: 'inventoryCaptured', credentialId: Number(args[0]) }); };
+const inventoryActions = createInventoryActions({ api, storage: chrome.storage.local, saveItems: saveFreshItems,
   onSuccess: (id) => inventoryCapture.enqueueInventoryCapture([id], 'candy-used') });
-const batchCandy = createBatchCandy({ api, storage: chrome.storage.local, saveItems: updateAccountItems,
+const batchCandy = createBatchCandy({ api, storage: chrome.storage.local, saveItems: saveFreshItems,
+  saveSnapshot: async snapshot => { await replaceAccountSnapshot(snapshot); emit({ evt: 'inventoryCaptured', credentialId: Number(snapshot.account.credentialId) }); },
   onSuccess: (id) => inventoryCapture.enqueueInventoryCapture([id], 'batch-candy-used') });
 
 /**
@@ -446,7 +460,8 @@ inventoryCapture.initInventoryCapture({ api, log, emit, startHeartbeat, stopHear
     if (current && (!['done', 'stopped'].includes(current.state) || (current.state === 'stopped' && !current.teardownDone))) {
       const valid = ['running', 'waiting'].includes(current.state) && !current.authHalt
         && (current.batch?.activated ?? []).includes(Number(item.id));
-      if (standalone) return { allow: valid && current.cfg.inventoryOnly && current.phase === 'dispatch' };
+      if(current.phase==='refill'&&!standalone){const job=current.refill?.active[Number(item.id)];return {allow:valid&&job?.stage==='running'&&job.deadline>Date.now(),until:job?.deadline,drop:!job||job.stage==='stopping'||job.stage==='paused'};}
+      if (standalone) return { allow: valid && inventoryCapture.standaloneCaptureAllowed(current) };
       const openEnded = current.soakUntil == null && current.cfg.battleFinish?.mode === 'status'
         && !current.cfg.battleFinish.timeoutEnabled && !current.cfg.battleFinish.observeOnly;
       return { allow: valid && current.phase === 'soak' && (openEnded || (current.soakClock?.paused && current.soakClock.remainingMs > 0) || current.soakUntil > Date.now()),
@@ -564,12 +579,20 @@ const groups = new FleetGroups({
   pushState: (pf, extra) => { try { void notify.pushState(pf, extra); } catch { /* 不许影响业务 */ } },
   pushSummary: (level, title, desc, fields) => { try { void notify.pushMessage('summary', level, title, desc, fields); } catch { /* 同上 */ } },
   resetCard: () => { try { void notify.resetCard(); } catch { /* 同上 */ } },
+  captureCollectionAudit:createCollectionAuditor({api,storage:chrome.storage.local,interrupt:inventoryCapture.interruptInventoryCapture,emit}),
   queueInventoryCapture: (rows, source, scope) => inventoryCapture.enqueueInventoryCapture(rows, source, scope),
   captureStandalone: inventoryCapture.captureStandalone,
   interruptInventoryCapture: inventoryCapture.interruptInventoryCapture,
   onCaptureFleetState: inventoryCapture.onCaptureFleetState,
   runBatchCandy: (args) => batchCandy.runAccount(args),
 });
+
+const reservations=new Reservations({storage:chrome.storage.local,scheme:schemes.getScheme,
+ fleets:()=>groups.raw(),jobsBusy:async()=>{const jobs=await listJobs();const c=await inventoryCapture.captureStatus();return await training.busy()||jobs.some(j=>['running','waiting','paused'].includes(j.state))||!!c.currentId||c.pending>0&&!c.paused;},
+ start:cfg=>groups.start('default',cfg),stop:async name=>{for(const row of await groups.raw())if(row.fleet&&row.fleet.state!=='done'&&!(row.fleet.state==='stopped'&&row.fleet.teardownDone))await groups.instance(row.id).stopFleet({waitForCleanup:false,preemptName:name});},
+ log,wake:async()=>{const alarm=await chrome.alarms.get(RESERVATION_ALARM);if(!alarm)await chrome.alarms.create(RESERVATION_ALARM,{delayInMinutes:0.1,periodInMinutes:0.1});}
+});
+async function onFleetSettled(reason=''){if(await readManualRestart())await legacyOnFleetSettled(reason);else await reservations.tick();}
 
 /**
  * 保留账号（多大号）在任何批量路径下都不得被操作：所有批量 handler 进 pipeline 前统一剔除。
@@ -1133,6 +1156,7 @@ async function authWatchdog() {
 }
 
 chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === TRAINING_ALARM) { void training.tick(); return; }
   if (alarm.name.startsWith('pokefleet_fleet')) {
     void groups.alarm(alarm.name).catch(e => log('error', `分组唤醒失败：${e?.message ?? e}`)); return;
   }
@@ -1145,6 +1169,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === AUTH_RECOVERY_ALARM) { void loginFromVault({ source: '后台重试' }); return; }
   if (alarm.name === PENDING_ALARM) { void pendingScheduleSafetyNet(); return; }
   if (alarm.name === AUTH_WATCHDOG_ALARM) { void authWatchdog(); return; }
+  if(alarm.name===RESERVATION_ALARM){void runDueSchedules().catch(err=>log('error','预约调度：'+err.message));return;}
   if (alarm.name === schemes.SCHEDULE_ALARM) { void runDueSchedules(); return; }
   // 轮换阶段机：每次 alarm 只推进一个 phase（SPEC §3.1）。与作业 pipeline 各跑各的 alarm，互不排队。
   if (alarm.name === fleet.FLEET_ALARM) {
@@ -1194,6 +1219,11 @@ async function reconcileOperationLock() {
 
 async function reconcileOne(resource, lock) {
   const drop = () => operationLock.clearOperationLock(resource);
+  if(lock.kind==='training'){
+    const job=await training.status();
+    if(await training.busy())return;
+    return drop();
+  }
   if (lock.owner === GROUP_OWNER) {
     if ((await groups.raw()).some(row => needsCleanup(row.fleet))) return;
     return drop();
@@ -1261,6 +1291,7 @@ async function buildState() {
     // 名字 → id 的解析唯一发生在这里。不调这行，keep 的 names 配了也不会生效。
     await keep.refreshFromCredentials(credentials);
   } catch (err) {
+    await chrome.storage.local.set({pokefleet_validation_context_v1:{at:Date.now(),error:'账号读取失败，请进入空间刷新后重新核对'}}).catch(()=>{});
     if (err instanceof ApiError && err.status === 401) {
       // 不删除旧 Token：手机挤下线时 JWT 可能仍可供正在运行的请求使用；删除反而会人为打断任务。
       // 真正不可用时 API 恢复器已经冻结断点并安排后台重登。
@@ -1286,6 +1317,7 @@ async function buildState() {
 
   const onlineCount = sessions.filter((s) => ONLINE_STATUSES.has(String(s.status).toLowerCase())).length;
   const outUser = user ? { ...user, max_sessions: maxSessions ?? user.max_sessions } : null;
+  await chrome.storage.local.set({pokefleet_validation_context_v1:{at:Date.now(),credentials:credentials.map(c=>({id:c.id,label:c.label,auth_username:c.auth_username,locked:c.locked,is_locked:c.is_locked})),protectedIds:[...await keep.protectedIds()],maxSessions}});
 
   return {
     loggedIn: true, user: outUser, credentials, sessions, focusedCredentialId, onlineCount, jobs,
@@ -1445,7 +1477,7 @@ async function launchManualRestart(pending, reason = '') {
  *   error（登录失效 authHalt）  → **不跑**（自动登录恢复后会自己续跑上一个轮换，
  *                                两个轮换插在一起会打架）
  */
-async function onFleetSettled(reason = '') {
+async function legacyOnFleetSettled(reason = '') {
   const manual = await readManualRestart();
   const pending = await schemes.listPending();
   if (!manual && !pending.length) return;
@@ -1529,114 +1561,7 @@ async function launchScheduledScheme(item, { queued = false, prevState = null } 
   }
 }
 
-async function runDueSchedules() {
-  let due = [];
-  try {
-    due = await schemes.dueSchedules();
-  } catch (err) {
-    await log('error', `预约调度读取失败：${err?.message ?? err}`);
-    return;
-  }
-  if (!due.length) return;
-
-  // 同一时刻多条到点时只跑最后保存的那条，其余跳过并明确告知 —— 两个轮换不能并存
-  if (due.length > 1) {
-    await log('warn', `⏰ 同一时刻有 ${due.length} 条预约到点，只执行「${due[due.length - 1].name}」，其余已跳过`);
-  }
-  const item = due[due.length - 1];
-
-  const scheme = await schemes.getScheme(item.schemeId);
-  if (!scheme) {
-    await log('error', `⏰ 预约「${item.name}」绑定的方案已被删除，无法执行`);
-    void notify.pushMessage('alert', 'error', `⏰ 预约「${item.name}」执行失败`,
-      '绑定的方案已被删除。请到轮换页重新建立预约。');
-    return;
-  }
-
-  await log('info', `⏰ 预约触发：「${item.name}」→ 方案「${scheme.name}」（${item.preempt ? '抢占当前任务' : '排队等待'}）`);
-
-  const cur = await fleet.getRawFleet();
-  const busy = cur && (
-    cur.state === 'running'
-    || cur.state === 'waiting'
-    || (cur.state === 'stopped' && cur.teardownDone !== true)
-  );
-
-  if (busy) {
-    if (!item.preempt) {
-      // 真排队：挂起来，等轮换到达终态时由 onFleetSettled 接手。
-      // 旧版这里只写一条日志就 return，那次预约就彻底丢了 ——
-      // 一次性预约还会自动停用，连补跑的机会都没有。
-      await schemes.enqueuePending(item, scheme.name);
-      await ensurePendingAlarm();
-      const pending = await schemes.listPending();
-      await log('info',
-        `⏰ 预约「${item.name}」已排队：当前轮换还在跑，结束后会自动接上`
-        + (pending.length > 1 ? `（队列中共 ${pending.length} 条）` : ''));
-      void notify.pushMessage('summary', 'info', `⏰ 预约「${item.name}」已排队`,
-        '当前轮换仍在运行，这条预约会在它结束后自动启动（不会丢）。',
-        [
-          { name: '方案', value: scheme.name },
-          { name: '队列中', value: String(pending.length) },
-          { name: '当前阶段', value: String(cur?.phase ?? '—') },
-        ]);
-      return;
-    }
-    await log('warn', '⏰ 抢占：正在停止当前轮换并收队（停任务 → 解编队 → 下号）…');
-    try {
-      await fleet.stopFleet();
-    } catch (err) {
-      await log('error', `⏰ 抢占停止失败：${err?.message ?? err}；本次预约放弃`);
-      return;
-    }
-    // 等收队真正完成。stopFleet 只是发起，收队要走完整流程。
-    const deadline = Date.now() + 5 * 60_000;
-    for (;;) {
-      await new Promise((r) => setTimeout(r, 5_000));
-      const f = await fleet.getRawFleet();
-      if (!f || f.state === 'done' || f.state === 'idle'
-          || (f.state === 'stopped' && f.teardownDone === true)) break;
-      if (f.state === 'error') {
-        await log('error', '⏰ 抢占收队出错，本次预约放弃（不在脏状态上启动新轮换）');
-        return;
-      }
-      if (Date.now() > deadline) {
-        await log('error', '⏰ 抢占收队超过 5 分钟仍未完成，本次预约放弃');
-        void notify.pushMessage('alert', 'error', '预约执行失败', `「${item.name}」抢占收队超时，未启动新方案`);
-        return;
-      }
-    }
-    await log('info', '⏰ 抢占收队完成');
-  }
-
-  // 把方案的配置广播给 popup（popup 开着就自动回填），同时后台直接按方案启动
-  await chrome.storage.local.set({ pokefleet_pending_scheme: { schemeId: scheme.id, at: Date.now() } });
-  emit({ evt: 'scheme', schemeId: scheme.id, name: scheme.name });
-
-  const cfg = scheme.snapshot?._resolvedCfg;
-  if (!cfg) {
-    await log('error', `⏰ 方案「${scheme.name}」缺少可执行配置（请在轮换页重新保存一次该方案）`);
-    void notify.pushMessage('alert', 'error', '预约执行失败', `方案「${scheme.name}」没有可执行配置`);
-    return;
-  }
-  try {
-    const symPages = scheme.symbiosis?.enabled ? scheme.symbiosis : null;
-    await fleet.startFleet(symPages ? { ...cfg, _symbiosis: symPages, _scheduleName: item.name } : { ...cfg, _scheduleName: item.name });
-    await log('info', `⏰ 预约「${item.name}」已按方案「${scheme.name}」启动`);
-    const nextAt = schemes.nextFireAt(item);
-    void notify.pushMessage('summary', 'ok', `⏰ 预约「${item.name}」已启动`,
-      `按方案「${scheme.name}」开始运行。`,
-      [
-        { name: '方案', value: scheme.name },
-        { name: '触发方式', value: item.preempt ? '抢占（已停掉上一个）' : '排队' },
-        { name: '重复', value: { none: '仅一次', daily: '每天', weekly: '每周' }[item.repeat] ?? item.repeat },
-        { name: '下次触发', value: nextAt ? new Date(nextAt).toLocaleString('zh-CN') : '不再重复', inline: false },
-      ]);
-  } catch (err) {
-    await log('error', `⏰ 预约启动失败：${err?.message ?? err}`);
-    void notify.pushMessage('alert', 'error', '预约启动失败', `「${item.name}」：${err?.message ?? err}`);
-  }
-}
+async function runDueSchedules(){await reservations.initialize();await reservations.tick();}
 
 const handlers = {
   async syncToken({ token, user }) {
@@ -1673,6 +1598,17 @@ const handlers = {
     return inventoryCapture.captureStatus();
   },
 
+  async trainingCleanup(args) { await restoreToken(); return training.cleanup(args); },
+  async trainingCatalog() { return training.catalog(); },
+  async trainingRefreshMetadata() { return training.refreshMetadata(); },
+  async trainingPreview(args) { await restoreToken(); return training.preview(args); },
+  async trainingStart(args) { await restoreToken(); return training.start(args); },
+  async trainingStatus() { return training.status(); },
+  async trainingStop() { return training.stop(); },
+  async trainingResume() { await restoreToken(); return training.resume(); },
+  async trainingReconcile() { await restoreToken(); return training.reconcile(); },
+  async trainingCloseReviewed(args) { return training.closeReviewed(args); },
+
   async inventoryDriveStatus() { return inventoryDrive.driveStatus(); },
   async inventoryCandyCapacityDefaults() { return capacityCandy.defaults(); },
   async inventoryCleanupDefaults() { return capacityCleanup.defaults(); },
@@ -1681,7 +1617,7 @@ const handlers = {
   async inventoryCleanupStatus() { return capacityCleanup.status(); },
   async inventoryCleanupStop() { const f = await fleet.getRawFleet(); if (f?.cfg.capacityCleanup) return fleet.stopFleet({ waitForCleanup:false }); return { stopped:false }; },
   async listRolePresets() { return rolePresets.listRolePresets(); },
-  async readRolePreset({ ref }) { return rolePresets.readRolePreset(ref); },
+  async readRolePreset({ ref, taskTypes }) { return rolePresets.readRolePreset(ref, taskTypes); },
   async saveRolePreset(args) { return rolePresets.saveRolePreset(args); },
   async inventoryCandyCapacityPreview(args) { return capacityCandy.preview(args); },
   async inventoryCandyCapacityStart(args) { return capacityCandy.start(args); },
@@ -1733,14 +1669,17 @@ const handlers = {
       autoBatchSize: false, batchSize, loops: 1, taskTypes: [], tether: false,
       onboardEnabled: false, coordEnabled: false, specialResearchEnabled: false, candy: { enabled: false } });
   },
-  async captureOnlineInventory() {
+  async captureOnlineInventory({ ids } = {}) {
+    if (ids != null && (!Array.isArray(ids) || !ids.length || ids.length > 10000 || ids.some(id => !Number.isSafeInteger(Number(id)) || Number(id) < 1))) throw new Error('请选择有效账号');
     await inventoryCapture.resumeInventoryCapture();
     await restoreToken();
     const [status, credentials] = await Promise.all([api.sessionStatus(), api.listCredentials()]);
     const online = new Set((status?.sessions ?? [])
       .filter((session) => ONLINE_STATUSES.has(String(session.status).toLowerCase()))
       .map((session) => Number(session.credential_id)));
-    const rows = credentials.filter((credential) => online.has(Number(credential.id)));
+    const selected = ids == null ? null : new Set(ids.map(Number));
+    const rows = credentials.filter((credential) => online.has(Number(credential.id)) && (!selected || selected.has(Number(credential.id))));
+    if (selected && !rows.length) throw new Error('该账号当前未在线。保留旧快照；上号后可刷新，或到采集页批量更新。');
     return inventoryCapture.enqueueInventoryCapture(rows, 'manual-online');
   },
 
@@ -1988,25 +1927,14 @@ const handlers = {
   },
 
   // ——— 预约 ———
-  async listSchedules() { return schemes.listSchedules(); },
-
-  /** 排队中的预约。界面上要能看到并取消，否则挂了什么你不知道。 */
-  async listPendingSchedules() { return schemes.listPending(); },
-
-  async cancelPendingSchedule({ id }) {
-    const n = await schemes.clearPending(id ?? null);
-    await ensurePendingAlarm();
-    await log('info', id ? `已取消 1 条排队的预约` : `已清空排队的预约（${n} 条）`);
-    return { removed: n };
-  },
-  async saveSchedule({ item }) {
-    const r = await schemes.saveSchedule(item);
-    const when = schemes.nextFireAt(r);
-    await log('info', `预约「${r.name}」已保存${when ? `，下次触发 ${new Date(when).toLocaleString('zh-CN')}` : ''}`);
-    return r;
-  },
-  async deleteSchedule({ id }) { return schemes.deleteSchedule(id); },
-  async toggleSchedule({ id, enabled }) { return schemes.toggleSchedule(id, enabled); },
+  async listSchedules(){await reservations.initialize();return (await reservations.list()).items;},
+  async scheduleQueueStatus(){await reservations.initialize();return reservations.list();},
+  async scheduleQueueControl(args){const result=await reservations.control(args);if(args.action==='pause'&&!args.value)void reservations.tick().catch(()=>{});return result;},
+  async listPendingSchedules(){return [];},
+  async cancelPendingSchedule(){return {removed:0};},
+  async saveSchedule({item}){await reservations.initialize();const result=await reservations.save(item);void reservations.tick().catch(e=>log('warn','预约检查失败：'+e.message));return result;},
+  async deleteSchedule({id}){return reservations.control({id,action:'delete'});},
+  async toggleSchedule({id,enabled}){return reservations.control({id,action:'toggle',value:enabled});},
 
   // ——— 日志导出 ———
   async exportLog() {
@@ -2293,6 +2221,15 @@ const handlers = {
     return presets.importBundle(json);
   },
 
+  async readTaskPreset({ pageId, presetId, taskType }) {
+    const page = pageId ? await presets.readPresetPage(pageId) : null;
+    if (pageId && !page) throw new Error('预设配置页已删除，请重新选择');
+    const map = page ? page.presets : await presets.listPresetsMap();
+    const preset = map[presetId];
+    if (!preset || preset.taskType !== taskType) throw new Error('所选任务预设已删除或类型不匹配，请刷新列表');
+    return { name: preset.name, taskType: preset.taskType, config: preset.config, pageName: page?.name ?? '当前预设库' };
+  },
+
   async listPresetPages() {
     return presets.listPresetPages();
   },
@@ -2337,8 +2274,8 @@ const handlers = {
   async saveFleetGroup(args) { return groups.save(args); },
   async removeFleetGroup({ id }) { return groups.remove(id); },
   async getAllFleets() { return (await groups.raw()).map(row => ({ id: row.id, fleet: groups.instance(row.id).publicFleet(row.fleet) })); },
-  async stopAllFleets() { return groups.stopAll(); },
-  async stopFleetGroup({ id }) { return groups.stop(id); },
+  async stopAllFleets() { const pause=reservations.control({action:'pause',value:true,reason:'手动停止任务后暂停，避免旧预约立即重启任务'});const result=await groups.stopAll();await pause;return result; },
+  async stopFleetGroup({ id }) {const pause=reservations.control({action:'pause',value:true,reason:'手动停止任务后暂停，避免旧预约立即重启任务'});const result=await groups.stop(id);await pause;return result;},
 
   async startFleet({ cfg, groupId = 'default' }) {
     await groups.ready;
@@ -2364,12 +2301,19 @@ const handlers = {
     return fleet.startFleet(cfg);
   },
 
-  async resumeFleet({ groupId = 'default' } = {}) {
-    return groups.resume(groupId);
+  async resumeFleet({ groupId = 'default', mode, key, allowSkip } = {}) {
+    return groups.resume(groupId, { mode, key, allowSkip });
   },
 
+  async controlRun({groupId='default',id,action,cid}={}) { await groups.ready;return groups.instance(groupId).controlRun({id,action,cid}); },
+  async getAccountDiagnostic({groupId='default',id,cid}={}) { await groups.ready;return groups.instance(groupId).getAccountDiagnostic({id,cid}); },
+  async getRunReports({groupId='default'}={}) { await groups.ready;return groups.instance(groupId).getRunReports(); },
+
+  async controlRefill({groupId='default',key,action,cid}={}) { await groups.ready;return groups.instance(groupId).controlRefill({key,action,cid}); },
+
   async stopFleet({ groupId = 'default' } = {}) {
-    return groups.stop(groupId);
+    const pause=reservations.control({action:'pause',value:true,reason:'手动停止任务后暂停，避免旧预约立即重启任务'});
+    const result=await groups.stop(groupId);await pause;return result;
   },
 
   async getFleet({ groupId = 'default' } = {}) {
@@ -2409,7 +2353,8 @@ function keepAlive() {
 
 /** 这些指令可能跑很久，需要保活。其余都是毫秒级，不必加这个开销。 */
 const LONG_COMMANDS = new Set([
-  'startFleet', 'stopFleet', 'resumeFleet', 'killAll',
+  'trainingPreview','trainingReconcile','trainingRefreshMetadata','trainingCleanup',
+  'startFleet', 'stopFleet', 'resumeFleet', 'controlRefill', 'controlRun', 'killAll',
   'refresh', 'getState', 'diagnose', 'batchActivate', 'batchDeactivate',
   'dispatchTask', 'stopTasks', 'importAccounts', 'retryFailed',
   'inventoryDriveAuthorize', 'inventoryDriveStart', 'inventoryDriveResume',
@@ -2422,7 +2367,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   // F18：只认自有 handler，杜绝 cmd:'toString' 之类取到原型方法。
   const cmd = msg?.cmd;
   if (!cmd || !Object.hasOwn(handlers, cmd)) return false;
-  if ((cmd.startsWith('inventoryCandy') || cmd.startsWith('inventoryCleanup')) && _sender.url?.split(/[?#]/)[0] !== chrome.runtime.getURL('inventory/dashboard.html')) {
+  if ((cmd.startsWith('inventoryCandy') || cmd.startsWith('inventoryCleanup') || cmd.startsWith('training')) && _sender.url?.split(/[?#]/)[0] !== chrome.runtime.getURL('inventory/dashboard.html')) {
     sendResponse({ ok: false, error: '请从仓库中心执行容量整理' }); return false;
   }
 
@@ -2439,13 +2384,16 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
 async function bootstrap() {
   await restoreToken().catch(() => {});
+  await training.recover().catch(() => {});
   await pruneJobs().catch(() => {});
   await reconcileOperationLock().catch((e) => appendLog('warn', `互斥锁复核失败：${e?.message ?? e}`).catch(() => {}));
   await rehydrate().catch((e) => appendLog('error', `rehydrate 失败：${e?.message ?? e}`).catch(() => {}));
   await inventoryCapture.restoreCaptureAlarm().catch(() => {});
   await inventoryDrive.restoreDriveAlarm().catch(() => {});
   // 扩展更新/浏览器重启会清掉 alarm，预约必须重排，否则悄无声息地失效
-  await schemes.rescheduleAlarm().catch(() => {});
+  await chrome.alarms.clear(schemes.SCHEDULE_ALARM);
+  await reservations.initialize();
+  await chrome.alarms.create(RESERVATION_ALARM,{delayInMinutes:0.1,periodInMinutes:0.1});
   await ensurePendingAlarm();   // 重启后把排队预约的兜底续上
   // 扩展更新期间若旧轮换刚好已经收干净，直接接上用户排队的“重新开始”，
   // 不必等 5 分钟兜底 alarm，更不必用户再点一次。

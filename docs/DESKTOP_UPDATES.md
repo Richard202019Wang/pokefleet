@@ -1,6 +1,6 @@
 # In-App Updates and Release Delivery
 
-The updater uses `Richard202019Wang/pokefleet-releases`, separately from the private source repository. Installer contents can be extracted; a private source repository does not make distributed application code confidential. Version 0.3.4 has not been publicly released. See the [current version notes](desktop-0.3.4.md) for test-package availability.
+The updater uses `Richard202019Wang/pokefleet-releases`, separately from the private source repository. Installer contents can be extracted; a private source repository does not make distributed application code confidential. Version 0.3.7 has not been publicly released. See the [current version notes](desktop-0.3.7.md) for test-package availability.
 
 ## Installing updates
 

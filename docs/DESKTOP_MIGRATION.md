@@ -1,10 +1,10 @@
 # Migration and Daily Use
 
-Current source: **Desktop 0.3.4 / Core 1.13.4**. The application supports independent LPM workspaces, fixed-slot groups, symbiosis pages, primary/secondary interactions, solo roles, Research, Candy, inventory, notifications and backups. See the [workspace guide](DESKTOP_MULTI_WORKSPACE.md).
+Current source: **Desktop 0.3.7 / Core 1.13.7**. The application supports independent LPM workspaces, fixed-slot groups, symbiosis pages, primary/secondary interactions, solo roles, Research, Candy, inventory, notifications and backups. See the [workspace guide](DESKTOP_MULTI_WORKSPACE.md).
 
 ## Updating an existing installation
 
-Finish tasks and confirm cleanup, then quit through the application menu. On Mac, replace the installed application with the build matching your architecture. On Windows, run the new installer. Normal replacement preserves the local data directory and does not require migration again. Package availability is recorded in the [current version notes](desktop-0.3.4.md) and Actions upload results.
+Finish tasks and confirm cleanup, then quit through the application menu. On Mac, replace the installed application with the build matching your architecture. On Windows, run the new installer. Normal replacement preserves the local data directory and does not require migration again. Package availability is recorded in the [current version notes](desktop-0.3.7.md) and Actions upload results.
 
 ## First migration from the extension
 
@@ -51,7 +51,7 @@ Normal application replacement preserves this directory. The uninstaller is conf
 
 ## Validation
 
-Version 0.3.4 passed 37 core regression files, 23 desktop unit tests and native macOS/Windows Electron checks, including login and dispatch against mocked services, cleanup, recovery, workspace/group isolation, backups, restart persistence, capacity previews and role preset persistence. See the [version notes](desktop-0.3.4.md).
+Version 0.3.7 passed 37 core regression files, 23 desktop unit tests and native Electron checks on the Linux test host, including mocked login and dispatch, cleanup, recovery, workspace/group isolation, backups, restart persistence, capacity previews, role presets and desktop page coverage. Native Mac and Windows installer acceptance testing is still required. See the [version notes](desktop-0.3.7.md).
 
 Windows x64 installers/ZIPs and Intel/Apple Silicon Mac DMGs/ZIPs are built on their respective operating systems. Mac ad-hoc signature verification does not constitute Apple notarization; first launch may require system approval. Windows packages have no commercial code-signing certificate.
 

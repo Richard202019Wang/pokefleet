@@ -1,8 +1,9 @@
+import { TASK_TYPES } from '../lib/api.js';
 import { askName } from './dialogs.js';
 
 // A selected reference is saved by the existing form/symbiosis snapshot system.
 // Role presets deliberately contain no account IDs, slot counts or run timers.
-export function installRolePresetControls({ send, collectLocal, applyLocal, save, taskLabel, toast }) {
+export function installRolePresetControls({ send, collectLocal, getTaskTypes, applyLocal, save, taskLabel, toast }) {
   const $ = id => document.getElementById(id), slots = ['primary', 'secondary', 'solo'];
   let saved = [], pages = [], sequence = 0;
   const select = slot => $('fleet-role-' + slot + '-preset');
@@ -13,12 +14,18 @@ export function installRolePresetControls({ send, collectLocal, applyLocal, save
     for (const p of pages) sel.append(new Option('已保存配置页 · ' + p.name, 'page:' + p.id));
     if (desired && ![...sel.options].some(o => o.value === desired)) sel.append(new Option('预设尚未载入或已删除', desired));
     sel.value = desired;
-    $('fleet-role-' + slot + '-local').hidden = !!desired;
+    const local = $('fleet-role-' + slot + '-local'), isPage = desired.startsWith('page:');
+    local.hidden = !!desired && !isPage;local.classList.toggle('role-page-source', isPage);
+    $('fleet-role-' + slot + '-edit').textContent = isPage ? '载入配置' : '载入编辑';
     const hint = $('fleet-role-' + slot + '-hint');
     try {
       const p = selection(slot);
       hint.textContent = p ? `引用「${p.name}」：${p.taskTypes.map(taskLabel).join(' → ')}。共生各页可复用；修改预设后下次启动统一生效。` : '设置一次后可保存任务、顺序和配置。账号与人数仍由各页指定。';
     } catch (e) { hint.textContent = e.message; }
+      if (isPage) {
+        const page = pages.find(p => 'page:' + p.id === desired), tasks = getTaskTypes(slot);
+        hint.textContent = `配置来源「${page?.name ?? '待载入'}」 · 只为手动勾选的任务提供参数，不自动勾选或改变顺序。当前已选：${tasks.map(taskLabel).join(' → ') || '无，请勾选任务'}。`;
+      }
     $('fleet-role-' + slot + '-edit').hidden = !desired;
     $('fleet-role-' + slot + '-save').hidden = !!desired;
     const editing = select(slot).dataset.editing;
@@ -29,8 +36,8 @@ export function installRolePresetControls({ send, collectLocal, applyLocal, save
     if (!ref) return null;
     const p = ref.startsWith('role:') ? saved.find(p => 'role:' + p.id === ref) : pages.find(p => 'page:' + p.id === ref);
     if (!p) throw Error('引用的预设尚未载入或已删除，请刷新预设列表');
-    const taskTypes = p.taskTypes ?? (p.presets ?? []).map(p => p.taskType);
-    if (!taskTypes.length) throw Error('所选预设没有任务');
+    const taskTypes = ref.startsWith('page:') ? getTaskTypes(slot) : p.taskTypes;
+    if (!taskTypes.length) throw Error('请先手动勾选该角色要执行的任务');
     if (new Set(taskTypes).size !== taskTypes.length) throw Error('该配置页有同任务的多个候选，请先逐项选择，再保存为角色预设');
     return { name: p.name, rolePresetRef: ref, taskTypes, configSource: 'bundle', presetIds: {},
       bundleConfigs: structuredClone(p.bundleConfigs ?? Object.fromEntries(taskTypes.map(t => [t, {}]))) };
@@ -44,11 +51,17 @@ export function installRolePresetControls({ send, collectLocal, applyLocal, save
     for (const slot of slots) render(slot);
   }
   for (const slot of slots) {
+    const local=$('fleet-role-' + slot + '-local'), clear=document.createElement('button');
+    clear.type='button';clear.className='btn tiny role-clear-tasks';clear.textContent='清空任务选择';
+    clear.onclick=()=>{for(const cb of local.querySelectorAll('.task-grid input[type=checkbox]'))cb.checked=false;local.dispatchEvent(new Event('change',{bubbles:true}));save();};local.prepend(clear);
+    $('fleet-role-' + slot + '-local').addEventListener('change', () => { if (select(slot).value.startsWith('page:')) render(slot); });
     select(slot).onchange = () => { delete select(slot).dataset.editing; render(slot); save(); };
     $('fleet-role-' + slot + '-refresh').onclick = () => refresh().catch(e => toast(e.message));
     $('fleet-role-' + slot + '-edit').onclick = async () => {
       try {
-        const ref = select(slot).value, r = await send({ cmd: 'readRolePreset', ref });
+        const ref = select(slot).value;
+        if (ref.startsWith('page:')) { await refresh(); save(); toast('配置页已引用；任务勾选和顺序保持不变，请在下方选择任务'); return; }
+        const r = await send({ cmd: 'readRolePreset', ref });
         if (!r.ok) throw Error(r.error);
         if (select(slot).value !== ref) return;
         select(slot).value = ''; select(slot).dataset.editing = ref.startsWith('role:') ? ref.slice(5) : '';

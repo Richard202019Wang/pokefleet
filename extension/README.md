@@ -1,6 +1,6 @@
 # PokeFleet Core and Extension
 
-Shared LPM task orchestration and inventory-management core, currently **v1.13.4**. PokeFleet communicates directly with the LPM REST API. The desktop application reuses this source through its build preparation step.
+Shared LPM task orchestration and inventory-management core, currently **v1.13.8**. PokeFleet communicates directly with the LPM REST API. The desktop application reuses this source through its build preparation step.
 
 ## Capabilities
 
@@ -10,7 +10,7 @@ Shared LPM task orchestration and inventory-management core, currently **v1.13.4
 - Inventory capture, Pokémon and item storage, Smart Finder, backups and notifications.
 - Configurable unhealthy thresholds, standalone preset-based cleanup and Rare Candy operations.
 
-Start with the [project README](../README.md), [current version notes](../docs/desktop-0.3.4.md) and [documentation index](../docs/README.md).
+Start with the [project README](../README.md), [current version notes](../docs/desktop-0.3.7.md) and [documentation index](../docs/README.md).
 
 ## Maintenance
 

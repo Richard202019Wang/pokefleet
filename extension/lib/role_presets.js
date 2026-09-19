@@ -16,13 +16,21 @@ function validatePlan(plan) {
   }
   return { taskTypes: [...tasks], configSource: 'bundle', presetIds: {}, bundleConfigs: configs };
 }
-export async function readRolePreset(ref) {
+export async function readRolePreset(ref, selectedTasks) {
   if (ref?.startsWith('page:')) {
     const page = await presets.readPresetPage(ref.slice(5));
     if (!page) throw new Error('引用的预设配置页已删除，请重新选择');
-    const entries = Object.values(page.presets ?? {}), tasks = entries.map(p => p.taskType);
-    if (new Set(tasks).size !== tasks.length) throw new Error(`「${page.name}」包含同任务的多个预设，请先在本页指定各项，再保存为角色预设`);
-    return { ...validatePlan({ taskTypes: tasks, bundleConfigs: Object.fromEntries(entries.map(p => [p.taskType, p.config])) }), name: page.name };
+    if (!Array.isArray(selectedTasks) || !selectedTasks.length) throw new Error('配置页只提供参数，请先手动勾选该角色要执行的任务');
+    const entries = Object.values(page.presets ?? {}), configs = {};
+    for (const task of selectedTasks) {
+      if (!TASK_TYPES.includes(task)) throw new Error(`暂不支持任务 ${task}，请取消该任务`);
+      const matches = entries.filter(p => p.taskType === task);
+      if (!matches.length) throw new Error(`「${page.name}」缺少任务 ${task} 的预设`);
+      if (matches.length > 1) throw new Error(`「${page.name}」的任务 ${task} 包含多个预设，请在本页逐项指定`);
+      configs[task] = matches[0].config;
+    }
+    return { ...validatePlan({ taskTypes: selectedTasks, bundleConfigs: configs }), name: page.name };
+
   }
   const found = (await listRolePresets()).find(p => 'role:' + p.id === ref);
   if (!found) throw new Error('引用的角色预设已删除，请重新选择');
@@ -62,15 +70,16 @@ export function saveRolePreset({ id, name, plan, presetPageId = '' }) {
 // Resuming a checkpoint never reloads a changed shared preset mid-run.
 export async function resolveRolePresets(raw, cache = new Map()) {
   const cfg = structuredClone(raw ?? {});
-  const read = async ref => {
-    if (!cache.has(ref)) cache.set(ref, await readRolePreset(ref));
-    return structuredClone(cache.get(ref));
+  const read = async (ref, tasks) => {
+    const key = ref.startsWith('page:') ? JSON.stringify([ref, tasks]) : ref;
+    if (!cache.has(key)) cache.set(key, await readRolePreset(ref, tasks));
+    return structuredClone(cache.get(key));
   };
   for (const plan of cfg.anchorPlans ?? []) {
-    if (plan.rolePresetRef) Object.assign(plan, await read(plan.rolePresetRef));
+    if (plan.rolePresetRef) Object.assign(plan, await read(plan.rolePresetRef, plan.taskTypes));
   }
   if (cfg.soloEnabled && cfg.soloRolePresetRef) {
-    const plan = await read(cfg.soloRolePresetRef);
+    const plan = await read(cfg.soloRolePresetRef, cfg.soloTaskTypes);
     Object.assign(cfg, { soloTaskTypes: plan.taskTypes, soloConfigSource: 'bundle', soloBundleConfigs: plan.bundleConfigs, soloPresetIds: {}, soloPresetName: plan.name });
   }
   return cfg;

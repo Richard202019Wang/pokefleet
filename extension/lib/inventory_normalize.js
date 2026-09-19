@@ -1,3 +1,5 @@
+import { extractCollectionData } from './collection_data.js';
+import { isLegendary, parseFinderQuery, parseDexList } from './inventory_search.js';
 /* PokeFleet v1.11 — LPM inventory payload normalizer.
  * Keep this module free of Chrome/IndexedDB APIs so it can be unit tested.
  */
@@ -126,13 +128,14 @@ function speciesIdOf(mon) {
 }
 
 function normalizePokemon(mon, credentialId, index) {
+  const display=first(mon,['pokemon_display','pokemonDisplay','display'],{});mon={...display,...mon};
   const card = locationCardOf(mon);
   const speciesId = speciesIdOf(mon);
   const instanceId = first(mon, ['id', 'pokemon_uid', 'pokemonUid', 'unique_id', 'uniqueId', 'pokemon_id_long'],
     mon.pokedex_id != null || mon.pokedexId != null ? first(mon, ['pokemon_id', 'pokemonId']) : null);
-  const atk = numberOr(first(mon, ['individual_attack', 'individualAttack', 'iv_attack', 'attack_iv']), null);
-  const def = numberOr(first(mon, ['individual_defense', 'individualDefense', 'iv_defense', 'defense_iv']), null);
-  const sta = numberOr(first(mon, ['individual_stamina', 'individualStamina', 'iv_stamina', 'stamina_iv']), null);
+  const atk = numberOr(first(mon, ['individual_attack', 'individualAttack', 'iv_attack', 'attack_iv', 'attack']), null);
+  const def = numberOr(first(mon, ['individual_defense', 'individualDefense', 'iv_defense', 'defense_iv', 'defense']), null);
+  const sta = numberOr(first(mon, ['individual_stamina', 'individualStamina', 'iv_stamina', 'stamina_iv', 'stamina']), null);
   const iv = numberOr(first(mon, ['iv', 'iv_percent', 'ivPercent', 'percentage']),
     [atk, def, sta].every(Number.isFinite) ? ((atk + def + sta) / 45) * 100 : null);
   const form = first(mon, ['form', 'form_id', 'formId'], null);
@@ -147,6 +150,16 @@ function normalizePokemon(mon, credentialId, index) {
     name,
     nameKey: name.toLocaleLowerCase(),
     nickname: String(first(mon, ['nickname'], '')),
+    moveFast: first(mon, ['move_fast','moveFast','move1']),
+    moveCharged1: first(mon, ['move_charged_1','moveCharged1','move2']),
+    moveCharged2: first(mon, ['move_charged_2','moveCharged2','move3']),
+    gender: numberOr(first(mon, ['gender','gender_id']), null),
+    tempEvoActive: Number(first(mon,['temporary_evolution_end_ms','temp_evo_finish_ms','tempEvoFinishMs'],0)) > Date.now(),
+    breadMoves: (Array.isArray(first(mon,['bread_moves','breadMoves']))?first(mon,['bread_moves','breadMoves']):[]).map(m=>({move:first(m,['move','move_id','moveId']),level:numberOr(first(m,['level','move_level','moveLevel']))})),
+    familyId: numberOr(first(mon,['family_id','familyId'])),
+    candy: numberOr(first(mon,['candy','candy_count'])),
+    candyXl: numberOr(first(mon,['candy_xl','candyXl','xl_candy'])),
+    megaEvolvedForms: first(mon,['mega_evolved_forms','megaEvolvedForms'],[]),
     cp: numberOr(first(mon, ['cp', 'combat_power', 'combatPower']), null),
     iv,
     attackIv: atk,
@@ -169,7 +182,7 @@ function normalizePokemon(mon, credentialId, index) {
     locationCardId: card.id,
     locationCardName: card.name,
     locationCardAsset: card.asset,
-    capturedAt: first(mon, ['captured_at', 'capturedAt', 'creation_time', 'creationTime'], null),
+    capturedAt: first(mon, ['captured_at', 'capturedAt', 'creation_time', 'creationTime', 'creation_time_ms', 'creationTimeMs'], null),
   };
 }
 
@@ -185,7 +198,17 @@ export function inventoryItemCounts(payload) {
   return map;
 }
 
-export function normalizeInventorySnapshot({ credential, player, pokemon, inventory, capturedAt = Date.now() }) {
+// Store only display metadata, never the full inventory/research response.
+export function inventoryItemDetails(payload) {
+  return Object.fromEntries(collectionAt(unwrap(payload), ITEM_KEYS).flatMap(row => {
+    const id = Number(first(row, ['item_id', 'itemId', 'id']));
+    if (!Number.isSafeInteger(id) || id <= 0) return [];
+    const name = String(first(row, ['item_name', 'itemName', 'name'], '')).slice(0, 160);
+    return [[String(id), { name }]];
+  }));
+}
+
+export function normalizeInventorySnapshot({ credential, player, pokemon, inventory, state, streamState, protocol, readError, capturedAt = Date.now() }) {
   const credentialId = String(credential?.id ?? credential?.credential_id ?? credential?.credentialId ?? '');
   if (!credentialId) throw new Error('缺少 credential id');
   const p = unwrap(player);
@@ -199,8 +222,8 @@ export function normalizeInventorySnapshot({ credential, player, pokemon, invent
   const maxItems = numberOr(first(p, ['maxItemStorage', 'max_item_storage', 'item_storage_max', 'itemStorageMax']),
     numberOr(first(inv, ['maxItemStorage', 'max_item_storage']), null));
   const explicitItemCount = numberOr(
-    first(p, ['total_items', 'totalItems', 'item_count', 'itemCount', 'current_item_storage', 'currentItemStorage'],
-      first(inv, ['total_items', 'totalItems', 'item_count', 'itemCount', 'current_item_storage', 'currentItemStorage'], null)),
+    first(inv, ['total_items', 'totalItems', 'item_count', 'itemCount', 'current_item_storage', 'currentItemStorage'],
+      first(p, ['total_items', 'totalItems', 'item_count', 'itemCount', 'current_item_storage', 'currentItemStorage'], null)),
     null,
   );
   // Never derive bag usage by summing every Inventory row. That collection can
@@ -213,6 +236,9 @@ export function normalizeInventorySnapshot({ credential, player, pokemon, invent
   const suspended = bool(first(p, ['was_suspended', 'suspended', 'is_suspended', 'isSuspended'], false));
   const account = {
     credentialId,
+    collection: extractCollectionData({player,inventory,state,streamState,protocol,readError,capturedAt}),
+    pokemonComplete: pokemonCount === pokemons.length,
+    lpmIndex: numberOr(first(credential,['lpmIndex','index','ordinal'])),
     label: String(credential?.label ?? ''),
     gameAccount: String(credential?.auth_username ?? credential?.username ?? ''),
     accountStatus: String(credential?.account_status ?? credential?.accountStatus ?? ''),
@@ -225,6 +251,9 @@ export function normalizeInventorySnapshot({ credential, player, pokemon, invent
     itemCount,
     itemCountReliable,
     maxItemStorage: maxItems,
+    itemsUpdatedAt: Number(capturedAt),
+    capacityUpdatedAt: Number(capturedAt),
+    itemDetails: inventoryItemDetails(inventory),
     rareCandy: Number(items['1301'] ?? 0),
     rareCandyXl: Number(items['1302'] ?? 0),
     health: 'healthy',
@@ -278,14 +307,20 @@ export function matchesPokemon(row, filters = {}) {
   const excluded = filters.excludedCredentialIds;
   if ((excluded instanceof Set ? excluded.has(String(row.credentialId))
     : Array.isArray(excluded) && excluded.some(id => String(id) === String(row.credentialId)))) return false;
-  const rawQuery = String(filters.query ?? '').trim().toLocaleLowerCase();
+  const parsed = parseFinderQuery(filters.query);
+  const speciesIds = filters.speciesIds ?? parsed.speciesIds;
+  if (speciesIds && !speciesIds.includes(Number(row.speciesId))) return false;
+  if (parseDexList(filters.excludedSpeciesIds?.join?.(',') ?? filters.excludedSpeciesIds).includes(Number(row.speciesId))) return false;
+  if (filters.legendary && !isLegendary(row)) return false;
+  const rawQuery = parsed.query.toLocaleLowerCase();
   // Exact shortcuts; other text remains an ordinary name/account search.
-  const shortcuts = { 'shadow': { shadow: true }, '暗影': { shadow: true }, '4*': { perfect: true }, '4★': { perfect: true },
+  const shortcuts = { 'legendary': { legendary: true }, '传说': { legendary: true }, '傳說': { legendary: true }, 'shadow': { shadow: true }, '暗影': { shadow: true }, '4*': { perfect: true }, '4★': { perfect: true },
     'costume': { costume: true }, '装扮': { costume: true }, '裝扮': { costume: true },
     'gl': { pvpLeague: 'gl' }, 'ul': { pvpLeague: 'ul' }, 'xxl': { xxl: true }, 'xxs': { xxs: true },
     'shiny': { shiny: true }, 'dynamax': { dynamax: true }, 'gigantamax': { gigantamax: true } };
   const shortcut = shortcuts[rawQuery];
   if (shortcut) filters = { ...filters, ...shortcut };
+  if (filters.legendary && !isLegendary(row)) return false;
   const q = shortcut ? '' : rawQuery;
   if (q && ![
     row.name, row.nickname, row.speciesId, row.credentialId, row.locationCardName, row.locationCardId,

@@ -1,6 +1,6 @@
 // User-portable configuration only. Never export tokens, passwords, live task
 // IDs, pending jobs, Candy spend journals or automatic restart checkpoints.
-export const PORTABLE_KEYS=['pokefleet_presets','pokefleet_assignments','pokefleet_preset_pages_v1',
+export const PORTABLE_KEYS=['pokefleet_account_lists_v1','pokefleet_reservations_v2','pokefleet_presets','pokefleet_assignments','pokefleet_preset_pages_v1',
  'pokefleet_role_presets_v1','pokefleet_capacity_settings_v1','pokefleet_capacity_cleanup_settings_v1',
  'pokefleet_groups_v1','pokefleet_schemes_v1','pokefleet_schedules_v1','pokefleet_fleet_form','pokefleet_symbiosis_pages_v1',
  'pokefleet_capacity_candy_config_v1','pokefleet_keep','pokefleet_theme','pokefleet_inventory_capture_settings_v1',
@@ -9,6 +9,7 @@ export const isPortableKey = key => PORTABLE_KEYS.includes(key) || /^pokefleet_(
 export function exportPortableSettings(values) {
  const settings=Object.fromEntries(Object.keys(values).filter(isPortableKey).map(k=>[k,structuredClone(values[k])]));
  if (settings.pokefleet_groups_v1) settings.pokefleet_groups_v1 = settings.pokefleet_groups_v1.map(({id,name,slots})=>({id,name,slots}));
+ if(settings.pokefleet_reservations_v2){settings.pokefleet_reservations_v2={paused:true,items:(settings.pokefleet_reservations_v2.items??[]).map(({id,name,schemeId,schemeName,cfg,mode,at,repeat,preempt,missed,expiryMs})=>({id,name,schemeId,schemeName,cfg,mode,at,repeat,preempt,missed,expiryMs,enabled:false,status:'pending'}))};}
  return {format:'PokeFleetSettings',version:1,exportedAt:Date.now(),settings};
 }
 export function importPortableSettings(input) {

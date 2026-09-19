@@ -1,9 +1,13 @@
 <!DOCTYPE html>
 <html data-theme="dark" lang="zh-CN">
 <head>
+
   <meta charset="utf-8">
   <title>PokeFleet 控制台</title>
   <link rel="stylesheet" href="popup.css">
+
+
+
 </head>
 <body>
 
@@ -77,47 +81,30 @@
   </div>
 
   <!-- 预约面板 -->
-  <div id="schedule-panel" class="pop-panel wide" hidden>
-    <h4>⏰ 预约启动</h4>
-    <p class="hint">
-      到点自动按指定方案启动。<b>抢占</b>模式会先正常停掉当前轮换（停任务 → 解编队 → 下号），
-      收干净了才启动新方案；收不干净就放弃这次预约并告警，绝不在脏状态上叠一个新轮换。
-    </p>
-    <div id="pending-box" hidden>
-      <h4 style="margin-top:0">⏸ 排队中（等当前轮换结束）</h4>
-      <div id="pending-list" class="sched-list"></div>
-      <div class="row" style="justify-content:flex-end">
-        <button id="pending-clear" class="btn ghost tiny danger">全部取消</button>
+  <div id="schedule-panel" class="pop-panel wide feature-modal" role="dialog" aria-modal="true" aria-labelledby="schedule-title" hidden>
+    <header class="feature-modal-header"><div class="feature-heading"><span class="feature-icon" aria-hidden="true">◷</span><div><h2 id="schedule-title">预约启动</h2><p>保存方案快照，让下一项自动接着运行</p></div></div><button id="sd-close-top" class="feature-close" type="button" aria-label="关闭预约">×</button></header>
+    <div class="feature-modal-body">
+      <section id="sd-queue-state" class="queue-state" role="status"><span class="state-dot"></span><div><strong id="sd-queue-title">正在读取队列</strong><p id="sd-queue-reason">正在检查预约状态</p></div><button id="sd-pause" class="btn ghost" type="button">暂停调度</button></section>
+      <label class="feature-check queue-pause-after"><input id="sd-pause-after" type="checkbox"><span>当前任务收队后暂停调度</span></label>
+      <div class="reservation-layout">
+        <section class="reservation-queue"><div class="feature-section-head"><h3>执行队列</h3><span id="sd-count" class="feature-badge">0 项</span></div><div id="schedule-list" class="sched-list"></div><p class="feature-help">按顺序执行。抢断先收队；未完成部分留记录，不自动补跑。</p></section>
+        <section class="reservation-editor"><div class="feature-section-head"><h3 id="sd-editor-title">新增预约</h3><button id="sd-clear" class="btn ghost tiny" type="button">清空</button></div>
+          <label class="feature-field">预约名称<input id="sd-name" type="text" maxlength="120" placeholder="例如：夜间刷任务"></label>
+          <label class="feature-field">使用方案<select id="sd-scheme"></select><small>保存时固定此方案的配置快照</small></label>
+          <label class="feature-field">何时启动<select id="sd-mode"><option value="after">当前全部任务结束后</option><option value="time">指定时间</option></select></label>
+          <p id="sd-after-hint" class="feature-help">等待所有工作组、共生页、独立作业及仓库采集结束。</p>
+          <div id="sd-time-fields"><label class="feature-field">启动时间<input type="datetime-local" id="sd-at"></label>
+            <label class="feature-field">重复<select id="sd-repeat"><option value="none">仅这一次</option><option value="daily">每天</option><option value="weekly">每周</option></select></label>
+            <label class="feature-check"><input type="checkbox" id="sd-preempt"><span>到点抢断当前任务<small>先完成收队，再启动本项；独立作业与采集仍须结束</small></span></label>
+            <label class="feature-field">错过时间后<select id="sd-missed"><option value="run">仍然执行这次预约</option><option value="skip">晚于 1 分钟则跳过</option><option value="expire">在宽限时间内执行</option></select></label>
+            <label class="feature-field" id="sd-expiry-field">宽限时间<div class="feature-unit-input"><input type="number" id="sd-expiry" min="0.1" max="1440" step="0.1" value="60"><span>分钟</span></div></label>
+          </div>
+          <input type="hidden" id="sd-id"><p class="feature-help">“保存并启用”会恢复队列调度，无需再点恢复。</p>
+        </section>
       </div>
-      <hr style="border:0;border-top:1px solid var(--border);margin:10px 0">
+      <div id="pending-box" hidden><div id="pending-list"></div><button id="pending-clear">全部取消</button></div>
     </div>
-    <div id="schedule-list" class="sched-list"></div>
-    <h4 style="margin-top:10px">新增 / 修改</h4>
-    <div class="row">
-      <input type="text" id="sd-name" placeholder="预约名，例如 夜间刷任务" style="flex:1">
-    </div>
-    <div class="row">
-      <select id="sd-scheme" style="flex:1"></select>
-    </div>
-    <div class="row">
-      <input type="datetime-local" id="sd-at" style="flex:1">
-      <select id="sd-repeat">
-        <option value="none">只一次</option>
-        <option value="daily">每天</option>
-        <option value="weekly">每周</option>
-      </select>
-    </div>
-    <div class="row">
-      <input type="checkbox" id="sd-preempt" checked>
-      <label for="sd-preempt">抢占：到点就停掉当前任务去跑这个</label>
-    </div>
-    <input type="hidden" id="sd-id">
-    <div class="status" id="sd-status"></div>
-    <div class="actions">
-      <button id="sd-clear" class="btn ghost tiny">清空表单</button>
-      <button id="sd-cancel" class="btn ghost tiny">关闭</button>
-      <button id="sd-save" class="btn tiny">保存预约</button>
-    </div>
+    <footer class="feature-modal-footer"><div id="sd-status" class="feature-status" role="status"></div><div class="feature-footer-actions"><button id="sd-cancel" class="btn ghost" type="button">关闭</button><button id="sd-save" class="btn primary" type="button">保存并启用</button></div></footer>
   </div>
 
   <!-- 诊断面板 -->
@@ -356,7 +343,7 @@
             <input id="import-file" type="file" accept=".xlsx,.xlsm,.csv,.tsv,.txt" hidden>
             <button id="btn-import-file" class="btn tiny" title="Excel 直接读，也支持 CSV / TSV / TXT">导入表格…</button>
             <label class="inline-num" title="上一个请求完成后的等待时间；0 秒立即继续。服务端限流时自动延后。">间隔(秒)
-              <input id="import-gap" type="number" value="90" min="0" max="86400" step="any">
+              <input id="import-gap" type="number" value="90" max="86400" min="0" step="0.1" inputmode="decimal">
             </label>
             <label class="inline-num" title="同一个账号最多试几次。加号失败率本来就高（上游繁忙、限速），一次不成就判死太浪费。每次重试同样等满限速间隔。">每号重试
               <input id="import-attempts" type="number" value="3" min="1" max="10">
@@ -467,6 +454,11 @@
       </div>
 
       <!-- 运行态面板：轮换在跑时置顶显示 -->
+      <section id="fleet-checkpoint" class="window-box" hidden aria-label="已保存断点">
+        <h3>已保存断点</h3><p id="fleet-checkpoint-description"></p>
+        <p id="fleet-checkpoint-note" class="muted"></p>
+        <div class="dp-row"><button type="button" id="fleet-checkpoint-next" class="btn primary">从下一批继续</button><button type="button" id="fleet-checkpoint-retry" class="btn">重做停止时这一批</button></div>
+      </section>
       <div id="fleet-status" hidden>
         <div class="dp-row">
           <span id="fleet-st-badge" class="badge"></span>
@@ -506,13 +498,9 @@
           <input type="file" id="scheme-file" accept=".json,application/json" hidden>
           <button id="btn-schedule" class="btn ghost tiny" title="定时预约启动">⏰ 预约</button>
         </div>
-        <details id="config-assistant" class="config-assistant"><summary>中文快捷配置</summary>
-          <p class="muted">描述账号和任务，预览后填入本页。免费、本地解析；未提到的设置保持原值，不会自动启动。</p>
-          <label for="config-assistant-text">你想怎么运行？</label>
-          <textarea id="config-assistant-text" data-fleet-transient="true" rows="4" maxlength="4000" style="width:100%;box-sizing:border-box" placeholder="账号1-100，正序，车头模式运行盖章，没盖完的都盖章"></textarea>
-          <p class="muted">支持常见的账号范围、编队、任务、时间和开关表达；不清楚的部分会单独列出。任务默认填入普通小号方案，车头独立方案在「编队与角色」设置。</p>
-          <button id="config-assistant-generate" class="btn primary">生成配置预览</button><p id="config-assistant-error" role="alert"></p>
-          <details><summary>高级：配置文件</summary><div class="dp-row"><button id="config-assistant-export" class="btn">导出配置资料</button><button id="config-assistant-import" class="btn">导入修改并预览</button><input type="file" id="config-assistant-file" accept=".json,application/json" hidden data-fleet-transient="true"></div></details>
+        <details id="config-assistant" class="config-assistant"><summary>高级：配置文件</summary>
+          <p class="muted">导出当前设置，或导入配置文件。导入先预览，确认后仅修改草稿。</p>
+          <div class="dp-row"><button id="config-assistant-export" class="btn">导出配置资料</button><button id="config-assistant-import" class="btn">导入修改并预览</button><input type="file" id="config-assistant-file" accept=".json,application/json" hidden data-fleet-transient="true"></div>
         </details>
         <div id="fleet-symbiosis-box" class="fleet-sym-box">
           <div class="section-head fleet-sub">共生任务页（按页顺序执行）</div>
@@ -551,38 +539,78 @@
           </label>
         </div>
         <div class="dp-row">
-          <label class="inline-num" title="支持小数分钟，例如 0.5 分钟等于 30 秒">挂机(分)
-            <input id="fleet-soak-min" type="number" value="15" min="0.5" max="720" step="0.1" inputmode="decimal">
+          <label class="inline-num" title="支持小数分钟，最少 0.1 分钟（6 秒），按 0.1 分钟调整">挂机(分)
+            <input id="fleet-soak-min" type="number" value="15" max="1440" aria-describedby="fleet-soak-value-hint" min="0.1" step="0.1" inputmode="decimal">
+            <small id="fleet-soak-value-hint" class="muted" role="status"></small>
           </label>
           <label class="inline-num">循环次数
             <input id="fleet-loops" type="number" value="1" min="1" max="99">
           </label>
           <label class="inline-num">批间隔(秒)
-            <input id="fleet-gap-sec" type="number" value="0" min="0" max="3600" step="0.1" class="wide">
+            <input id="fleet-gap-sec" type="number" value="0" max="3600" class="wide" min="0" step="0.1" inputmode="decimal">
           </label>
           <label class="inline-num" title="冷却剩余超过此值的号本批跳过、顺延到下一批；0 = 不跳过">跳过冷却(分)
-            <input id="fleet-skip-cd" type="number" value="0" min="0" max="720">
+            <input id="fleet-skip-cd" type="number" value="0" max="720" min="0" step="0.1" inputmode="decimal">
           </label>
           <label class="inline-num" title="每启动这么多个号就停一下，避免一批号在几秒内全部启动完；0 = 不停">启动分组
             <input id="fleet-dispatch-group" type="number" value="0" min="0" max="100">
           </label>
           <label class="inline-num" title="每组之间等待多少秒">组间隔(秒)
-            <input id="fleet-dispatch-gap" type="number" value="0" min="0" max="300" step="0.1" class="wide">
+            <input id="fleet-dispatch-gap" type="number" value="0" max="300" class="wide" min="0" step="0.1" inputmode="decimal">
           </label>
           <label class="inline-num" title="支持小数，例如 0.5 表示 500 毫秒；从前一项任务经服务端确认后开始计时">任务间隔(秒)
-            <input id="fleet-task-gap" type="number" value="5" min="0" max="300" step="0.01" inputmode="decimal" class="wide">
+            <input id="fleet-task-gap" type="number" value="5" max="300" class="wide" min="0" step="0.1" inputmode="decimal">
           </label>
         </div>
         <div class="dp-row">
           <label class="cb-label" title="19 个 follower tether 到 1 个车头，只对车头派任务">
             <input id="fleet-tether" type="checkbox" checked>车头模式
           </label>
-          <label class="cb-label" title="轮询任务状态，全部完成就提前收队切下一批">
+          <label class="cb-label" title="计时模式下，全部任务已结束时可以提前收队；不代表全部成功或战斗胜利">
             <input id="fleet-early-exit" type="checkbox" checked>提前收工
           </label>
         </div>
 
+        <section id="fleet-refill-options" class="window-box">
+          <h3>独立账号换号方式</h3>
+          <label>换号方式 <select id="fleet-refill-mode"><option value="batch">整批完成后换号</option><option value="individual">单号完成即补位</option></select></label>
+          <p id="fleet-refill-hint" class="muted">每个共生任务页单独保存；车头与主副大号互动使用整组换号。</p>
+        </section>
+        <section id="fleet-refill-settings" class="window-box" hidden>
+          <h3>单号完成与补位规则</h3>
+          <p class="muted">本页支持先初始化再独立执行一种团战或 Max 任务。初始化按账号读回确认，已初始化账号跳过。完成并确认下线后补下一个；每个账号独立计时。本页全部处理完再切共生页。</p>
+          <div class="dp-row">
+            <label>同时运行数量<input id="fleet-refill-concurrency" type="number" min="1" max="100" value="20"></label>
+            <label>初始化上限（分）<input id="fleet-refill-onboard" type="number" max="10" value="3" min="0.1" step="0.1" inputmode="decimal"></label>
+            <label>单号运行上限（分）<input id="fleet-refill-max" type="number" max="1440" value="15" min="0.1" step="0.1" inputmode="decimal"></label>
+            <label>无进展上限（分）<input id="fleet-refill-idle" type="number" max="1440" value="5" min="0.1" step="0.1" inputmode="decimal"></label>
+          </div>
+          <div class="dp-row">
+            <label>完成判定<select id="fleet-refill-completion"><option value="task">任务结束／没票／没粒子（无需场次上限）</option><option value="finished">Raid：胜负都算（目标 max_raids）</option><option value="wins">Raid：只算胜利（目标 max_raids）</option></select></label>
+            <label>保护收尾上限（分）<input id="fleet-refill-protect" type="number" max="60" value="5" min="0" step="0.1" inputmode="decimal"></label>
+            <label>保护超时<select id="fleet-refill-action"><option value="force">强制收队并记为未完成</option><option value="pause">暂停该位置，等我处理</option></select></label>
+          </div>
+          <p id="fleet-refill-preview" class="refill-rule-preview" role="status"></p><p class="muted">运行上限从本号任务启动计时；无进展上限从最近有效进展计时。达到任一上限后，战斗／抓奖励／未知状态最多再等保护时间。正常结束、没票、没粒子不会重试；重试会重新派发任务，并非续接上一场。</p>
+          <p class="muted">按场次补位必须选择已设置 max_raids（正整数）的预设，启动前会检查所有选中账号。想持续打到没票或没粒子时，max_raids 可以不设或填 0，选择“任务结束／没票／没粒子”，并设置单号运行与保护收尾上限。普通 waiting、扫描和等冷却不会算完成；不会自动按一场算，也不会因缺少目标反复上下号。</p>
+          <div class="dp-row">
+            <label>检查间隔（秒）<input id="fleet-refill-poll" type="number" max="300" value="15" min="0.1" step="0.1" inputmode="decimal"></label>
+            <label>完成复核（秒）<input id="fleet-refill-confirm" type="number" max="60" value="3" min="0.1" step="0.1" inputmode="decimal"></label>
+            <label>其他执行失败重试<input id="fleet-refill-retries" type="number" min="0" max="5" value="1"></label>
+            <label>登录／启动失败重试<input id="fleet-refill-retry-startup" type="number" min="0" max="5" value="1"></label>
+            <label>运行超时重试<input id="fleet-refill-retry-timeout" type="number" min="0" max="5" value="0"></label>
+            <label>无进展重试<input id="fleet-refill-retry-idle" type="number" min="0" max="5" value="0"></label>
+            <label>补位间隔（秒）<input id="fleet-refill-gap" type="number" max="300" value="0" min="0" step="0.1" inputmode="decimal"></label>
+          </div>
+          <p class="muted">同时运行数量替代本页的每批数量。运行上限从该号任务启动时计时，waiting 文字刷新不算进展；运行时段外暂停上新号，已启动账号的计时与收队仍继续。到上限仍在战斗、抓奖励或状态未知时，最多再等保护收尾时间；选择“强制收队”后会停任务并尝试下号，失败会继续重试，确认下线前不补新号。不同原因按各自次数排到本页末尾重试；0 表示不重打。下线失败会继续清理，不消耗重新执行次数；其他位置继续。使用本区独立检查间隔；整组门槛与挂机时间不用于单号补位。</p>
+        </section>
         <div id="fleet-battle-controls" class="window-box battle-controls">
+          <section class="raid-count-controls" aria-label="互动与小号自主团战判定">
+            <h3>互动／小号自主团战判定</h3>
+            <label class="cb-label"><input id="fleet-battle-raid-count" type="checkbox">启用独立场次判定</label>
+            <div id="fleet-battle-raid-options" hidden class="dp-row"><label>完成判定 <select id="fleet-battle-raid-kind"><option value="finished">战斗结束，胜负都算</option><option value="wins">仅计算胜利</option></select></label></div>
+            <p id="fleet-battle-raid-hint" class="muted"></p>
+            <p class="muted">目标读取每个团战任务预设的 max_raids；0 或缺失不视为完成。达标后仍保护战斗与捕捉。仅胜利时，失败后停止会显示目标未达成，不自动重复派发。关闭此开关沿用原换批规则。</p>
+          </section>
           <div class="dp-row">
             <label>换批模式 <select id="fleet-battle-mode">
               <option value="timer">原始 Timer</option><option value="status">整组战斗状态（Raid / Max）</option>
@@ -592,7 +620,7 @@
             <div class="dp-row"><label class="cb-label"><input id="fleet-battle-wait" type="checkbox">提前达标后保护战斗与抓奖励</label></div>
             <div class="dp-row">
               <label class="cb-label"><input id="fleet-battle-timeout" type="checkbox" checked>时间上限</label>
-              <label class="inline-num"><input id="fleet-battle-max-min" type="number" min="0.1" max="1440" step="0.1" value="15" aria-label="战斗最长等待分钟">分钟</label>
+              <label class="inline-num"><input id="fleet-battle-max-min" type="number" max="1440" value="15" aria-label="战斗最长等待分钟" min="0.1" step="0.1" inputmode="decimal">分钟</label>
             </div>
             <div class="dp-row">
               <label class="cb-label"><input id="fleet-battle-threshold" type="checkbox">提前收队门槛</label>
@@ -603,14 +631,14 @@
               <div class="dp-row"><label class="cb-label"><input id="fleet-battle-tail-on" type="checkbox">到时保护收尾</label></div>
               <div id="fleet-battle-tail-settings" hidden>
                 <div class="dp-row"><label class="inline-num">到时收尾门槛<input id="fleet-battle-tail-value" type="number" min="1" max="10000" step="1" value="18"></label><select id="fleet-battle-tail-kind" aria-label="到时收尾门槛单位"><option value="count">个账号</option><option value="percent">% 账号</option></select></div>
-                <div class="dp-row"><label class="inline-num">最长收尾等待（分）<input id="fleet-battle-tail-min" type="number" min="0.1" max="1440" step="0.1" value="5"></label></div>
+                <div class="dp-row"><label class="inline-num">最长收尾等待（分）<input id="fleet-battle-tail-min" type="number" max="1440" value="5" min="0" step="0.1" inputmode="decimal"></label></div>
                 <div class="tail-policy"><span>抓奖励保护</span><b>开启</b><span>固定等待名单</span><b>开启</b><span>状态异常重查</span><b>开启</b></div>
                 <details class="control-help"><summary>收尾规则与 Max 说明</summary><p>到时已满足门槛，只等当前抓奖励；未达门槛，还等当前战斗及后续抓奖励。名单固定，已收尾账号不重新加入；没有需要保护的账号就收队。超出最长收尾等待会强制收队并记录未结束账号。未知或读取失败不会视为已完成。Max 暂无已验证的抓奖励文字，陌生状态会保留到复核或收尾上限。</p></details>
               </div>
             </section>
             <div class="dp-row">
-              <label class="inline-num">检查间隔(秒)<input id="fleet-battle-poll" type="number" min="5" max="300" step="1" value="15"></label>
-              <label class="inline-num">复核间隔(秒)<input id="fleet-battle-confirm" type="number" min="1" max="60" step="1" value="3"></label>
+              <label class="inline-num">检查间隔(秒)<input id="fleet-battle-poll" type="number" max="300" value="15" min="0.1" step="0.1" inputmode="decimal"></label>
+              <label class="inline-num">复核间隔(秒)<input id="fleet-battle-confirm" type="number" max="60" value="3" min="0.1" step="0.1" inputmode="decimal"></label>
             </div>
             <div class="dp-row">
               <label class="cb-label"><input id="fleet-battle-observe" type="checkbox">仅观察，仍按原 Timer 收队</label>
@@ -652,8 +680,8 @@
           </label>
         </div>
         <div id="fleet-recovery-settings" class="dp-row">
-          <label>恢复无进展（分钟） <input id="fleet-recovery-idle" type="number" min="0.5" max="30" step="0.5" value="2"></label>
-          <label>恢复总上限（分钟） <input id="fleet-recovery-total" type="number" min="2" max="120" step="1" value="20"></label>
+          <label>恢复无进展（分钟） <input id="fleet-recovery-idle" type="number" max="30" value="2" min="0.1" step="0.1" inputmode="decimal"></label>
+          <label>恢复总上限（分钟） <input id="fleet-recovery-total" type="number" max="120" value="20" min="0.1" step="0.1" inputmode="decimal"></label>
           <p class="muted">先等 LPM 自行恢复；无新增上线或编队进展后，只补本批缺失账号（每号最多 3 次）。超过总上限按异常策略收队；服务不可用时每 5 分钟复查，确认清场前不开下一批。</p>
         </div>
         <div class="dp-row"><span id="fleet-onfail-hint" class="muted"></span></div>
@@ -798,10 +826,10 @@
           <span class="muted">Special Research</span>
           <label class="cb-label" title="可以单独启动：不勾任何任务、只开这个，轮换就只做随机选分支然后收队"><input id="fleet-special-research" type="checkbox">随机选择分支</label>
           <label class="inline-num" title="先按网页流程重新同步真实分支；只有真实分支提交仍返回 400 VALIDATION invalid research choice 时，保持当前登录并等待后重新同步一次；0 表示立即复查">失败复查等待(秒)
-            <input id="fleet-special-research-retry-sec" type="number" value="3" min="0" max="300" step="0.1" inputmode="decimal">
+            <input id="fleet-special-research-retry-sec" type="number" value="3" max="300" min="0" step="0.1" inputmode="decimal">
           </label>
           <label class="inline-num" title="逐个切换 Player Profile / Inventory 的最小间隔；太短可能触发 Switching sessions too fast，可按实际服务端情况调整">账号切换间隔(秒)
-            <input id="fleet-special-research-focus-gap-sec" type="number" value="1" min="0" max="30" step="0.1" inputmode="decimal">
+            <input id="fleet-special-research-focus-gap-sec" type="number" value="1" max="30" min="0" step="0.1" inputmode="decimal">
           </label>
           <span id="fleet-sr-hint" class="muted"></span>
           <span class="muted">采用智能补查：明确已选过立即跳过；整批稳定无分支只查一轮；只有出现可选分支或临时错误时才回头补查，无新增成功会提前结束。</span>
@@ -809,9 +837,10 @@
 
         <section id="fleet-candy-addon" class="candy-addon">
           <div class="candy-heading">
-            <label class="cb-label"><input id="fleet-candy-enabled" type="checkbox">🍬 当前批次自动 Candy · 独立附加功能</label>
-            <span id="fleet-candy-status" class="muted">已关闭，不影响原流程</span>
+            <label class="cb-label"><input id="fleet-candy-enabled" type="checkbox">使用糖果</label>
+            <span id="fleet-candy-status" class="muted">已关闭 · 按原任务顺序运行</span>
           </div>
+          <p class="candy-flow-hint">开启后，在当前批次初始化完成后、派发任务前处理糖果。投糖目标、保留量和预算沿用下方规则。</p>
           <div id="fleet-candy-settings" hidden>
             <p class="muted">本批上号/初始化后、编队与派任务前运行；不必开启其他任务。仅处理本批账号，不处理保留号和主/副大号。每个账号只选择一个种类，普通和 XL 可投给同一种类。</p>
             <div class="candy-topline">
@@ -854,8 +883,8 @@
               </fieldset>
             </div>
             <div class="candy-topline">
-              <label>仅在道具背包达到此比例时运行（0 = 每批运行）<input id="fleet-candy-bag-threshold" type="number" min="0" max="100" value="0">%</label>
-              <label>账号处理间隔（秒）<input id="fleet-candy-gap-sec" type="number" min="0.25" max="60" step="0.25" value="1.5"></label>
+              <label>触发条件：道具背包达到此比例（0 = 每批使用）<input id="fleet-candy-bag-threshold" type="number" min="0" max="100" value="0">%</label>
+              <label>账号处理间隔（秒）<input id="fleet-candy-gap-sec" type="number" max="60" value="1.5" min="0.1" step="0.1" inputmode="decimal"></label>
             </div>
             <p id="fleet-candy-warning" class="candy-warning">预览只写日志，不提交兑换。确认规则后再切换到实际使用。</p>
             <p class="muted">提交前重新读取在线状态和余额；团战拒绝不会重试或停止任务；超时/结果未知不会自动重扣。每批按冻结账号顺序分配预算，用完后余下账号跳过。新一轮、新共生页按该页设置重新计算；同批整体重试不重复使用。</p>
@@ -876,6 +905,11 @@
           <button id="btn-stamp-refresh" class="btn tiny">拉取列表</button>
         </div>
         <div id="fleet-stamp-end-row" class="dp-row" hidden><label>结束方式 <select id="fleet-stamp-end"><option value="status">按完成状态（Timer 为上限）</option><option value="timer">按 Timer 运行</option></select></label><span class="muted">最长时间沿用本页挂机分钟数；奖励进度未知时继续盖章并复查。</span></div>
+        <div id="fleet-stamp-poll-row" class="dp-row" hidden>
+          <label class="inline-num">每轮结束后间隔(秒)<input id="fleet-stamp-poll" type="number" max="300" value="15" min="0.1" step="0.1" inputmode="decimal"></label>
+          <label class="inline-num">读取并发数<input id="fleet-stamp-concurrency" type="number" min="1" max="6" step="1" value="3"></label>
+          <span class="muted">每轮检查全部跟随；结束后等待设定间隔，主循环约 5 秒调度一次。多组共用最多 6 个跟随读取请求，限速时自动暂停至少 30 秒。修改随方案保存，下次启动生效。</span>
+        </div>
         <div id="fleet-stamp-hint-row" class="dp-row" hidden>
           <span id="fleet-stamp-hint" class="muted"></span>
         </div>
@@ -1039,7 +1073,7 @@
           </div>
           <div class="dp-row">
             <label class="inline-num" title="每个号飞到一个点之后停留多久。支持小数，例如 0.5">停留(秒)
-              <input id="fleet-coord-dwell" type="number" value="10" min="0.1" max="600" step="0.1" class="wide">
+              <input id="fleet-coord-dwell" type="number" value="10" max="600" class="wide" min="0.1" step="0.1" inputmode="decimal">
             </label>
             <label class="cb-label"><input type="checkbox" id="fleet-coord-scan" checked> 到点后扫描</label>
             <span id="fleet-coord-eta" class="muted"></span>
@@ -1057,9 +1091,19 @@
             <input type="radio" name="fleet-pool" value="selected">只用当前选中（<span id="fleet-pool-selected-n">0</span> 个）
           </label>
           <label class="radio"><input type="radio" name="fleet-pool" value="range">序号范围</label>
-          <label>执行顺序 <select id="fleet-account-order"><option value="forward">正序</option><option value="reverse">倒序</option></select></label>
+          <label class="radio"><input type="radio" name="fleet-pool" value="names">按名称名单</label><label>执行顺序 <select id="fleet-account-order"><option value="forward">正序</option><option value="reverse">倒序</option></select></label>
         </div>
 
+        <section id="fleet-name-panel" class="name-panel" hidden>
+          <div class="feature-section-head"><div><h3>按名单选择账号</h3><p class="feature-help">每行一个用户名或 LPM 标签，自动核对并绑定实际账号。</p></div><span class="feature-badge">自动匹配</span></div>
+          <label class="feature-field" for="fleet-name-text">账号名单<textarea id="fleet-name-text" rows="6" spellcheck="false" placeholder="yaJW45000&#10;000shadowk45008"></textarea></label>
+          <div class="name-input-footer"><span id="fleet-name-input-count" class="feature-help">每行一个名称，无需密码</span><label class="feature-field name-match-field">匹配字段<select id="fleet-name-field"><option value="auto">自动：用户名＋LPM 标签</option><option value="auth_username">仅游戏登录用户名</option><option value="label">仅 LPM 标签</option></select></label></div>
+          <label class="feature-check"><input id="fleet-name-skip" type="checkbox"><span>排除未解决的项目后运行<small>保护账号始终排除；读取失败时不允许跳过核对</small></span></label>
+          <div class="name-result-toolbar"><button type="button" id="fleet-name-preview" class="btn primary">刷新并核对</button><button type="button" id="fleet-name-save" class="btn ghost">保存名单</button></div>
+          <div class="name-library"><label for="fleet-name-saved">已保存名单</label><select id="fleet-name-saved" data-fleet-transient="true" aria-label="已保存名单"></select><button type="button" id="fleet-name-load" class="btn ghost">载入</button><button type="button" id="fleet-name-delete" class="btn ghost danger">删除</button></div>
+          <div id="fleet-name-status" class="feature-status" role="status">点击“刷新并核对”，从当前 LPM 读取完整账号列表。</div>
+          <section id="fleet-name-results" class="name-results" hidden><div id="fleet-name-metrics" class="name-metrics"></div><div class="name-result-toolbar"><label class="feature-field">显示<select id="fleet-name-filter" data-fleet-transient="true"><option value="all">全部项目</option><option value="issues">需要处理</option><option value="matched">可运行</option><option value="protected">保护账号</option></select></label><button id="fleet-name-copy-issues" class="btn ghost" type="button">复制待处理名单</button></div><div id="fleet-name-rows"></div><div class="name-pagination"><button id="fleet-name-prev" type="button" class="btn ghost tiny">上一页</button><span id="fleet-name-page"></span><button id="fleet-name-next" type="button" class="btn ghost tiny">下一页</button></div></section>
+        </section>
         <div id="fleet-range-row" class="dp-row" hidden>
           <label class="inline-num">从第 <input id="fleet-range-from" type="number" min="1" step="1" value="1"> 个</label>
           <label class="inline-num">到第 <input id="fleet-range-to" type="number" min="1" step="1" value="20"> 个</label>

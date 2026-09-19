@@ -135,3 +135,4 @@ jobs:
           gh release create "v$VERSION" release-assets/*.exe release-assets/*.zip release-assets/*.yml release-assets/*.blockmap --repo "$TARGET" --draft --title "PokeFleet Desktop $VERSION" --notes-file docs/DESKTOP_UPDATE_RELEASE_NOTES.md
           if compgen -G 'release-assets/*.dmg' > /dev/null; then gh release upload "v$VERSION" release-assets/*.dmg --repo "$TARGET"; fi
           if [ "$PUBLISH" = true ]; then gh release edit "v$VERSION" --repo "$TARGET" --draft=false --latest; fi
+

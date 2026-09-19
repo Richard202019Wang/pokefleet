@@ -1,0 +1,40 @@
+.desktop-page{--lpm-width:44vw}
+.desktop-page[data-lpm-mode=split]{width:calc(100% - var(--lpm-width))}
+#desktop-lpm-panel{position:fixed;left:var(--desktop-sidebar);right:0;top:0;bottom:0;z-index:50;display:flex;flex-direction:column;min-width:0;background:var(--desktop-panel);border-left:1px solid var(--desktop-line);color:var(--desktop-text);font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}
+.desktop-page[data-lpm-mode=split] #desktop-lpm-panel{left:auto;width:var(--lpm-width)}
+#desktop-lpm-panel .lpm-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 18px;border-bottom:1px solid var(--desktop-line)}
+.lpm-heading strong{font-size:18px;display:block}.lpm-heading #lpm-space{display:block;color:var(--desktop-muted);font-size:12px;margin-top:4px;overflow-wrap:anywhere}
+.lpm-mode-actions,.lpm-history,.lpm-toolbar{display:flex;align-items:center;gap:6px}.lpm-mode-actions{flex-shrink:0}.lpm-toolbar{flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid var(--desktop-line)}
+#desktop-lpm-panel button{min-height:32px;padding:5px 10px;border:1px solid var(--desktop-line);background:var(--desktop-panel);color:var(--desktop-text);border-radius:7px;font:inherit;white-space:nowrap;cursor:pointer}
+#desktop-lpm-panel button:hover:not(:disabled){border-color:var(--desktop-accent);color:var(--desktop-accent)}#desktop-lpm-panel button:disabled{opacity:.4;cursor:default}
+#desktop-lpm-panel #lpm-refresh,#desktop-lpm-panel #lpm-split[aria-pressed=true]{background:var(--desktop-tint);border-color:var(--desktop-accent);color:var(--desktop-accent)}
+#desktop-lpm-panel #lpm-close{font-size:21px;line-height:1;min-width:32px;padding:3px;border-color:transparent}
+.lpm-auto-label{display:flex;align-items:center;gap:5px;white-space:nowrap;font-size:12px}.lpm-auto-label input{width:15px;height:15px;accent-color:var(--desktop-accent)}
+.lpm-info{display:flex;gap:5px 12px;flex-wrap:wrap;justify-content:space-between;padding:7px 18px;background:var(--desktop-tint);font-size:11px;min-height:30px}.lpm-info #lpm-load-state{flex:1;min-width:170px}.lpm-info #lpm-last-sync{color:var(--desktop-muted);white-space:nowrap}
+#desktop-lpm-panel .lpm-login-note{margin:0;padding:7px 18px;font-size:11px;color:var(--desktop-muted);border-bottom:1px solid var(--desktop-line)}
+#lpm-view-slot{flex:1;min-height:0;min-width:0;position:relative;background:var(--desktop-soft)}.lpm-placeholder{position:absolute;inset:0;display:grid;place-items:center;color:var(--desktop-muted)}
+.desktop-navigation #desktop-lpm-open.lpm-active{background:var(--desktop-tint);color:var(--desktop-accent);font-weight:650}
+/* Respond to the reduced workspace width, not the full native window width. */
+.desktop-page[data-lpm-mode=split] .guided-plan .plan-workspace,.desktop-page[data-lpm-mode=split] .accounts-workspace,.desktop-page[data-lpm-mode=split] .import-grid,.desktop-page[data-lpm-mode=split] .capacity-workspace,.desktop-page[data-lpm-mode=split] .settings-grid{grid-template-columns:minmax(0,1fr)!important}
+.desktop-page[data-lpm-mode=split] .guided-plan .guided-summary{position:static}
+.desktop-page[data-lpm-mode=split] .live-tiles{grid-template-columns:repeat(4,minmax(0,1fr))!important}
+.desktop-page[data-lpm-mode=split] .live-metrics{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+.desktop-page[data-lpm-mode=split] .utility-header{padding:8px 14px!important;gap:6px;flex-wrap:wrap;min-height:90px;height:auto!important}
+.desktop-page[data-lpm-mode=split]:has(.utility-header){grid-template-rows:90px minmax(0,1fr)}
+.desktop-page[data-lpm-mode=split] .utility-tools{gap:4px;flex-wrap:wrap}.desktop-page[data-lpm-mode=split] .utility-action{padding:4px 7px}
+.desktop-page[data-lpm-mode=split] .plan-steps button span{display:none}
+.desktop-page[data-lpm-mode=split] .guided-plan .fleet-actions{flex-wrap:wrap}
+.desktop-page[data-lpm-mode=split] .account-inspector{display:none}
+.desktop-page[data-lpm-mode=split] #desktop-lpm-panel #lpm-external{margin-left:auto}
+@media(max-width:1160px){#desktop-lpm-panel .lpm-toolbar{gap:8px}}
+
+#lpm-divider{position:fixed;top:0;bottom:0;width:10px;z-index:65;cursor:col-resize;touch-action:none;display:flex;align-items:center;justify-content:center;outline:none}
+#lpm-divider span{height:52px;width:4px;border-radius:3px;background:var(--desktop-line);transition:background .12s}
+#lpm-divider:hover,#lpm-divider:focus-visible,.lpm-resizing #lpm-divider{background:var(--desktop-tint)}
+#lpm-divider:hover span,#lpm-divider:focus-visible span,.lpm-resizing #lpm-divider span{background:var(--desktop-accent)}
+#lpm-divider output{display:none;position:absolute;top:40%;padding:6px 12px;border-radius:8px;background:var(--desktop-accent);color:white;white-space:nowrap;box-shadow:0 2px 12px #0002}
+.lpm-resizing #lpm-divider output{display:block}.lpm-resizing{cursor:col-resize;user-select:none}
+.desktop-page[data-lpm-mode=split] .dp-row{flex-wrap:wrap;min-width:0}
+.desktop-page[data-lpm-mode=split] .dp-row>label{max-width:100%}
+.desktop-page[data-lpm-mode=split] .window-box,.desktop-page[data-lpm-mode=split] .workbench-card{min-width:0}
+.desktop-page[data-lpm-mode=split] #fleet-checkpoint .dp-row{gap:10px}

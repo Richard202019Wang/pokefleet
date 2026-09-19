@@ -16,7 +16,7 @@ globalThis.chrome = { storage: { local }, alarms: {
 }, runtime: { sendMessage: async () => {} } };
 const ids = Array.from({ length: 20 }, (_, i) => 721 + i);
 const tasks = ids.map((cid, i) => ({ id: 1000 + i, credential_id: cid, type: 'raider', status: 'running',
-  started_at: new Date(now - 60000).toISOString(), progress: { message: i < 6 ? 'Paused' : 'Battle in progress...' } }));
+  started_at: new Date(now - 60000).toISOString(), progress: { message: i < 6 ? 'No raid pass available — paused' : 'Battle in progress...' } }));
 function checkpoint() {
   return { id: 'regression-original-batch', state: 'waiting', phase: 'soak', cursor: 40, batchNo: 2, loop: 0,
     cfg: { poolIds: ids, loops: 1, anchorIds: [], battleFinish: { mode: 'status', timeoutEnabled: false,

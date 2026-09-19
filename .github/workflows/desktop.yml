@@ -44,6 +44,7 @@ jobs:
       - run: npm test
       - run: npm run test:core
       - run: npm run test:desktop
+      - run: npm run test:training-ui
       - run: ${{ matrix.build }}
         env:
           # This repository uses identity '-' (ad-hoc), never a signing secret.

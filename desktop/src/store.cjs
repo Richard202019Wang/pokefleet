@@ -44,6 +44,7 @@ class ProfileStore {
       else this.del.run(profile,area,key);
     }
   }
+  deleteProfile(profile) { if(profile==='__application__')throw Error('Cannot delete catalog');this.db.prepare('DELETE FROM kv WHERE profile=?').run(profile);this.session.delete(profile); }
   close(){this.db.close();}
 }
 module.exports={ProfileStore};

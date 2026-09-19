@@ -261,13 +261,13 @@ export function installKeepGuard(api, { log, allowTaskControl } = {}) {
 
   // —— deactivate：额外禁掉"无参 = 全部下线" ——
   const origDeactivate = api.deactivate.bind(api);
-  api.deactivate = async (credentialId) => {
+  api.deactivate = async (credentialId, ...rest) => {
     if (credentialId == null) {
       warn('🔒 已阻止「全部下线」：该调用无法排除保留账号，请显式传入 credential_id');
       throw new KeptAccountError('*', '全部下线');
     }
     if (await isKept(credentialId)) block(credentialId, '下号');
-    return origDeactivate(credentialId);
+    return origDeactivate(credentialId, ...rest);
   };
 
   guardByCred('untether', '解编队');

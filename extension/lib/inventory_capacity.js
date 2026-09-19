@@ -13,6 +13,7 @@ export function capacityHealth(account, now = Date.now()) {
   const itemPercent = ratio(account.itemCount, account.maxItemStorage, account.itemCountReliable === true);
   return { pokemonPercent, itemPercent, pokemonFull: pokemonPercent !== null && pokemonPercent >= 100,
     itemFull: itemPercent !== null && itemPercent >= 100,
+    itemStale: !count(account.capacityUpdatedAt ?? account.capturedAt) || now - Number(account.capacityUpdatedAt ?? account.capturedAt) > 24 * 60 * 60 * 1000,
     stale: !count(account.capturedAt) || now - Number(account.capturedAt) > 24 * 60 * 60 * 1000 };
 }
 export function capacityCandidates(accounts, { kind = 'item', full = true, thresholdEnabled = true, threshold = 95 } = {}) {

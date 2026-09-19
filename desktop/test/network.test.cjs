@@ -20,3 +20,7 @@ test('gateway performs one mutation attempt and supports owner-scoped abort',asy
  const request=g.request(5,'engine',{id:'r',url:'https://play.livepokemap.com/api/game/items/use',method:'POST',body:'{}'});
  g.abort(6,'r');assert.equal(g.active.size,1);g.abort(5,'r');await assert.rejects(request,/aborted/);assert.equal(n,1);assert.equal(g.active.size,0);
 });
+test('background mapping reads only catalog PNGs, never account APIs or mutations',()=>{
+ assert.equal(allowedRequest('https://pogotrades.com/images/BgImage/gofest2026tokyo.png','GET','ui'),true);
+ for(const [u,m]of [['https://pogotrades.com/images/BgImage/a.png','POST'],['https://pogotrades.com/api/private','GET'],['https://pogotrades.com/images/BgImage/a.png?token=x','GET']])assert.throws(()=>allowedRequest(u,m,'ui'));
+});

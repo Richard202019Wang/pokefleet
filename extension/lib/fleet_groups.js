@@ -55,7 +55,7 @@ export class FleetGroups {
       resetCard: () => scoped() ? notifier.resetCard() : d.resetCard?.(),
       onCaptureFleetState: f => d.onCaptureFleetState?.(f, { grouped: scoped() }),
       endGroupAdmission: () => this.admissions.delete(id),
-      onSettled: state => { if (id === 'default') d.onSettled?.(state); },
+      onSettled: state => { d.onSettled?.(state); },
     };
   }
   async raw() {
@@ -87,7 +87,7 @@ export class FleetGroups {
         const c = page.cfg;
         const room = group.slots - c.anchorIds.length - c.reserve;
         if (room < 1) throw new Error(`「${page.name || group.name}」的大号和预留占满了本组 ${group.slots} 个名额`);
-        if (!c.autoBatchSize && c.batchSize > room) throw new Error(`「${page.name || group.name}」每批 ${c.batchSize} 超过本组可用 ${room}；请调小批量或启用智能批量`);
+        if (!c.refill?.enabled && !c.autoBatchSize && c.batchSize > room) throw new Error(`「${page.name || group.name}」每批 ${c.batchSize} 超过本组可用 ${room}；请调小批量或启用智能批量`);
       }
       const ownedIds = unique(pages.flatMap(p => [...p.cfg.poolIds, ...p.cfg.anchorIds]));
       // Snapshot reservations before awaiting state: a save can replace a reservation
@@ -150,7 +150,7 @@ export class FleetGroups {
     await this.ready;
     return this.instance(id).startFleet(cfg);
   }
-  async resume(id) { await this.ready; await this.checkCapacity(); return this.instance(id).resumeFleet(); }
+  async resume(id, options = {}) { await this.ready; await this.checkCapacity(); return this.instance(id).resumeFleet(options); }
   async stop(id, options = { waitForCleanup: false }) { await this.ready; return this.instance(id).stopFleet(options); }
   async stopAll() { await this.ready; return Promise.all([...this.instances.keys()].map(id => this.stop(id))); }
   async anchors() { await this.ready; return unique((await Promise.all([...this.instances.values()].map(f => f.listAnchorIds()))).flat()); }

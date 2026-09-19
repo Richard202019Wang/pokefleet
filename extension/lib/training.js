@@ -1,0 +1,227 @@
+import {assertPokemonInstance, ONLINE_STATUSES, TASK_TERMINAL_STATUSES} from './api.js';
+import {normalizeInventorySnapshot} from './inventory_normalize.js';
+import {createTrainingSessions,TRAINING_OWNER} from './training_sessions.js';
+import {withCandyAccount} from './candy_guard.js';
+import {trainingOptions,planPokemon,selectPower,tmStep,evolutionBlock,evolutionCost,canSpend,addCost,subtractCost} from './training_plan.js';
+
+export const TRAINING_KEY='pokefleet_training_v1';
+export const TRAINING_ALARM='pokefleet_training';
+const PREVIEW_KEY='pokefleet_training_preview_v1', CATALOG_KEY='pokefleet_training_catalog_v1',STOP_KEY='pokefleet_training_stop_v1';
+const ACTIVE=new Set(['queued','running','waiting']);
+const emptyCost=()=>({dust:0,candy:0,xl:0,items:{}});
+const fingerprint=r=>JSON.stringify([r.instanceId,r.speciesId,r.form||0,r.cp,r.level,r.moveFast,r.moveCharged1,r.moveCharged2]);
+const unwrap=x=>x?.data??x;
+const clone=x=>structuredClone(x);
+export function trainingResources(inventory,player,row) {
+  const inv=unwrap(inventory),p=unwrap(player); const candies=inv?.candy??inv?.candies;
+  const family=Array.isArray(candies)?candies.find(c=>Number(c.family_id??c.familyId)===Number(row.familyId)):null;
+  const number=x=>x!==null&&x!==undefined&&Number.isFinite(Number(x))?Number(x):null;
+  const items={};for(const item of inv?.items??[])items[Number(item.item_id??item.id)]=Number(item.count??0);
+  return {dust:number(inv?.stardust??p?.stardust),candy:number(family?.candy),xl:number(family?.xl_candy??family?.candy_xl),
+    playerLevel:number(inv?.player_level??p?.level??p?.player_level),items};
+}
+export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()=>{},loadCatalog,
+  isProtected=async()=>false,interruptCapture=()=>{},emit=()=>{},wake=async()=>{},heartbeat=()=>{},delay=ms=>new Promise(r=>setTimeout(r,ms)),now=()=>Date.now()}) {
+  let active=false,previewing=false,stopRequested=false,catalogPromise=null,control=Promise.resolve();
+  const sessions=createTrainingSessions({api,storage,isProtected,delay,now});
+  const serial=fn=>{const p=control.then(fn,fn);control=p.catch(()=>{});return p;};
+  const read=async key=>(await storage.get(key))[key];
+  async function save(job){job.updatedAt=now();await storage.set({[TRAINING_KEY]:job});emit({evt:'trainingProgress',job:publicJob(job)});if(ACTIVE.has(job.state))await wake(30000);}
+  function publicJob(job){if(!job)return null;const {catalog,...rest}=job;return rest;}
+  function log(job,text){(job.log??=[]).push({at:now(),text});if(job.log.length>150)job.log.shift();job.message=text;}
+  async function catalog(){return catalogPromise??=(async()=>{const base=await loadCatalog(),saved=await read(CATALOG_KEY);return saved?.pokemon&&saved?.moves?{...base,...saved}:base;})();}
+  async function readRetry(fn){for(let n=0;;n++){try{return await fn();}catch(e){if(n>=2||![429,502,503,504].includes(Number(e?.status)))throw e;await delay(Math.min(60000,Math.max(2000*2**n,e.retryAfterMs||0)));if(stopRequested)throw Error('培养已停止');}}}
+  async function onlineIdle(cid){
+    const sessions=await readRetry(()=>api.sessionStatus({noAuthRetry:true,timeoutMs:15000}));
+    if(!sessions?.sessions?.some(s=>String(s.credential_id)===cid&&ONLINE_STATUSES.has(String(s.status).toLowerCase())))throw Error(`CID ${cid} 当前未在线，请先在 LPM 上线；培养不会自行切换账号`);
+    const tasks=await readRetry(()=>api.listTasks({noAuthRetry:true,timeoutMs:15000}));
+    if(!Array.isArray(tasks))throw Error('任务状态读取不完整，不能确认该账号是否空闲');
+    if(tasks.some(t=>String(t.credential_id)===cid&&!TASK_TERMINAL_STATUSES.has(String(t.status).toLowerCase()))) {
+      const e=Error(`CID ${cid} 还有 LPM 任务正在运行，等待任务结束`);e.code='TRAINING_BUSY';throw e;
+    }
+  }
+  async function fresh(cid,keys){
+    await onlineIdle(cid);
+    const inventory=await readRetry(()=>api.syncInventory(Number(cid),{noAuthRetry:true,timeoutMs:20000}));
+    const pokemon=await readRetry(()=>api.syncPokemon(Number(cid),{noAuthRetry:true,timeoutMs:20000}));
+    const player=unwrap(inventory)?.player_level!=null?{level:unwrap(inventory).player_level,stardust:unwrap(inventory).stardust}:
+      await readRetry(()=>api.getPlayer(Number(cid),{noAuthRetry:true,timeoutMs:15000}));
+    const snapshot=normalizeInventorySnapshot({credential:{id:cid},inventory,pokemon,player,capturedAt:now()});
+    // IDs already rounded by JSON parsing cannot be repaired by String(...).
+    const raw=unwrap(pokemon); const rawRows=Array.isArray(raw)?raw:raw?.pokemon??raw?.pokemons??raw?.pokemon_box??[];
+    if(Array.isArray(rawRows)&&rawRows.some(r=>[r.id,r.pokemon_id,r.pokemon_uid].some(id=>typeof id==='number'&&!Number.isSafeInteger(id))))throw Error('LPM 返回的精灵 ID 不是精确字符串，已停止培养');
+    await saveSnapshot(snapshot,keys);
+    return {snapshot,inventory,player};
+  }
+  const getRow=(data,key)=>{const r=data.snapshot.pokemon.find(r=>r.key===key);if(!r)throw Error('此精灵已不在最新库存中；未改选其他精灵');assertPokemonInstance(r.instanceId);return r;};
+  async function preview({keys,options:input}){
+    if(!Array.isArray(keys)||!keys.length||keys.length>100)throw Error('每次请选择 1–100 只精灵');
+    keys=[...new Set(keys)];const options=trainingOptions(input);
+    if((await read(TRAINING_KEY))?.pending||ACTIVE.has((await read(TRAINING_KEY))?.state))throw Error('已有培养队列，请先完成或停止后再建立新计划');
+    if(active||previewing)throw Error('正在处理培养，请稍后');
+    const owner=TRAINING_OWNER;
+    await lock.acquireOperation({owner,kind:'training',label:'培养预览'});previewing=true;interruptCapture();heartbeat(true);
+    try{
+      await sessions.release();
+      const cat=await catalog(),rows=[],cache=new Map(),budgets=new Map();
+      const storedRows=await Promise.all(keys.map(getPokemon));
+      const accountOrder=[...new Set(storedRows.filter(Boolean).map(r=>String(r.credentialId)))];
+      keys.sort((a,b)=>accountOrder.indexOf(String(storedRows.find(r=>r?.key===a)?.credentialId))-accountOrder.indexOf(String(storedRows.find(r=>r?.key===b)?.credentialId)));
+      for(const key of keys){
+        const stored=await getPokemon(key);if(!stored){rows.push({key,error:'仓库中已找不到此精灵'});continue;}
+        const cid=String(stored.credentialId);
+        try{
+          if(!cache.has(cid)){if(options.execution==='rotation')await sessions.ensure(cid);cache.set(cid,await withCandyAccount(cid,()=>fresh(cid,keys)));}
+          const data=cache.get(cid),row=getRow(data,key);let resources=trainingResources(data.inventory,data.player,row);
+          // Earlier selections reserve the same account's dust/items and family candy.
+          const prior=budgets.get(cid)??{dust:0,items:{},families:{}};
+          resources=subtractCost(resources,{dust:prior.dust,candy:prior.families[row.familyId]?.candy||0,xl:prior.families[row.familyId]?.xl||0,items:prior.items});
+          const table=options.power==='keep'?[]:(await readRetry(()=>api.powerUpPreview(Number(cid),row.instanceId,row.cp)))?.cost_table;
+          const planned=planPokemon(cat,row,resources,options,table);planned.fingerprint=fingerprint(row);planned.familyId=row.familyId;planned.label=stored.account?.label||cid;
+          const reservation=addCost(planned.cost,{...emptyCost(),items:planned.tmReservations});
+          prior.dust+=reservation.dust;prior.items=addCost({items:prior.items},reservation).items;
+          prior.families[row.familyId]=addCost(prior.families[row.familyId]??emptyCost(),{...reservation,dust:0,items:{}});budgets.set(cid,prior);
+          rows.push(planned);
+        }catch(e){if(await sessions.status())throw e;rows.push({key,credentialId:cid,name:stored.name,error:e.message});}
+      }
+      const result={token:crypto.randomUUID(),createdAt:now(),options,rows,metadataVersion:cat.version};
+      await storage.set({[PREVIEW_KEY]:result});return result;
+    }finally{try{await sessions.release();}finally{previewing=false;heartbeat(false);if(!await sessions.status())await lock.releaseOperation(owner);}}
+  }
+  async function start({token}){return serial(async()=>{
+    if(previewing||active||await sessions.status())throw Error('请先完成预览或清理培养会话');
+    const previous=await read(TRAINING_KEY);if(ACTIVE.has(previous?.state)||previous?.pending)throw Error('已有运行中或待核对的培养请求，请先处理');
+    const preview=await read(PREVIEW_KEY);
+    if(!preview||preview.token!==token||preview.consumed||now()-preview.createdAt>300000)throw Error('培养预览已失效，请重新读取并预览');
+    if(!preview.rows.some(r=>!r.error))throw Error('没有可执行的培养项目');
+    const cat=await catalog();if(cat.version!==preview.metadataVersion)throw Error('技能资料已更新，请重新预览');
+    const job={id:crypto.randomUUID(),state:'queued',createdAt:now(),options:preview.options,catalog:cat,metadataVersion:cat.version,
+      index:0,log:[],pending:null,rows:preview.rows.map(r=>({...r,state:r.error?'skipped':'queued',spent:emptyCost(),used:{fast:0,charged:0},evolved:0,verified:false}))};
+    await storage.set({[PREVIEW_KEY]:{...preview,consumed:true},[STOP_KEY]:null});stopRequested=false;log(job,'培养计划已加入队列');await save(job);await wake(500);return publicJob(job);
+  });}
+  async function finishRow(job,row,state,message){row.state=state;row.message=message;row.finishedAt=now();log(job,`${row.name||row.key}：${message}`);job.index++;await save(job);}
+  function succeeded(action,before,after){
+    if(action.kind==='evolve')return after.speciesId===action.branch.target_dex_id&&(!action.branch.target_form||Number(after.form)===action.branch.target_form);
+    if(action.kind==='power')return after.level===action.level;
+    const field={fast:'moveFast',charged:'moveCharged1',second:'moveCharged2'}[action.slot];
+    if(['moveFast','moveCharged1','moveCharged2'].some(k=>k!==field&&Number(before[k]||0)!==Number(after[k]||0)))return false;
+    return action.targetMove?Number(after[field])===action.targetMove:Number(after[field])!==Number(before[field]);
+  }
+  async function readback(job,row){
+    const data=await fresh(row.credentialId,[row.key]);const current=getRow(data,row.key);
+    row.current=current;row.resources=trainingResources(data.inventory,data.player,current);return {data,current};
+  }
+  async function submit(job,row,action,before){
+    // Debit budgets/attempt limits before sending. Retained even for uncertain results.
+    row.spent=addCost(row.spent,action.cost);if(action.kind==='tm')row.used[action.key]++;
+    const intent={id:crypto.randomUUID(),key:row.key,at:now(),action,before,phase:'submitting'};job.pending=intent;
+    log(job,`${row.name}：${action.kind==='evolve'?'进化':action.kind==='power'?`强化到 ${action.level} 级`:`使用${action.key==='fast'?'普通':'蓄力'}学习器，第 ${row.used[action.key]} 次`}`);
+    await save(job);let response,error;
+    try{
+      if(action.kind==='evolve')response=await api.evolvePokemon(Number(row.credentialId),row.instanceId,action.branch);
+      else if(action.kind==='power')response=await api.powerUpPokemon(Number(row.credentialId),row.instanceId,action.upgrades,before.cp);
+      else response=await api.useTrainingTM(Number(row.credentialId),row.instanceId,action.itemId,{secondSlot:action.slot==='second',targetMove:action.targetMove});
+    }catch(e){error=e;}
+    intent.phase='checking';intent.responseStatus=response?.status??null;intent.error=error?.message??null;
+    // Persist server acknowledgement before readback; a later read timeout cannot
+    // cause this write to be replayed after restarting the application.
+    await save(job);
+    let current;try{await delay(1000);({current}=await readback(job,row));}catch(e){intent.readError=e.message;}
+    const changed=current&&succeeded(action,before,current);
+    const explicitReject=(response?.status&&response.status!=='SUCCESS') || (error&&[400,401,403,404,409,412,422,429].includes(Number(error.status)));
+    if(changed){if(action.kind==='evolve')row.evolved++;job.pending=null;log(job,`${row.name}：已核对最新库存，${action.kind==='tm'?'技能结果已更新':'本步已完成'}`);await save(job);return;}
+    if(explicitReject){job.pending=null;row.lastRejected=true;await save(job);throw Error(`LPM 未执行本步：${response?.status||error.message}。已停止此精灵的培养`);}
+    job.state='review';log(job,`请求结果待核对：${intent.readError||intent.error||'服务端结果与库存尚未一致'}。本次请求不会重发`);await save(job);
+  }
+  async function executeRow(job,row){
+    const cat=job.catalog;
+    await withCandyAccount(row.credentialId,async()=>{
+      while(!stopRequested&&job.state==='running'){
+        if(await read(STOP_KEY)===job.id){stopRequested=true;break;}
+        if(!await lock.renewOperation(TRAINING_OWNER))throw Error('培养操作锁已变化，已停止');
+        const {current}=await readback(job,row),resources=row.resources;
+        if(!row.verified){
+          if(fingerprint(current)!==row.fingerprint)throw Error('预览后精灵的等级、形态或技能已变化，请重新预览');
+          row.verified=true;await save(job);
+        }
+        if(stopRequested)break;
+        let action;
+        if(row.evolved<row.path.length){
+          const expected=row.evolved?{speciesId:row.path[row.evolved-1].target_dex_id,form:row.path[row.evolved-1].target_form}:row.original;
+          if(current.speciesId!==expected.speciesId || expected.form&&Number(current.form)!==Number(expected.form))throw Error('当前进化阶段与已确认计划不一致，请重新预览');
+          const branch=row.path[row.evolved],block=evolutionBlock(cat,current,branch);if(block)throw Error(block);
+          const cost=evolutionCost(cat,current,branch),reason=canSpend(cost,resources,job.options,row.spent);if(reason)throw Error(reason);
+          action={kind:'evolve',branch,cost};
+        }else if(job.options.power!=='keep'&&current.level<row.target.level){
+          const table=(await readRetry(()=>api.powerUpPreview(Number(row.credentialId),row.instanceId,current.cp)))?.cost_table;
+          const power=selectPower(cat,current,resources,job.options,table,row.spent,row.target.level);
+          if(power.level<row.target.level&&!job.options.partial)throw Error(power.reason||'资源变化，已停止强化');
+          if(power.upgrades)action={kind:'power',...power};
+          else {row.target.level=current.level;row.reason=[row.reason,power.reason].filter(Boolean).join('；');}
+        }
+        if(!action){
+          if(current.speciesId!==row.target.speciesId || row.target.form&&Number(current.form)!==Number(row.target.form))throw Error('精灵形态与确认目标已不一致，请重新预览');
+          if(job.options.fastTargets.length&&!Number(current.moveFast) || job.options.chargedTargets.length&&!Number(current.moveCharged1))throw Error('未读到当前技能，已停止使用学习器');
+          action=tmStep(cat,current,job.options,row.used,resources.items);if(!action){await finishRow(job,row,row.reason?'partial':'done',row.reason?`已完成可执行部分：${row.reason}`:'目标已达成');return;}
+        }
+        if(stopRequested)break;
+        await submit(job,row,action,current);
+        if(job.state==='running')await delay(1500);
+      }
+    });
+  }
+  async function tick(){
+    if(active||previewing)return;active=true;
+    let job,owner,locked=false;
+    try{
+      job=await read(TRAINING_KEY);if(!job||!ACTIVE.has(job.state))return;
+      if(job.pending){job.state='review';log(job,'发现未核对的请求，已暂停；不会自动重发');await save(job);return;}
+      owner=TRAINING_OWNER;
+      try{await lock.acquireOperation({owner,kind:'training',label:'精灵培养'});locked=true;}catch(e){job.state='waiting';log(job,e.message);await save(job);await wake(10000);return;}
+      interruptCapture();heartbeat(true);stopRequested=!!job.stopRequested||await read(STOP_KEY)===job.id;job.state='running';await save(job);
+      for(;job.index<job.rows.length&&!stopRequested&&job.state==='running';){
+        const row=job.rows[job.index];if(row.state==='skipped'){job.index++;continue;}
+        row.state='running';await save(job);
+        try{if(job.options.execution==='rotation')await sessions.ensure(row.credentialId);if(!stopRequested)await executeRow(job,row);}catch(e){
+          if(job.pending){job.state='review';log(job,'请求未核对，已暂停：'+e.message);await save(job);break;}
+          if(e.code==='TRAINING_SESSION_REVIEW'){job.state='paused';log(job,e.message);await save(job);break;}
+          if(e.code==='TRAINING_BUSY'){job.state='waiting';log(job,e.message);await save(job);await wake(15000);break;}
+          if([401,403,429].includes(Number(e.status)) || e.transport || e.name==='TimeoutError'){
+            job.state='paused';log(job,'读取失败，保留断点：'+e.message);await save(job);break;
+          }
+          await finishRow(job,row,'failed',e.message);
+        }
+      }
+      if(stopRequested&&job.state!=='review'){job.state='paused';job.stopRequested=true;log(job,'已停止后续操作；已发出的请求已完成核对');}
+      else if(job.index>=job.rows.length){job.state='done';log(job,'培养队列已结束');}
+      await save(job);
+    }catch(e){if(job){job.state=job.pending?'review':'paused';log(job,e.message);await save(job);}}
+    finally{try{if(owner&&locked){try{await sessions.release();}catch(e){if(job){job.state=job.pending?'review':'paused';log(job,'轮换会话待清理：'+e.message);await save(job);}}if(!await sessions.status())await lock.releaseOperation(owner);}}finally{heartbeat(false);active=false;}}
+  }
+  async function stop(){return serial(async()=>{stopRequested=true;const job=await read(TRAINING_KEY);if(!job)return null;await storage.set({[STOP_KEY]:job.id});job.stopRequested=true;if(!active&&ACTIVE.has(job.state))job.state='paused';log(job,active?'停止后续操作，正在核对已提交请求':'培养已暂停');await save(job);return publicJob(job);});}
+  async function reconcile(){return serial(async()=>{
+    if(active||previewing)throw Error('仍在处理当前请求，请等待');const job=await read(TRAINING_KEY);if(!job?.pending)return publicJob(job);
+    const row=job.rows[job.index],owner=TRAINING_OWNER;await lock.acquireOperation({owner,kind:'training',label:'培养结果核对'});interruptCapture();
+    try{if(job.options.execution==='rotation')await sessions.ensure(row.credentialId);await withCandyAccount(row.credentialId,async()=>{const {current}=await readback(job,row);const p=job.pending;
+      if(succeeded(p.action,p.before,current)){if(p.action.kind==='evolve')row.evolved++;job.pending=null;job.state='paused';log(job,'已核对到本步结果，可继续剩余计划');}
+      else {p.checkedAt=now();p.current=current;log(job,'已读取最新库存，仍无法证明本次请求结果。请在 LPM 核对后结束此计划，再建立新预览');}
+      await save(job);});return publicJob(job);
+    }finally{try{await sessions.release();}finally{if(!await sessions.status())await lock.releaseOperation(owner);}}
+  });}
+  async function resume(){return serial(async()=>{const job=await read(TRAINING_KEY);if(!job||!['paused','waiting'].includes(job.state)||job.pending)throw Error('请先核对未完成请求');await storage.set({[STOP_KEY]:null});job.stopRequested=false;job.state='queued';stopRequested=false;log(job,'继续剩余培养计划，执行前会读取当前资源');await save(job);await wake(500);return publicJob(job);});}
+  async function closeReviewed({acknowledge=false}={}){return serial(async()=>{const job=await read(TRAINING_KEY);if(active||!job||job.state!=='review'||!job.pending?.checkedAt||!acknowledge)throw Error('请先重新读取并人工核对结果');job.state='closed';job.closedIntent=job.pending;job.pending=null;log(job,'已人工核对并结束本计划；不会继续或重发');await save(job);return publicJob(job);});}
+  async function recover(){if(active)return;const job=await read(TRAINING_KEY);if(!job||!ACTIVE.has(job.state))return;job.state=job.pending?'review':'paused';log(job,'应用已重新启动，培养保留在断点；核对后可继续');await save(job);if(!await sessions.status())await lock.releaseOperation(TRAINING_OWNER);}
+  async function refreshMetadata(){
+    if(ACTIVE.has((await read(TRAINING_KEY))?.state))throw Error('请在培养结束后更新资料');
+    const base=await catalog(),data=await api.trainingMetadata();
+    if(Object.keys(data?.pokemon??{}).length<500||Object.keys(data?.moves??{}).length<100||!data.evolution_branches)throw Error('资料响应不完整，继续使用原有版本');
+    for(const [id,m] of Object.entries(data.moves))Object.assign(m,{nameEn:m.name,nameZh:base.moves[id]?.nameZh||''});
+    for(const [id,p] of Object.entries(data.pokemon))p.nameZh=base.pokemon[id]?.nameZh||'';
+    const next={version:new Date(now()).toISOString(),pokemon:data.pokemon,moves:data.moves,branches:data.evolution_branches,fetchedAt:new Date(now()).toISOString()};
+    await storage.set({[CATALOG_KEY]:next});catalogPromise=Promise.resolve({...base,...next});return {version:next.version};
+  }
+  async function cleanup(args={}){return serial(async()=>{if(active||previewing)throw Error('仍在处理培养请求，请等待');await lock.acquireOperation({owner:TRAINING_OWNER,kind:'training',label:'培养会话清理'});try{await sessions.release(args);}finally{if(!await sessions.status())await lock.releaseOperation(TRAINING_OWNER);}return status();});}
+  async function status(){const job=publicJob(await read(TRAINING_KEY)),session=await sessions.status();return job?{...job,session}:session?{state:'paused',rows:[],createdAt:session.at,session,message:'培养会话待清理',log:[]}:null;}
+  return {catalog,preview,start,tick,stop,resume,reconcile,closeReviewed,recover,refreshMetadata,
+    status,cleanup,busy:async()=>active||previewing||!!await sessions.status()||!!(await read(TRAINING_KEY))?.pending||ACTIVE.has((await read(TRAINING_KEY))?.state)};
+}

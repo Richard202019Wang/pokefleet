@@ -1,0 +1,11 @@
+{
+  "version": 4,
+  "verifiedAdditions": [
+    {
+      "file": "citysafarisydney.png",
+      "locationCardId": 162,
+      "basis": "用户提供的库存截图：同一只伊布显示悉尼背景与 Location Card #162，2026-09-14"
+    }
+  ],
+  "policy": "目录站点的 background_id 不是游戏 Location Card ID；未核实的映射不自动推测。"
+}

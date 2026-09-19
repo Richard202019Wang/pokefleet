@@ -1,9 +1,15 @@
 # Documentation
 
-Current source: **Desktop 0.3.4 / Core 1.13.4**. References to “current” or “latest,” test counts and publication states in older records describe their historical versions.
+Current source: **Desktop 0.3.9 / Core 1.13.8**. References to “current” or “latest,” test counts and publication states in older records describe their historical versions.
 
 ## Current guides
 
+- [0.3.9: explicit role task selection and task configuration access](desktop-0.3.9.md)
+
+- [0.3.8: colored task artwork and complete task list](desktop-0.3.8.md)
+- [0.3.7: selection-first plans and configurable stamp polling](desktop-0.3.7.md)
+- [0.3.5: background stamp rechecks, follower progress and desktop layouts](desktop-0.3.5.md)
+- [Local Mac and Windows packaging](LOCAL_PACKAGING.md)
 - [0.3.4: configurable unhealthy thresholds, standalone cleanup and reusable role presets](desktop-0.3.4.md)
 - [Migration, daily use, backups and moving computers](DESKTOP_MIGRATION.md)
 - [Multiple LPM workspaces and fixed-slot groups](DESKTOP_MULTI_WORKSPACE.md)
@@ -13,6 +19,10 @@ Current source: **Desktop 0.3.4 / Core 1.13.4**. References to “current” or 
 
 | Version | Highlights | Records |
 | --- | --- | --- |
+| 0.3.9 | Explicit role task selection, actual JSON previews and visible task configuration sections | [Notes](desktop-0.3.9.md) |
+| 0.3.8 | Colored task icons, all tasks visible and warehouse window action | [Notes](desktop-0.3.8.md) |
+| 0.3.7 | Selection-first plans and configurable stamp polling | [Notes and validation](desktop-0.3.7.md) |
+| 0.3.5 | Background stamp rechecks, live followers and workspace layouts | [Notes and validation](desktop-0.3.5.md) |
 | 0.3.4 | Capacity thresholds, standalone cleanup and shared role presets | [Notes and validation](desktop-0.3.4.md) |
 | 0.3.3 | Stamp Rally rechecks, activity tracking and dynamic runtime UI | [Notes](desktop-0.3.3.md) · [Historical package index](DESKTOP_RELEASE_0.3.3.json) |
 | 0.3.2 | End-of-timer protection, import intervals and runtime UI | [Notes](desktop-0.3.2.md) · [Historical package index](DESKTOP_RELEASE_0.3.2.json) |

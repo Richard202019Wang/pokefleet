@@ -1,3 +1,4 @@
+import {avatar} from './pokemon-identity.js';
 const call = async (cmd, args = {}) => {
   const reply = await chrome.runtime.sendMessage({ cmd, ...args });
   if (!reply?.ok) throw new Error(reply?.error || '后台未返回结果');
@@ -44,7 +45,7 @@ export function installWorkspaces(sidebar, page) {
   void refresh().catch(showError); setInterval(() => refresh().catch(showError), 15000);
   if (page === 'settings') {
     const section = node('section'); section.id = 'lpm-spaces'; section.className = 'full-width';
-    section.innerHTML = '<h2>LPM 账号空间</h2><p>每个 LPM 单独登录、单独计算 Apex 名额。配置、仓库、通知和断点分别保存；切换页面后，其他空间继续在后台运行。</p><div id="desktop-space-list" class="desktop-space-list"></div><div class="desktop-inline-form"><label>空间名称<input id="desktop-space-name" maxlength="40" placeholder="例如：主账号 / 第二个 LPM"></label><button id="desktop-space-add" class="primary" type="button">添加并登录</button><button id="desktop-space-rename" type="button">重命名当前空间</button></div><p id="desktop-space-message" role="status" aria-live="polite"></p>';
+    section.innerHTML = '<h2>LPM 账号空间</h2><p>每个空间对应一个 LPM 账号，登录与数据分别保存。切换空间后，其他空间的任务继续运行。</p><div class="spaces-workspace"><div id="desktop-space-list" class="desktop-space-list"></div><aside id="desktop-space-detail" class="space-detail"></aside></div><div class="desktop-inline-form"><label>空间名称<input id="desktop-space-name" maxlength="40" placeholder="例如：主账号 / 第二个 LPM"></label><button id="desktop-space-add" class="primary" type="button">添加并登录</button><button id="desktop-space-rename" type="button">重命名</button><button id="desktop-space-delete" class="danger" type="button">删除此空间</button></div><p id="desktop-space-message" role="status" aria-live="polite"></p>';
     document.querySelector('.settings-grid').prepend(section);
     const action = (id, fn) => document.querySelector(id).addEventListener('click', async e => {
       const button = e.currentTarget; button.disabled = true;
@@ -54,12 +55,19 @@ export function installWorkspaces(sidebar, page) {
     });
     action('#desktop-space-add', async name => { const row = await pfDesktop.call('profiles.create', { name }); await pfDesktop.call('profiles.select', { id: row.id }); });
     action('#desktop-space-rename', name => pfDesktop.call('profiles.rename', { name }));
+    action('#desktop-space-delete',async()=>{const state=await pfDesktop.call('desktop.status');await pfDesktop.call('profiles.remove',{id:state.profile});});
   }
   function renderSpaces(status) {
+    const detail=document.querySelector('#desktop-space-detail');
+    if(detail){const current=status.spaces.find(s=>s.id===status.profile);detail.replaceChildren(avatar(status.profile,'space-avatar'),node('h3',current?.name||'当前 LPM'),node('p',status.identity||'等待登录'),node('p',status.ready?'后台已就绪':'等待后台启动','space-ready'));
+      const groups=node('div',null,'space-groups');groups.append(node('h4','工作组'),node('p','正在读取…'));detail.append(groups);const key=status.profile;detail.dataset.profile=key;
+      call('listFleetGroups').then(c=>{if(detail.dataset.profile!==key)return;groups.replaceChildren(node('h4',`工作组 · 名额 ${c.capacity?.allocated??'—'} / ${c.capacity?.max??'—'}`));for(const g of c.groups??[])groups.append(node('p',`${g.name} · ${g.slots??'动态'} 名额 · ${stateText(g.fleet)}`));}).catch(()=>{groups.replaceChildren(node('h4','工作组'),node('p','当前未能读取，请登录后重试。'));});
+      detail.append(node('p','登录、配置、库存与运行断点在此 LPM 空间内单独保存。','muted'));
+    }
     const list = document.querySelector('#desktop-space-list'); if (!list) return;
     list.replaceChildren(...status.spaces.map(space => {
       const button = node('button', null, 'desktop-space-card'); button.type = 'button'; button.dataset.active = String(space.id === status.profile);
-      button.append(node('strong', space.name), node('span', space.identity || '等待首次登录'), node('small', space.ready ? '后台已就绪' : '等待后台启动'));
+      button.append(avatar(space.id,'space-avatar'),node('strong', space.name), node('span', space.identity || '等待首次登录'), node('small', space.ready ? '后台已就绪' : '等待后台启动'));
       button.addEventListener('click', () => pfDesktop.call('profiles.select', { id: space.id }).catch(showError)); return button;
     }));
   }

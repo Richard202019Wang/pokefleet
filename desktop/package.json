@@ -1,9 +1,9 @@
 {
   "name": "pokefleet-desktop",
   "productName": "PokeFleet Desktop",
-  "version": "0.3.4",
+  "version": "0.3.35",
   "private": true,
-  "description": "PokeFleet desktop workspace, capacity cleanup and reusable role presets core v1.13.4",
+  "description": "PokeFleet desktop: account rotation, warehouse collection and Pokemon training; core v1.13.33",
   "author": "Richard",
   "license": "UNLICENSED",
   "main": "src/main.cjs",
@@ -11,10 +11,12 @@
     "prepare:core": "node scripts/prepare-core.mjs",
     "start": "npm run prepare:core && electron .",
     "test": "npm run prepare:core && node --test test/*.test.cjs",
-    "test:desktop": "npm run prepare:core && node test/smoke.mjs && node test/multi-workspace.mjs && node test/capacity-role.mjs",
+    "test:desktop": "npm run prepare:core && node test/smoke.mjs && node test/multi-workspace.mjs && node test/capacity-role.mjs && node test/workspace-ui.mjs && node test/refill-ui.mjs",
     "dist": "npm run prepare:core && electron-builder --config electron-builder.cjs --publish never",
     "pack": "npm run prepare:core && electron-builder --config electron-builder.cjs --dir --publish never",
-    "test:core": "node scripts/test-core.mjs"
+    "test:core": "node scripts/test-core.mjs",
+    "test:ui": "npm run prepare:core && node test/workspace-ui.mjs",
+    "test:training-ui": "npm run prepare:core && node test/training-0335.mjs"
   },
   "devDependencies": {
     "electron": "44.2.0",
@@ -62,5 +64,9 @@
   },
   "dependencies": {
     "electron-updater": "6.8.9"
+  },
+  "pokefleetUpdates": {
+    "repository": "Richard202019Wang/pokefleet-releases",
+    "macSigned": false
   }
 }

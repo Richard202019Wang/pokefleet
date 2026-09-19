@@ -4,23 +4,26 @@ let checks = 0;
 const eq = (a, b, label) => { assert.deepEqual(a, b, label); checks++; };
 const now = Date.parse('2026-09-07T01:36:20Z');
 const cfg = normalizeBattleFinish({ mode: 'status', timeoutEnabled: false });
-const task = (cid, message = 'Paused', more = {}) => ({ id: cid * 10, credential_id: String(cid), type: 'raider', status: 'running',
+const task = (cid, message = 'No raid pass available — paused', more = {}) => ({ id: cid * 10, credential_id: String(cid), type: 'raider', status: 'running',
   progress: { message }, started_at: new Date(now).toISOString(), ...more });
 const base = () => ({ activatedAt: now, battleMonitor: { type: 'raider', targets: [1, 2, 3].map(cid => ({cid})),
   startedAt: now, baselineIds: ['99'], ownedTaskIds: { 1: '10' }, bindings: {}, candidateSince: null } });
 eq(normalizeBattleFinish().mode, 'timer', 'old configurations keep timer mode');
 eq(battleThreshold(2, {...cfg,thresholdEnabled:true,thresholdValue:18}),2,'tail batch clamps count');
 eq(battleThreshold(3, {...cfg,thresholdEnabled:true,thresholdKind:'percent',thresholdValue:50}),2,'percent rounds up');
-for (const [type, message] of [['raider','Paused'], ['raider','No raid pass available — paused'],
+for (const [type, message] of [['raider','No raid pass available — paused'],
   ['max_battler','Max battles reached (1/1) — paused'], ['max_battler','Max battles reached (12/12) — paused'],
   ['max_battler','Insufficient Max Particles (daily loot cap reached) — paused']]) {
   eq(classifyBattleTask(task(1,message,{type}), type).state,'done','captured completion: '+message);
 }
-for (const message of ['In lobby (0 players) — waiting...', 'Battle in progress...', 'Raid complete — scanning for next...',
+for (const message of ['Paused', 'Paused by user', 'In lobby (0 players) — waiting...', 'Battle in progress...', 'Raid complete — scanning for next...',
   'Listen mode — waiting for Richard...', 'Waiting for San Francisco (CD 16m15s) — scanning for closer...', 'New reason — paused']) {
   eq(classifyBattleTask(task(1,message),'raider').state,'active','not completed: '+message);
 }
 eq(classifyBattleTask(task(1,'Paused',{status:'failed'}),'raider').state,'error','failed is not completion');
+eq(classifyBattleTask(task(1,'Paused',{config:{max_raids:1},progress:{message:'Paused',details:{battles_won:0,battles_lost:1}}}),'raider').state,'done','positive target and current result counters prove completion');
+eq(classifyBattleTask(task(1,'Paused',{config:{max_raids:0},progress:{message:'Paused',details:{battles_won:0,battles_lost:1}}}),'raider').state,'active','unlimited target and a loss do not prove completion');
+eq(classifyBattleTask(task(1,'Max battles reached (0/0) — paused',{type:'max_battler'}),'max_battler').state,'active','zero max target is not completion evidence');
 const batch=base();
 let monitor=evaluateBattleBatch(batch,[task(1),task(2),task(3,'Battle in progress...')],cfg,now+1000);
 eq(monitor.summary.done,2,'generated follower records count individually');
@@ -47,7 +50,7 @@ const catchingBatch=base();
 let catchingMonitor=evaluateBattleBatch(catchingBatch,[task(1),task(2),task(3,'Catching raid boss...')],protectedCfg,now);
 assert.equal(catchingMonitor.summary.catching,1);assert.equal(catchingMonitor.summary.done,2);assert.equal(catchingMonitor.summary.ready,false);
 catchingBatch.battleMonitor=catchingMonitor;
-catchingMonitor=evaluateBattleBatch(catchingBatch,[task(1),task(2),task(3,'Paused')],protectedCfg,now+1000);
+catchingMonitor=evaluateBattleBatch(catchingBatch,[task(1),task(2),task(3,'No raid pass available — paused')],protectedCfg,now+1000);
 assert.equal(catchingMonitor.summary.catching,0);assert.equal(catchingMonitor.summary.confirmed,false);
 catchingBatch.battleMonitor=catchingMonitor;
 assert.equal(evaluateBattleBatch(catchingBatch,[task(1),task(2),task(3)],protectedCfg,now+5000).summary.confirmed,true);

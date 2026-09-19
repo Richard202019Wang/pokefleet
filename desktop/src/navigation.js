@@ -1,9 +1,12 @@
+import {installObservability} from './observability.js';
 import './renderer-adapter.js';
+import { installReferenceDesign } from './reference-design.js';
 import { installWorkspaces } from './workspaces.js';
 import { installWorkbench, finishWorkbenchSetup, organizeSettings, organizeWarehouse, compactExplanations } from './workbench.js';
 import { bindAppearance } from './appearance.js';
 import { installUtilityToolbar } from './utility-toolbar.js';
 import { icon } from './ui-icons.js';
+import { installLpmPanel } from './lpm-panel.js';
 
 const page = document.body.dataset.desktopPage;
 const detachedInventory = new URL(location.href).searchParams.get('detached') === 'inventory';
@@ -50,17 +53,24 @@ if (page === 'console') {
   installUtilityToolbar();
 }
 if(page==='inventory')organizeWarehouse();
+if (page === 'inventory' || page === 'console') {
 const separate = document.createElement('button');
-separate.id = 'desktop-inventory-window'; separate.type = 'button'; separate.className = 'desktop-separate-window';
-separate.textContent = detachedInventory ? '返回控制台' : '独立打开仓库 ↗';
+separate.id = 'desktop-inventory-window'; separate.type = 'button'; separate.className = 'warehouse-window-action';
+separate.innerHTML = icon('window');
+const separateLabel = document.createElement('span');separateLabel.textContent = detachedInventory ? '返回控制台' : '在新窗口打开';separate.append(separateLabel);
 separate.title = detachedInventory ? '打开此 LPM 的控制台，保留本仓库窗口' : '与控制台并排查看；重复点击会回到已打开的仓库';
-sidebar.querySelector('.desktop-navigation').after(separate);
+const windowHeading = document.querySelector(page === 'inventory' ? 'main > .desktop-page-heading' : '#tab-inventory .desktop-page-heading');
+const windowActions = windowHeading.querySelector('.heading-actions') || windowHeading;windowActions.append(separate);
 separate.addEventListener('click', () => (detachedInventory ? pfDesktop.open('console') : pfDesktop.call('inventory.openWindow')).catch(error => { document.querySelector('#desktop-engine-state').textContent = error.message; }));
+}
 installWorkspaces(sidebar, page);
 if(page==='console')finishWorkbenchSetup();
 if(page==='settings')organizeSettings();
+installReferenceDesign(page);
 compactExplanations();
 bindAppearance();
+installLpmPanel(sidebar,{detached:detachedInventory});
+installObservability(sidebar,page);
 
 async function refreshDesktopStatus() {
   try {

@@ -1,4 +1,3 @@
-import { parseChineseConfig } from '../lib/chinese_config.js';
 import { CONFIG_PATCH_KIND, assertConfigData, configFingerprint, previewConfigPatch } from '../lib/config_patch.js';
 
 export function installConfigAssistant({ capture, apply, elements, fieldKey, accounts, validate, save, download, toast, tasks }) {
@@ -25,7 +24,7 @@ export function installConfigAssistant({ capture, apply, elements, fieldKey, acc
     const snapshot=capture();assertConfigData(snapshot);
     const base=await fingerprint(snapshot);
     const bundle={kind:'pokefleet-config-context',version:1,base,scope:'当前任务页草稿',current:snapshot,fields:schema(),accounts:accounts().map((a,i)=>({id:a.id,index:i+1,label:a.label})),instructions:'只修改用户明确要求的字段。返回 kind=pokefleet-config-patch, version=1, base 保持本文件的值, changes 为字段和值的对象。无需修改的字段不输出；radio=true 自动关闭同组其他选项。不要添加密码、Token、启动指令、预约或 _resolvedCfg。不明确的先询问。',example:{kind:CONFIG_PATCH_KIND,version:1,base,changes:{'fleet-stamp-notification':true}}};
-    download('PokeFleet-配置资料.json',JSON.stringify(bundle,null,2),'application/json');toast('配置资料已导出，可以和中文需求一起发给我','ok');
+    download('PokeFleet-配置资料.json',JSON.stringify(bundle,null,2),'application/json');toast('配置资料已导出','ok');
   }catch(e){toast(`导出失败：${e.message}`);}};
   importButton.onclick=()=>file.click();
   const previewChanges = async (patch, current, base, focusTarget = importButton) => {
@@ -49,27 +48,4 @@ export function installConfigAssistant({ capture, apply, elements, fieldKey, acc
     const current=capture(),base=await fingerprint(current);
     await previewChanges(JSON.parse(await selected.text()),current,base);
   }catch(e){toast(`配置未导入：${e.message}`);}};
-  const input=document.getElementById('config-assistant-text'), generate=document.getElementById('config-assistant-generate'), error=document.getElementById('config-assistant-error');
-  const recognized=document.createElement('div');recognized.className='quick-config-recognized';recognized.setAttribute('aria-label','已识别的配置预览');input.after(recognized);
-  const hints=document.createElement('div');hints.className='quick-config-examples';input.before(hints);
-  for(const [label,phrase]of [['车头集章','账号1-100，正序，车头模式运行盖章，没盖完的都盖章'],['按完成收队','集章按完成状态结束，上限20分钟'],['倒序执行','倒序'],['开启通知','开启集章通知']]){
-    const b=document.createElement('button');b.type='button';b.textContent=label;
-    b.onclick=()=>{input.value=input.value.trim()?input.value.replace(/[，,；;\s]+$/,'')+'，'+phrase:phrase;input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();};hints.append(b);
-  }
-  const showRecognized=changes=>{
-    const fields=schema();recognized.replaceChildren();
-    for(const [key,value]of Object.entries(changes??{})){
-      if(key==='_taskOrder'||key==='fleet-pool=range'||key==='fleet-stamp-rally'&&!value)continue;
-      const chip=document.createElement('span');const field=fields[key];
-      const display=key==='_checkedTasks'?value.map(v=>tasks.find(t=>t[0]===v)?.[1]||v).join(' → '):field?.options?.find(o=>o.value===value)?.label??(typeof value==='boolean'?(value?'开启':'关闭'):String(value));
-      chip.textContent=`${field?.label||key}：${display}`;recognized.append(chip);
-    }
-  };
-  input.addEventListener('input',()=>{recognized.replaceChildren();error.textContent='';});
-  generate.onclick=async()=>{error.textContent='';generate.disabled=true;try{
-    const current=capture(),base=await fingerprint(current);
-    const changes=parseChineseConfig(input.value,{current,tasks});
-    showRecognized(changes);
-    await previewChanges({kind:CONFIG_PATCH_KIND,version:1,base,changes},current,base,generate);
-  }catch(e){showRecognized(e.changes);error.textContent=e.message;}finally{generate.disabled=false;}};
 }

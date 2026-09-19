@@ -36,6 +36,7 @@ async function loadPresets() {
       const bundleKeys = new Map();
       for (const [id, preset] of Object.entries(presetCache)) {
         const next = canonicalTaskType(preset?.taskType);
+        if (!TASK_TYPES.includes(next)) { delete presetCache[id]; migrated = true; continue; }
         if (preset && next && next !== preset.taskType) {
           // 旧 Bundle 生成的预设名通常就是旧 task type；一并迁移，才能与新版条目去重。
           if (preset.source === 'bundle' && preset.name === preset.taskType) preset.name = next;
@@ -76,18 +77,11 @@ async function loadAssignments() {
   if (!assignLoad) {
     assignLoad = (async () => {
       const got = await chrome.storage.local.get(ASSIGN_KEY);
-      assignCache = got[ASSIGN_KEY] ?? {};
-      let migrated = false;
-      for (const perAccount of Object.values(assignCache)) {
-        if (!perAccount || typeof perAccount !== 'object'
-            || !Object.prototype.hasOwnProperty.call(perAccount, 'autoclaim_quests')) continue;
-        if (!Object.prototype.hasOwnProperty.call(perAccount, 'researcher')) {
-          perAccount.researcher = perAccount.autoclaim_quests;
-        }
-        delete perAccount.autoclaim_quests;
-        migrated = true;
+      const before = got[ASSIGN_KEY] ?? {};
+      assignCache = migrateAssignmentMap(before, await loadPresets());
+      if (JSON.stringify(before) !== JSON.stringify(assignCache)) {
+        await chrome.storage.local.set({ [ASSIGN_KEY]: assignCache });
       }
-      if (migrated) await chrome.storage.local.set({ [ASSIGN_KEY]: assignCache });
       assignLoad = null;
       return assignCache;
     })();
@@ -109,21 +103,26 @@ function clone(value) {
 
 function migratePresetMap(value) {
   const out = clone(value && typeof value === 'object' ? value : {});
-  for (const preset of Object.values(out)) {
-    if (preset && typeof preset === 'object') preset.taskType = canonicalTaskType(preset.taskType);
+  for (const [id, preset] of Object.entries(out)) {
+    const taskType = canonicalTaskType(preset?.taskType);
+    if (!TASK_TYPES.includes(taskType)) { delete out[id]; continue; }
+    preset.taskType = taskType;
   }
   return out;
 }
 
-function migrateAssignmentMap(value) {
+function migrateAssignmentMap(value, presets = null) {
   const out = clone(value && typeof value === 'object' ? value : {});
-  for (const perAccount of Object.values(out)) {
-    if (!perAccount || typeof perAccount !== 'object'
-        || !Object.prototype.hasOwnProperty.call(perAccount, 'autoclaim_quests')) continue;
-    if (!Object.prototype.hasOwnProperty.call(perAccount, 'researcher')) {
-      perAccount.researcher = perAccount.autoclaim_quests;
+  for (const [cid, perAccount] of Object.entries(out)) {
+    if (!perAccount || typeof perAccount !== 'object') continue;
+    if (Object.hasOwn(perAccount, 'autoclaim_quests')) {
+      if (!Object.hasOwn(perAccount, 'researcher')) perAccount.researcher = perAccount.autoclaim_quests;
+      delete perAccount.autoclaim_quests;
     }
-    delete perAccount.autoclaim_quests;
+    for (const [type, id] of Object.entries(perAccount)) {
+      if (!TASK_TYPES.includes(type) || (presets && !presets[id])) delete perAccount[type];
+    }
+    if (!Object.keys(perAccount).length) delete out[cid];
   }
   return out;
 }
@@ -131,7 +130,15 @@ function migrateAssignmentMap(value) {
 async function loadPresetPages() {
   const got = await chrome.storage.local.get(PRESET_PAGES_KEY);
   const value = got[PRESET_PAGES_KEY];
-  return value && typeof value === 'object' ? value : {};
+  const pages = value && typeof value === 'object' ? value : {};
+  const before = JSON.stringify(pages);
+  for (const page of Object.values(pages)) {
+    if (!page || typeof page !== 'object') continue;
+    page.presets = migratePresetMap(page.presets);
+    page.assignments = migrateAssignmentMap(page.assignments, page.presets);
+  }
+  if (before !== JSON.stringify(pages)) await persistPresetPages(pages);
+  return pages;
 }
 
 async function persistPresetPages(pages) {
@@ -193,7 +200,7 @@ export async function loadPresetPage(id) {
   const page = pages[id];
   if (!page) throw new Error('预设配置页不存在');
   presetCache = migratePresetMap(page.presets);
-  assignCache = migrateAssignmentMap(page.assignments);
+  assignCache = migrateAssignmentMap(page.assignments, presetCache);
   await chrome.storage.local.set({
     [PRESETS_KEY]: presetCache,
     [ASSIGN_KEY]: assignCache,
@@ -217,7 +224,7 @@ export async function readPresetPage(id) {
     id: page.id,
     name: page.name,
     presets: migratePresetMap(page.presets),
-    assignments: migrateAssignmentMap(page.assignments),
+    assignments: migrateAssignmentMap(page.assignments, migratePresetMap(page.presets)),
   };
 }
 
@@ -324,7 +331,7 @@ export async function importPresetPages(data, overwrite = false) {
       name: String(raw.name).trim(),
       updatedAt: Number(raw.updatedAt) || Date.now(),
       presets: migratePresetMap(raw.presets),
-      assignments: migrateAssignmentMap(raw.assignments),
+      assignments: migrateAssignmentMap(raw.assignments, migratePresetMap(raw.presets)),
     };
     exists ? replaced++ : added++;
   }
@@ -397,7 +404,7 @@ export async function deletePreset(presetId) {
  * @param {string|object} json bundle 文本或已解析对象
  * @returns {Array<{name:string,taskType:string,config:object|null,source:string}>}
  */
-export function parseBundleEntries(json) {
+export function parseBundleEntries(json, { skipped = [], allowEmpty = false } = {}) {
   let data = json;
   if (typeof json === 'string') {
     try {
@@ -418,6 +425,7 @@ export function parseBundleEntries(json) {
     for (const [rawTaskType, config] of Object.entries(tools)) {
       if (config == null || typeof config !== 'object') continue;
       const taskType = canonicalTaskType(rawTaskType);
+      if (!TASK_TYPES.includes(taskType)) { skipped.push(rawTaskType); continue; }
       const candidate = {
         entry: { name: taskType, taskType, config, source: 'bundle' },
         canonical: rawTaskType === taskType,
@@ -427,15 +435,17 @@ export function parseBundleEntries(json) {
       if (!previous || candidate.canonical || !previous.canonical) selected.set(taskType, candidate);
     }
     entries.push(...[...selected.values()].map((x) => x.entry));
-    if (!entries.length) throw new Error('bundle 的 tools 为空，没有可导入的预设');
+    if (!entries.length && !skipped.length) throw new Error('bundle 的 tools 为空，没有可导入的预设');
   } else if (data._lpm_preset) {
     const taskType = canonicalTaskType(data.task_type);
     if (!taskType) throw new Error('_lpm_preset 缺少 task_type');
-    entries.push({ name: String(data.name || taskType), taskType, config: data.config ?? null, source: 'preset' });
+    if (!TASK_TYPES.includes(taskType)) skipped.push(String(data.task_type));
+    else entries.push({ name: String(data.name || taskType), taskType, config: data.config ?? null, source: 'preset' });
   } else {
     throw new Error('无法识别的格式：既不是 _lpm_manager_bundle 也不是 _lpm_preset');
   }
 
+  if (!entries.length && !allowEmpty) throw new Error(`没有支持的预设；已忽略不支持项：${skipped.join('、')}`);
   return entries;
 }
 
@@ -445,7 +455,8 @@ export function parseBundleEntries(json) {
  * @param {string|object} json bundle 文本或已解析对象
  */
 export async function importBundle(json) {
-  const entries = parseBundleEntries(json);
+  const skipped = [];
+  const entries = parseBundleEntries(json, { skipped, allowEmpty: true });
 
   const store = await loadPresets();
   // 同名同类型同来源的旧条目直接覆盖，不新建：
@@ -476,6 +487,8 @@ export async function importBundle(json) {
   const all = [...created, ...updated];
   return {
     imported: all.length,
+    skipped,
+    skippedCount: skipped.length,
     created: created.length,
     updated: updated.length,
     byTaskType,

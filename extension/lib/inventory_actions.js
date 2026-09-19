@@ -15,8 +15,10 @@ export function createInventoryActions({ api, storage, getPokemon = getStoredPok
       throw new Error('该账号当前未在线；仓库快照可以离线查看，使用 Candy 需先正常上号');
   }
   async function inventory(cid, itemId) {
-    const items = inventoryItemCounts(await api.syncInventory(Number(cid)));
-    await saveItems(cid, items);
+    const inventory = await api.syncInventory(Number(cid));
+    const items = inventoryItemCounts(inventory);
+    const player = api.getPlayer ? await api.getPlayer(Number(cid)) : {};
+    await saveItems(cid, items, Date.now(), { inventory, player });
     return Number(items[String(itemId)] ?? 0);
   }
   return {

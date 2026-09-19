@@ -1,5 +1,7 @@
+import {createDiagnostic,diagnosticStep,DIAGNOSTIC_PREFIX} from './collection_diagnostic.js';
+import {setMeta} from './inventory_db.js';
 import { normalizeInventorySnapshot } from './inventory_normalize.js';
-import { replaceAccountSnapshot, backupSnapshot, inventoryStats } from './inventory_db.js';
+import { replaceAccountSnapshot, backupSnapshot, inventoryStats, getAccountSnapshot } from './inventory_db.js';
 
 const QUEUE_KEY = 'pokefleet_inventory_capture_queue_v1';
 const STATS_KEY = 'pokefleet_inventory_capture_stats_v1';
@@ -22,6 +24,10 @@ const infra = (err) => err?.transport || [0, 401, 403, 429].includes(Number(err?
   || Number(err?.status) >= 500 || err?.name === 'TimeoutError'
   || /switching sessions too fast|temporar|unavailable|timeout|failed to fetch/i.test(String(err?.message ?? ''));
 
+export function standaloneCaptureAllowed(fleet) {
+  return !!fleet && ((fleet.phase === 'dispatch' && (fleet.cfg.inventoryOnly || fleet.cfg.capacityCandy))
+    || (fleet.phase === 'soak' && fleet.cfg.capacityCleanup));
+}
 export function initInventoryCapture(injected) { deps = injected; }
 async function settings() {
   const got = await chrome.storage.local.get(SETTINGS_KEY);
@@ -131,6 +137,7 @@ async function captureOne(item, standalone = false) {
   const g = generation;
   const own = new AbortController();
   let timedOut = false;
+  const diagnostic=createDiagnostic(item.id);
   controller = own; currentId = item.id;
   try {
     const cfg = await settings();
@@ -140,7 +147,7 @@ async function captureOne(item, standalone = false) {
       const timeout = setTimeout(() => { timedOut = true; own.abort(); }, Math.min(15_000, decision.until ? Math.max(1, decision.until - Date.now()) : 15_000));
       try {
         const options = { signal: own.signal, backgroundRead: true, noAuthRetry: true };
-        return await (method === 'listCredentials' ? deps.api.listCredentials(options) : deps.api[method](item.id, options));
+        return await diagnosticStep(diagnostic,method,()=>method === 'listCredentials' ? deps.api.listCredentials(options) : deps.api[method](item.id, options));
       }
       catch (error) { if (timedOut) throw new DOMException('仓库读取超时', 'TimeoutError'); throw error; }
       finally { clearTimeout(timeout); }
@@ -149,24 +156,31 @@ async function captureOne(item, standalone = false) {
     if (!item.label || !item.auth_username) {
       if (Date.now() - credentialCache.at > 60_000) {
         credentialCache = { at: Date.now(), rows: await read('listCredentials') };
-        await wait(cfg.gapMs, own.signal);
+        await wait(standalone ? 250 : cfg.gapMs, own.signal);
       }
       credential = credentialCache.rows.find(row => Number(row.id) === item.id) ?? item;
     }
     const player = await read('getPlayer');
-    await wait(cfg.gapMs, own.signal);
+    await wait(standalone ? 250 : cfg.gapMs, own.signal);
     const pokemon = await read('syncPokemon');
-    await wait(cfg.gapMs, own.signal);
+    await wait(standalone ? 250 : cfg.gapMs, own.signal);
     const inventory = await read('syncInventory');
     await guard(item, g, own.signal, standalone);
-    const snapshot = normalizeInventorySnapshot({ credential, player, pokemon, inventory, capturedAt: Date.now() });
+    let state=null, readError=null;
+    if(typeof deps.api.gameState==='function'){try{await wait(standalone?250:cfg.gapMs,own.signal);await guard(item,g,own.signal,standalone);state=await diagnosticStep(diagnostic,'gameState',()=>deps.api.gameState(item.id,{signal:own.signal,timeoutMs:4000,backgroundRead:true,noAuthRetry:true}));}catch(error){if(own.signal.aborted)throw error;readError=error.message;}}
+    await guard(item,g,own.signal,standalone);
+    const snapshot = normalizeInventorySnapshot({ credential, player, pokemon, inventory, state, readError, capturedAt: Date.now() });
     await (deps.saveSnapshot ?? replaceAccountSnapshot)(snapshot);
+    diagnostic.status='complete';
     await recordResult('completed');
     // Local backup never holds up Fleet or the next foreground request.
-    void (deps.backup ?? backupSnapshot)(snapshot).catch(() => false);
+    void (async()=>{const saved=deps.saveSnapshot?snapshot:await getAccountSnapshot(item.id);await (deps.backup ?? backupSnapshot)(saved??snapshot);})().catch(() => false);
     deps.emit?.({ evt: 'inventoryCaptured', credentialId: item.id });
     return snapshot;
-  } finally {
+  } catch(error) {diagnostic.status=own.signal.aborted&&!timedOut?'cancelled':'failed';throw error;} finally {
+    diagnostic.finishedAt=Date.now();
+    await (deps.saveDiagnostic??((id,data)=>setMeta(DIAGNOSTIC_PREFIX+id,data)))(item.id,diagnostic).catch(()=>{});
+    deps.emit?.({evt:'collectionDiagnosticUpdated',credentialId:item.id});
     if (controller === own) { controller = null; currentId = null; }
   }
 }
@@ -208,9 +222,9 @@ export async function captureStandalone(item) {
   return captureOne(item, true);
 }
 export function onCaptureFleetState(fleet, { grouped = false } = {}) {
-  if (fleet?.phase !== 'soak' || !['running', 'waiting'].includes(fleet?.state)) interruptInventoryCapture();
+  if (!['soak','refill'].includes(fleet?.phase) || !['running', 'waiting'].includes(fleet?.state)) interruptInventoryCapture();
   void mutateQueue(q => q.filter(item => !item.fleetId || (grouped && item.fleetId !== fleet?.id) ||
-    (item.fleetId === fleet?.id && item.batchNo === fleet?.batchNo && fleet.phase === 'soak' && ['running', 'waiting'].includes(fleet.state))))
+    (item.fleetId === fleet?.id && item.batchNo === fleet?.batchNo && ['soak','refill'].includes(fleet.phase) && ['running', 'waiting'].includes(fleet.state) && (fleet.phase!=='refill'||fleet.refill?.active[Number(item.id)]?.stage==='running'))))
     .catch(() => {});
 }
 export async function captureStatus() {

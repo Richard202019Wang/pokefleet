@@ -1,15 +1,21 @@
 # PokeFleet Desktop
 
-A local desktop application for LPM account rotation and Pokémon inventory management, available for macOS (Intel and Apple Silicon) and Windows x64. Built with Electron, with a shared business core in `extension/`.
+A local desktop application for LPM account rotation and Pokémon inventory management, with this release packaged for macOS Apple Silicon and Windows x64. Built with Electron, with a shared business core in `extension/`.
 
-**Current source version: Desktop 0.3.4 / Core 1.13.4.** This cumulative test version includes all changes from 0.3.3. Acceptance testing with real LPM accounts is still required.
+**Current source version: Desktop 0.3.35 / Core 1.13.33.** See [0.3.35 release notes](RELEASE-NOTES-0.3.35.md) for Pokémon training, evolution and target-move learning.
 
 ## Features
+
+- Pokémon training from inventory: exact-instance selection, evolution branches, affordable target levels, shared-resource previews and bounded Fast/Charged TM plans.
+- Sequential account rotation for training, with live previews, shared-resource limits and owned-session cleanup.
+- Persistent training checkpoints, result readback, explicit uncertain-request review, and operation locks shared with rotations.
 
 - Independent LPM workspaces with separate logins, runtime state and data.
 - Multiple rotation groups with fixed slot allocations, bounded by each LPM's Apex limit. Idle groups do not lend their slots.
 - Leader/follower formations, primary and secondary account interactions, independent solo accounts, ordered tasks and symbiosis pages.
-- Stamp Rally tracking and bounded rechecks, battle/catch completion protection, recovery, checkpoints and per-account status.
+- Selection-first plan editor with task chips, saved-preset choices, ordered task cards and a live execution summary.
+- Configurable whole-group Stamp Rally follower reads, with saved interval/concurrency settings and rate-limit backoff.
+- Stamp Rally tracking, background bounded rechecks and live follower observations, battle/catch completion protection, recovery, checkpoints and per-account status.
 - Local Pokémon and item inventories, account health, Smart Finder, inventory capture and backups.
 - Separate configurable Pokémon/item unhealthy thresholds and standalone cleanup using explicit saved presets; existing Rare Candy operations remain available.
 - Reusable role presets and saved configuration pages for primary, secondary and solo accounts across symbiosis pages.
@@ -19,19 +25,15 @@ A local desktop application for LPM account rotation and Pokémon inventory mana
 
 | Topic | Guide |
 | --- | --- |
-| Current features and validation | [0.3.4 release notes](docs/desktop-0.3.4.md) |
+| Current features and validation | [0.3.9 release notes](docs/desktop-0.3.9.md) |
 | Migration, daily use and backups | [User guide](docs/DESKTOP_MIGRATION.md) |
 | Multiple LPM workspaces and fixed-slot groups | [Workspace guide](docs/DESKTOP_MULTI_WORKSPACE.md) |
 | In-app updates and installation | [Update guide](docs/DESKTOP_UPDATES.md) |
 | Earlier versions and development records | [Documentation index](docs/README.md) |
 
-## Download status
+## Release packages
 
-The 0.3.4 core, unit and native UI tests passed on macOS and Windows. Installer builds passed, including ad-hoc signature verification for both Mac architectures. Artifact uploads were subsequently blocked by the GitHub Actions storage quota. Older artifacts have been removed by the owner; upload availability depends on a successful subsequent run.
-
-See [Actions](https://github.com/Richard202019Wang/pokefleet/actions/workflows/desktop.yml) for the current commit. Once uploads succeed, platform test packages appear under **Artifacts** on the run summary. Passing tests alone does not mean packages are available.
-
-Updating `main` and publishing a public Release are separate operations. Version 0.3.4 has not been publicly released, and a source update does not automatically update the in-app release channel.
+This delivery includes Windows x64 NSIS and macOS Apple Silicon DMG installers, each in a ZIP wrapper, plus source and SHA-256 checksums. The public in-app release channel is separate from these locally generated installers. See the release notes for verification and installation limitations.
 
 ## Development
 

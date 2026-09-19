@@ -9,6 +9,7 @@
  * 注意 error 是对象而非字符串。
  */
 
+import {readAllCredentials} from './credential_pages.js';
 import { retryAfterMs } from './import_timing.js';
 import { delay } from './util.js';
 import { withRequestDeadline } from './request_deadline.js';
@@ -24,6 +25,11 @@ export const HTTP_NO_SESSION = 412;
  */
 export const DEFAULT_TIMEOUT_MS = 150_000;
 export const READ_TIMEOUT_MS = 25_000;
+
+export function assertPokemonInstance(value) {
+  if (typeof value !== 'string' || !/^[1-9]\d{0,19}$/.test(value) || BigInt(value) > 18446744073709551615n)
+    throw new Error('精灵实例 ID 缺失或不精确；请重新采集，不能使用图鉴编号代替');
+}
 
 export class ApiError extends Error {
   constructor(message, { status, code } = {}) {
@@ -126,15 +132,15 @@ export class LpmApi {
     }
   }
 
-  async #requestOnce(path, { method = 'GET', body, credentialId, signal, skipAuth = false, timeoutMs } = {}) {
+  async #requestOnce(path, { method = 'GET', body, credentialId, signal, skipAuth = false, timeoutMs, cache } = {}) {
     const limit = /^(GET|HEAD)$/i.test(method) ? READ_TIMEOUT_MS : DEFAULT_TIMEOUT_MS;
     timeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.min(timeoutMs, limit) : limit;
     return withRequestDeadline(effectiveSignal => this.#fetchResponse(path,
-      { method, body, credentialId, signal: effectiveSignal, skipAuth }),
+      { method, body, credentialId, signal: effectiveSignal, skipAuth, cache }),
     { signal, timeoutMs, label: `${method} ${path.split('?')[0]}` });
   }
 
-  async #fetchResponse(path, { method, body, credentialId, signal, skipAuth }) {
+  async #fetchResponse(path, { method, body, credentialId, signal, skipAuth, cache }) {
     const headers = {};
     if (this.#token && !skipAuth) headers['Authorization'] = `Bearer ${this.#token}`;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -142,7 +148,7 @@ export class LpmApi {
 
     let res;
     try {
-      res = await fetch(BASE + path, {
+      res = await fetch(BASE + path, {cache,
         method,
         headers,
         body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -215,7 +221,7 @@ export class LpmApi {
 
   /** @returns {Promise<Array<{id,label,auth_provider,auth_username,is_active,account_status,last_lat,last_lon}>>} */
   listCredentials(options = {}) {
-    return this.request('/api/settings/credentials', options);
+    return readAllCredentials((path,opts)=>this.request(path,opts),options);
   }
 
   /**
@@ -242,8 +248,9 @@ export class LpmApi {
   // ——— 会话（上号 / 下号） ———
 
   /** 上号。这是使用 X-Credential-ID 操作该号的**前置条件**，否则 game 接口回 412。 */
-  activate(credentialId) {
+  activate(credentialId, options = {}) {
     return this.request('/api/session/activate', {
+      ...options,
       method: 'POST',
       body: { credential_id: credentialId },
     });
@@ -254,16 +261,17 @@ export class LpmApi {
    * ⚠ 不传 id 在服务端语义是「全部下线」，无法排除保留账号，
    *   已被 lib/keep.js 的守卫禁用（installKeepGuard）。必须显式传 credential_id。
    */
-  deactivate(credentialId) {
+  deactivate(credentialId, options = {}) {
     return this.request('/api/session/deactivate', {
+      ...options,
       method: 'POST',
       body: credentialId != null ? { credential_id: credentialId } : {},
     });
   }
 
   /** @returns {Promise<{focused_credential_id:number,max_sessions:number,sessions:Array}>} */
-  sessionStatus() {
-    return this.request('/api/session/status');
+  sessionStatus(options = {}) {
+    return this.request('/api/session/status', options);
   }
 
   /** 设为界面焦点账号。纯 UI 概念，不影响其它号的操作权限。 */
@@ -281,8 +289,9 @@ export class LpmApi {
     });
   }
 
-  untether(followerCredentialId) {
+  untether(followerCredentialId, options = {}) {
     return this.request('/api/session/untether', {
+      ...options,
       method: 'POST',
       body: { follower_credential_id: followerCredentialId },
     });
@@ -341,6 +350,38 @@ export class LpmApi {
     });
   }
 
+  // Payloads checked against LPM's public game API client (2026-09-19).
+  // Instance IDs are uint64 strings. Debits must never use auth replay.
+  trainingMetadata() { return this.request('/api/game_data', { skipAuth: true, noAuthRetry: true }); }
+  powerUpPreview(credentialId, pokemonId, currentCp) {
+    assertPokemonInstance(pokemonId);
+    return this.request('/api/game/power_up_preview', { method:'POST', credentialId, noAuthRetry:true,
+      timeoutMs:25000, body:{pokemon_id:pokemonId, current_cp:currentCp} });
+  }
+  powerUpPokemon(credentialId, pokemonId, upgrades, currentCp) {
+    assertPokemonInstance(pokemonId);
+    if (!Number.isInteger(upgrades) || upgrades < 1 || upgrades > 100) throw new Error('强化次数无效');
+    return this.request('/api/game/power_up', { method:'POST', credentialId, noAuthRetry:true, timeoutMs:25000,
+      body:{pokemon_id:pokemonId, number_of_upgrades:upgrades, current_cp:currentCp} });
+  }
+  evolvePokemon(credentialId, pokemonId, branch) {
+    assertPokemonInstance(pokemonId);
+    if (!Number.isInteger(branch?.target_dex_id) || branch.target_dex_id <= 0) throw new Error('缺少进化目标');
+    return this.request('/api/game/evolve', { method:'POST', credentialId, noAuthRetry:true, timeoutMs:25000,
+      body:{pokemon_id:pokemonId, target_dex_id:branch.target_dex_id,
+        ...(branch.target_form ? {target_form:branch.target_form} : {}),
+        ...(branch.item_required ? {item_id:branch.item_required, item_count:branch.item_count || 1} : {})} });
+  }
+  useTrainingTM(credentialId, pokemonId, itemId, {secondSlot=false, targetMove=null}={}) {
+    assertPokemonInstance(pokemonId);
+    if (![1201,1202,1203,1204].includes(itemId)) throw new Error('学习器类型无效');
+    if (secondSlot && ![1202,1204].includes(itemId)) throw new Error('普通招式不能指定蓄力槽位');
+    if (itemId >= 1203 && (!Number.isInteger(targetMove) || targetMove <= 0)) throw new Error('厉害学习器必须指定目标技能');
+    return this.request('/api/game/use_tm', { method:'POST', credentialId, noAuthRetry:true, timeoutMs:25000,
+      body:{pokemon_id:pokemonId, item_id:itemId, ...(secondSlot ? {reroll_unlocked_move:true} : {}),
+        ...(itemId >= 1203 ? {target_move:targetMove} : {})} });
+  }
+
   /**
    * 强制同步该账号的完整 Inventory 状态。
    *
@@ -367,8 +408,9 @@ export class LpmApi {
    *   设了名要看 codename_set（false = 名字被占用/非法，但队伍通常已设上）；
    *   只选队则比对返回的 team 是否等于请求值。
    */
-  onboard(credentialId, team, nickname = '') {
+  onboard(credentialId, team, nickname = '', options = {}) {
     return this.request('/api/game/onboard', {
+      ...options,
       method: 'POST',
       credentialId,
       body: { team, nickname },
@@ -445,8 +487,8 @@ export class LpmApi {
     return this.request(`/api/automation/tasks/${taskId}/resume`, { method: 'POST' });
   }
 
-  stopTask(taskId) {
-    return this.request(`/api/automation/tasks/${taskId}/stop`, { method: 'POST' });
+  stopTask(taskId, options = {}) {
+    return this.request(`/api/automation/tasks/${taskId}/stop`, { ...options, method: 'POST' });
   }
 
   // ——— 游戏动作（均需该号已上线） ———
@@ -471,8 +513,8 @@ export class LpmApi {
     return this.request('/api/game/spin', { method: 'POST', credentialId, body: { fort_id: fortId, lat, lon } });
   }
 
-  gameState(credentialId) {
-    return this.request(`/api/game/state?credential_id=${credentialId}`, { credentialId });
+  gameState(credentialId, options = {}) {
+    return this.request(`/api/game/state?credential_id=${credentialId}`, { ...options, credentialId });
   }
 }
 

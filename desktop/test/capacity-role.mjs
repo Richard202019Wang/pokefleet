@@ -26,11 +26,12 @@ try{
  await page.reload();await page.waitForFunction(()=>document.querySelector('#view-main')?.hidden===false);console.log('Logged in');
  const box=(await call({cmd:'savePreset',preset:{name:'QA Box',taskType:'box_cleanup',config:{keepShiny:true}}})).data.preset;
  await call({cmd:'savePreset',preset:{name:'QA Items',taskType:'item_cleanup',config:{keep:70}}});
+ await call({cmd:'importBundle',json:{_lpm_manager_bundle:true,tools:{routard:{catch_mode:'bonus_only'}}}});
  const savedPage=(await call({cmd:'savePresetPage',name:'QA Saved Page'})).data;
  await page.reload();await page.waitForFunction(()=>document.querySelector('#view-main')?.hidden===false);
  console.log('Opening role controls');
  await page.locator('.desktop-navigation [data-open="plans"]').click();await page.locator('[data-plan-step="formation"]').click();
- await page.locator('#fleet-anchor-1').selectOption('19');await page.locator('#fleet-anchor-2').selectOption('20');await page.locator('#fleet-anchor-own').check();
+ await page.locator('#fleet-anchor-1').selectOption('19');await page.locator('#fleet-anchor-2').selectOption('20');await page.locator('[data-plan-step="tasks"]').click();await page.locator('#fleet-anchor-own').check();
  await page.locator('input[name="fleet-anchor-primary-src"][value="preset"]').check();
  await page.locator('#fleet-anchor-primary-tasks input[value="box_cleanup"]').check();
  await page.locator('#fleet-anchor-primary-presets select[data-atask="box_cleanup"]').selectOption(box.id);
@@ -39,12 +40,17 @@ try{
  console.log('Role saved');
  const role=await page.locator('#fleet-role-primary-preset').inputValue();
  await page.locator('#fleet-role-secondary-preset').selectOption('page:'+savedPage.id);
- assert.equal(await page.locator('#fleet-role-secondary-local').isVisible(),false);
+ assert.equal(await page.locator('#fleet-role-secondary-local').isVisible(),true);assert.doesNotMatch(await page.locator('#fleet-role-secondary-hint').innerText(),/routard/);
+ assert.equal(await page.locator('#fleet-anchor-secondary-tasks input:checked').count(),0);
+ await page.locator('#fleet-role-secondary-edit').click();assert.equal(await page.locator('#fleet-anchor-secondary-tasks input:checked').count(),0);
+ await page.locator('#fleet-anchor-secondary-tasks input[value="item_cleanup"]').check();
+ await page.locator('#fleet-role-secondary-local .role-clear-tasks').click();assert.equal(await page.locator('#fleet-anchor-secondary-tasks input:checked').count(),0);await page.locator('#fleet-anchor-secondary-tasks input[value="item_cleanup"]').check();
+ await page.locator('#fleet-role-secondary-edit').click();assert.deepEqual(await page.locator('#fleet-anchor-secondary-tasks input:checked').evaluateAll(es=>es.map(e=>e.value)),['item_cleanup']);
  await page.locator('#fleet-solo-on').check();await page.locator('#fleet-role-solo-preset').selectOption(role);
  assert.match(await page.locator('#fleet-role-solo-hint').innerText(),/QA Shared Role/);
  // Save/reload and actual symbiosis page switches retain references independently.
  await page.reload();await page.waitForFunction(()=>document.querySelector('#view-main')?.hidden===false);
- await page.locator('.desktop-navigation [data-open="plans"]').click();await page.locator('[data-plan-step="formation"]').click();
+ await page.locator('.desktop-navigation [data-open="plans"]').click();await page.locator('[data-plan-step="tasks"]').click();
  await page.waitForFunction(r=>document.querySelector('#fleet-role-solo-preset').value===r,role);
  assert.equal(await page.locator('#fleet-role-primary-preset').inputValue(),role);
  assert.equal(await page.locator('#fleet-role-secondary-preset').inputValue(),'page:'+savedPage.id);
@@ -66,11 +72,11 @@ try{
  await page.locator('input[name="fleet-solo-src"][value="preset"]').check();
  await page.locator('#fleet-solo-tasks input[value="box_cleanup"]').check();
  await page.locator('#fleet-solo-presets select[data-solotask="box_cleanup"]').selectOption(box.id);
- await page.locator('#fleet-solo-count').fill('2');await page.locator('#fleet-solo-count').press('Tab');
+ await page.locator('[data-plan-step="formation"]').click();await page.locator('#fleet-solo-count').fill('2');await page.locator('#fleet-solo-count').press('Tab');await page.locator('[data-plan-step="tasks"]').click();
  assert.equal(await page.locator('#fleet-solo-presets select[data-solotask="box_cleanup"]').inputValue(),box.id);
  await waitAsync(page,async id=>(await chrome.storage.local.get('pokefleet_fleet_form')).pokefleet_fleet_form?.['fleet-solo-preset=box_cleanup']===id,box.id);
  await page.reload();await page.waitForFunction(()=>document.querySelector('#view-main')?.hidden===false);
- await page.locator('.desktop-navigation [data-open="plans"]').click();await page.locator('[data-plan-step="formation"]').click();
+ await page.locator('.desktop-navigation [data-open="plans"]').click();await page.locator('[data-plan-step="tasks"]').click();
  await page.waitForFunction(id=>document.querySelector('#fleet-solo-presets select[data-solotask="box_cleanup"]')?.value===id,box.id);
  console.log('Solo selectors verified');
  await page.locator('.desktop-navigation [data-open="inventory"]').click();await page.waitForURL('**/dashboard.html');
@@ -92,7 +98,7 @@ try{
  await page.screenshot({path:path.join(qa,'cleanup-preview.png')});
  await page.locator('.capacity-confirm button').filter({hasText:'取消'}).click();
  assert.equal((await call({cmd:'getState'})).data.sessions.length,0,'preview never logs in game accounts');
- await page.locator('#capacity-kind').selectOption('item');await page.locator('#capacity-action').selectOption('cleanup');
+ await page.locator('[data-capacity-kind="item"]').click();await page.locator('#capacity-action').selectOption('cleanup');
  assert.equal(await page.locator('#capacity-percent').inputValue(),'90');assert.match(await page.locator('#capacity-rows').innerText(),/Capacity QA 2/);
  await page.locator('#capacity-select').click();await page.locator('#cleanup-preset').selectOption({label:'QA Items'});await page.locator('#capacity-review').click();await page.locator('.capacity-confirm').waitFor();
  assert.match(await page.locator('.capacity-confirm').innerText(),/清理背包/);await page.locator('.capacity-confirm button').filter({hasText:'取消'}).click();

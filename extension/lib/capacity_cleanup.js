@@ -16,14 +16,21 @@ export async function readCleanupCapacity(api, credential, filters, save = repla
   const row = snapshot.account;
   const matches = capacityCandidates([row], filters).length > 0;
   const blocked = row.banned || row.suspended || ['banned', 'suspended'].includes(row.health);
-  return { allowed: matches && !blocked, reason: blocked ? '账号已封禁或暂停' : matches ? '实时容量达到阈值' : '实时容量未达到阈值或容量未知，跳过清理' };
+  const isItem = filters.kind === 'item';
+  const used = isItem ? row.itemCount : row.pokemonCount, max = isItem ? row.maxItemStorage : row.maxPokemonStorage;
+  const known = (!isItem || row.itemCountReliable === true) && used != null && Number.isFinite(Number(used)) && max > 0;
+  const usage = known ? `${used}/${max}（${(used/max*100).toFixed(1)}%）` : '容量未知';
+  return { allowed: matches && !blocked, reason: blocked ? '账号已封禁或暂停' : `${isItem?'道具':'精灵'} ${usage} · ${matches?'达到触发线':'未达到触发线或容量未知，跳过清理'} · 读取于 ${new Date(snapshot.capturedAt).toLocaleTimeString()}` };
 }
 
 export function createCapacityCleanup({ storage, getAccounts, api, keep, fleet, lock, restoreToken, presets }) {
   let starting = false;
   return {
     async defaults() { return (await storage.get(CLEANUP_SETTINGS_KEY))[CLEANUP_SETTINGS_KEY] ?? {}; },
-    async preview({ ids, filters, presetId, presetPageId = '', timeoutMinutes = 10 }) {
+    async preview({ ids, filters, presetId, presetPageId = '', timeoutMinutes = 10, batchSize = 5, tether = false }) {
+      batchSize = Number(batchSize);
+      if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > 100) throw new Error('每批登录账号必须为 1–100 的整数');
+      tether = tether === true;
       const taskType = cleanupTask(filters?.kind);
       if (!taskType) throw new Error('请选择精灵清理或道具清理');
       if (!Array.isArray(ids) || !ids.length || ids.length > 10000 || ids.some(id => !Number.isSafeInteger(Number(id)) || Number(id) < 1)) throw new Error('请选择有效的候选账号');
@@ -37,12 +44,12 @@ export function createCapacityCleanup({ storage, getAccounts, api, keep, fleet, 
       if (!preset || preset.taskType !== taskType || !preset.config || typeof preset.config !== 'object' || Array.isArray(preset.config)) throw new Error('请选择对应清理任务的有效预设，不会使用服务端默认配置');
       const minutes = Number(timeoutMinutes);
       if (!Number.isFinite(minutes) || minutes < 1 || minutes > 120) throw new Error('每号清理上限必须为 1–120 分钟');
-      const p = { token: crypto.randomUUID(), createdAt: Date.now(), consumed: false,
+      const p = { token: crypto.randomUUID(), createdAt: Date.now(), consumed: false, batchSize, tether,
         ids: selected.map(a => Number(a.credentialId)), filters: structuredClone(filters), taskType,
         presetName: preset.name, config: structuredClone(preset.config), timeoutMinutes: minutes,
         accounts: selected.map(a => ({ id: Number(a.credentialId), label: a.label, usage: a.capacity[filters.kind + 'Percent'] })) };
       const prior = await this.defaults();
-      await storage.set({ [PREVIEW_KEY]: p, [CLEANUP_SETTINGS_KEY]: { ...prior, [filters.kind]: { presetId, presetPageId, timeoutMinutes: minutes } } });
+      await storage.set({ [PREVIEW_KEY]: p, [CLEANUP_SETTINGS_KEY]: { ...prior, [filters.kind]: { presetId, presetPageId, timeoutMinutes: minutes, batchSize, tether } } });
       return p;
     },
     async start({ token }) {
@@ -58,16 +65,11 @@ export function createCapacityCleanup({ storage, getAccounts, api, keep, fleet, 
         await keep.refreshFromCredentials(credentials);
         const protectedIds = await keep.protectedIds(), valid = new Set(credentials.map(c => Number(c.id)));
         if (p.ids.some(id => !valid.has(id) || protectedIds.has(id))) throw new Error('所选名单包含已删除或保留账号，请重新选择');
-        const status = await api.sessionStatus(), selected = new Set(p.ids);
-        if (!Array.isArray(status?.sessions) || status.sessions.some(s => !Number.isSafeInteger(Number(s.credential_id)) || typeof s.status !== 'string')) throw new Error('在线状态不完整，请刷新后重试');
-        if (status.sessions.some(s => !['offline', 'disconnected'].includes(s.status.toLowerCase()) && !protectedIds.has(Number(s.credential_id)) && !selected.has(Number(s.credential_id)))) throw new Error('还有名单外账号在线，请先结束它们的任务并下号');
-        const tasks = await api.listTasks();
-        if (!Array.isArray(tasks) || tasks.some(t => selected.has(Number(t.credential_id)) && !['completed','stopped','failed','error','cancelled','canceled'].includes(String(t.status).toLowerCase()))) throw new Error('所选账号还有运行中的任务，请结束后重试');
         await storage.set({ [PREVIEW_KEY]: { ...p, consumed: true } });
         return fleet.startFleet({ capacityCleanup: { filters: p.filters, presetName: p.presetName },
-          poolIds: p.ids, batchSize: 1, autoBatchSize: false, loops: 1, taskTypes: [p.taskType],
+          poolIds: p.ids, batchSize: p.batchSize ?? 1, autoBatchSize: false, activateConcurrency: 4, loops: 1, taskTypes: [p.taskType],
           configSource: 'bundle', bundleConfigs: { [p.taskType]: p.config },
-          tether: false, onboardEnabled: false, specialResearchEnabled: false, coordEnabled: false,
+          tether: p.tether === true, onboardEnabled: false, specialResearchEnabled: false, coordEnabled: false,
           candy: { enabled: false }, onBatchFailure: 'skip', batchAttempts: 1, taskAttempts: 1,
           earlyExit: true, battleFinish: { mode: 'timer' }, soakMs: p.timeoutMinutes * 60000 });
       } finally { starting = false; }

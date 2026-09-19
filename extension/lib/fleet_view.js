@@ -27,12 +27,12 @@ export function projectFleetAccounts(fleet,now=Date.now()) {
       const [state,reason]=names[fleet.phase];return {...base,state,reason};
     }
     const br=battle.get(cid);
-    if(br)return {...base,state:br.state==='active'&&['battle','catching'].includes(br.activity)?br.activity:br.state,reason:br.reason,checkedAt:b.battleMonitor?.lastSuccessAt??b.taskSnapshotAt};
+    if(br)return {...base,state:['battle','catching'].includes(br.activity)?br.activity:br.state,reason:br.reason,countProgress:br.countProgress,checkedAt:b.battleMonitor?.summary?.lastSuccessAt??b.taskSnapshotAt};
     const tasks=(b.taskSnapshot??[]).filter(t=>t.cid===cid&&(Number(b.taskOwners?.[t.id])===cid||b.stampBoundary&&!b.stampBoundary.baselineIds.includes(t.id)&&t.startedAt>=b.stampBoundary.startedAt-1000));
     const otherActive=tasks.find(t=>t.type!=='stamp_rally'&&!end.has(t.status));
     if(otherActive&&now-(b.taskSnapshotAt??0)<=90000)return {...base,state:'active',reason:otherActive.reason||`${otherActive.type} 进行中`};
     const sr=b.stampRows?.[cid];
-    if(sr)return {...base,...sr,online:base.online,state:sr.checkedAt&&now-sr.checkedAt>90000?'unknown':sr.state};
+    if(sr){const stale=sr.checkedAt&&now-sr.checkedAt>90000;return {...base,...sr,online:base.online,state:stale?'unknown':sr.state,reason:stale?'读取已过期 · 上次：'+sr.reason:sr.reason};}
     if((b.stampDone??[]).map(Number).includes(cid)||(b.stampNoWork??[]).some(k=>k===`${cid}:stamp_rally`))return {...base,state:'done',reason:'集章已处理或确认无需集章'};
     if(tasks.length){
       if(now-(b.taskSnapshotAt??0)>90000)return {...base,state:'unknown',reason:'状态已过期，等待新一轮读取'};

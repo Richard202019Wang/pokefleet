@@ -32,12 +32,12 @@ await test('preview pins explicit configuration, no dispatch and no preset fallb
   await assert.rejects(()=>runner.preview({...request,ids:[1]}),/名单/);
   const saved=await runner.preview({...request,presetPageId:'saved',presetId:'saved'});assert.deepEqual(saved.config,{keepShiny:true});
 });
-await test('live ownership and active task gates leave unrelated accounts untouched',async()=>{
+await test('ownership blocks; fleet startup owns cleanup of existing non-protected sessions and tasks',async()=>{
   const p=await runner.preview(request);busy={label:'Group running'};await assert.rejects(()=>runner.start({token:p.token}),/Group running/);busy=null;
   protectedIds=new Set([2]);await assert.rejects(()=>runner.start({token:p.token}),/保留/);protectedIds=new Set();
-  sessions.push({credential_id:1,status:'online'});await assert.rejects(()=>runner.start({token:p.token}),/名单外/);sessions.length=0;
-  tasks.push({credential_id:2,status:'running'});await assert.rejects(()=>runner.start({token:p.token}),/运行中/);tasks.length=0;
-  assert.equal(calls.length,1);
+  sessions.push({credential_id:1,status:'online'});
+  tasks.push({credential_id:2,status:'running'});
+  await runner.start({token:p.token});assert.equal(calls.length,2);assert.deepEqual(calls[1].poolIds,[2]);sessions.length=0;tasks.length=0;
 });
 await test('fresh read skips capacity that recovered and unknown item count',async()=>{
   const api={getPlayer:async()=>({pokemon_count:20,max_pokemon_storage:100,max_item_storage:100}),syncPokemon:async()=>({pokemon:[]}),syncInventory:async()=>({items:[]})};

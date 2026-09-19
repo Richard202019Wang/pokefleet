@@ -1,3 +1,10 @@
+import {installPlanDiagnostics} from './plan_diagnostics_ui.js';
+import {installBulkTimes} from './bulk_times.js';
+import {installReservationsUI} from './reservations_ui.js';
+import {installAccountListUI} from './account_lists.js';
+import {resolveAccountSelection,matchAccountNames} from '../lib/account_selection.js';
+import { refillRuleText } from '../lib/run_insights.js';
+import {validateRefill} from '../lib/fleet_refill.js';
 import { installRolePresetControls } from './role_presets.js';
 import { installConfigAssistant } from './config_assistant.js';
 import { askName, withButtons, reviewStart } from './dialogs.js';
@@ -62,7 +69,7 @@ const JOB_STATES = {
 };
 
 // 轮换（fleet）契约：phase / state 的中文展示映射
-const FLEET_PHASES = {
+const FLEET_PHASES = { refill:'独立补位',
   connect: '上号',
   await_window: '已预登录 · 等待开工',
   onboard: '账号初始化',
@@ -90,7 +97,7 @@ const TERMINAL_STATES = new Set(['done', 'stopped', 'error']);
 
 // 在线判定用锚定白名单，绝不能子串匹配（'inactive' 含 'active'、'token_expired' 含 'ok'）
 
-const POOL_SIZE = 30;          // 600px 视口 20 行 + overscan
+const POOL_SIZE = globalThis.pfDesktop ? 60 : 30;          // 600px 视口 20 行 + overscan
 const LOG_MAX = 500;
 const IMPORT_PREVIEW_MAX = 150;
 
@@ -177,7 +184,7 @@ function sendOnce(msg) {
  * 对它们只做"核实"，不做"重试"。
  */
 const STATEFUL_COMMANDS = new Set([
-  'startFleet', 'stopFleet', 'resumeFleet', 'killAll',
+  'startFleet', 'stopFleet', 'resumeFleet', 'controlRefill', 'controlRun', 'killAll',
   'batchActivate', 'batchDeactivate', 'dispatchTask', 'stopTasks',
   'importAccounts', 'retryFailed', 'setMain',
 ]);
@@ -359,6 +366,7 @@ function applyState(data) {
       if (byLabel !== 0) return byLabel;
       return Number(a.id) - Number(b.id);
     });
+  S.credentials.forEach((c,i)=>c._displayIndex=i+1);
   S.credById = new Map(S.credentials.map((c) => [c.id, c]));
 
   S.sessions = new Map((data.sessions || []).map((s) => [s.credential_id, s]));
@@ -402,7 +410,7 @@ function applyState(data) {
 
 let hydrated = false;
 
-async function loadState({ viaRefresh = false } = {}) {
+async function loadState({ viaRefresh = false, strict = false } = {}) {
   const btn = $('btn-refresh');
   btn.disabled = true;
   if(viaRefresh)document.dispatchEvent(new CustomEvent('pokefleet:refresh',{detail:{state:'loading'}}));
@@ -411,11 +419,13 @@ async function loadState({ viaRefresh = false } = {}) {
   if(viaRefresh)document.dispatchEvent(new CustomEvent('pokefleet:refresh',{detail:{state:resp.ok?'success':'error',at:Date.now(),error:resp.error}}));
 
   if (!resp.ok) {
+    if(strict)throw Error('账号读取失败：'+resp.error);
     toast(`获取状态失败：${resp.error}`);
     if (!S.user) showView('login');
     return;
   }
   if (!resp.data || !resp.data.loggedIn) {
+    if(strict)throw Error('账号读取失败：请先重新登录当前 LPM 空间');
     S.auth = resp.data?.auth ?? S.auth;
     renderLoginAuthStatus();
     showView('login');
@@ -559,15 +569,37 @@ function renderLoginAuthStatus() {
 
 /* ---------------- 搜索 / 过滤 ---------------- */
 
+let desktopAccountFilter='all',desktopInspectedId=null;
+function desktopAccountView(c) {
+  if(!c)return null;const session=S.sessions.get(c.id);
+  return {id:c.id,index:c._displayIndex,label:String(c.label??c.id),username:c.auth_username||'',online:isOnline(session),session:session?.status||'',status:c.account_status||'',cooldown:cooldownRemaining(session)>0?fmtCountdown(cooldownRemaining(session)):'',kept:S.keepProtected.has(c.id),focused:S.focusedId===c.id};
+}
+function emitDesktopAccounts(){
+  if(!globalThis.pfDesktop)return;
+  const abnormal=c=>c.account_status&&!/^(active|ok|normal|good)$/i.test(c.account_status);
+  document.dispatchEvent(new CustomEvent('pokefleet:accounts',{detail:{total:S.credentials.length,online:S.credentials.filter(c=>isOnline(S.sessions.get(c.id))).length,kept:S.keepProtected.size,abnormal:S.credentials.filter(abnormal).length,inspected:desktopAccountView(S.credById.get(desktopInspectedId))}}));
+}
+document.addEventListener('pokefleet:interface',()=>{if(!globalThis.pfDesktop||!pool.length)return;const prior=ROW_H;ROW_H=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--row-h'))||64;$('vlist').scrollTop=$('vlist').scrollTop/prior*ROW_H;renderList();});
+document.addEventListener('pokefleet:account-filter',e=>{if(!globalThis.pfDesktop)return;desktopAccountFilter=e.detail;$('vlist').scrollTop=0;applyFilter();});
+document.addEventListener('pokefleet:account-action',e=>{
+  if(!globalThis.pfDesktop)return;const c=S.credById.get(e.detail.id);if(!c)return;
+  if(e.detail.action==='focus'){$('focus-select').value=String(c.id);$('btn-set-focus').click();}
+  if(e.detail.action==='keep')toggleKeep(c.id);
+});
 function applyFilter() {
   // 与参照版一致：不猜“数字是 label 还是第 N 行”，只做简单子串查询。
   // 轮换页的 #序号查询仍由 renderFleetLookup 处理，并使用同一份排序后的账号数组。
   const q = $('search').value.trim().toLowerCase();
+  if(S.filterQuery!==q){S.filterQuery=q;$('vlist').scrollTop=0;}
   S.filtered = !q
     ? S.credentials
     : S.credentials.filter((c) =>
         String(c.label ?? '').toLowerCase().includes(q)
         || String(c.auth_username ?? '').toLowerCase().includes(q));
+  if(globalThis.pfDesktop&&desktopAccountFilter!=='all')S.filtered=S.filtered.filter(c=>{
+    const online=isOnline(S.sessions.get(c.id));
+    return desktopAccountFilter==='online'?online:desktopAccountFilter==='offline'?!online:desktopAccountFilter==='kept'?S.keepProtected.has(c.id):!!c.account_status&&!/^(active|ok|normal|good)$/i.test(c.account_status);
+  });
   renderList();
   updateSelUI();
 }
@@ -621,10 +653,16 @@ function buildPool() {
     pin.textContent = '📌';
     pin.title = '保留账号：全程在线、不参与任何批量操作与轮换';
 
+    const number = document.createElement('span');number.className='acc-number';
+    if(globalThis.pfDesktop)root.append(number);
+    const art=globalThis.pfDesktopArtwork?.avatar('', 'acc-art');
+    const inspect=document.createElement('button');inspect.type='button';inspect.className='acc-inspect';inspect.textContent='›';inspect.title='查看账号详情';inspect.setAttribute('aria-label','查看账号详情');
+    if(art)root.append(art);
     root.append(cb, dot, label, user, badge, cd, pin);
+    if(globalThis.pfDesktop)root.append(inspect);
     root.style.display = 'none';
     poolEl.appendChild(root);
-    pool.push({ root, cb, dot, star, label: labelText, user, badge, cd, pin });
+    pool.push({ root, cb, dot, star, label: labelText, user, badge, cd, pin, number, art, inspect });
   }
 
   poolEl.addEventListener('click', onRowClick);
@@ -676,6 +714,11 @@ function bindRow(r, cred, idx) {
   ].filter(Boolean).join('\n');
 
   r.cb.checked = S.selected.has(cred.id);
+  if(r.art){const src=globalThis.pfDesktopArtwork.src(cred.id);if(r.art.getAttribute('src')!==src)r.art.src=src;}
+  r.root.dataset.credentialId=cred.id;
+  r.inspect.onclick=e=>{e.stopPropagation();desktopInspectedId=cred.id;emitDesktopAccounts();document.dispatchEvent(new Event('pokefleet:inspect-open'));};
+  if(globalThis.pfDesktop){r.number.textContent=String(cred._displayIndex??idx+1);r.number.title='列表序号';}
+  r.label.parentElement.title=String(cred.label??cred.id);r.user.title=cred.auth_username||'';
 
   r.dot.className = 'acc-dot' + (online ? ' online' : (session ? ' pending' : ''));
 
@@ -693,7 +736,9 @@ function bindRow(r, cred, idx) {
     : '保留账号：全程在线、不参与任何批量操作与轮换';
 
   const abnormal = cred.account_status && !/^(active|ok|normal|good)$/i.test(cred.account_status);
-  r.badge.style.display = abnormal ? '' : 'none';
+  r.badge.style.display = abnormal || globalThis.pfDesktop ? '' : 'none';
+  if(globalThis.pfDesktop&&!abnormal)r.badge.textContent=online?'在线':session?'连接中':'离线';
+  r.badge.classList.toggle('session-state',!abnormal);
   if (abnormal) r.badge.textContent = cred.account_status;
 
   r.cd.textContent = remaining > 0 ? `CD ${fmtCountdown(remaining)}` : '';
@@ -780,6 +825,7 @@ function updateSelUI() {
   updateDispatchInfo();
   if (n === 0) $('dispatch-panel').hidden = true;
   $('fleet-pool-selected-n').textContent = String(n);
+  emitDesktopAccounts();
 }
 
 function bindSelectionButtons() {
@@ -793,9 +839,11 @@ function bindSelectionButtons() {
     for (const c of S.credentials) S.selected.add(c.id);
   }));
   $('btn-select-filtered').addEventListener('click', mutate(() => {
+    applyFilter();
     for (const c of S.filtered) S.selected.add(c.id);
   }));
   $('btn-select-invert').addEventListener('click', mutate(() => {
+    applyFilter();
     for (const c of S.filtered) {
       S.selected.has(c.id) ? S.selected.delete(c.id) : S.selected.add(c.id);
     }
@@ -1172,6 +1220,7 @@ function bindFocus() {
     }
     S.focusedId = id;
     updatePool();
+    emitDesktopAccounts();
     const c = S.credById.get(id);
     toast(`大号已设为 ${c?.label ?? id}`, 'ok');
   });
@@ -1331,6 +1380,7 @@ function bindImport() {
   });
 
   $('btn-import-start').addEventListener('click', async () => {
+    clearTimeout(timer);parseImportText();
     const rows = S.importRows;
     if (!rows.length) return;
     const gapMs = effectiveGapSec() * 1000;
@@ -1350,7 +1400,8 @@ function bindImport() {
       return;
     }
     toast(`导入任务已创建 #${resp.data?.jobId ?? '?'}，共 ${rows.length} 个账号`, 'ok');
-    switchTab('jobs');
+    if(globalThis.pfDesktop){S.desktopImportJobId=resp.data.jobId;document.dispatchEvent(new CustomEvent('pokefleet:import-created'));renderJobs();}
+    else switchTab('jobs');
   });
 }
 
@@ -1617,6 +1668,8 @@ function updateRetryLabel(card) {
 }
 
 function renderJobs() {
+  if(globalThis.pfDesktop){const job=S.jobs.get(S.desktopImportJobId)||[...S.jobs.values()].filter(j=>j.kind==='import').sort((a,b)=>(b.startedAt||0)-(a.startedAt||0))[0];
+    if(job)document.dispatchEvent(new CustomEvent('pokefleet:import-progress',{detail:{id:job.id,state:job.state,ok:job.ok,failed:job.failed,done:job.done,total:job.total,message:job.message}}));}
   const list = $('jobs-list');
   const jobs = [...S.jobs.values()].sort((a, b) => {
     const ra = ACTIVE_STATES.has(a.state) ? 0 : 1;
@@ -1696,7 +1749,8 @@ function scrollLogToBottom(force = false) {
 
 function renderStatusbar() {
   const active = [...S.jobs.values()].filter((j) => ACTIVE_STATES.has(j.state)).length;
-  $('status-jobs').textContent = active > 0 ? `▶ ${active} 个任务进行中` : '任务空闲';
+  const fleetActive=S.fleet&&FLEET_ACTIVE_STATES.has(S.fleet.state);
+  $('status-jobs').textContent=fleetActive?`第 ${S.fleet.batchNo} 批 · ${S.fleet.taskSummary||'轮换运行中'}${active?` · ${active} 个独立任务`:''}`:active>0?`▶ ${active} 个任务进行中`:'当前工作组空闲';
 
   const last = S.logs[S.logs.length - 1];
   const el = $('status-log');
@@ -1925,9 +1979,10 @@ async function importBundleFromText() {
   const n = d.imported ?? 0;
   const detail = d.updated
     ? `新增 ${d.created ?? 0} 个、更新 ${d.updated} 个`
-    : `已导入 ${n} 个预设`;
-  resEl.textContent = `${detail}${parts.length ? `（${parts.join('、')}）` : ''}`;
-  toast(`Bundle 导入成功：${detail}`, 'ok');
+    : n ? `已导入 ${n} 个预设` : '没有可导入的有效预设';
+  const ignored = d.skipped?.length ? `；已忽略 ${d.skipped.length} 个不支持项（${d.skipped.join('、')}），不保存为预设` : '';
+  resEl.textContent = `${detail}${parts.length ? `（${parts.join('、')}）` : ''}${ignored}`;
+  toast(n ? `Bundle 导入完成：${detail}` : `${detail}${ignored}`, n ? 'ok' : 'warn');
   hydratePresets();
 }
 
@@ -3848,75 +3903,9 @@ function fmtWhen(ts) {
 const REPEAT_CN = { none: '一次', daily: '每天', weekly: '每周' };
 
 /** 排队中的预约。不显示出来的话，你根本不知道挂了什么、什么时候会跑。 */
-async function refreshPendingList() {
-  const r = await send({ cmd: 'listPendingSchedules' });
-  const list = r.ok ? (r.data ?? []) : [];
-  const box = $('pending-box');
-  box.hidden = list.length === 0;
-  if (!list.length) return;
-  const wrap = $('pending-list');
-  wrap.innerHTML = '';
-  for (const it of list) {
-    const el = document.createElement('div');
-    el.className = 'sched-item';
-    const when = it.queuedAt
-      ? new Date(it.queuedAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
-      : '—';
-    el.innerHTML = `<div style="flex:1;min-width:0">
-        <div class="nm">${it.name}</div>
-        <div class="w">${when} 排入 → ${it.schemeName || '方案'}</div>
-      </div>`;
-    const del = document.createElement('button');
-    del.className = 'btn ghost tiny danger';
-    del.textContent = '取消';
-    del.onclick = async () => {
-      await send({ cmd: 'cancelPendingSchedule', id: it.id });
-      await refreshPendingList();
-    };
-    el.appendChild(del);
-    wrap.appendChild(el);
-  }
-}
+async function refreshPendingList() {$("pending-box").hidden=true;}
 
-async function refreshScheduleList() {
-  const resp = await send({ cmd: 'listSchedules' });
-  const list = resp.ok ? (resp.data ?? []) : [];
-  const box = $('schedule-list');
-  box.innerHTML = '';
-  if (!list.length) {
-    box.innerHTML = '<div class="hint">还没有预约。在下面填好时间和方案，点「保存预约」。</div>';
-    return;
-  }
-  for (const s of list) {
-    const scName = S.schemes.find((x) => x.id === s.schemeId)?.name ?? '⚠ 方案已删除';
-    const row = document.createElement('div');
-    row.className = `sched-item${s.enabled ? '' : ' off'}`;
-    row.innerHTML = `
-      <span class="nm">${s.name}</span>
-      <span class="when">${fmtWhen(s.nextAt)} · ${REPEAT_CN[s.repeat]} · ${s.preempt ? '抢占' : '排队'}</span>
-      <span class="when">→ ${scName}</span>
-      <span class="spacer"></span>`;
-    const tg = document.createElement('button');
-    tg.className = 'btn ghost tiny';
-    tg.textContent = s.enabled ? '停用' : '启用';
-    tg.onclick = async () => { await send({ cmd: 'toggleSchedule', id: s.id, enabled: !s.enabled }); refreshScheduleList(); };
-    const ed = document.createElement('button');
-    ed.className = 'btn ghost tiny';
-    ed.textContent = '编辑';
-    ed.onclick = () => {
-      $('sd-id').value = s.id; $('sd-name').value = s.name;
-      $('sd-scheme').value = s.schemeId;
-      $('sd-at').value = new Date(s.at - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-      $('sd-repeat').value = s.repeat; $('sd-preempt').checked = s.preempt;
-    };
-    const del = document.createElement('button');
-    del.className = 'btn ghost tiny danger';
-    del.textContent = '删';
-    del.onclick = async () => { await send({ cmd: 'deleteSchedule', id: s.id }); refreshScheduleList(); };
-    row.append(tg, ed, del);
-    box.appendChild(row);
-  }
-}
+async function refreshScheduleList() {return reservationUI.refresh();}
 
 async function openSchedulePanel() {
   $('keep-panel').hidden = true; $('notify-panel').hidden = true; $('diag-panel').hidden = true;
@@ -3927,26 +3916,7 @@ async function openSchedulePanel() {
   $('schedule-panel').hidden = false;
 }
 
-async function saveSchedulePanel() {
-  const st = $('sd-status');
-  const atRaw = $('sd-at').value;
-  if (!atRaw) { st.textContent = '请选择时间'; st.className = 'status err'; return; }
-  const item = {
-    id: $('sd-id').value || null,
-    name: $('sd-name').value.trim() || '预约',
-    schemeId: $('sd-scheme').value,
-    at: new Date(atRaw).getTime(),
-    repeat: $('sd-repeat').value,
-    preempt: $('sd-preempt').checked,
-    enabled: true,
-  };
-  if (!item.schemeId) { st.textContent = '请选择要启动的方案'; st.className = 'status err'; return; }
-  const resp = await send({ cmd: 'saveSchedule', item });
-  if (!resp.ok) { st.textContent = `保存失败：${resp.error}`; st.className = 'status err'; return; }
-  st.textContent = '已保存'; st.className = 'status ok';
-  $('sd-id').value = '';
-  await refreshScheduleList();
-}
+async function saveSchedulePanel() {return reservationUI.save();}
 
 /* ================= 诊断 ================= */
 
@@ -4033,7 +4003,7 @@ function bindV13() {
   $('sd-cancel').addEventListener('click', () => { $('schedule-panel').hidden = true; });
   $('sd-clear').addEventListener('click', () => {
     $('sd-id').value = ''; $('sd-name').value = ''; $('sd-at').value = '';
-    $('sd-repeat').value = 'none'; $('sd-preempt').checked = true;
+    $('sd-repeat').value = 'none'; $('sd-preempt').checked = false;$('sd-mode').value='after';$('sd-mode').dispatchEvent(new Event('change'));
     $('sd-status').textContent = '';
   });
 
@@ -4302,6 +4272,7 @@ function bindPanels() {
 
 function onFleetEvent(fleet) {
   S.fleet = fleet;
+  renderStatusbar();
   renderFleet();
   syncFleetTicker();
   if (fleet && TERMINAL_STATES.has(fleet.state)) {
@@ -4310,9 +4281,39 @@ function onFleetEvent(fleet) {
   }
 }
 
+let checkpointBusy = false;
+function renderCheckpoint(f) {
+  const card = $('fleet-checkpoint'), cp = f?.checkpoint;
+  card.hidden = !cp;
+  if (!cp) return;
+  const page = f.symbiosis ? ` · 任务页 ${f.symbiosis.pageIndex}/${f.symbiosis.pageTotal}「${f.symbiosis.pageName}」` : '';
+  $('fleet-checkpoint-description').textContent = `第 ${f.batchNo} 批 · ${f.accountRange || '尚未选定账号'} · 第 ${f.loop}/${f.loops} 轮${page}`;
+  $('fleet-checkpoint-note').textContent = cp.individual ? (cp.reason || '已完成账号保持完成；恢复时重新启动未完成账号的任务，先核对在线状态。') : cp.reason || `${cp.needsSkip ? '本批未确认完成，继续将记为跳过。' : '本批已收尾。'}下一批候选：${cp.nextRange || '按原方案进入下一页／下一轮，或结束本次运行'}。使用冻结配置，不读取当前草稿。`;
+  const next = $('fleet-checkpoint-next'), retry = $('fleet-checkpoint-retry');
+  next.textContent = cp.individual ? '继续未完成账号' : cp.needsSkip ? '跳过本批并继续' : '从下一批继续';
+  next.disabled = checkpointBusy || !cp.ready;
+  retry.disabled = checkpointBusy || !cp.ready || !cp.canRetry;
+  const request = mode => {
+    const message = mode === 'retry' ? `重做第 ${f.batchNo} 批（${f.accountRange}）？本批任务会重新执行。`
+      : cp.needsSkip ? `第 ${f.batchNo} 批尚未确认完成。明确跳过并继续后面的账号？跳过不会记录为完成。` : '使用已保存的账号、任务页和预设，从下一批继续？';
+    showConfirm(message, async () => {
+      if (checkpointBusy) return;
+      checkpointBusy = true; renderCheckpoint(S.fleet);
+      try {
+        const resp = await send({cmd:'resumeFleet', groupId:f.group?.id || 'default', mode, key:cp.key, allowSkip:mode === 'next' && cp.needsSkip});
+        if (!resp.ok) throw new Error(resp.error);
+        toast(mode === 'retry' ? '已接受重做当前批' : '已接受从断点继续', 'ok');
+      } catch (error) { toast('断点恢复失败：' + error.message, 'warn'); }
+      finally { checkpointBusy = false; const status = await send({cmd:'getFleet'}); if (status.ok) S.fleet = status.data; renderFleet(); }
+    });
+  };
+  next.onclick = () => request('next'); retry.onclick = () => request('retry');
+}
+
 /** 运行态面板：DOM 结构固定在 HTML 里，事件到达只改文本，不重建（U9 同款教训）。 */
 function renderFleet() {
   const f = S.fleet;
+  renderCheckpoint(f);
   document.dispatchEvent(new CustomEvent('pokefleet:fleet', {detail:f}));
   const active = !!f && FLEET_ACTIVE_STATES.has(f.state);
   $('btn-fleet-start').disabled = active;
@@ -4330,8 +4331,9 @@ function renderFleet() {
   if (!f) return;
   const bp = f.battleProgress;
   if (bp) {
-    $('fleet-battle-progress-title').textContent = `${bp.observeOnly ? '仅观察 · ' : ''}战斗已满足 ${bp.done}/${bp.total}（门槛 ${bp.required}）· 进行中 ${bp.active} · 未知 ${bp.unknown} · 异常 ${bp.errors}`;
-    $('fleet-battle-progress-title').textContent += `${bp.waitingForBattle ? ` · 等待 ${bp.battling} 个战斗中账号，${bp.catching ?? 0} 个抓奖励，${bp.uncertain} 个状态待确认` : ''} · 已检查 ${bp.checkCount ?? 0} 次 · 最近成功 ${bp.lastSuccessAt ? new Date(bp.lastSuccessAt).toLocaleTimeString() : '尚未读取'}`;
+    $('fleet-battle-progress-title').textContent = `${bp.raidCountMode ? (bp.raidCountMode === 'wins' ? '仅胜利 · ' : '胜负都算 · ') : ''}${bp.observeOnly ? '仅观察 · ' : ''}战斗已满足 ${bp.done}/${bp.total}（门槛 ${bp.required}）· 进行中 ${bp.active} · 未知 ${bp.unknown} · 异常 ${bp.errors}`;
+    $('fleet-battle-progress-title').textContent += `${bp.waitingForBattle ? ` · 等待 ${bp.battling} 个战斗中账号，${bp.catching ?? 0} 个抓奖励` : ''} · 已检查 ${bp.checkCount ?? 0} 次 · 最近成功 ${bp.lastSuccessAt ? new Date(bp.lastSuccessAt).toLocaleTimeString() : '尚未读取'}`;
+    if(bp.qualifies && bp.uncertain) $('fleet-battle-progress-title').textContent += ` · ${bp.uncertain} 个状态未确认，不计完成，不单独阻止收队`;
     const rows = $('fleet-battle-progress-rows'); rows.textContent = '';
     const states = { done: '已满足', active: '进行中', unknown: '未知', error: '异常' };
     for (const row of bp.rows ?? []) {
@@ -4592,6 +4594,7 @@ function buildCandyControls() {
 function collectCandyCfg() {
   const enabled = $('fleet-candy-enabled').checked;
   if (enabled) for (const input of $('fleet-candy-addon').querySelectorAll('input[type="number"]')) {
+    if(input.id.startsWith('fleet-candy-xl-')&&!$('fleet-candy-xl-enabled').checked||input.id.startsWith('fleet-candy-regular-')&&!$('fleet-candy-regular-enabled').checked)continue;
     if (!input.value || !input.checkValidity()) throw new Error(`自动 Candy：${input.closest('label')?.textContent.trim() ?? input.id} 数值无效`);
   }
   const type = name => ({
@@ -4617,8 +4620,32 @@ function renderCandyControls() {
     : '实际使用会消耗普通 / XL Rare Candy，无法撤销。按每号保留量、每号上限和整批预算取最小值；请确认所有设置。';
 }
 
+function collectRefill() {
+  return {pollMs:Number($('fleet-refill-poll').value)*1000,confirmMs:Number($('fleet-refill-confirm').value)*1000,enabled:$('fleet-refill-mode').value==='individual',concurrency:Number($('fleet-refill-concurrency').value),
+    onboardMs:Number($('fleet-refill-onboard').value)*60000,maxMs:Number($('fleet-refill-max').value)*60000,idleMs:Number($('fleet-refill-idle').value)*60000,
+    protectMs:Number($('fleet-refill-protect').value)*60000,protectAction:$('fleet-refill-action').value,
+    retryStartup:Number($('fleet-refill-retry-startup').value),retryTimeout:Number($('fleet-refill-retry-timeout').value),retryIdle:Number($('fleet-refill-retry-idle').value),
+    retries:Number($('fleet-refill-retries').value),gapMs:Number($('fleet-refill-gap').value)*1000,completion:$('fleet-refill-completion').value};
+}
+function renderRefillControls() {
+  const available=!$('fleet-tether').checked&&!$('fleet-anchor-own').checked&&!$('fleet-solo-on').checked;
+  $('fleet-refill-mode').querySelector('[value=individual]').disabled=!available;
+  const enabled=$('fleet-refill-mode').value==='individual';
+  $('fleet-refill-settings').hidden=!enabled;
+  $('fleet-refill-onboard').closest('label').hidden=!$('fleet-onboard').checked;
+  $('fleet-refill-onboard').disabled=!$('fleet-onboard').checked;
+  $('fleet-refill-preview').textContent=refillRuleText({...collectRefill(),onboardEnabled:$('fleet-onboard').checked});
+  $('fleet-batch-size').disabled=enabled;
+  $('fleet-auto-size').disabled=enabled;
+  $('fleet-battle-controls').hidden=enabled;
+  $('fleet-refill-hint').textContent=!available?'此页有编队或互动角色；使用补位前请关闭这些设置，或选择整批换号。':'可同时开启新号初始化：每号先初始化再启动战斗，完成并确认下线后独立补位；共生页仍按顺序执行。';
+  // The selected value is retained when a role changes, so startup validation can
+  // explain the conflict instead of silently changing a saved page's behavior.
+}
 function collectBattleFinish() {
   return {
+    raidCountEnabled: $('fleet-battle-raid-count').checked && ($('fleet-anchor-own').checked || $('fleet-solo-on').checked),
+    raidCountMode: $('fleet-battle-raid-kind').value,
     mode: $('fleet-battle-mode').value,
     timeoutEnabled: $('fleet-battle-timeout').checked,
     timeoutMs: Math.max(0.1, +$('fleet-battle-max-min').value || 15) * 60000,
@@ -4637,11 +4664,21 @@ function collectBattleFinish() {
 }
 
 function renderBattleControls() {
+  renderRefillControls();
   const cfg = collectBattleFinish();
-  const active = cfg.mode === 'status';
+  const available = $('fleet-anchor-own').checked || $('fleet-solo-on').checked;
+  $('fleet-battle-raid-count').disabled = !available;
+  $('fleet-battle-raid-options').hidden = !cfg.raidCountEnabled;
+  $('fleet-battle-raid-hint').textContent = !available ? '开启互动或小号自主模式后可用' : cfg.raidCountEnabled ? `当前按${cfg.raidCountMode === 'wins' ? '胜利场次' : '胜利 + 失败场次'}判断；目标来自各任务 max_raids，使用下方检查间隔、门槛和时间上限。` : '未启用；原方案的完成判定保持不变。';
+  $('fleet-battle-mode').disabled = cfg.raidCountEnabled;
+  $('fleet-battle-wait').disabled = cfg.raidCountEnabled;
+  $('fleet-battle-mode').closest('.dp-row').hidden = cfg.raidCountEnabled;
+  $('fleet-battle-wait').closest('.dp-row').hidden = cfg.raidCountEnabled;
+  const active = cfg.mode === 'status' || cfg.raidCountEnabled || collectRefill().enabled;
   $('fleet-battle-settings').hidden = !active;
   $('fleet-early-exit').disabled = active;
-  $('fleet-soak-min').disabled = active && !cfg.observeOnly;
+  $('fleet-soak-min').disabled = collectRefill().enabled || active && !cfg.observeOnly;
+  for (const id of ['fleet-loops','fleet-gap-sec','fleet-skip-cd','fleet-dispatch-group','fleet-dispatch-gap','fleet-task-gap']) $(id).disabled = false;
   $('fleet-battle-timeout').disabled = cfg.observeOnly;
   $('fleet-battle-max-min').disabled = cfg.observeOnly || !cfg.timeoutEnabled;
   $('fleet-battle-tail').hidden = cfg.observeOnly || !cfg.timeoutEnabled;
@@ -4653,6 +4690,19 @@ function renderBattleControls() {
   $('fleet-battle-hint').textContent = cfg.observeOnly
     ? '仅展示状态判定，不触发提前收队；使用上方“挂机(分)”作为本批时间。'
     : `${cfg.thresholdEnabled ? '达到设定人数／比例' : '整组全部满足'}后复核收队；${cfg.timeoutEnabled ? cfg.tailEnabled ? '到时进入保护收尾，最长收尾等待到期后强制收队。' : '到达时间上限立即收队。' : '无时间上限，可随时手动停止。'}`;
+}
+
+// Match the engine's 6-second minimum and 24-hour maximum. Do not rewrite
+// the field during input/autosave: users must be able to type a decimal.
+function fleetSoakMinutes(raw) {
+  const value = String(raw ?? '').trim() === '' ? 15 : Number(raw);
+  return Math.round(Math.min(1440, Math.max(0.1, Number.isFinite(value) ? value : 15)) * 10) / 10;
+}
+
+function commitFleetSoakMinutes() {
+  const raw=$('fleet-soak-min').value, n=Number(raw), valid=raw.trim()!==''&&Number.isFinite(n)&&n>=0.1&&n<=1440&&Math.abs(n*10-Math.round(n*10))<1e-6;
+  const hint=$('fleet-soak-value-hint');
+  if(hint)hint.textContent=valid?`${n} 分钟 = ${n*60} 秒；最少 0.1 分钟（6 秒），最多 1440 分钟。`:'请输入 0.1–1440 分钟，最多一位小数；设置检查会定位此项。';
 }
 
 function collectFleetConfig(snapshot = null) {
@@ -4685,7 +4735,10 @@ function collectFleetConfig(snapshot = null) {
   }
   const poolMode = document.querySelector('input[name="fleet-pool"]:checked')?.value ?? 'all';
   // poolIds 传空数组 = 引擎用全部 credentials（保留账号由引擎剔除）
-  const poolIds = poolMode === 'selected'
+  const accountSelection=poolMode==='names'?{text:$('fleet-name-text').value,field:$('fleet-name-field').value,skipMissing:$('fleet-name-skip').checked}:null;
+  const named=accountSelection?resolveAccountSelection(accountSelection,S.credentials,[...S.keepProtected]):null;
+  if(named)accountSelection.expected=named.rows.filter(r=>['matched','duplicate'].includes(r.status)).map(({name,id})=>({name,id}));
+  const poolIds = poolMode==='names'?named.ids:poolMode === 'selected'
     ? [...(snapshot?._selectedIds ?? S.selected)].map(Number).filter((id) => !S.keepProtected.has(id))
     : poolMode === 'range'
       ? fleetRangeSlice().ids
@@ -4702,8 +4755,9 @@ function collectFleetConfig(snapshot = null) {
     throw new Error('打团大号不能同时出现在账号池里（它们常驻在线、不参与轮换）');
   }
 
-  return {
+  const cfg = {
     poolIds,
+    accountSelection,
     anchorIds,
     ...anchorCfg,
     ...coordCfg,
@@ -4728,15 +4782,18 @@ function collectFleetConfig(snapshot = null) {
     // Chrome alarm 的可靠下限是 30 秒，所以允许从 0.5 分钟开始，并保留小数。
     recoveryIdleMs: (+$('fleet-recovery-idle').value || 2) * 60000,
     recoveryTotalMs: (+$('fleet-recovery-total').value || 20) * 60000,
-    soakMs: Math.max(0.5, +$('fleet-soak-min').value || 15) * 60_000,
+    soakMs: fleetSoakMinutes($('fleet-soak-min').value) * 60_000,
     earlyExit: $('fleet-early-exit').checked,
     battleFinish: collectBattleFinish(),
+    refill:collectRefill(),
     loops: Math.max(1, +$('fleet-loops').value || 1),
     batchGapMs: secToMs($('fleet-gap-sec').value),
     skipCooldownMs: Math.max(0, +$('fleet-skip-cd').value || 0) * 60_000,
     dispatchGroupSize: Math.max(0, +$('fleet-dispatch-group').value || 0),
     dispatchGapMs: secToMs($('fleet-dispatch-gap').value),
     taskGapMs: secToMs($('fleet-task-gap').value),
+    stampPollMs: Number($('fleet-stamp-poll').value) * 1000,
+    stampReadConcurrency: Number($('fleet-stamp-concurrency').value),
     stampAuto: $('fleet-stamp-auto').checked,
     stampScope: document.querySelector('input[name="fleet-stamp-scope"]:checked')?.value ?? 'rewarded',
     stampRallyId: $('fleet-stamp-rally').value,
@@ -4758,6 +4815,11 @@ function collectFleetConfig(snapshot = null) {
     taskAttempts: 3,
     cleanupAttempts: 3,
   };
+  if(cfg.refill.enabled)for(const input of $('fleet-refill-settings').querySelectorAll('input')) {
+    if(input.value===''||!input.checkValidity())throw new Error('请检查补位规则：'+input.closest('label').textContent);
+  }
+  validateRefill(cfg);
+  return cfg;
 }
 
 async function fleetStart() {
@@ -4778,11 +4840,12 @@ async function fleetStart() {
   }
 
   saveActiveSymPage();
+  const setupIssues=planDiagnostics?.check()??[];if(setupIssues.some(r=>r.severity==='error')){planDiagnostics.show();return;}
   let cfg;
   try {
     cfg = buildRunnableCfg();
   } catch (err) {
-    toast(err?.message ?? String(err), 'warn');
+    planDiagnostics?.addError(err);
     return;
   }
 
@@ -4802,7 +4865,7 @@ async function fleetStart() {
   if ($('tab-run')) switchTab('run');
   };
   const pages = cfg.symbiosis?.enabled ? cfg.symbiosis.pages : [{ name: '当前配置', cfg }];
-  if (await reviewStart(pages, id => { const i=S.credentials.findIndex(c=>Number(c.id)===Number(id));return i<0?`CID ${id}`:`#${i+1} ${S.credentials[i].label || S.credentials[i].auth_username || id}`; }, TASK_LABELS)) await submit();
+  if (await reviewStart(pages, id => { const i=S.credentials.findIndex(c=>Number(c.id)===Number(id));return i<0?`CID ${id}`:`#${i+1} ${S.credentials[i].label || S.credentials[i].auth_username || id}`; }, TASK_LABELS, {keepIds:[...S.keepProtected],outerLoops:cfg.symbiosis?.outerLoops??cfg.symbiosis?.loops??1})) await submit();
 }
 
 function fleetStop() {
@@ -4896,13 +4959,16 @@ function captureFleetSnapshot() {
 }
 
 function applyFleetSnapshot(snapshot) {
+  if(snapshot)snapshot={...snapshot,"fleet-name-field":"auto"};
+  if(snapshot)snapshot={"fleet-pool=names":false,"fleet-name-text":"","fleet-name-field":"auto","fleet-name-skip":false,...snapshot};
   if (!snapshot) return;
   snapshot = migrateLegacyTaskIds(snapshot);
   pendingSoloPresetIds = { ...snapshot._resolvedCfg?.soloPresetIds,
     ...Object.fromEntries(Object.entries(snapshot).filter(([key]) => key.startsWith('fleet-solo-preset=')).map(([key,value]) => [key.slice('fleet-solo-preset='.length),value])) };
   // Old pages lack Candy fields: restore safe defaults instead of inheriting the
   // previous page's enabled/execute state. Only the new add-on is reset here.
-  snapshot = { ...Object.fromEntries(Object.entries(defaultFleetSnapshot ?? {}).filter(([k]) => k.startsWith('fleet-recovery-') || k.startsWith('fleet-candy-') || k.startsWith('fleet-battle-') || ['fleet-window-prelogin', 'fleet-stamp-end', 'fleet-stamp-notification', 'fleet-account-order'].includes(k))), ...snapshot };
+  if(snapshot['fleet-refill-retry-startup']==null&&snapshot['fleet-refill-retries']!=null)snapshot={...snapshot,'fleet-refill-retry-startup':snapshot['fleet-refill-retries']};
+  snapshot = { ...Object.fromEntries(Object.entries(defaultFleetSnapshot ?? {}).filter(([k]) => k.startsWith('fleet-refill-') || k.startsWith('fleet-recovery-') || k.startsWith('fleet-candy-') || k.startsWith('fleet-battle-') || ['fleet-window-prelogin', 'fleet-stamp-end', 'fleet-stamp-poll', 'fleet-stamp-concurrency', 'fleet-stamp-notification', 'fleet-account-order'].includes(k))), ...snapshot };
   for (const slot of Object.keys(ANCHOR_SLOTS)) {
     const sourceName = anchorDef(slot).sourceName;
     for (const value of ['bundle', 'inherit', 'server', 'preset', 'assigned']) {
@@ -5025,6 +5091,7 @@ function applyFleetSnapshot(snapshot) {
   buildSoloPresetRows();   // 独立小号的预设下拉同样是动态生成的，不建就回填不上
   for (const slot of Object.keys(ANCHOR_SLOTS)) buildAnchorPresetRows(slot);
   applyValues();
+  commitFleetSoakMinutes();
   renderFleetForm();
   renderFleetStamp();
   renderFleetOnboard();
@@ -5048,8 +5115,18 @@ function activeSymPage() {
   return symState.pages.find((p) => p.id === symState.activeId) ?? symState.pages[0] ?? null;
 }
 
+let fleetWriteChain = Promise.resolve(), fleetSaveRevision = 0;
+function pageSaveStatus(state, error = '') { document.dispatchEvent(new CustomEvent('pokefleet:page-save',{detail:{state,error}})); }
+function writeFleetPage(values) {
+  const revision = ++fleetSaveRevision, copy = structuredClone(values);
+  pageSaveStatus('pending');
+  const write = fleetWriteChain.catch(()=>{}).then(()=>chrome.storage.local.set(copy));
+  fleetWriteChain = write;
+  write.then(()=>{if(revision===fleetSaveRevision)pageSaveStatus('saved');}, error=>{if(revision===fleetSaveRevision)pageSaveStatus('error',error?.message||String(error));});
+  return write;
+}
 function persistSymState() {
-  chrome.storage.local.set({ [FLEET_SYM_KEY]: symState }).catch(() => {});
+  return writeFleetPage({ [FLEET_SYM_KEY]: symState }).catch(() => {});
 }
 
 function saveActiveSymPage() {
@@ -5062,8 +5139,9 @@ function saveActiveSymPage() {
   symState.enabled = $('fleet-sym-enabled').checked;
   symState.loops = Math.max(1, +$('fleet-sym-loops').value || 1);
   savedFleetForm = page.snapshot;
-  chrome.storage.local.set({ [FLEET_FORM_KEY]: page.snapshot, [FLEET_SYM_KEY]: symState }).catch(() => {});
+  const write = writeFleetPage({ [FLEET_FORM_KEY]: page.snapshot, [FLEET_SYM_KEY]: symState });
   renderSymPages();
+  return write.catch(() => false);
 }
 
 function renderSymPages() {
@@ -5144,6 +5222,8 @@ function moveSymPage(id, direction) {
 /** 输入框每敲一下都写 storage 太浪费，攒 300ms 一起写。 */
 function saveFleetForm() {
   clearTimeout(saveFormTimer);
+  fleetSaveRevision++;
+  pageSaveStatus('pending');
   saveFormTimer = setTimeout(() => {
     const out = captureFleetSnapshot();
     savedFleetForm = out;
@@ -5155,7 +5235,7 @@ function saveFleetForm() {
       symState.loops = Math.max(1, +$('fleet-sym-loops').value || 1);
       renderSymPages();
     }
-    chrome.storage.local.set({ [FLEET_FORM_KEY]: out, [FLEET_SYM_KEY]: symState }).catch(() => {});
+    void writeFleetPage({ [FLEET_FORM_KEY]: out, [FLEET_SYM_KEY]: symState }).catch(() => {});
   }, 300);
 }
 
@@ -5203,7 +5283,7 @@ function renderFleetOnboard() {
   const named = $('fleet-onboard-name').value === '{rand}';
   $('fleet-onboard-hint').textContent =
     `每批上号后先跑这一步（排在编队和所有任务之前）：没选队或没名字的号会被${named ? '随机取名并' : ''}分配队伍（${team}）。`
-    + '已经初始化过的号自动跳过，只多一次档案查询。';
+    + '已经初始化过的号自动跳过。单号补位按每号独立初始化、读回确认后开战；初始化限时单独设置，不占用战斗运行时间。新号尚无名字时请选随机生成。';
 }
 
 /**
@@ -5248,6 +5328,7 @@ function renderFleetStamp() {
   $('fleet-stamp-hint-row').hidden = !on;
   $('fleet-stamp-pick-row').hidden = !on;
   $('fleet-stamp-end-row').hidden = !on;
+  $('fleet-stamp-poll-row').hidden = !on;
   if (!on) return;
   const auto = $('fleet-stamp-auto').checked;
   const pinned = $('fleet-stamp-rally').value;
@@ -5419,8 +5500,53 @@ function renderFleetRange() {
     + (skipped ? `（已排除 ${skipped} 个保留账号）` : '');
 }
 
+// Desktop projections contain only display values. Existing controls remain authoritative.
+function emitPlanFacts() {
+  if(!window.pfDesktop)return;
+  const mode=document.querySelector('[name="fleet-pool"]:checked')?.value;
+  let ids=mode==='range'?fleetRangeSlice().ids:mode==='selected'?[...S.selected].filter(id=>!S.keepProtected.has(id)):S.credentials.filter(c=>!S.keepProtected.has(c.id)).map(c=>c.id);
+  if(mode==='names'){try{ids=matchAccountNames({text:$('fleet-name-text').value,field:$('fleet-name-field').value,credentials:S.credentials,protectedIds:[...S.keepProtected]}).ids;}catch{ids=[];}}
+  let error='';try{collectFleetConfig();}catch(e){error=e.message;}
+  const options=fleetPresetCatalog();
+  const tasks=fleetCheckedTasks().map(type=>{
+    const id=document.querySelector(`#fleet-preset-rows select[data-task="${type}"]`)?.value;
+    const p=options.find(p=>String(p.id)===id&&p.taskType===type);
+    return {type,label:taskLabel(type),preset:fleetCfgSource()==='preset'?(p?.name||'未选择预设'):fleetCfgSource()==='assigned'?'各号已分配预设':'服务端配置'};
+  });
+  document.dispatchEvent(new CustomEvent('pokefleet:plan-facts',{detail:{count:ids.length,tasks,error}}));
+}
+async function previewPlanPreset(type) {
+  const presetId=document.querySelector(`#fleet-preset-rows select[data-task="${type}"]`)?.value;
+  if(!presetId)return;
+  const pageId=$('fleet-preset-page').value || pendingFleetPresetPageId || '';
+  const dialog=document.createElement('dialog');dialog.className='pf-dialog plan-preset-preview';
+  const title=document.createElement('h2');title.textContent=taskLabel(type);dialog.append(title);
+  const info=document.createElement('p');info.textContent='正在读取所选预设…';dialog.append(info);
+  const pre=document.createElement('pre');pre.className='preset-json';pre.hidden=true;dialog.append(pre);
+  const close=document.createElement('button');close.className='btn';close.textContent='关闭';close.type='button';close.onclick=()=>{dialog.close();dialog.remove();};dialog.oncancel=()=>dialog.remove();dialog.append(close);document.body.append(dialog);dialog.showModal();
+  try {
+    const r=await send({cmd:'readTaskPreset',pageId,presetId,taskType:type});
+    if(!dialog.isConnected)return;
+    if(!r.ok)throw Error(r.error);
+    title.textContent=r.data.name;
+    info.textContent=`${taskLabel(type)} · ${r.data.pageName} · 实际保存的任务 JSON（只读）`;
+    if(r.data.config==null){info.textContent+=' · 该预设缺少配置';return;}
+    pre.textContent=JSON.stringify(r.data.config,null,2);pre.hidden=false;
+    if(Object.keys(r.data.config).length===0)info.textContent+=' · 空配置，未提供自定义参数';
+  } catch(e) { if(dialog.isConnected) info.textContent='读取失败：'+e.message; }
+}
+
 function bindFleet() {
+  document.addEventListener('pokefleet:plan-request',emitPlanFacts);
+  document.addEventListener('pokefleet:plan-preset',e=>previewPlanPreset(e.detail));
+  document.addEventListener('pokefleet:plan-move',e=>{
+    const selected=fleetCheckedTasks(),at=selected.indexOf(e.detail.task),to=at+(e.detail.direction==='up'?-1:1);
+    if(at<0||to<0||to>=selected.length)return;
+    [selected[at],selected[to]]=[selected[to],selected[at]];
+    setFleetTaskOrder([...selected,...fleetTaskOrder().filter(t=>!selected.includes(t))]);buildFleetPresetRows();renderFleetStamp();saveFleetForm();emitPlanFacts();
+  });
   rolePresetControls = installRolePresetControls({ send, taskLabel, toast,
+    getTaskTypes: slot => slot === 'solo' ? soloTaskOrder() : anchorTaskOrder(slot),
     save: () => { saveActiveSymPage(); saveFleetForm(); },
     collectLocal: slot => {
       let plan;
@@ -5454,8 +5580,13 @@ function bindFleet() {
   buildCandyControls();
   renderCandyControls();
   $('fleet-candy-addon').addEventListener('change', renderCandyControls);
+  $('fleet-soak-min').addEventListener('change', commitFleetSoakMinutes);
+  $('fleet-soak-min').addEventListener('blur', commitFleetSoakMinutes);
+  commitFleetSoakMinutes();
   renderBattleControls();
   $('fleet-battle-controls').addEventListener('change', renderBattleControls);
+  $('fleet-refill-settings').addEventListener('input',()=>{$('fleet-refill-preview').textContent=refillRuleText(collectRefill());});
+  $('fleet-form').addEventListener('change', event => { if (['fleet-anchor-own','fleet-solo-on','fleet-tether','fleet-refill-mode'].includes(event.target.id)) renderBattleControls(); });
   buildFleetTaskChecks();
   defaultFleetSnapshot = captureFleetSnapshot();
 
@@ -5514,9 +5645,9 @@ function bindFleet() {
     persistSymState();
   });
   $('fleet-sym-page-name').addEventListener('input', saveFleetForm);
-  $('btn-fleet-sym-save').addEventListener('click', () => {
-    saveActiveSymPage();
-    toast('当前共生任务页已保存', 'ok');
+  $('btn-fleet-sym-save').addEventListener('click', async () => {
+    const result = await saveActiveSymPage();
+    if(result !== false) toast('当前共生任务页已保存（含结束规则与间隔）', 'ok');
   });
   $('btn-fleet-sym-add').addEventListener('click', () => addSymPage(false));
   $('btn-fleet-sym-copy').addEventListener('click', () => addSymPage(true));
@@ -5647,4 +5778,10 @@ function init() {
   loadState();
 }
 
+installBulkTimes({getPages:()=>symState.pages,saveCurrent:()=>saveActiveSymPage(),toast,apply:async pages=>{symState.pages=pages;applyFleetSnapshot(activeSymPage()?.snapshot);await writeFleetPage({[FLEET_SYM_KEY]:symState,[FLEET_FORM_KEY]:captureFleetSnapshot()});renderSymPages();}});
+const reservationUI=installReservationsUI({send});
+installAccountListUI({getState:()=>S,refresh:()=>loadState({viaRefresh:true,strict:true}),changed:()=>saveFleetForm(),askName});
 init();
+
+
+const planDiagnostics=installPlanDiagnostics({capture:captureFleetSnapshot,getPages:()=>symState,getContext:()=>({credentials:S.credentials?.length?S.credentials:undefined,protectedIds:[...S.keepProtected],presets:fleetPresetCatalog(),slots:globalThis.pfDesktopGroupBudget?.slots??S.user?.max_sessions,taskLabels:Object.fromEntries(TASK_TYPES)}),collectors:[{collect:collectAnchorCfg,field:'fleet-anchor-1'},collectCoordCfg,collectOnFailCfg,collectPresetPageCfg,{collect:collectSoloCfg,field:'fleet-role-solo-preset'},collectWindowCfg,collectCandyCfg,{collect:()=>collectLeaderCfg($('fleet-tether').checked),field:'fleet-leader-tasks'},collectBattleFinish,collectRefill,collectFleetConfig],selectPage:async id=>switchSymPage(id),selectTab:switchTab,isReady:()=>fleetFormRestored&&$('view-main')?.hidden===false});

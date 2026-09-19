@@ -7,7 +7,7 @@ const data = {}, alarms = new Map(), logs = [], notifications = [];
 const clone = x => structuredClone(x);
 globalThis.chrome = { storage: { local: {
   get: async key => { reads++; if (failRead) { failRead = false; throw new Error('temporary storage failure'); }
-    return { [key]: clone(data[key]) }; },
+    return Object.fromEntries((Array.isArray(key)?key:[key]).map(k=>[k,clone(data[k])])); },
   set: async v => Object.assign(data, clone(v)),
 } }, alarms: {
   get: async key => clone(alarms.get(key)), clear: async key => alarms.delete(key),

@@ -1,0 +1,20 @@
+import assert from 'node:assert/strict';
+import {evaluateBattleBatch,evaluateBattleTail,normalizeBattleFinish,battleProgressText} from '../extension/lib/battle_finish.js';
+import {classifyRaidCount} from '../extension/lib/raid_count.js';
+import {captureRunInsights} from '../extension/lib/run_insights.js';
+const now=Date.now(),cfg=normalizeBattleFinish({mode:'status',raidCountEnabled:true,thresholdEnabled:true,thresholdValue:17,confirmMs:1000,waitForBattle:true});
+const batch={activatedAt:now,battleMonitor:{type:'raider',startedAt:now,targets:Array.from({length:19},(_,i)=>({cid:i+1,targetRaids:1})),ownedTaskIds:{19:'null'},bindings:{},baselineIds:[]}};
+const task=(cid,details={battles_won:1,battles_lost:0},message='Paused')=>({id:'t'+cid,credential_id:cid,type:'raider',status:'running',started_at:new Date(now).toISOString(),config:{max_raids:1},progress:{message,details}});
+const rows=Array.from({length:19},(_,i)=>task(i+1));rows[18]=task(19,{},'Scanning...');
+let m=evaluateBattleBatch(batch,rows,cfg,now);assert.equal(m.summary.done,18);assert.equal(m.summary.unknown,1);assert.equal(m.summary.ready,true);assert.equal(m.summary.confirmed,false);assert.match(m.summary.rows[18].reason,/胜负计数缺失/);assert.equal(m.summary.rows[18].taskId,'t19');
+m=evaluateBattleBatch({...batch,battleMonitor:m},rows,cfg,now+1000);assert.equal(m.summary.confirmed,true);assert.match(battleProgressText(m.summary),/不单独阻止/);assert.equal(m.summary.rows[18].state,'unknown');
+for(const message of ['Battle in progress...','Catching raid boss...']){const guarded=[...rows];guarded[18]=task(19,{},message);const x=evaluateBattleBatch(batch,guarded,cfg,now);assert.equal(x.summary.ready,false,message);assert.equal(x.summary.waitingForBattle,true);}
+assert.equal(evaluateBattleBatch(batch,rows,cfg,now,'HTTP 503').summary.ready,false);
+assert.equal(evaluateBattleBatch(batch,rows,{...cfg,thresholdValue:19},now).summary.ready,false);
+const missing=rows.slice(0,18);assert.equal(evaluateBattleBatch(batch,missing,cfg,now).summary.ready,true);assert.match(evaluateBattleBatch(batch,missing,cfg,now).summary.rows[18].reason,/未找到/);
+const counted=classifyRaidCount({...task(1,{battles_won:'1',battles_lost:'0'}),config:{max_raids:'1'}},null);assert.equal(counted.state,'done');
+for(const invalid of ['',null,true,'-1','1.5','NaN'])assert.equal(classifyRaidCount({...task(1),config:{max_raids:invalid}},null).state,'unknown');
+const tail=evaluateBattleTail(null,m.summary,{...cfg,tailMaxMs:10000,protectAllBattles:true},now);assert.equal(tail.ready,true);
+const f={id:'test',cfg:{},batchNo:1,loop:0,phase:'gap',batch:{ids:Array.from({length:19},(_,i)=>i+1),accounted:true,completionVerified:true,battleMonitor:m,cleanupSnapshot:{ids:[]}}};
+captureRunInsights(f,now);const results=Object.values(f.insights.results);assert.equal(results.filter(r=>r.outcome==='done').length,18);assert.equal(results.find(r=>r.cid===19).outcome,'unknown');
+console.log('0.3.34: 18/19 threshold 17 confirms early; unknown remains unknown in results; battle/catch protection, failed reads, all-required mode, string counters and null task binding passed.');

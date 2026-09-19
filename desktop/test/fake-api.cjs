@@ -6,15 +6,26 @@ module.exports.fetch=async(input,options={})=>{
  if(p==='/api/auth/login')return json({token:'eyJhbGciOiJub25lIn0.'+Buffer.from(JSON.stringify({exp:Math.floor(Date.now()/1000)+86400,sub:b.username})).toString('base64url')+'.test',user:{username:b.username,max_sessions:20}});
  const token=new Headers(options.headers).get('Authorization')?.replace(/^Bearer /,'');
  const identity=token?JSON.parse(Buffer.from(token.split('.')[1],'base64url')).sub:'desktop-qa';
- if(!accounts.has(identity))accounts.set(identity,{sessions:new Map(),tasks:[]});
+ if(!accounts.has(identity))accounts.set(identity,{sessions:new Map(process.env.POKEFLEET_TRAINING_QA==='1'?[[1,{credential_id:1,status:'online'}]]:[]),tasks:[],
+  pokemon:[{pokemon_id:'2422050721214595924',pokedex_id:111,form:846,pokemon_name:'Rhyhorn',family_id:111,level:20,cp:1000,move_fast:233,move_charged_1:95}],dust:1000000,candy:1000,items:{1106:2,1201:20,1202:20,1203:2,1204:2}});
  const {sessions,tasks}=accounts.get(identity);
- if(p==='/api/settings/credentials')return json(Array.from({length:process.env.POKEFLEET_MULTI_QA==='1'?20:1},(_,i)=>({id:i+1,label:i?'QA '+(i+1):'Desktop QA',auth_username:'game-qa-'+i})));
+ if(process.env.POKEFLEET_TRAINING_QA==='1'){
+  const a=accounts.get(identity),mon=a.pokemon[0];
+  if(p==='/api/game/pokemon')return json({pokemon:a.pokemon});
+  if(p==='/api/game/inventory')return json({stardust:a.dust,player_level:70,candy:[{family_id:111,candy:a.candy,xl_candy:100}],items:Object.entries(a.items).map(([item_id,count])=>({item_id:Number(item_id),count}))});
+  if(p==='/api/game/power_up_preview')return json({status:'SUCCESS',cost_table:Array.from({length:Math.round((50-mon.level)*2)},(_,i)=>({number_of_upgrades:i+1,pokemon_level:Math.round(mon.level+(i+1)/2),pokemon_cp:mon.cp+20*(i+1),total_stardust_cost:2500*(i+1),total_candy_cost:2*(i+1),total_xl_candy_cost:0}))});
+  if(p==='/api/game/evolve'){mon.pokedex_id=b.target_dex_id;mon.form=b.target_form;mon.pokemon_name=b.target_dex_id===112?'Rhydon':'Rhyperior';mon.move_charged_1=32;mon.cp+=100;a.candy-=b.target_dex_id===112?25:100;if(b.item_id)a.items[b.item_id]-=b.item_count;return json({status:'SUCCESS'});}
+  if(p==='/api/game/power_up'){mon.level+=b.number_of_upgrades/2;mon.cp+=b.number_of_upgrades*20;a.dust-=b.number_of_upgrades*2500;a.candy-=b.number_of_upgrades*2;return json({status:'SUCCESS',new_cp:mon.cp});}
+  if(p==='/api/game/use_tm'){a.items[b.item_id]--;if([1201,1203].includes(b.item_id))mon.move_fast=b.target_move||(mon.pokedex_id===464?297:241);else mon[b.reroll_unlocked_move?'move_charged_2':'move_charged_1']=b.target_move||32;return json({status:'SUCCESS',fast_move:mon.move_fast,charged_move:mon.move_charged_1,charged_move_2:mon.move_charged_2});}
+ }
+ if(p==='/api/settings/credentials/ptc-auth/auto'&&method==='POST')return json({id:10000+n++,auth_username:b.username,label:b.label});
+ if(p==='/api/settings/credentials')return json(Array.from({length:process.env.POKEFLEET_UI_QA==='1'?3500:process.env.POKEFLEET_MULTI_QA==='1'?20:1},(_,i)=>({id:i+1,label:process.env.POKEFLEET_UI_QA==='1'?'000shadowk'+(42500+i):i?'QA '+(i+1):'Desktop QA',auth_username:process.env.POKEFLEET_UI_QA==='1'?'qaTrainer'+String(i+1).padStart(4,'0'):'game-qa-'+i})));
  if(p==='/api/sessions/status'||p==='/api/session/status')return json({max_sessions:20,sessions:[...sessions.values()]});
  if(p.includes('activate')&&!p.includes('deactivate')){sessions.set(b.credential_id,{credential_id:b.credential_id,status:'online'});return json({ok:true});}
  if(p.includes('deactivate')){sessions.delete(b.credential_id);return json({ok:true});}
  if(p==='/api/automation/tasks'&&method==='GET')return json(tasks);
  if(p==='/api/auth/me')return json({username:identity,max_sessions:20});
- if(p==='/api/automation/tasks'&&method==='POST'){const t={id:n++,credential_id:Number(new Headers(options.headers).get('X-Credential-ID')),type:b.type??b.task_type,status:'running',started_at:new Date().toISOString(),progress:{message:'Paused'}};tasks.push(t);return json(t);}
+ if(p==='/api/automation/tasks'&&method==='POST'){const t={id:n++,credential_id:Number(new Headers(options.headers).get('X-Credential-ID')),type:b.type??b.task_type,status:'running',started_at:new Date().toISOString(),progress:{message:'No raid pass available — paused'}};tasks.push(t);return json(t);}
  if(p.startsWith('/api/automation/tasks/')){const t=tasks.find(t=>String(t.id)===p.split('/')[4]);if(method!=='GET'&&t)t.status='stopped';return json(t??{ok:true});}
  if(p.includes('/configs'))return json([{task_type:'raider'}]);
  if(p.includes('/player'))return json({name:'QA Player',team:1});

@@ -1,10 +1,12 @@
 # Build and test output
-node_modules/
+node_modules
 dist/
 out/
 release/
 coverage/
 playwright-report/
+desktop/core/
+desktop/qa/
 test-results/
 *.log
 .DS_Store

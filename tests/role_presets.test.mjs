@@ -22,10 +22,28 @@ await test('same reference freezes for all roles/pages, next run picks up edits'
 await test('existing saved preset page works without changing global active library',async()=>{
   await presets.savePreset({name:'Task',taskType:'item_cleanup',config:{keep:99}});
   const page=await presets.savePresetPage({name:'Saved page'});
-  const plan=await readRolePreset('page:'+page.id);assert.deepEqual(plan.taskTypes,['item_cleanup']);assert.deepEqual(plan.bundleConfigs.item_cleanup,{keep:99});
+  const plan=await readRolePreset('page:'+page.id,['item_cleanup']);assert.deepEqual(plan.taskTypes,['item_cleanup']);assert.deepEqual(plan.bundleConfigs.item_cleanup,{keep:99});
   await presets.savePreset({name:'Second',taskType:'item_cleanup',config:{keep:20}});
   const ambiguous=await presets.savePresetPage({name:'Ambiguous'});
-  await assert.rejects(()=>readRolePreset('page:'+ambiguous.id),/多个/);
+  await assert.rejects(()=>readRolePreset('page:'+ambiguous.id,['item_cleanup']),/多个/);
   delete data[ROLE_PRESETS_KEY][shared.id];
   await assert.rejects(()=>resolveRolePresets({soloEnabled:true,soloRolePresetRef:'role:'+shared.id}),/已删除/);
+});
+
+await test('configuration pages only resolve explicitly selected tasks in their order',async()=>{
+  await presets.savePreset({name:'Raid',taskType:'raider',config:{raid_count:2}});
+  await presets.savePreset({name:'Mega',taskType:'mega_rotator',config:{species:384}});
+  await presets.importBundle({_lpm_manager_bundle:true,tools:{routard:{catch_mode:'bonus_only'}}});
+  const page=await presets.savePresetPage({name:'Mixed imported page'}),ref='page:'+page.id;
+  await assert.rejects(()=>readRolePreset(ref),/手动勾选/);
+  await assert.rejects(()=>readRolePreset(ref,[]),/手动勾选/);
+  const selected=await readRolePreset(ref,['mega_rotator','raider']);
+  assert.deepEqual(selected.taskTypes,['mega_rotator','raider']);assert.deepEqual(Object.keys(selected.bundleConfigs),['mega_rotator','raider']);
+  const raw={anchorPlans:[{slot:'primary',rolePresetRef:ref,taskTypes:['raider']},{slot:'secondary',rolePresetRef:ref,taskTypes:['mega_rotator']}],soloEnabled:true,soloRolePresetRef:ref,soloTaskTypes:['raider','mega_rotator']};
+  const resolved=await resolveRolePresets(raw);
+  assert.deepEqual(resolved.anchorPlans[0].taskTypes,['raider']);assert.deepEqual(resolved.anchorPlans[1].taskTypes,['mega_rotator']);assert.deepEqual(resolved.soloTaskTypes,['raider','mega_rotator']);
+  assert.equal(resolved.anchorPlans[0].bundleConfigs.routard,undefined);
+  await assert.rejects(()=>readRolePreset(ref,['routard']),/暂不支持/);
+  await assert.rejects(()=>readRolePreset(ref,['stamp_rally']),/缺少任务/);
+  await assert.rejects(()=>readRolePreset(ref,['item_cleanup']),/多个/);
 });

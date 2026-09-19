@@ -1,0 +1,31 @@
+{
+  "desktop": "0.3.35",
+  "core": "1.13.33",
+  "baseline": "Desktop 0.3.34",
+  "electron": "44.2.0",
+  "targets": [
+    "Windows x64 NSIS",
+    "macOS Apple Silicon DMG"
+  ],
+  "tests": {
+    "core_regression_files": 54,
+    "desktop_tests": 24,
+    "training_cases": 24,
+    "electron_training_ui": "passed on Linux with simulated LPM",
+    "package_integrity": "EXE and DMG passed; 205 src/core files match; 279 Mac bundle files and symlinks match",
+    "native_installation": "not performed",
+    "real_account_debits": "not performed"
+  },
+  "signing": {
+    "mac": "Ad-hoc; not Apple notarized",
+    "windows": "Unsigned"
+  },
+  "background_mapping": {
+    "catalog_filenames": 165,
+    "mapped_filenames": 151,
+    "normalized_backgrounds": 161,
+    "mapped_normalized_backgrounds": 147,
+    "pending": 14,
+    "reviewed_image_pairs": 146
+  }
+}

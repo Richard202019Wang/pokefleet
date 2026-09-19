@@ -39,7 +39,7 @@ async function setup(extra={}) {
   await fleet.startFleet(cfg);await fleet.advanceFleet();
   const f=await fleet.getRawFleet();eq(f.phase,'soak','reaches waiting after dispatch');
   return {tasks,sessions,logs,events,fail:value=>{fail=value;},reads:()=>reads,
-    pause:(ids,msg='Paused')=>{for(const t of tasks)if(ids.includes(t.credential_id)&&['raider','max_battler'].includes(t.type))t.progress.message=msg;}};
+    pause:(ids,msg='No raid pass available — paused')=>{for(const t of tasks)if(ids.includes(t.credential_id)&&['raider','max_battler'].includes(t.type))t.progress.message=msg;}};
 }
 async function tick(){clock=Math.max(clock+1000,alarms.get(fleet.FLEET_ALARM)?.when??0);await fleet.advanceFleet();return fleet.getRawFleet();}
 try {

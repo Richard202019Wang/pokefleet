@@ -22,7 +22,7 @@ window.fetch=async(input,options={})=>{
    // A cancellation during serialization may arrive before main registered id.
    // Do not dispatch an already-cancelled mutation after that early abort.
    if(signal?.aborted)throw signal.reason??new DOMException('Aborted','AbortError');
-   return pfDesktop.fetch({id,url:url.href,method,headers:Object.fromEntries(request.headers),body});
+   return pfDesktop.fetch({id,url:url.href,method,headers:Object.fromEntries(request.headers),body,cache:request.cache});
   })(),cancelled]);
   if(signal?.aborted)throw signal.reason??new DOMException('Aborted','AbortError');
   return new Response([204,205,304].includes(r.status)?null:r.body,{status:r.status,statusText:r.statusText,headers:r.headers});

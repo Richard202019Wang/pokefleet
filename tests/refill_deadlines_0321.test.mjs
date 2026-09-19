@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {createRefill,normalizeRefill,tickRefill} from '../extension/lib/fleet_refill.js';
+let now=2000;
+const cfg={poolIds:[1],taskTypes:['raider'],activateConcurrency:1,reserve:0,refill:normalizeRefill({enabled:true,completion:'task',pollMs:300000,confirmMs:1000,maxMs:3600000,idleMs:30000}),battleFinish:{},cleanupAttempts:3};
+const task={id:'t1',credential_id:1,type:'raider',status:'running',progress:{message:'Scanning for raids'}};
+const fleet={cfg,refill:createRefill(cfg,1000),batch:{},stats:{accountsRun:0,failed:0}};
+fleet.refill.pending=[];
+fleet.refill.active[1]={cid:1,taskId:'t1',online:true,stage:'running',startedAt:1000,deadline:3601000,progressAt:1000,nextAt:1000,monitor:{type:'raider',targets:[{cid:1}],ownedTaskIds:{1:'t1'},startedAt:1000,bindings:{},baselineIds:[]}};
+const io={now:()=>now,save:async()=>{},read:async()=>({sessions:{max_sessions:20,sessions:[{credential_id:1}]},tasks:[task]}),protectedIds:async()=>new Set(),allowed:()=>false,auth:()=>{},log:async()=>{},name:cid=>String(cid)};
+const first=await tickRefill(fleet,io);
+assert.equal(first.wait,29000);
+now+=first.wait;
+const second=await tickRefill(fleet,io);
+assert.equal(second.wait,1000);
+assert.equal(fleet.refill.active[1].idleSuspect,now);
+console.log(JSON.stringify({idleLimitMs:cfg.refill.idleMs,pollMs:cfg.refill.pollMs,confirmMs:cfg.refill.confirmMs,firstCheckAt:2000,nextCheckAt:now,firstWaitMs:first.wait,idleSuspectAt:fleet.refill.active[1].idleSuspect,scheduledConfirmationAt:now+second.wait,confirmationWaitMs:second.wait},null,2));

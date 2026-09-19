@@ -74,6 +74,10 @@ try{
  for(let i=0;i<3;i++)await ui.locator('.desktop-navigation [data-open="console"]').click();
  assert.equal(await ui.evaluate(()=>globalThis.workspaceSentinel),123);
 
+ // The warehouse overview owns the window action; it is absent from the sidebar.
+ await ui.locator('.desktop-navigation [data-open="accounts"]').click();
+ await ui.locator('.workbench-subnav [data-workbench-tab="inventory"]').click();
+ assert.equal(await ui.locator('.desktop-sidebar #desktop-inventory-window').count(),0);
  // An explicitly detached inventory keeps the console alive and reuses its window.
  const detachedOpened=app.waitForEvent('window');
  await ui.locator('#desktop-inventory-window').click();
@@ -143,7 +147,7 @@ try{
    // Finish theme transitions before capture; a mid-transition frame can show
    // dark text colors over the still-light card and button backgrounds.
    await ui.screenshot({path:path.join(root,'qa','live-preview-'+theme+'.png'),animations:'disabled'});
-   assert.equal(await ui.locator('.account-tile').nth(1).evaluate(el=>getComputedStyle(el).backgroundColor),theme==='dark'?'rgb(21, 38, 57)':'rgb(247, 249, 253)');
+   assert.equal(await ui.locator('.account-tile').nth(1).evaluate(el=>{const sample=document.createElement('div');sample.style.background='var(--desktop-soft)';document.body.append(sample);const matches=getComputedStyle(el).backgroundColor===getComputedStyle(sample).backgroundColor;sample.remove();return matches;}),true);
  }
  await ui.evaluate(()=>pfAppearance.set('light'));
  await ui.evaluate(f=>document.dispatchEvent(new CustomEvent('pokefleet:fleet',{detail:f})),beforeCrash);

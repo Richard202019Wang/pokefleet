@@ -34,7 +34,7 @@ test('active work or failed idle check preserves downloaded update and releases 
  s.prepareInstall=async()=>false;assert.equal((await s.install()).busy,false);assert.equal(u.installs,undefined);s.prepareInstall=async()=>{};await s.install();u.emit('error',new Error('install failed'));assert.equal(released,2);assert.equal(s.snapshot().phase,'error');
 });
 test('idle check handles persisted job map, cleanup, capture and outstanding requests',()=>{
- for(const state of [{fleet:{state:'running'}},{fleet:{state:'stopped',stopCleanup:{done:false}}},{jobs:{one:{state:'waiting'}}},{jobs:{one:{state:'running'}}},{capture:{currentId:1}},{capture:{pending:1,paused:false}},{requests:1}])assert.throws(()=>idleForUpdate(state));
+ for(const state of [{trainingSession:{cid:'1',phase:'activating'}},{training:{state:'review',pending:{}}},{training:{state:'running'}},{fleet:{state:'running'}},{fleet:{state:'stopped',stopCleanup:{done:false}}},{jobs:{one:{state:'waiting'}}},{jobs:{one:{state:'running'}}},{capture:{currentId:1}},{capture:{pending:1,paused:false}},{requests:1}])assert.throws(()=>idleForUpdate(state));
  idleForUpdate({fleet:{state:'stopped',teardownDone:true},jobs:{one:{state:'done'}},capture:{pending:1,paused:true},requests:0});
  idleForUpdate({fleet:{state:'stopped',stopCleanup:{done:true}}});idleForUpdate({});
 });

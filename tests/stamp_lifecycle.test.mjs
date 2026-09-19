@@ -268,3 +268,97 @@ await test('STOP 404 is reconciled by fresh absence before a refill, never logge
  await f.advanceFleet();assert.equal(api.next,3);assert.ok(!logs.some(m=>m.includes('任务状态读取失败')));
  api.stopTask=async id=>{const t=api.tasks.find(t=>String(t.id)===String(id));if(t)t.status='stopped';};await f.stopFleet();
 });
+await test('deferred rally is probed during a long activity and gets priority at the next boundary',async()=>{
+ let gone=false,secondDone=false,firstDone=false;
+ const {f,api,cfg,logs}=setup(()=>[...(!gone?[{...rally,stamped:firstDone?5:0}]:[]),{...rally,id:'long',stop_count:476,stamped:secondDone?476:0},{...rally,id:'third',stop_count:600}]);
+ await f.startFleet(cfg);await advanceUntil(f,s=>s.phase==='soak');const until=(await f.getRawFleet()).soakUntil;
+ gone=true;await advanceUntil(f,()=>api.tasks.some(t=>t.config?.rally_id==='long'));
+ const clock=Date.now;Date.now=()=>clock()+31000;
+ try{
+ gone=false;await f.advanceFleet();const state=await f.getRawFleet();
+ assert.equal(state.batch.stampDeferred[1][rally.id].ready,true);assert.equal(api.tasks.length,2);assert.equal(api.tasks.at(-1).status,'running');assert.equal(state.soakUntil,until);
+ assert.ok(logs.some(m=>m.includes('下次切换优先补做')));
+ secondDone=true;api.tasks.at(-1).status='completed';await advanceUntil(f,()=>api.tasks.length===3);
+ assert.equal(api.tasks.at(-1).config.rally_id,rally.id);assert.equal((await f.getRawFleet()).soakUntil,until);
+ await f.stopFleet();
+ }finally{Date.now=clock;}
+});
+await test('running followers use their own progress; new activity clears old completion immediately',async()=>{
+ let finished=false;
+ const {f,api,cfg}=setup(cid=>[{...rally,stamped:finished?5:cid===1?1:3},{...rally,id:'next',stop_count:476,stamped:cid===1?9:14}]);
+ api.tether=async(leader,id)=>{api.sessions.get(id).tethered_to=leader;};
+ await f.startFleet({...cfg,poolIds:[1,2],batchSize:2,tether:true});await advanceUntil(f,s=>s.phase==='soak');
+ api.tasks.push({id:900,credential_id:2,type:'stamp_rally',status:'running',started_at:new Date().toISOString(),config:{rally_id:rally.id}});
+ await f.advanceFleet();let s=await f.getRawFleet();assert.equal(s.batch.stampRows[2].reason,'盖章 3/5');assert.equal(api.tasks[0].status,'running');assert.equal(api.tasks[1].status,'running');
+ finished=true;api.tasks.forEach(t=>t.status='completed');await advanceUntil(f,()=>api.tasks.some(t=>t.config?.rally_id==='next'));
+ s=await f.getRawFleet();assert.equal(s.batch.stampRows[2].rallyId,'next');assert.equal(s.batch.stampRows[2].checkedAt,null);assert.equal(s.batch.stampRows[2].state,'following');
+ await f.advanceFleet();assert.equal((await f.getRawFleet()).batch.stampRows[2].taskId,'');
+ api.tasks.push({id:901,credential_id:2,type:'stamp_rally',status:'running',started_at:new Date().toISOString(),config:{rally_id:'next'}});
+ const readClock=Date.now;Date.now=()=>readClock()+16000;try{await f.advanceFleet();}finally{Date.now=readClock;}s=await f.getRawFleet();assert.equal(s.batch.stampRows[2].reason,'盖章 14/476');assert.equal(s.batch.stampRows[2].taskId,'901');await f.stopFleet();
+});
+await test('configured full-group reads cover 19 followers, respect concurrency and wait after completion',async()=>{
+ const {f,api,cfg}=setup(cid=>[{...rally,stop_count:100,stamped:cid}]);
+ api.listCredentials=async()=>Array.from({length:20},(_,i)=>({id:i+1,label:`account${i+1}`}));api.tether=async(leader,id)=>{api.sessions.get(id).tethered_to=leader;};
+ await f.startFleet({...cfg,poolIds:Array.from({length:20},(_,i)=>i+1),batchSize:20,tether:true,stampPollMs:10000,stampReadConcurrency:3});await advanceUntil(f,s=>s.phase==='soak');
+ for(let cid=2;cid<=20;cid++)api.tasks.push({id:900+cid,credential_id:cid,type:'stamp_rally',status:'running',started_at:new Date().toISOString(),config:{rally_id:rally.id}});
+ const read=api.listStampRallies.bind(api),seen=[];let active=0,peak=0;
+ api.listStampRallies=async cid=>{if(cid===1)return read(cid);seen.push(cid);active++;peak=Math.max(peak,active);await new Promise(r=>timeout(r,2));active--;return read(cid);};
+ await Promise.all([f.advanceFleet(),f.advanceFleet()]);assert.equal(new Set(seen).size,19);assert.equal(seen.length,19);assert.equal(peak,3);assert.equal(active,0);
+ const s=await f.getRawFleet();for(let cid=2;cid<=20;cid++)assert.equal(s.batch.stampRows[cid].reason,`盖章 ${cid}/100`);
+ assert.equal(s.cfg.stampPollMs,10000);assert.equal(s.cfg.stampReadConcurrency,3);
+ seen.length=0;await f.advanceFleet();assert.equal(seen.length,0);
+ const clock=Date.now;Date.now=()=>clock()+11000;try{await f.advanceFleet();assert.equal(seen.length,19);}finally{Date.now=clock;}
+ assert.ok(api.tasks.every(t=>t.status==='running'));await f.stopFleet();
+});
+await test('background retry remains bounded when a deferred activity stays missing',async()=>{
+ let gone=false;const {f,api,cfg}=setup(()=>[...(!gone?[rally]:[]),{...rally,id:'long',stop_count:476}]);
+ await f.startFleet(cfg);await advanceUntil(f,s=>s.phase==='soak');gone=true;await advanceUntil(f,()=>api.tasks.length===2);
+ const clock=Date.now;let now=clock();Date.now=()=>now;
+ try{for(let i=0;i<4;i++){now+=31000;await f.advanceFleet();}
+ const s=await f.getRawFleet();assert.equal(s.batch.stampDeferred[1][rally.id].retryAt,null);assert.equal(s.batch.stampDeferred[1][rally.id].attempts,3);assert.equal(api.tasks.length,2);assert.equal(api.tasks.at(-1).status,'running');await f.stopFleet();
+ }finally{Date.now=clock;}
+});
+await test('deferred group recovery waits for the affected follower, without interrupting other work',async()=>{
+ let gone=false,followerGone=false;
+ const {f,api,cfg}=setup(cid=>[...(!(gone||cid===2&&followerGone)?[rally]:[]),{...rally,id:'long',stop_count:476}]);api.tether=async(leader,id)=>{api.sessions.get(id).tethered_to=leader;};
+ await f.startFleet({...cfg,poolIds:[1,2],batchSize:2,tether:true});await advanceUntil(f,s=>s.phase==='soak');
+ api.tasks.push({id:900,credential_id:2,type:'stamp_rally',status:'failed',started_at:new Date().toISOString(),config:{rally_id:rally.id},progress:{message:'rally not found in account collections'}});
+ gone=true;followerGone=true;await advanceUntil(f,()=>api.tasks.some(t=>t.config?.rally_id==='long'));
+ const clock=Date.now;let now=clock()+31000;Date.now=()=>now;
+ try{gone=false;await f.advanceFleet();let s=await f.getRawFleet();assert.notEqual(s.batch.stampDeferred[1][rally.id].ready,true);assert.equal(api.tasks.at(-1).status,'running');
+ followerGone=false;now+=31000;await f.advanceFleet();s=await f.getRawFleet();assert.equal(s.batch.stampDeferred[1][rally.id].ready,true);assert.equal(api.tasks.at(-1).config.rally_id,'long');assert.equal(api.tasks.at(-1).status,'running');await f.stopFleet();
+ }finally{Date.now=clock;}
+});
+
+await test('polling settings are bounded and old configurations receive defaults',async()=>{
+ const {f,cfg}=setup([rally]);await f.startFleet({...cfg,stampPollMs:1,stampReadConcurrency:99});let s=await f.getRawFleet();assert.equal(s.cfg.stampPollMs,100);assert.equal(s.cfg.stampReadConcurrency,6);await f.stopFleet();
+ const old=setup([rally]);await old.f.startFleet(old.cfg);s=await old.f.getRawFleet();assert.equal(s.cfg.stampPollMs,15000);assert.equal(s.cfg.stampReadConcurrency,3);await old.f.stopFleet();
+});
+await test('deadline-limited rounds resume unread followers instead of restarting the group',async()=>{
+ const {f,api,cfg}=setup(cid=>[{...rally,stop_count:100,stamped:cid}]);api.listCredentials=async()=>[1,2,3,4,5].map(id=>({id,label:`a${id}`}));api.tether=async(l,id)=>{api.sessions.get(id).tethered_to=l;};
+ await f.startFleet({...cfg,poolIds:[1,2,3,4,5],batchSize:5,tether:true,stampReadConcurrency:1});await advanceUntil(f,s=>s.phase==='soak');
+ for(let cid=2;cid<=5;cid++)api.tasks.push({id:900+cid,credential_id:cid,type:'stamp_rally',status:'running',started_at:new Date().toISOString(),config:{rally_id:rally.id}});
+ const clock=Date.now;let now=clock(),seen=[];Date.now=()=>now;
+ const read=api.listStampRallies.bind(api);api.listStampRallies=async cid=>{if(cid!==1){seen.push(cid);now+=11000;}return read(cid);};
+ try{await f.advanceFleet();assert.deepEqual(seen,[2,3]);assert.deepEqual((await f.getRawFleet()).batch.stampLiveRound.pending,[4,5]);await f.advanceFleet();assert.deepEqual(seen,[2,3,4,5]);assert.equal((await f.getRawFleet()).batch.stampLiveRound.pending.length,0);await f.stopFleet();}finally{Date.now=clock;}
+});
+await test('independent groups share a maximum of six in-flight follower reads',async()=>{
+ const groups=[];let active=0,peak=0;
+ for(let g=0;g<2;g++){
+  const x=setup(cid=>[{...rally,stop_count:100,stamped:cid}]);const {f,api,cfg}=x;
+  api.listCredentials=async()=>Array.from({length:8},(_,i)=>({id:i+1,label:`a${i+1}`}));api.tether=async(l,id)=>{api.sessions.get(id).tethered_to=l;};
+  await f.startFleet({...cfg,poolIds:[1,2,3,4,5,6,7,8],batchSize:8,tether:true,stampReadConcurrency:6});await advanceUntil(f,s=>s.phase==='soak');
+  for(let cid=2;cid<=8;cid++)api.tasks.push({id:900+cid,credential_id:cid,type:'stamp_rally',status:'running',started_at:new Date().toISOString(),config:{rally_id:rally.id}});
+  const read=api.listStampRallies.bind(api);api.listStampRallies=async cid=>{if(cid===1)return read(cid);active++;peak=Math.max(peak,active);await new Promise(r=>timeout(r,3));active--;return read(cid);};groups.push(x);
+ }
+ await Promise.all(groups.map(x=>x.f.advanceFleet()));assert.ok(peak<=6);assert.equal(active,0);
+ for(const x of groups){await x.f.advanceFleet();const s=await x.f.getRawFleet();for(let cid=2;cid<=8;cid++)assert.equal(s.batch.stampRows[cid].reason,`盖章 ${cid}/100`);await x.f.stopFleet();}
+});
+await test('rate limiting pauses subsequent follower reads and resumes the unfinished round',async()=>{
+ const {f,api,cfg}=setup(cid=>[{...rally,stop_count:100,stamped:cid}]);api.listCredentials=async()=>[1,2,3,4].map(id=>({id,label:`a${id}`}));api.tether=async(l,id)=>{api.sessions.get(id).tethered_to=l;};
+ await f.startFleet({...cfg,poolIds:[1,2,3,4],batchSize:4,tether:true,stampReadConcurrency:1});await advanceUntil(f,s=>s.phase==='soak');
+ for(let cid=2;cid<=4;cid++)api.tasks.push({id:900+cid,credential_id:cid,type:'stamp_rally',status:'running',started_at:new Date().toISOString(),config:{rally_id:rally.id}});
+ const clock=Date.now;let now=clock(),seen=[];Date.now=()=>now;
+ const read=api.listStampRallies.bind(api);api.listStampRallies=async cid=>{if(cid!==1){seen.push(cid);if(cid===2)throw Object.assign(Error('limited'),{status:429,retryAfterMs:40000});}return read(cid);};
+ try{await f.advanceFleet();assert.deepEqual(seen,[2]);assert.match((await f.getRawFleet()).batch.stampRows[2].reason,/限速/);now+=20000;await f.advanceFleet();assert.deepEqual(seen,[2]);now+=21000;await f.advanceFleet();assert.deepEqual(seen,[2,3,4]);assert.equal((await f.getRawFleet()).batch.stampLiveRound.pending.length,0);await f.stopFleet();}finally{Date.now=clock;}
+});

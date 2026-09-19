@@ -109,7 +109,7 @@ const uncertain = intent => intent && (intent.needsReview || ['submitting', 'unk
 
 /** No automatic retry of a consuming request. All writes precede POST. A failed
  * final journal write is safe: the persisted `submitting` entry blocks replay. */
-export function createBatchCandy({ api, storage, saveItems = async () => {}, onSuccess = async () => {}, random = Math.random }) {
+export function createBatchCandy({ api, storage, saveItems = async () => {}, saveSnapshot = async () => {}, onSuccess = async () => {}, random = Math.random }) {
   return { runAccount: (args) => withCandyAccount(args.credential.id, async cid => {
     const { runId, scope, batchKey, credential, assertActive = async () => {} } = args;
     const cfg = normalizeCandyConfig(args.config);
@@ -150,17 +150,19 @@ export function createBatchCandy({ api, storage, saveItems = async () => {}, onS
     };
     if (!await online()) return skip('当前账号未在线，不登录、不切换账号');
     await assertActive();
-    const player = cfg.bagThreshold ? await api.getPlayer(Number(cid)) : {};
+    const player = await api.getPlayer(Number(cid));
     await assertActive();
     const pokemon = await api.syncPokemon(Number(cid));
     await assertActive();
     const inventory = await api.syncInventory(Number(cid));
     const snapshot = normalizeInventorySnapshot({ credential, player, pokemon, inventory });
+    await assertActive();
+    await saveSnapshot(snapshot);
     if (cfg.bagThreshold) {
       const { maxItemStorage, itemCount, itemCountReliable } = snapshot.account;
       if (!(maxItemStorage > 0) || itemCountReliable !== true || !Number.isFinite(Number(itemCount)))
         return skip('未读到该账号真实背包占用量，不推测是否达到触发线');
-      if (itemCount / maxItemStorage * 100 < cfg.bagThreshold) return skip(`背包未达到 ${cfg.bagThreshold}% 触发线`);
+      if (itemCount / maxItemStorage * 100 < cfg.bagThreshold) return skip(`背包 ${itemCount}/${maxItemStorage}（${(itemCount / maxItemStorage * 100).toFixed(1)}%），未达到 ${cfg.bagThreshold}% 触发线 · 读取于 ${new Date(snapshot.capturedAt).toLocaleTimeString()}`);
     }
     const selected = entry?.selected ?? selectCandySpecies(snapshot.pokemon, cfg, random);
     if (!selected) return skip('当前仓库没有符合名单/排除/IV/权重规则的种类');
@@ -211,9 +213,12 @@ export function createBatchCandy({ api, storage, saveItems = async () => {}, onS
       if (action.state === 'success') {
         try {
           await assertActive();
-          items = inventoryItemCounts(await api.syncInventory(Number(cid)));
+          const inventory = await api.syncInventory(Number(cid));
+          items = inventoryItemCounts(inventory);
           action.after = Number(items[String(itemId)] ?? 0);
-          await saveItems(cid, items);
+          await assertActive();
+          const player = await api.getPlayer(Number(cid));
+          await saveItems(cid, items, Date.now(), { inventory, player });
         } catch { action.refreshPending = true; }
         await onSuccess(Number(cid)).catch(() => {});
       }

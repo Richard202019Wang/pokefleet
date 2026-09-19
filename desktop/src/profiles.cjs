@@ -6,7 +6,8 @@ class Profiles {
   this.store=store;this.logins=new Map();
   this.rows=store.get(CATALOG,'desktop','profiles').profiles??[{id:'primary',name:'默认 LPM',host:'pokefleet'}];
   this.active=store.get(CATALOG,'desktop','active').active??'primary';
-  if(!this.rows.some(p=>p.id===this.active))this.active='primary';
+  if(!this.rows.length)this.rows=[{id:'primary',name:'默认 LPM',host:'pokefleet'}];
+  if(!this.rows.some(p=>p.id===this.active))this.active=this.rows[0].id;
  }
  get(id){const row=this.rows.find(p=>p.id===id);if(!row)throw new Error('LPM 空间不存在');return row;}
  origin(id){return 'app://'+this.get(id).host;}
@@ -28,6 +29,12 @@ class Profiles {
   if(this.logins.has(username)&&this.logins.get(username).id!==id)throw new Error('此 LPM 正在另一个空间登录，请稍后切换');
   const entry=this.logins.get(username)??{id,count:0};entry.count++;this.logins.set(username,entry);
   return success=>{if(success&&username)this.store.set(id,'desktop',{identity:username});if(--entry.count===0)this.logins.delete(username);};
+ }
+ remove(id){
+  this.get(id);
+  if([...this.logins.values()].some(row=>row.id===id))throw Error('此空间正在登录，请等待登录结束');
+  if(this.rows.length===1)throw Error('至少保留一个空间；如需更换账号，请先添加新空间');
+  this.rows=this.rows.filter(row=>row.id!==id);if(this.active===id)this.active=this.rows[0].id;this.save();return this.active;
  }
  list(){return this.rows.map(row=>({...row,identity:this.identity(row.id)}));}
 }

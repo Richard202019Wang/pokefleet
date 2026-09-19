@@ -1,16 +1,22 @@
 <!doctype html>
 <html lang="zh-CN" data-theme="dark">
 <head>
+
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PokeFleet 仓库中心</title>
   <link rel="stylesheet" href="dashboard.css">
+  <link rel="stylesheet" href="collection.css">
+
+
+
 </head>
 <body>
   <header class="topbar">
     <div><span class="brand">Poke<b>Fleet</b></span><span class="subtitle">仓库中心</span></div>
     <div class="top-actions">
       <span id="capture-state" class="muted">读取状态…</span>
+      <button id="apply-inventory-updates" class="ghost" type="button" title="载入已保存的最新库存，不启动采集">更新显示</button>
       <button id="capture-online">更新当前在线账号</button>
       <button id="capture-stop" class="ghost">停止采集</button>
       <button id="refresh-assets" class="ghost">刷新图片素材</button>
@@ -30,6 +36,7 @@
     <nav>
       <button class="nav active" data-view="accounts">Account Health</button>
       <button class="nav" data-view="finder">Smart Finder</button>
+      <button class="nav" data-view="collection">图鉴与统计</button>
       <button class="nav" data-view="capacity">容量整理</button>
       <button class="nav" data-view="backup">备份与存储</button>
     </nav>
@@ -91,7 +98,9 @@
         <button id="exclude-clear" class="ghost">清空排除名单</button>
       </details>
       <div class="filters finder-filters">
-        <input id="finder-query" type="search" placeholder="宝可梦名称、编号、账号或 Location Card">
+        <input id="finder-query" type="search" placeholder="名称 / 账号 / #150 / 150,384,487 / legendary" aria-label="搜索精灵">
+        <input id="finder-excluded-dex" type="text" placeholder="排除编号，例如 150,384" aria-label="排除图鉴编号">
+        <label><input id="finder-legendary" type="checkbox"> Legendary 传说</label>
         <input id="finder-iv" type="number" min="0" max="100" placeholder="最低 IV">
         <input id="finder-cp" type="number" min="0" placeholder="最低 CP">
         <label><input id="finder-shiny" type="checkbox"> Shiny</label>
@@ -107,6 +116,9 @@
         <label>PvP 联盟 <select id="finder-pvp"><option value="">不限</option><option value="gl">GL · 超级联盟</option><option value="ul">UL · 高级联盟</option><option value="either">GL 或 UL</option></select></label>
         <label>排名前 <input id="finder-pvp-rank" type="number" min="1" step="1" value="100" aria-label="PvP 排名前 N"> 名</label>
         <button id="finder-run">查找</button>
+        <p class="search-help muted">多个编号用逗号、空格或粘贴换行分隔，匹配任一种；#150 精确匹配，单独输入 150 保留模糊搜索。其他筛选须同时满足。Legendary 不含幻之宝可梦和究极异兽。</p>
+        <div id="finder-tags" class="filter-tags" aria-label="当前精灵筛选条件"></div><p id="finder-snapshot-times" class="muted search-help"></p>
+        <div class="saved-search-controls"><select id="finder-saved" aria-label="已保存搜索"><option value="">选择常用搜索</option></select><input id="finder-save-name" placeholder="常用搜索名称" maxlength="60" aria-label="常用搜索名称"><button id="finder-save" type="button">保存条件</button><button id="finder-load" type="button">载入条件</button><button id="finder-delete" type="button">删除条件</button><span id="finder-search-status" role="status"></span></div>
       </div>
       <p class="muted">同类多选匹配任一种，与 Shiny、Shadow、4★ 等条件同时满足。PvP 使用 LPM 返回的 IV 排名，目标可能是进化后的精灵；没有排名的数据不算匹配。</p>
       <p id="assets-state" class="muted" role="status"></p>
@@ -122,6 +134,7 @@
       <div id="pokemon-list" class="pokemon-grid"></div>
     </section>
 
+    <section id="view-collection" class="view" hidden></section>
     <section id="view-capacity" class="view" hidden></section>
     <section id="view-backup" class="view backup" hidden>
       <article class="panel">
@@ -142,9 +155,9 @@
       <article class="panel">
         <h2>Google Drive 备份与恢复</h2>
         <p>保存到你的个人网盘应用备份区；不需要 Bridge，不上传 LPM 密码或 Token。重装后使用同一 Google 账号和 OAuth 客户端，即可恢复库存。备份区不会显示在普通网盘文件列表中。</p>
-        <p><a href="help.html#google" target="_blank">首次配置说明</a></p>
+        <p><a href="/desktop.html" target="_blank">首次配置说明</a></p>
         <label>OAuth 客户端 ID <input id="drive-client" type="text" placeholder="…apps.googleusercontent.com"></label>
-        <p class="muted">配置时复制此重定向地址：<code id="drive-redirect"></code></p>
+        <p class="muted">桌面版自动生成临时回调地址，无需手填：<code id="drive-redirect"></code></p>
         <label><input id="drive-auto" type="checkbox"> 每 5 分钟检查并备份有更新的账号</label>
         <div class="top-actions">
           <button id="drive-save">保存配置</button>
@@ -190,6 +203,7 @@
     <div class="dialog-shell">
       <header class="dialog-toolbar">
         <strong>账号最新仓库</strong>
+        <button id="apply-account-updates" class="ghost" type="button">更新显示</button>
         <button id="dialog-close" class="dialog-close ghost">关闭</button>
       </header>
       <div id="dialog-body" class="dialog-body"></div>

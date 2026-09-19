@@ -1,3 +1,4 @@
+let extraConnections=0;globalThis.pfDesktop={call:async()=>{extraConnections++;throw Error('Unexpected extra connection');}};
 import assert from 'node:assert/strict';
 import * as capture from '../extension/lib/inventory_capture.js';
 import { LpmApi, ApiError } from '../extension/lib/api.js';
@@ -24,7 +25,7 @@ async function setup() {
     if (name === 'syncPokemon') return { data: [{ pokedex_id: 25, pokemon_id: '123' }] };
     return { data: { items: [] } };
   };
-  capture.initInventoryCapture({ api: Object.fromEntries(['getPlayer','syncPokemon','syncInventory'].map(name=>[name,method(name)])),
+  capture.initInventoryCapture({ api: {getToken:()=> 'fixture-token',...Object.fromEntries(['getPlayer','syncPokemon','syncInventory'].map(name=>[name,method(name)]))},
     policy: async () => decision, saveSnapshot: async s => saves.push(s), backup: async()=>true, log:async()=>{} });
 }
 async function queued(ids = [1]) {
@@ -75,5 +76,6 @@ try {
   eq(auth,0,'low-priority API 401 never recovers/replays'); eq(fetchCount,1,'single request only');eq(activities.length,0,'background read is not foreground');
   globalThis.fetch = async()=>({ok:true,json:async()=>({data:{name:'ok'}})});
   await api.getPlayer(1);eq(activities.map(e=>e.active),[true,false],'normal API brackets foreground activity');
+  assert.equal(extraConnections,0,'capture/audit must never open a desktop connection');
   console.log(`inventory capture: ${checks} assertions passed`);
 } finally { await capture.stopInventoryCapture(); Date.now=nativeNow; }

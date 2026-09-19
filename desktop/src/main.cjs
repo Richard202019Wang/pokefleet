@@ -9,16 +9,17 @@ const {DesktopFiles}=require('./files.cjs');
 const {UpdateService,idleForUpdate}=require('./updater.cjs');
 const {DmgUpdater}=require('./dmg-updater.cjs');
 const {stalledReason,restartAllowance}=require('./engine-watchdog.cjs');
+const {LpmBrowser}=require('./lpm-browser.cjs');
 protocol.registerSchemesAsPrivileged([{scheme:'app',privileges:{standard:true,secure:true,supportFetchAPI:true,stream:true}}]);
 const root=path.resolve(__dirname,'..');const PROFILE='primary';
 const coreVersion=JSON.parse(fs.readFileSync(path.join(root,'core','manifest.json'),'utf8')).version;
 const TEST_MODE=!app.isPackaged&&process.env.POKEFLEET_TEST_MODE==='1';
 app.setName('PokeFleet Desktop');
 if(TEST_MODE&&process.env.POKEFLEET_TEST_DATA)app.setPath('userData',process.env.POKEFLEET_TEST_DATA);
-let store,profiles,scheduler,consoleWindow,quitting=false,blocker,oauth,backup,tray,quitBusy=false,closingForCleanup=false,closingForUpdate=false,files,updates,navigation=Promise.resolve(),workspacePage;
+let store,profiles,scheduler,consoleWindow,lpm,quitting=false,blocker,oauth,backup,tray,quitBusy=false,closingForCleanup=false,closingForUpdate=false,files,updates,navigation=Promise.resolve(),workspacePage;
 const inventoryWindows=new Map();
 const contexts=new Map(),pending=new Map(),engines=new Map(),backupTimers=new Map();let sequence=0;
-const selectedGroups=new Map();
+const selectedGroups=new Map(),removingProfiles=new Set(),overviewTargets=new Map();
 const allReady=()=>[...engines.values()].every(entry=>entry.ready);
 const network=new NetworkGateway();
 if(TEST_MODE&&process.env.POKEFLEET_FAKE_API){network.fetcher=require('../test/fake-api.cjs').fetch;}
@@ -35,6 +36,8 @@ function secureWindow(role,page,show=true,profile=profiles.active) {
  const w=new BrowserWindow({width:1400,height:940,minWidth:840,minHeight:600,show,title:'PokeFleet Desktop',
   webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:!TEST_MODE,webSecurity:true,backgroundThrottling:false,partition:'persist:profile-'+PROFILE}});
  contexts.set(w.webContents.id,{profile,role});
+ w.webContents.on('did-start-navigation',(_e,_url,inPlace,isMainFrame)=>{if(w===consoleWindow&&isMainFrame&&!inPlace)lpm?.detach();});
+ w.webContents.on('render-process-gone',()=>{if(w===consoleWindow)lpm?.detach();});
  w.webContents.setWindowOpenHandler(({url})=>{openURL(url,contexts.get(w.webContents.id)?.profile);return {action:'deny'};});
  w.webContents.on('will-navigate',(e,url)=>{if(!url.startsWith(profiles.origin(contexts.get(w.webContents.id).profile)+'/')){e.preventDefault();openURL(url,contexts.get(w.webContents.id).profile);}});
  w.webContents.on('will-redirect',(e,url)=>{if(!url.startsWith(profiles.origin(contexts.get(w.webContents.id).profile)+'/'))e.preventDefault();});
@@ -49,6 +52,7 @@ function openURL(url,profile=profiles.active) {
 function showWorkspace(page='core/popup/popup.html',profile=profiles.active,group=selectedGroups.get(profile)??'default'){
  const run=async()=>{
   profiles.get(profile);
+  if(!engines.has(profile))startEngine(profile);
   const url=new URL(profiles.origin(profile)+'/'+page);
   if(group!=='default')url.searchParams.set('group',group);
   const target=url.href;
@@ -56,7 +60,8 @@ function showWorkspace(page='core/popup/popup.html',profile=profiles.active,grou
    consoleWindow=secureWindow('ui',url.pathname.slice(1)+url.search+url.hash,true,profile);workspacePage=target;
    consoleWindow.on('close',e=>{if(!quitting){e.preventDefault();consoleWindow.hide();}});
   }else if(workspacePage!==target){
-   await consoleWindow.webContents.executeJavaScript('globalThis.pfDesktopBeforeNavigate?.()');
+   if(!removingProfiles.has(contexts.get(consoleWindow.webContents.id)?.profile))await consoleWindow.webContents.executeJavaScript('globalThis.pfDesktopBeforeNavigate?.()');
+   lpm?.detach();
    const owner=consoleWindow.webContents.id;
    await files?.closeOwner(owner);network.abortOwner(owner);
    contexts.set(owner,{profile,role:'ui'});
@@ -81,7 +86,7 @@ function showInventoryWindow(profile){
 }
 function showConsole(){return showWorkspace();}
 function restartEngine(profile,entry,reason){
- if(quitting||closingForUpdate||closingForCleanup||engines.get(profile)!==entry||entry.restarting)return;
+ if(removingProfiles.has(profile)||!profiles.rows.some(r=>r.id===profile)||quitting||closingForUpdate||closingForCleanup||engines.get(profile)!==entry||entry.restarting)return;
  entry.restarting=true;entry.ready=false;scheduler.profiles.delete(profile);failPending(profile);
  const allowance=restartAllowance(entry.restartHistory??[]);entry.restartHistory=allowance.history;
  const owner=entry.window.webContents.id;
@@ -127,10 +132,14 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
   const crypto=TEST_MODE?{encryptString:s=>Buffer.from(s),decryptString:b=>b.toString()}:safeStorage;
   store=new ProfileStore(path.join(app.getPath('userData'),'pokefleet.sqlite'),crypto);
   profiles=new Profiles(store);
+  lpm=new LpmBrowser({electron:require('electron'),store,profiles,getWindow:()=>consoleWindow,
+   notify:(profile,state)=>{if(consoleWindow&&!consoleWindow.isDestroyed()&&contexts.get(consoleWindow.webContents.id)?.profile===profile)consoleWindow.webContents.send('pf:event',{name:'desktop',args:[{type:'lpm',state}]});},
+   testPage:TEST_MODE&&process.env.POKEFLEET_FAKE_LPM==='1'?require('../test/fake-lpm.cjs').page:undefined});
   for(const row of profiles.rows){const id=store.get(row.id,'desktop','selectedGroup').selectedGroup;const catalog=store.get(row.id,'local','pokefleet_groups_v1').pokefleet_groups_v1??[];selectedGroups.set(row.id,catalog.some(g=>g.id===id)?id:'default');}
   oauth=new GoogleOAuth(store,url=>shell.openExternal(url));backup=new LocalBackup(store);
   files=new DesktopFiles(dialog,owner=>profiles.identity(contexts.get(owner)?.profile));
   const portable=await import(pathToFileURL(path.join(root,'core/lib/portable_settings.js')).href);
+  const {projectWorkspace}=await import(pathToFileURL(path.join(root,'core/lib/overview_projection.js')).href);
   const ses=require('electron').session.fromPartition('persist:profile-'+PROFILE);
   ses.setPermissionRequestHandler((wc,permission,cb)=>cb(!!contexts.has(wc.id)&&['clipboard-read','clipboard-sanitized-write','fileSystem','persistent-storage'].includes(permission)));
   await ses.protocol.handle('app',async request=>{
@@ -150,7 +159,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
    for(const profile of engines.keys()){
     const data=store.get(profile,'local');
     const fleets=Object.entries(data).filter(([key])=>key==='pokefleet_fleet'||key.startsWith('pokefleet_fleet_group_')).map(([,value])=>value);
-    for(const fleet of fleets.length?fleets:[null])idleForUpdate({fleet,jobs:data.pokefleet_jobs});
+    for(const fleet of fleets.length?fleets:[null])idleForUpdate({fleet,jobs:data.pokefleet_jobs,training:data.pokefleet_training_v1,trainingSession:data.pokefleet_training_session_v1});
    }
    for(const profile of engines.keys()){
     const capture=await sendEngine({cmd:'getInventoryOverview'},undefined,profile);if(!capture.ok)throw new Error(capture.error||'无法确认库存采集状态');
@@ -180,9 +189,17 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
   updates.on('change',state=>{for(const [id,ctx] of contexts)if(ctx.role==='ui')require('electron').webContents.fromId(id)?.send('pf:event',{name:'desktop',args:[{type:'update',state}]});});
   ipcMain.handle('pf:call',async(e,{method,args={},source})=>{
    const c=verify(e,source),p=c.profile;
+   if(removingProfiles.has(p)&&!['storage.get','engine.heartbeat','engine.progress'].includes(method))throw Error('此空间正在检查删除，请稍后');
    if(method.startsWith('appearance.')){
     if(c.role!=='ui')throw new Error('外观设置仅供界面使用');
-    if(method==='appearance.get')return {mode:store.get('_app','desktop','appearance').appearance??store.get(p,'local','pokefleet_theme').pokefleet_theme??'system'};
+    const interfacePrefs=()=>({density:store.get('_app','desktop','density').density??'comfortable',motion:store.get('_app','desktop','motion').motion??'normal'});
+    if(method==='appearance.preferences'){
+      const values={...interfacePrefs(),...args};if(!['comfortable','compact'].includes(values.density)||!['normal','reduce'].includes(values.motion))throw Error('无效的界面设置');
+      const prefs={density:values.density,motion:values.motion};store.set('_app','desktop',prefs);
+      for(const [id,ctx]of contexts)if(ctx.role==='ui')require('electron').webContents.fromId(id)?.send('pf:event',{name:'desktop',args:[{type:'interface-preferences',...prefs}]});
+      return prefs;
+    }
+    if(method==='appearance.get')return {...interfacePrefs(),mode:store.get('_app','desktop','appearance').appearance??store.get(p,'local','pokefleet_theme').pokefleet_theme??'system'};
     if(method!=='appearance.set'||!['system','light','dark'].includes(args.mode))throw new Error('无效的外观模式');
     store.set('_app','desktop',{appearance:args.mode});
     for(const [id,ctx]of contexts)if(ctx.role==='ui')require('electron').webContents.fromId(id)?.send('pf:event',{name:'desktop',args:[{type:'appearance',mode:args.mode}]});
@@ -199,6 +216,16 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
    }
    if(closingForUpdate&&(method==='fetch'||(c.role==='ui'&&!['desktop.status','platform','storage.get','open'].includes(method))))throw new Error('正在准备安装更新，请稍候。');
 
+   if(method.startsWith('lpm.')){
+    if(c.role!=='ui'||e.sender!==consoleWindow?.webContents)throw new Error('请从主窗口打开 LPM');
+    if(method==='lpm.status')return lpm.state(p);
+    if(method==='lpm.mode')return lpm.mode(p,args.mode);
+    if(method==='lpm.layout')return lpm.layout(p,c.owner,args);
+    if(method==='lpm.action')return lpm.action(p,args.action);
+    if(method==='lpm.auto')return lpm.automatic(p,args.value);
+    throw new Error('Unknown LPM method');
+   }
+
    if(['storage.get','storage.set','storage.remove'].includes(method)){if(!['local','session'].includes(args.area))throw new Error('Invalid storage area');
     const result=c.role==='ui'&&args.area==='local'?scopedStorage(store,p,args.area,c.group,method,args):method==='storage.get'?store.get(p,args.area,args.keys):method==='storage.set'?store.set(p,args.area,args.values):store.remove(p,args.area,args.keys);
     if(method==='storage.set'&&args.area==='local'&&Object.keys(args.values).some(k=>portable.isPortableKey(k))){clearTimeout(backupTimers.get(p));backupTimers.set(p,setTimeout(()=>backup.settings(p,portable.exportPortableSettings(store.get(p,'local'))).catch(()=>{}),2000));}
@@ -208,6 +235,36 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
    if(method.startsWith('profiles.')||method==='groups.select'){
     if(c.role!=='ui')throw new Error('请从左侧工作空间管理账号');
     if(method==='profiles.create'){const row=profiles.create(args.name);startEngine(row.id);return row;}
+    if(method==='profiles.remove'){
+     if(e.sender!==consoleWindow?.webContents)throw Error('请从主窗口管理账号空间');
+     const id=args.id??p,row=profiles.get(id);
+     if(profiles.rows.length<=1)throw Error('至少保留一个空间；请先添加另一个空间再删除');
+     if(removingProfiles.has(id))throw Error('此空间正在处理');
+     const answer=await dialog.showMessageBox(consoleWindow,{type:'warning',buttons:['取消','删除此本地空间'],defaultId:0,cancelId:0,
+      message:'删除「'+row.name+'」？',detail:'绑定账号：'+(profiles.identity(id)||'未登录')+'\n将移除此空间的本机登录、配置、预约和仓库缓存。LPM网站账号及服务端游戏账号不会删除，已导出的备份保留。需要备份时请取消并先导出。'});
+     if(answer.response!==1)return {cancelled:true};
+     removingProfiles.add(id);scheduler.profiles.delete(id);
+     try{
+      const entry=engines.get(id),owners=[...contexts].filter(([,ctx])=>ctx.profile===id).map(([owner])=>owner);
+      const assertIdle=()=>require('./profile_removal.cjs').assertRemovable(store.get(id,'local'),{loginPending:[...profiles.logins.values()].some(r=>r.id===id),requests:[...network.active.keys()].filter(k=>owners.some(o=>k.startsWith(o+':'))).length+[...pending.values()].filter(r=>r.profile===id).length});
+      assertIdle();
+      if(entry?.ready){const result=await sendEngine({cmd:'getInventoryOverview'},undefined,id);if(!result.ok)throw Error('无法确认仓库采集状态，请重试');idleForUpdate({capture:result.data});}
+      assertIdle();
+      if(entry){entry.restarting=true;entry.ready=false;engines.delete(id);network.abortOwner(entry.window.webContents.id);entry.window.destroy();}
+      clearTimeout(backupTimers.get(id));backupTimers.delete(id);
+      await Promise.allSettled([...backup.queues].filter(([key])=>key.startsWith(id+':')).map(([,work])=>work));
+      const inventory=inventoryWindows.get(id);if(inventory&&!inventory.isDestroyed())inventory.destroy();inventoryWindows.delete(id);
+      lpm.remove(id);
+      const fallback=profiles.rows.find(r=>r.id!==id).id;
+      const switchAfter=contexts.get(consoleWindow?.webContents.id)?.profile===id;
+      const ses=require('electron').session;
+      await ses.fromPartition('persist:profile-'+PROFILE).clearStorageData({origin:profiles.origin(id)});
+      await ses.fromPartition('persist:lpm-'+id).clearStorageData();
+      profiles.remove(id);store.deleteProfile(id);selectedGroups.delete(id);
+      if(switchAfter)await showWorkspace('desktop.html',fallback);
+      return {removed:true,id};
+     }finally{removingProfiles.delete(id);if(engines.get(id)?.ready)scheduler.enable(id);}
+    }
     if(method==='profiles.rename')return profiles.rename(p,args.name);
     if(method==='profiles.select')return showWorkspace('core/popup/popup.html',args.id,selectedGroups.get(args.id)??'default');
     if(method==='groups.select'){
@@ -215,6 +272,20 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
      if(!result.ok||!result.data.groups.some(g=>g.id===args.id))throw new Error('分组不存在');
      return showWorkspace('core/popup/popup.html',p,args.id);
     }
+   }
+   if(method.startsWith('overview.')){
+    if(c.role!=='ui')throw Error('总览仅供桌面界面使用');
+    if(method==='overview.read')return {at:Date.now(),spaces:profiles.list().map(row=>projectWorkspace(store.get(row.id,'local'),{...row,ready:!!engines.get(row.id)?.ready}))};
+    if(method==='overview.target'){const target=overviewTargets.get(p);overviewTargets.delete(p);return target??null;}
+    if(method==='overview.navigate'){
+     const profile=String(args.profileId??p),group=String(args.groupId??'default');profiles.get(profile);
+     const catalog=store.get(profile,'local','pokefleet_groups_v1').pokefleet_groups_v1??[];
+     if(group!=='default'&&!catalog.some(g=>g.id===group))throw Error('工作组已被删除，请刷新总览');
+     const target={groupId:group,tab:['run','fleet','jobs'].includes(args.tab)?args.tab:'fleet',pageId:typeof args.pageId==='string'?args.pageId:null,field:/^fleet-[a-z0-9-]+$/.test(args.field??'')?args.field:null,step:['accounts','formation','finish','tasks'].includes(args.step)?args.step:'tasks',taskType:/^[a-z0-9_]+$/.test(args.taskType??'')?args.taskType:null,role:['main','solo','leader','primary','secondary'].includes(args.role)?args.role:null,message:String(args.message??'').slice(0,600),fix:String(args.fix??'').slice(0,600),openQueue:!!args.openQueue};
+     overviewTargets.set(profile,target);await showWorkspace('core/popup/popup.html',profile,group);
+     consoleWindow.webContents.send('pf:event',{name:'desktop',args:[{type:'overview-target'}]});return true;
+    }
+    throw Error('未知总览操作');
    }
    if(method==='platform')return {os:process.platform,arch:process.arch};
    if(method==='engine.heartbeat'||method==='engine.progress'){
@@ -235,8 +306,8 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
     const bodyText=login?(typeof args.body==='string'?args.body:new TextDecoder().decode(args.body)):null;
     const username=login?String(JSON.parse(bodyText||'{}').username??'').trim().toLowerCase():null;
     const finish=login?profiles.reserveLogin(p,username):null;
-    let success=false;
-    try{const r=await network.request(c.owner,c.role,args);success=r.status>=200&&r.status<300&&(!login||!!JSON.parse(new TextDecoder().decode(r.body)).token);return r;}finally{finish?.(success);}
+    let success=false,response;const finishSync=c.role==='engine'?lpm.observe(p,args):()=>{};
+    try{const r=await network.request(c.owner,c.role,args);response=r;success=r.status>=200&&r.status<300&&(!login||!!JSON.parse(new TextDecoder().decode(r.body)).token);return r;}finally{finish?.(success);finishSync(response);}
 
    }
    if(method==='inventory.openWindow'){if(c.role!=='ui')throw new Error('请从工作空间打开仓库');return showInventoryWindow(p);}
@@ -268,7 +339,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
      const r=await dialog.showSaveDialog({title:'导出桌面配置',defaultPath:'PokeFleetSettings.json',filters:[{name:'PokeFleet 配置',extensions:['json']}]});
      if(r.canceled)return false;await atomicJSON(r.filePath,value);return true;}
     const data=store.get(p,'local'),fleets=Object.entries(data).filter(([key])=>key==='pokefleet_fleet'||key.startsWith('pokefleet_fleet_group_')).map(([,value])=>value),jobs=data.pokefleet_jobs??[];
-    if(fleets.some(f=>f&&f.state!=='done'&&!(f.state==='stopped'&&f.teardownDone))||Object.values(jobs).some(j=>['running','waiting'].includes(j.state)))throw new Error('请先停止所有轮换和作业后导入配置');
+    if(fleets.some(f=>f&&f.state!=='done'&&!(f.state==='stopped'&&f.teardownDone))||Object.values(jobs).some(j=>['running','waiting'].includes(j.state))||['running','waiting','queued'].includes(data.pokefleet_training_v1?.state)||data.pokefleet_training_v1?.pending||data.pokefleet_training_session_v1)throw new Error('请先停止所有轮换、培养和作业后导入配置');
     const r=await dialog.showOpenDialog({title:'导入插件/桌面配置',properties:['openFile'],filters:[{name:'PokeFleet 配置',extensions:['json']}]});if(r.canceled)return false;
     const st=await fs.promises.stat(r.filePaths[0]);if(st.size>32*1024*1024)throw new Error('配置文件超过 32MB；库存请从仓库恢复 ZIP');
     const values=portable.importPortableSettings(JSON.parse(await fs.promises.readFile(r.filePaths[0],'utf8')));
@@ -281,14 +352,15 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
   });
   ipcMain.on('pf:response',(e,{id,value})=>{try{const c=verify(e);if(c.role!=='engine')return;const p=pending.get(id);if(p&&p.profile===c.profile){pending.delete(id);clearTimeout(p.timer);p.resolve(value);}}catch{}});
   ipcMain.on('pf:abort',(e,id)=>{try{verify(e);network.abort(e.sender.id,id);}catch{}});
+  ipcMain.on('pf:lpm-interaction',(e,args)=>lpm.interaction(e,args??{}));
   Menu.setApplicationMenu(Menu.buildFromTemplate([{label:'PokeFleet',submenu:[{label:'控制台',click:showConsole},{label:'仓库中心',click:()=>showWorkspace('core/inventory/dashboard.html')},{label:'桌面设置与迁移',click:()=>showWorkspace('desktop.html')},{type:'separator'},{label:'退出…',click:()=>quitSafely()}]},{role:'editMenu'},{role:'viewMenu'},{role:'windowMenu'}]));
   if(!TEST_MODE){tray=new Tray(nativeImage.createFromPath(path.join(root,'core/icons/icon128.png')).resize({width:20,height:20}));tray.setToolTip('PokeFleet Desktop');tray.setContextMenu(Menu.buildFromTemplate([{label:'打开控制台',click:showConsole},{label:'仓库中心',click:()=>showWorkspace('core/inventory/dashboard.html')},{label:'退出…',click:()=>quitSafely()}]));tray.on('double-click',showConsole);}
   for(const row of profiles.rows)if(row.id===PROFILE||row.id===profiles.active||profiles.identity(row.id))startEngine(row.id);await showConsole();updates.start();
-  if(TEST_MODE)global.__pfTest={sendEngine,store,showConsole,profiles,getEngine:(profile=profiles.active)=>engines.get(profile)?.window,getConsole:()=>consoleWindow,
+  if(TEST_MODE)global.__pfTest={sendEngine,store,showConsole,profiles,lpm,getEngine:(profile=profiles.active)=>engines.get(profile)?.window,getConsole:()=>consoleWindow,
     quit:()=>{quitting=true;app.quit();},crash:(profile=profiles.active)=>engines.get(profile).window.webContents.forcefullyCrashRenderer()};
  }).catch(e=>{console.error('PokeFleet startup failed:',e);if(!TEST_MODE)dialog.showErrorBox('PokeFleet 启动失败',e.message);quitting=true;app.quit();});
  app.on('activate',()=>{if(store)showConsole();});
  app.on('window-all-closed',()=>{});
  app.on('before-quit',e=>{if(!quitting){e.preventDefault();void quitSafely();}});
- app.on('will-quit',()=>{updates?.stop();scheduler?.stop();if(blocker!=null)powerSaveBlocker.stop(blocker);store?.close();});
+ app.on('will-quit',()=>{lpm?.close();updates?.stop();scheduler?.stop();if(blocker!=null)powerSaveBlocker.stop(blocker);store?.close();});
 }

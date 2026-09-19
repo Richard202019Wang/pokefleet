@@ -1,3 +1,9 @@
+import {captureTiming,timingReport,timingHistoryRow,runtimeReason} from './run_timing.js';
+import {resolveAccountSelection} from './account_selection.js';
+import {captureRunInsights,runReport,accountDiagnostic,accountDiagnosticFromReport} from './run_insights.js';
+import { normalizeRefill, validateRefill, validateRefillTarget, createRefill, tickRefill, refillSummary, refillKey, settleRefillAfterStop } from './fleet_refill.js';
+import { checkpointInfo, resumeStoppedSnapshot } from './fleet_checkpoint.js';
+import { raidCountPolicy } from './raid_count.js';
 import { recoveryLimits, inspectRecovery } from './session_recovery.js';
 import { resolveRolePresets } from './role_presets.js';
 import { readCleanupCapacity, cleanupTask } from './capacity_cleanup.js';
@@ -24,6 +30,10 @@ import { normalizeCandyConfig, validateCandyConfig } from './fleet_candy.js';
 import { BATTLE_TYPES, normalizeBattleFinish, evaluateBattleBatch, evaluateBattleTail, battleProgressText } from './battle_finish.js';
 import { chooseStampRally, stampTaskIdentity, stampFailureKind } from './stamp_policy.js';
 import { captureFleetTasks, projectFleetAccounts } from './fleet_view.js';
+
+// Shared read pressure across groups in this engine; no account data is shared.
+let stampReadActive = 0, stampReadBackoffUntil = 0;
+const STAMP_READ_GLOBAL_LIMIT = 6;
 
 /** Independent state machines share the API, never caches, alarms or checkpoints. */
 export function createFleet({ stateKey = "pokefleet_fleet" } = {}) {
@@ -208,6 +218,8 @@ const CFG_DEFAULTS = {
    * 关掉则退回普通配置来源（预设/服务端）里写死的那份 config。
    */
   stampAuto: true,
+  stampPollMs: 15_000,
+  stampReadConcurrency: 3,
   /** 'rewarded' = 只做奖励还没领完的（"每周领新的"就是这个）；'all' = 所有没盖满的。 */
   stampScope: 'rewarded',
   /**
@@ -300,12 +312,15 @@ function initFleet(injected) {
 
 let cache; // undefined=未加载；null=无轮换
 let loadPromise = null;
+let admissionControl = null;
+const admissionsPaused = f => admissionControl?.id === f.id ? admissionControl.paused : !!f.admissionsPaused;
 
 async function loadFleet() {
   if (cache !== undefined) return cache;
   if (!loadPromise) {
     loadPromise = (async () => {
-      const got = await chrome.storage.local.get(FLEET_KEY);
+      const got = await chrome.storage.local.get([FLEET_KEY, FLEET_KEY+'_admissions']);
+      admissionControl ??= got[FLEET_KEY+'_admissions'] ?? null;
       const stored = got[FLEET_KEY] ?? null;
       // 扩展更新时，storage 里可能还是 v1.1.0 的运行快照。为旧快照补齐严格模式
       // 字段和批次记账，避免 taskAttempts=undefined 造成一次任务都不尝试。
@@ -334,10 +349,22 @@ async function loadFleet() {
 }
 
 async function saveFleet(fleet) {
+  fleet.admissionsPaused = admissionsPaused(fleet);
+  captureRunInsights(fleet);
+  captureTiming(fleet);
+  const ended=fleet.state==='done'||fleet.state==='error'||fleet.state==='stopped'&&fleet.teardownDone;
+  if(ended&&!fleet.insights.endedAt)fleet.insights.endedAt=Date.now();
+  if(!ended&&fleet.insights.endedAt)delete fleet.insights.endedAt;
   cache = fleet;
   engineProgress(!!advancing);
   deps.onCaptureFleetState?.(fleet);
   await chrome.storage.local.set({ [FLEET_KEY]: fleet });
+  if(ended){try{
+    const report=runReport(fleet),key=FLEET_KEY+'_reports';
+    const stored=await chrome.storage.local.get(key);const history=Array.isArray(stored[key])?stored[key]:[];
+    await chrome.storage.local.set({[key]:[report,...history.filter(r=>r.runId!==fleet.id)].slice(0,3)});
+    const sample=timingHistoryRow(fleet);if(sample){const timingKey=FLEET_KEY+'_timing_history',saved=(await chrome.storage.local.get(timingKey))[timingKey]??[];await chrome.storage.local.set({[timingKey]:[sample,...saved.filter(r=>r.runId!==fleet.id)].slice(0,30)});}
+  }catch(error){await deps.log?.('warn','总结历史保存失败；当前运行结果仍可导出：'+String(error.message??error));}}
   const pf = publicFleet(fleet);
   deps.emit({ evt: 'fleet', fleet: pf });
   // 通知状态总闸：Discord 编辑常驻卡，PushPlus 推送去重后的阶段状态。fire-and-forget。
@@ -416,12 +443,24 @@ function emptyBatch() {
 function publicFleet(fleet) {
   if (!fleet) return null;
   const batchIds = fleet.batch?.ids ?? [];
+  const refill = refillSummary(fleet.refill);
+  if(refill && (fleet.state==='stopped' || fleet.phase==='teardown')) {
+    const cleared=fleet.teardownDone===true;
+    refill.rows=refill.rows.map(row=>({...row,state:cleared?'offline':'stopping',stage:cleared?'offline':'stopping',online:cleared?false:row.online,
+      deadline:null,reason:cleared?'收队已确认；断点保留':'正在收队，等待下线确认'}));
+    if(cleared){refill.running=0;refill.paused=0;}
+  }
   const accountItems = batchIds.map((id) => {
     const ref = accountRef(fleet, id);
     return { id, index: ref.index, label: ref.label, username: ref.username, display: formatAccount(fleet, id) };
   });
   return {
     id: fleet.id,
+    runtimeReason:runtimeReason(fleet),
+    timing:timingReport(fleet),
+    admissionsPaused:admissionsPaused(fleet),
+    runSummary: (()=>{const r=runReport(fleet);return {counts:r.counts,pending:r.pending,truncated:r.truncated,startedAt:r.startedAt,endedAt:r.endedAt};})(),
+    refillRules:fleet.cfg.refill,
     group: fleet.group ? { id: fleet.group.id, name: fleet.group.name, slots: fleet.group.slots } : null,
     state: fleet.state,
     phase: fleet.phase,
@@ -435,13 +474,16 @@ function publicFleet(fleet) {
     batchAttempts: fleet.cfg.batchAttempts ?? STRICT_BATCH_ATTEMPTS,
     accountRange: formatAccountRange(fleet, batchIds),
     taskSummary: taskSummary(fleet.cfg),
-    accountProgress: projectFleetAccounts(fleet),
+    accountProgress: refill ? {rows:refill.rows,onlineCount:refill.rows.filter(row=>row.online).length} : projectFleetAccounts(fleet),
+    refill:refill?{...refill,key:refillKey(fleet),queue:refill.queue.map(r=>({...r,display:formatAccount(fleet,r.cid)}))} : null,
+    executionQueue:refill?null:[...new Set([...(fleet.forcedBatchIds??[]),...(fleet.deferred??[]),...fleet.cfg.poolIds.slice(fleet.cursor)])].map(cid=>({cid,display:formatAccount(fleet,cid),kind:(fleet.forcedBatchIds??[]).includes(cid)?'batchRetry':'pending',attempt:(fleet.forcedBatchIds??[]).includes(cid)?fleet.batchAttempt:1,reason:(fleet.forcedBatchIds??[]).includes(cid)?'整批重试，成员保持同一编队':''})),
     batch: {
       size: fleet.batch.ids.length,
       leaderId: fleet.batch.leaderId,
       leaderDisplay: fleet.batch.leaderId != null ? formatAccount(fleet, fleet.batch.leaderId) : null,
       accounts: accountItems,
       tetheredCount: fleet.batch.tethered.length,
+      relationshipCheck:fleet.batch.relationshipCheck??null,
       taskCount: fleet.batch.taskIds.length,
       activatedCount: fleet.batch.activated.length,
     },
@@ -454,9 +496,10 @@ function publicFleet(fleet) {
       tail: fleet.batch.battleMonitor.tail ?? null,
       rows: fleet.batch.battleMonitor.summary.rows.map(row => ({ ...row, display: formatAccount(fleet, row.cid) })),
     } : null,
-    stampProgress: { followers: Object.values(fleet.batch.stampFollowerChecks ?? {}).flatMap(checks => Object.entries(checks).map(([cid, row]) => ({ ...row, display: formatAccount(fleet, cid) }))), rows:Object.values(fleet.batch.stampRows??{}), mode: fleet.cfg.stampEndMode, issues: unresolvedStampIssues(fleet).map(i => ({ ...i, display: formatAccount(fleet, i.cid) })), done: fleet.batch.stampDone?.length ?? 0, total: Object.keys(fleet.batch.stampPolicies ?? {}).length },
+    stampProgress: { polling: { intervalMs: fleet.cfg.stampPollMs ?? 15000, concurrency: fleet.cfg.stampReadConcurrency ?? 3, pending: fleet.batch.stampLiveRound?.pending?.length ?? 0, nextAt: fleet.batch.stampLiveRound?.nextAt ?? 0, backoffUntil: Math.max(fleet.batch.stampLiveRound?.backoffUntil ?? 0, stampReadBackoffUntil) }, followers: Object.values(fleet.batch.stampFollowerChecks ?? {}).flatMap(checks => Object.entries(checks).map(([cid, row]) => ({ ...row, display: formatAccount(fleet, cid) }))), rows:Object.values(fleet.batch.stampRows??{}), mode: fleet.cfg.stampEndMode, issues: unresolvedStampIssues(fleet).map(i => ({ ...i, display: formatAccount(fleet, i.cid) })), done: fleet.batch.stampDone?.length ?? 0, total: Object.keys(fleet.batch.stampPolicies ?? {}).length },
     accountOrder: fleet.cfg.accountOrder,
     stats: { ...fleet.stats },
+    checkpoint: (() => { const cp = checkpointInfo(fleet); return cp ? { ...cp, nextRange: formatAccountRange(fleet, cp.nextIds) } : null; })(),
     canResume: fleet.state === 'error' && fleet.authHalt === true,
     stopCleanup: fleet.state === 'stopped' ? {
       done: fleet.teardownDone === true,
@@ -481,6 +524,7 @@ async function getPublicFleet() {
 
 /** 离线测试隔离：正式运行不会调用。 */
 function resetFleetCacheForTests() {
+  admissionControl = null;
   cache = undefined;
   loadPromise = null;
   advancing = null;
@@ -651,6 +695,7 @@ function taskSummary(cfg) {
 function normalizeCfg(raw) {
   const cfg = { ...CFG_DEFAULTS, ...(raw ?? {}) };
   cfg.battleFinish = normalizeBattleFinish(raw?.battleFinish);
+  cfg.refill = normalizeRefill(raw?.refill);
   cfg.inventoryOnly = raw?.inventoryOnly === true;
   cfg.capacityCandy = raw?.capacityCandy === true;
   cfg.capacityCleanup = raw?.capacityCleanup ?? null;
@@ -747,7 +792,7 @@ function normalizeCfg(raw) {
   });
   cfg.batchSize = clampInt(cfg.batchSize, 1, 100, CFG_DEFAULTS.batchSize);
   cfg.reserve = clampInt(cfg.reserve, 0, 50, CFG_DEFAULTS.reserve);
-  cfg.soakMs = clampInt(cfg.soakMs, 30_000, 86_400_000, CFG_DEFAULTS.soakMs);
+  cfg.soakMs = clampInt(cfg.soakMs, 6_000, 86_400_000, CFG_DEFAULTS.soakMs);
   cfg.loops = clampInt(cfg.loops, 1, 999, CFG_DEFAULTS.loops);
   cfg.batchGapMs = clampInt(cfg.batchGapMs, 0, 86_400_000, CFG_DEFAULTS.batchGapMs);
   cfg.skipCooldownMs = clampInt(cfg.skipCooldownMs, 0, 86_400_000, CFG_DEFAULTS.skipCooldownMs);
@@ -768,6 +813,8 @@ function normalizeCfg(raw) {
   const recoveryTimes = recoveryLimits(cfg);
   cfg.recoveryIdleMs = recoveryTimes.idleMs; cfg.recoveryTotalMs = recoveryTimes.totalMs;
   cfg.earlyExit = Boolean(cfg.earlyExit);
+  cfg.stampPollMs = clampInt(cfg.stampPollMs, 100, 300_000, CFG_DEFAULTS.stampPollMs);
+  cfg.stampReadConcurrency = clampInt(cfg.stampReadConcurrency, 1, 6, CFG_DEFAULTS.stampReadConcurrency);
   cfg.stampAuto = Boolean(cfg.stampAuto);
   cfg.stampCatchOnlyShiny = Boolean(cfg.stampCatchOnlyShiny);
   cfg.stampSendNotification = cfg.stampSendNotification === true;
@@ -810,12 +857,17 @@ async function prepareCfg(rawCfg, creds, protectedSet, pageName = '', configCach
   const prefix = pageName ? `共生任务页「${pageName}」：` : '';
   if (cfg.configSource === 'bundle' && cfg.taskTypes.some(t => !cfg.bundleConfigs[t])) throw new Error(`${prefix}任务 Bundle 缺少配置`);
   if (cfg.capacityCleanup && (cfg.taskTypes.length !== 1 || cfg.taskTypes[0] !== cleanupTask(cfg.capacityCleanup.filters?.kind)
-      || cfg.configSource !== 'bundle' || cfg.tether || cfg.soloEnabled || cfg.anchorIds.length || cfg.candy.enabled || cfg.coordEnabled || cfg.onboardEnabled || cfg.specialResearchEnabled)) throw new Error('容量清理必须独立执行且只包含对应清理任务');
+      || cfg.configSource !== 'bundle' || cfg.soloEnabled || cfg.anchorIds.length || cfg.candy.enabled || cfg.coordEnabled || cfg.onboardEnabled || cfg.specialResearchEnabled)) throw new Error('容量清理必须独立执行且只包含对应清理任务');
+  if (cfg.capacityCandy && (cfg.tether || cfg.soloEnabled || cfg.anchorIds.length || cfg.taskTypes.length)) throw new Error('糖果整理必须逐账号独立处理，不使用车头或其他任务');
   validateCandyConfig(cfg.candy);
+  validateRefill(cfg);
+  cfg.battleFinish.raidCountEnabled = raidCountPolicy(cfg);
+  if (cfg.battleFinish.raidCountEnabled) Object.assign(cfg.battleFinish, { mode: 'status', waitForBattle: true });
   if (cfg.inventoryOnly) cfg.battleFinish.mode = 'timer';
   if (cfg.battleFinish.mode === 'status') {
     const crewTypes = cfg.tether && cfg.leaderPlanEnabled ? cfg.leaderTaskTypes : cfg.taskTypes;
     const types = new Set([...crewTypes, ...(cfg.soloEnabled ? soloTypesOf(cfg) : [])].filter(t => BATTLE_TYPES.has(t)));
+    if (cfg.battleFinish.raidCountEnabled && (types.size !== 1 || !types.has('raider'))) throw new Error(`${prefix}团战场次判定只适用于 Raid；请为小号选择团战，或关闭独立场次判定`);
     if (types.size === 0 && hasStampWork(cfg)) cfg.battleFinish.mode = 'timer';
     if (cfg.battleFinish.mode === 'status' && types.size !== 1) throw new Error(`${prefix}战斗状态模式需要小号执行 Raid 或 Max Battle 中的一种；其他任务请使用原始 Timer 模式`);
   }
@@ -902,12 +954,24 @@ async function prepareCfg(rawCfg, creds, protectedSet, pageName = '', configCach
     }
   }
 
+  if(cfg.accountSelection){const matched=resolveAccountSelection(cfg.accountSelection,creds,[...protectedSet]);cfg.poolIds=matched.ids;cfg.accountSelection={...cfg.accountSelection,expected:matched.rows.filter(r=>['matched','duplicate'].includes(r.status)).map(({name,id})=>({name,id}))};}
   let poolIds = cfg.poolIds.length ? cfg.poolIds.slice() : creds.map((c) => c.id);
   poolIds = poolIds.filter((id) => !protectedSet.has(id) && !cfg.anchorIds.includes(id));
   if (!poolIds.length) throw new Error(`${prefix}账号池为空（保留账号与打团大号已剔除）`);
   // Apply once while preparing a new run. The persisted pool is the frozen order.
   if (cfg.accountOrder === 'reverse') poolIds.reverse();
   cfg.poolIds = poolIds;
+
+  // Count completion requires an explicit target for every selected account.
+  // Validate all local assignments before any startup cleanup or login occurs.
+  if(cfg.refill.enabled&&cfg.refill.completion!=='task'){
+    const type=cfg.taskTypes[0];
+    const rows=await resolveWithPage(cfg,poolIds,type,refillConfigOptions(cfg,type));
+    if(rows.length!==poolIds.length)throw Error(prefix+'无法解析全部补位账号的任务配置');
+    for(const row of rows){
+      try{validateRefillTarget(cfg,row.config,row.id);}catch(error){error.message=prefix+error.message;throw error;}
+    }
+  }
 
   // configSource='server' 时 config 传 null，完全依赖服务端已存的那份全局配置。
   // 服务端没存过就会被拒：实测 routing 回 409 TASK_ERROR
@@ -1022,6 +1086,7 @@ async function beginFleet(rawCfg, epoch) {
   }
   const fleet = {
     id: fleetId,
+    reservationId:String(rawCfg?._reservationId??'')||null,
     group: group ?? null,
     state: 'running',
     phase: 'connect',
@@ -1073,10 +1138,55 @@ async function beginFleet(rawCfg, epoch) {
 }
 
 /** Token 失效后的显式断点恢复：完全复用已冻结的账号池与共生页，不重新读取界面。 */
-async function resumeFleet() {
+let stoppedResuming = null;
+function resumeFleet(options = {}) {
+  if (!options.mode) return resumeAuthFleet();
+  if (stoppedResuming) return stoppedResuming;
+  stoppedResuming = resumeStoppedFleet(options).finally(() => { stoppedResuming = null; });
+  return stoppedResuming;
+}
+
+async function resumeStoppedFleet(options) {
   const epoch = stopEpoch;
   await deps.restoreToken();
   const prev = await loadFleet();
+  if(prev?.preempted)throw Error('此任务已被预约抢断，不能恢复；请明确创建新任务');
+  if (prev?.lastManualResume?.key === options.key && prev.lastManualResume.mode === options.mode) return { fleetId:prev.id, resumed:true };
+  let next = resumeStoppedSnapshot(prev, options);
+  const group = await deps.prepareGroup?.({cfg:prev.cfg, symbiosis:prev.symbiosis});
+  if (group) next = { ...next, group };
+  if (epoch !== stopEpoch) { deps.endGroupAdmission?.(); throw new Error('恢复期间已停止'); }
+  let acquired = false;
+  try {
+    await deps.acquireOperation?.({ owner:fleetOperationOwner(prev), kind:'fleet', label:'编队轮换（停止断点恢复）' });
+    acquired = true;
+    await deps.checkGroupCapacity?.(next);
+    const beforeCleanup = await loadFleet();
+    if (beforeCleanup?.state !== 'stopped' || checkpointInfo(beforeCleanup)?.key !== options.key) throw new Error('断点已变化');
+    const cleanup = await runTeardown(prev);
+    if (!cleanup.verified || cleanup.leaked) throw new Error('无法确认本批清场，保留断点；请完成收队后重试');
+    const current = await loadFleet();
+    if (epoch !== stopEpoch || current?.state !== 'stopped' || checkpointInfo(current)?.key !== options.key) throw new Error('恢复期间已停止或断点改变');
+    admissionControl = {id:next.id,paused:false};
+    await chrome.storage.local.set({[FLEET_KEY+'_admissions']:admissionControl});
+    await saveFleet(next);
+    deps.endGroupAdmission?.();
+    await chrome.alarms.create(FLEET_ALARM, { when:Date.now() + NEXT_PHASE_MS, persistAcrossSessions:true });
+    await deps.log(options.allowSkip ? 'warn' : 'info', next.message + '；使用冻结账号、任务页和预设');
+    return { fleetId:next.id, resumed:true };
+  } catch (error) {
+    deps.endGroupAdmission?.();
+    const current = await loadFleet();
+    if (acquired && current?.state === 'stopped' && current.teardownDone) await deps.releaseOperation?.(fleetOperationOwner(prev));
+    throw error;
+  }
+}
+
+async function resumeAuthFleet() {
+  const epoch = stopEpoch;
+  await deps.restoreToken();
+  const prev = await loadFleet();
+  if(prev?.preempted)throw Error('被预约抢断的任务不自动恢复');
   if (!prev || prev.state !== 'error' || !prev.authHalt) throw new Error('没有可恢复的登录失效断点');
   await deps.acquireOperation?.({ owner: fleetOperationOwner(prev), kind: 'fleet', label: '编队轮换（断点恢复）' });
   if (epoch !== stopEpoch) throw new Error('恢复期间已收到停止请求');
@@ -1104,7 +1214,7 @@ async function getRawFleet() {
   return loadFleet();
 }
 
-async function stopFleet({ waitForCleanup = true } = {}) {
+async function stopFleet({ waitForCleanup = true, preemptName=null } = {}) {
   stopEpoch++;
   // ① 第一时间举旗。在飞的 phase 会在下一个 await 边界看到它并立刻退出，
   //    而不是把 206 秒的收队退避或 9 分钟的坐标巡游跑完。
@@ -1130,6 +1240,7 @@ async function stopFleet({ waitForCleanup = true } = {}) {
     // 再被下一轮的严格清场捡回来（用户实测已复现）。
     stopRequested = false;
   }
+  if(preemptName){const current=await loadFleet();if(current){current.preempted={by:preemptName,at:Date.now()};await saveFleet(current);await deps.log('warn',`被预约「${preemptName}」抢断：原任务未完成部分仅记录，不自动恢复`);deps.pushSummary?.('warn','预约抢断，原任务未完成',`新预约：${preemptName}；原任务进度 ${current.cursor??0}/${current.cfg.poolIds.length}，共生页 ${(current.symbiosis?.pageIndex??0)+1}；当前批和剩余账号不自动补跑。`);}}
   return doStopFleet({ waitForCleanup });
 }
 
@@ -1148,6 +1259,7 @@ async function doStopFleet({ waitForCleanup = true } = {}) {
     ...fleet,
     state: 'stopped',
     teardownDone: false,
+    stoppedAt: fleet.stoppedAt ?? Date.now(),
     message: '停止请求已接收：后台正在清理任务与会话…',
     stopCleanupAttempt: fleet.stopCleanupAttempt ?? 0,
     stopLastError: '',
@@ -1187,7 +1299,7 @@ async function runFinalizeStop(fleet) {
     const message = '已停止：本批账号已全部下线（保留账号与互动大号除外）';
     await chrome.alarms.clear(FLEET_ALARM);
     await saveFleet({
-      ...fleet,
+      ...settleRefillAfterStop(fleet),
       state: 'stopped',
       teardownDone: true,
       message,
@@ -1437,6 +1549,7 @@ async function runAdvance() {
         case 'tether': await phaseTether(fleet); break;
         case 'dispatch': await phaseDispatch(fleet); break;
         case 'soak': await phaseSoak(fleet); break;
+        case 'refill': await phaseRefill(fleet); break;
         case 'teardown': await phaseTeardown(fleet); break;
         case 'gap': await phaseGap(fleet); break;
         default: throw new Error(`未知 phase：${fleet.phase}`);
@@ -1459,10 +1572,14 @@ async function runAdvance() {
       if (!after || after.id !== fleet.id || TERMINAL.has(after.state)) return;
       // waiting = 要等挂机 / 批间隔，alarm 已排好，别占着 SW 空转
       if (after.state !== 'running') return;
-      if (Date.now() >= chainUntil) return;
       // Candy checkpoints each account, not each logical phase. Do not spend the
       // 12-phase chain budget on a 20-account batch; keep the existing time cap.
       if (fleet.phase === 'candy' && after.phase === 'candy') step -= 1;
+      if (Date.now() >= chainUntil || step + 1 >= MAX_CHAINED_PHASES) {
+        // Normal yielding must not wait for the crash-recovery safety alarm.
+        await transition(after.id,{...after,state:'running'},Date.now()+NEXT_PHASE_MS);
+        return;
+      }
     }
   } catch (err) {
     // 停止请求不是错误：安静退出，别把轮换标成 error（那样收队会走错分支）
@@ -1486,8 +1603,25 @@ async function recoverBatchSessions(fleet) {
   let checked;
   try {checked=inspectRecovery(fleet.sessionRecovery,{ids,followers,leaderId:fleet.batch.leaderId,sessions:status.sessions,now,cfg:fleet.cfg});}
   catch(error){error.recoveryTemporary=true;throw error;}
+  // Members we explicitly reactivated still need the original tether established.
+  if(fleet.sessionRecovery){const restored=(checked.unknown??[]).filter(id=>(checked.state.attempts['online:'+id]??0)>0);checked.untethered.push(...restored);checked.unknown=checked.unknown.filter(id=>!restored.includes(id));}
   fleet.sessionCheckedAt=now;
   fleet.batch.sessionSnapshot={at:now,ids:checked.online.map(Number)};
+  fleet.batch.relationshipCheck={at:now,unknown:checked.unknown??[],mismatch:checked.untethered};
+  if(!fleet.sessionRecovery&&!checked.missing.length&&!checked.untethered.length&&checked.unknown?.length){fleet.batch.relationshipFailures={};return await commitIfActive(fleet.id,fleet);}
+  // Explicit repeated mismatch repairs only the affected follower; no leader stop.
+  if(!fleet.sessionRecovery&&!checked.missing.length&&checked.untethered.length&&checked.online.includes(Number(fleet.batch.leaderId))){
+    const checks=fleet.batch.relationshipFailures??={};
+    for(const cid of checked.untethered){const row=checks[cid]??={firstAt:now,count:0,attempts:0};row.count++;
+      if(row.count>=2&&row.attempts<3&&now-(row.lastAttempt??0)>=15000){
+        row.attempts++;row.lastAttempt=now;
+        if(!(await commitIfActive(fleet.id,fleet)))return false;abortIfStopping();
+        try{await deps.api.tether(fleet.batch.leaderId,cid);await deps.log('warn',`仅修复跟随 ${formatAccount(fleet,cid)}；保留车头任务和原时间上限`);}catch(error){if(deps.classifyFailure(error).kind==='auth')throw error;row.error=error.message;}
+      }
+    }
+    return await commitIfActive(fleet.id,fleet);
+  }
+  if(!checked.untethered.length)fleet.batch.relationshipFailures={};
   if (checked.complete) {
     if (fleet.sessionRecovery) {
       // Re-read the task ledger. Missing IDs are unknown, never an invitation to duplicate a write.
@@ -1568,14 +1702,14 @@ async function handleFleetError(err) {
         maintenanceHalt: true,
         serviceRetryAttempt: attempt,
         serviceRetryAt: retryAt,
-        message: `站点更新或服务暂不可用，${Math.round(retryMs / 1000)}s 后自动恢复（第 ${attempt} 次）：${msg}`,
+        message: `${err?.status===503||/maintenance|维护|更新中/i.test(msg)?'站点维护或服务不可用':'网络或状态读取异常'}，${Math.round(retryMs / 1000)}s 后自动恢复（第 ${attempt} 次）：${msg}`,
       });
       await chrome.alarms.create(FLEET_ALARM, { when: retryAt, persistAcrossSessions: true });
-      await deps.log('warn',
-        `⏸ 站点更新/服务异常，已冻结 phase=${fleet.phase}、cursor=${fleet.cursor}；`
+      if(attempt===1||attempt%5===0)await deps.log('warn',
+        `⏸ 网络/服务读取异常，已冻结 phase=${fleet.phase}、cursor=${fleet.cursor}；`
         + `${Math.round(retryMs / 1000)}s 后自动重试（第 ${attempt} 次）：${msg}`);
       if (attempt === 1) {
-        deps.pushSummary?.('warn', '站点更新：轮换已自动暂停',
+        deps.pushSummary?.('warn', '连接异常：轮换等待恢复',
           '当前断点和账号批次已保留；接口恢复后会自动从原阶段继续，无需手动重新开始。');
       }
       return;
@@ -1756,7 +1890,109 @@ async function failCurrentBatch(fleet, reason, { retry = true } = {}) {
  *  ③ 整批传输层失败走熔断退避，cursor 不推进、不记 quarantine。旧版会几秒内把整个池
  *     烧穿（433 个号、378 次失败），而故障跟哪个号毫无关系。
  */
+function refillConfigOptions(cfg,type){
+  return cfg.configSource==='bundle'?{config:cfg.bundleConfigs[type],useAssignments:false}
+    :cfg.configSource==='preset'?{presetId:cfg.presetIds[type],useAssignments:false}:cfg.configSource==='assigned'?{}:{useAssignments:false};
+}
+async function phaseRefill(fleet) {
+  const cfg=fleet.cfg;
+  let writes=Promise.resolve();
+  const persist=value=>{
+    const snapshot=structuredClone(value);
+    const next=writes.then(async()=>{if(!(await commitIfActive(fleet.id,snapshot)))throw new StopRequested();});
+    writes=next.catch(()=>{});return next;
+  };
+  const config=async(cid,type)=>{
+    const opts=refillConfigOptions(cfg,type);
+    const rows=await resolveWithPage(cfg,[cid],type,opts);
+    if(rows.length!==1)throw Error('无法解析此账号的战斗预设');return rows[0].config??null;
+  };
+  const assertActive=async()=>{abortIfStopping();const cur=await loadFleet();if(cur?.id!==fleet.id||TERMINAL.has(cur.state)||cur.phase!=='refill')throw new StopRequested();};
+  const mutate=fn=>async(...args)=>{await assertActive();return fn(...args);};
+  const tick=()=>tickRefill(fleet,{now:Date.now,save:persist,assertActive,
+    admissionsPaused:()=>admissionsPaused(fleet),reference:cid=>accountRef(fleet,cid),
+    getPlayer:cid=>deps.api.getPlayer(cid,{timeoutMs:10000}),
+    onboard:mutate((cid,team,nickname)=>deps.api.onboard(cid,team,nickname,{timeoutMs:10000})),
+    read:async()=>{await deps.checkGroupCapacity?.(fleet);const [sessions,tasks]=await Promise.all([deps.api.sessionStatus({timeoutMs:10000}),deps.api.listTasks({timeoutMs:10000})]);return {sessions,tasks};},
+    protectedIds:()=>keep.protectedIds(),allowed:()=>timewin.checkWindow(cfg).allowed,config,
+    activate:mutate(cid=>deps.api.activate(cid)),create:mutate((cid,type,config)=>deps.api.createTask(cid,type,config)),
+    stopTask:mutate(tid=>deps.api.stopTask(tid,{timeoutMs:10000})),untether:mutate(cid=>deps.api.untether(cid,{timeoutMs:10000})),deactivate:mutate(cid=>deps.api.deactivate(cid,{timeoutMs:10000})),
+    auth:error=>{if(error instanceof StopRequested||error instanceof AuthHalt)throw error;if(deps.classifyFailure(error).kind==='auth')throw new AuthHalt(error.message);},
+    uncertain:error=>{const info=deps.classifyFailure(error);return !!(info.infra||info.temporary||error.transport);},
+    capture:cid=>{const ref=accountRef(fleet,cid);void deps.queueInventoryCapture?.([{id:cid,label:ref.label,auth_username:ref.username}], 'fleet-running',{fleetId:fleet.id,batchNo:fleet.batchNo}).catch(()=>{});},
+    log:deps.log,name:cid=>formatAccount(fleet,cid)});
+  const result=await(deps.withSession?deps.withSession(tick):tick());
+  await writes;
+  if(result.done){
+    const summary=refillSummary(fleet.refill);
+    await deps.log(summary.failed?'warn':'info',`本页独立补位结束：完成 ${summary.completed}，未完成 ${summary.failed}；全部位置已确认下线`);
+    fleet.batch={...emptyBatch(),accounted:true,completionVerified:!summary.failed,cleanupSnapshot:{ids:[],at:Date.now()}};
+    fleet.stats.batches++;
+    await transition(fleet.id,{...fleet,phase:'gap',state:'running',message:'独立补位页已清场，准备下一页'});
+  }else await transition(fleet.id,{...fleet,state:'waiting'},Date.now()+result.wait);
+}
+
+async function controlRefill({key,action,cid}={}) {
+  const cur=await loadFleet();
+  if(!cur?.refill||cur.phase!=='refill'||TERMINAL.has(cur.state)||key!==refillKey(cur))throw Error('运行页已变化，请刷新后重试');
+  // Wait for the current tick before editing its persisted job state.
+  if(advancing)await advancing;
+  const fleet=await loadFleet();
+  if(stopRequested||fleet?.id!==cur.id||fleet.phase!=='refill'||TERMINAL.has(fleet.state)||key!==refillKey(fleet))throw Error('运行状态已变化');
+  if(action==='page'&&fleet.refill.awaitingPage){fleet.refill.pageAccepted=true;fleet.refill.awaitingPage=false;}
+  else if(action==='cleanup'){
+    const job=fleet.refill.active[Number(cid)];if(!job||job.stage!=='paused')throw Error('此位置已不在暂停状态');
+    Object.assign(job,{stage:'stopping',outcome:job.outcome||job.expiredOutcome||'timeout',cleanupTries:0,nextAt:Date.now(),reason:'已请求重新收队，确认下线后补位'});
+  }else if(action==='cancelRetry'){
+    const id=Number(cid);if(!fleet.refill.retry.includes(id))throw Error('此号已不在待重试队列，请刷新');
+    fleet.refill.retry=fleet.refill.retry.filter(n=>n!==id);fleet.refill.cancelledRetries=[...new Set([...(fleet.refill.cancelledRetries??[]),id])];
+    await deps.log('info',`${formatAccount(fleet,id)}：已取消本页待重试`);
+  }else throw Error('不支持的补位操作');
+  await transition(fleet.id,{...fleet,state:'waiting'},Date.now()+1000);return {ok:true};
+}
+
+async function controlRun({id,action,cid}={}) {
+  if(action==='pauseAdmissions'||action==='resumeAdmissions') {
+    const f=await loadFleet();
+    if(!f||f.id!==id||stopRequested||TERMINAL.has(f.state))throw Error('运行已经变化，请刷新');
+    const intent={id,paused:action==='pauseAdmissions'};
+    admissionControl=intent;
+    // A separate key prevents an in-flight phase checkpoint from losing intent.
+    await chrome.storage.local.set({[FLEET_KEY+'_admissions']:intent});
+    if(cache?.id===id)cache.admissionsPaused=admissionsPaused(cache);
+    deps.emit({evt:'fleet',fleet:publicFleet(cache)});
+    if(!advancing)await chrome.alarms.create(FLEET_ALARM,{when:Date.now()+1000,persistAcrossSessions:true});
+    return {ok:true,admissionsPaused:intent.paused};
+  }
+  if(advancing)await advancing;
+  const f=await loadFleet();if(!f||f.id!==id||stopRequested||TERMINAL.has(f.state))throw Error('运行已经变化，请刷新');
+  if(action==='pauseAdmissions'||action==='resumeAdmissions')f.admissionsPaused=action==='pauseAdmissions';
+  else if(action==='recheck'){
+    f.sessionCheckedAt=0;
+  }else if(action==='repairFollower'){
+    const target=Number(cid);if(!f.batch.tethered.includes(target)||target===Number(f.batch.leaderId)||(await keep.protectedIds()).has(target))throw Error('只能修复当前批次的非保留跟随账号');
+    const repair=async()=>{const status=await deps.api.sessionStatus();const row=status?.sessions?.find(r=>Number(r.credential_id)===target);
+      if(!row||!Object.hasOwn(row,'tethered_to'))throw Error('尚未读到明确编队关系，未发送修改指令');
+      const current=await loadFleet();if(current?.id!==id||TERMINAL.has(current.state))throw Error('任务已经变化');abortIfStopping();
+      if(Number(row.tethered_to)!==Number(f.batch.leaderId))await deps.api.tether(f.batch.leaderId,target);
+    };await(deps.withSession?deps.withSession(repair):repair());f.sessionCheckedAt=0;
+    await deps.log('info',`${formatAccount(f,target)}：已请求仅修复此号跟随，等待读回复核`);
+  }else if(action==='endAccount'){
+    if(!f.refill||f.phase!=='refill')throw Error('逐号收队仅用于独立补位；编队请使用整组收队');
+    if((await keep.protectedIds()).has(Number(cid)))throw Error('保留账号不能下线');
+    const j=f.refill.active[Number(cid)];if(!j)throw Error('此账号已离开当前位置');
+    f.refill.cancelledRetries=[...new Set([...(f.refill.cancelledRetries??[]),Number(cid)])];
+    Object.assign(j,{stage:'stopping',outcome:'stopped',outcomeReason:'用户结束此号，本页不重试',reason:'等待收队',cleanupTries:0,nextAt:Date.now()});
+  }else throw Error('不支持的运行操作');
+  await transition(f.id,{...f,state:'waiting'},Date.now()+1000);return {ok:true};
+}
+async function getAccountDiagnostic({id,cid}={}){const f=await loadFleet();if(f?.id===id)return accountDiagnostic(f,cid);const key=FLEET_KEY+'_reports';const data=await chrome.storage.local.get(key);const report=(data[key]??[]).find(r=>r.runId===id);if(!report)throw Error('该次运行已超过历史保留范围');return accountDiagnosticFromReport(report,cid);}
+async function getRunReports(){const f=await loadFleet();const key=FLEET_KEY+'_reports';const stored=await chrome.storage.local.get(key);return {current:runReport(f),history:stored[key]??[]};}
+
 async function phaseConnect(fleet) {
+  if(admissionsPaused(fleet)){await transition(fleet.id,{...fleet,state:'waiting',message:'已暂停上新号；点击继续上号恢复'},Date.now()+5000);return;}
+  const continuingLogin=!!fleet.loginResume;
+  if(continuingLogin)fleet={...fleet,cursor:fleet.loginResume.cursor,deferred:fleet.loginResume.deferred,forcedBatchIds:fleet.loginResume.ids};
   const cfg = fleet.cfg;
 
   // ——— 执行时段闸门 ———
@@ -1816,7 +2052,7 @@ async function phaseConnect(fleet) {
   await deps.checkGroupCapacity?.(fleet);
   let status = await deps.api.sessionStatus();
   const owned = fleet.group ? new Set(fleet.group.ownedIds.map(Number)) : null;
-  const owns = id => !owned || owned.has(Number(id));
+  const owns = id => cfg.capacityCandy || cfg.capacityCleanup || !owned || owned.has(Number(id));
   const readMaxSessions = (snapshot) => {
     const value = Math.floor(Number(snapshot?.max_sessions));
     return Number.isFinite(value) && value >= 1 ? value : 22;
@@ -1831,7 +2067,8 @@ async function phaseConnect(fleet) {
   // 与 3.16.21 一样，每批前清掉全部未保留账号，而不只清当前账号池。
   {
     const onlineNow = new Set((status?.sessions ?? []).map((s) => s.credential_id));
-    const orphans = [...onlineNow].filter((id) => !offLimits.has(id) && owns(id));
+    const heldLogins = new Set(fleet.loginResume?.ids ?? []);
+    const orphans = [...onlineNow].filter((id) => !offLimits.has(id) && owns(id) && !heldLogins.has(id));
     if (orphans.length) {
       await deps.log('warn', `连接前严格清场（清理上一批残留）：${orphans.length} 个未保留账号仍在线，正在下线：${formatAccounts(fleet, orphans)}`);
       await mapConcurrent(orphans, 6, async (id) => {
@@ -1842,6 +2079,8 @@ async function phaseConnect(fleet) {
             .map((t) => t.id);
           for (const tid of mine) await deps.api.stopTask(tid).catch(() => {});
           if (mine.length) await delay(1500);
+          const session = status.sessions.find(s => Number(s.credential_id) === Number(id));
+          if (session?.tethered_to != null) await deps.api.untether(id);
           await deps.api.deactivate(id);
         } catch { /* 清不掉就算了，下面的容量计算会如实反映 */ }
       });
@@ -1849,7 +2088,7 @@ async function phaseConnect(fleet) {
       maxSessions = readMaxSessions(status);
       const left = (status?.sessions ?? [])
         .map((s) => s.credential_id)
-        .filter((id) => !offLimits.has(id) && owns(id));
+        .filter((id) => !offLimits.has(id) && owns(id) && !heldLogins.has(id));
       if (!left.length && fleet.cleanupAttempt) {
         fleet = { ...fleet, cleanupAttempt: 0 }; // 清干净了，计数归零
       }
@@ -1898,6 +2137,12 @@ async function phaseConnect(fleet) {
     }
   }
 
+  if(cfg.refill.enabled){
+    const refill=fleet.refill??createRefill(cfg);
+    await transition(fleet.id,{...fleet,refill,batch:emptyBatch(),batchNo:fleet.batchNo+1,phase:'refill',soakUntil:null,soakClock:null,state:'running',message:'准备独立账号补位'});
+    return;
+  }
+
   const sessions = new Map((status?.sessions ?? []).map((s) => [s.credential_id, s]));
   // 智能批量不能只看“现在在线多少”。保留号/互动大号即使此刻离线，后面也必须
   // 补上线或创建任务，必须现在就给它留槽。否则工具号会先吃满 max_sessions，
@@ -1937,7 +2182,7 @@ async function phaseConnect(fleet) {
       return;
     }
   }
-  const deferred = [];
+  const deferred = continuingLogin ? [...(fleet.deferred ?? [])] : [];
   const quarantine = { ...fleet.quarantine };
   const backlog = retryingBatch ? [] : [...fleet.deferred];
   let cursor = fleet.cursor;
@@ -2007,7 +2252,7 @@ async function phaseConnect(fleet) {
   const pre = {
     ...fleet,
     batchNo: retryingBatch ? fleet.batchNo : fleet.batchNo + 1,
-    sessionRecovery: null, sessionCheckedAt: 0, batch: { ...emptyBatch(), ids: candidates },
+    sessionRecovery: null, sessionCheckedAt: 0, batch: { ...emptyBatch(), ids: candidates, selectionAfter: { cursor, deferred } },
     state: 'running',
     message: `第 ${retryingBatch ? fleet.batchNo : fleet.batchNo + 1} 批${retryingBatch ? `整体重试 ${fleet.batchAttempt}/${cfg.batchAttempts}` : ''}：上号中（${candidates.length} 个，并发 ${activateConcurrency}）`,
   };
@@ -2022,10 +2267,12 @@ async function phaseConnect(fleet) {
   const toActivate = candidates.filter((id) => !sessions.has(id));
 
   const activated = [...alreadyOnline];
+  const admissionDeferred=[];
   const rateLimited = [];
   const netFailed = [];
   const stats = { ...fleet.stats };
-  const results = await mapConcurrent(toActivate, activateConcurrency, (id) => deps.api.activate(id));
+  const activate = id => admissionsPaused(fleet) ? {admissionDeferred:true} : deps.api.activate(id);
+  const results = await mapConcurrent(toActivate, activateConcurrency, activate);
   throwIfAuth(results);
 
   const recordFailure = async (id, err) => {
@@ -2040,6 +2287,7 @@ async function phaseConnect(fleet) {
   };
 
   const sortResult = async (id, r) => {
+    if(r.ok&&r.value?.admissionDeferred){admissionDeferred.push(id);return;}
     if (r.ok) {
       activated.push(id);
       if (prelogging) await deps.log('info', `预登录进度 ${activated.length}/${candidates.length}：${formatAccount(pre, id)} 已上号`);
@@ -2061,11 +2309,12 @@ async function phaseConnect(fleet) {
   if (rateLimited.length) {
     await deps.log('warn', `上号触发限速 ${rateLimited.length} 个，退避 ${RATE_LIMIT_BACKOFF_MS / 1000}s 后重试`);
     await delay(RATE_LIMIT_BACKOFF_MS);
-    const retry = await mapConcurrent(rateLimited, 1, (id) => deps.api.activate(id));
+    const retry = await mapConcurrent(rateLimited, 1, activate);
     throwIfAuth(retry);
     for (let i = 0; i < retry.length; i++) {
       const id = rateLimited[i];
       const r = retry[i];
+      if(r.ok&&r.value?.admissionDeferred){admissionDeferred.push(id);continue;}
       if (r.ok) {
         activated.push(id);
         delete quarantine[id];
@@ -2074,6 +2323,13 @@ async function phaseConnect(fleet) {
       else if (deps.classifyFailure(r.error).infra) netFailed.push(id);
       else await recordFailure(id, r.error);
     }
+  }
+
+  if(admissionDeferred.length){
+    await transition(fleet.id,{...pre,cursor,deferred,quarantine,stats,
+      loginResume:{ids:candidates,cursor,deferred},forcedBatchIds:candidates,
+      batch:{...pre.batch,activated},state:'waiting',message:`已暂停上新号；本批已上 ${activated.length}/${candidates.length}，继续后补齐本批`},Date.now()+5000);
+    return;
   }
 
   // ——— ⑤ 熔断：整批都是传输层失败 → 退避重试，cursor 不动 ———
@@ -2096,7 +2352,7 @@ async function phaseConnect(fleet) {
     return;
   }
 
-  const base = { ...pre, cursor, deferred, quarantine, stats, netRetries: 0 };
+  const base = { ...pre, cursor, deferred, quarantine, stats, netRetries: 0, loginResume:null };
 
   if (prelogging && activated.length !== candidates.length) await windowEvent(pre, '预登录未完整',
     `成功 ${activated.length}/${candidates.length}；按现有失败重试和严格清场规则处理，不提前派发。`);
@@ -2127,7 +2383,7 @@ async function phaseConnect(fleet) {
   }
 
   // 同批整体重试只是重做上一批，统计账号数不能再加一次。
-  const nextStats = { ...stats, accountsRun: stats.accountsRun + (retryingBatch ? 0 : activated.length) };
+  const nextStats = { ...stats, accountsRun: stats.accountsRun + (retryingBatch&&!continuingLogin ? 0 : activated.length) };
   const hasTaskWork = effectiveCrewTaskTypes(cfg).length > 0 || cfg.anchorPlans.length > 0;
   // 本批的独立小号。必须在选车头之前算出来 —— 它们要被排除在车头候选之外。
   const soloThisBatch = soloIdsOfBatch(cfg, activated);
@@ -2941,8 +3197,8 @@ async function recordStampIssue(fleet, cid, reason, rallyId = '', exhausted = fa
   if (!(await commitIfActive(fleet.id, fleet))) { abortIfStopping(); return fleet; }
   if (!duplicate) {
     const text = `${formatAccount(fleet, cid)}${rallyId ? ` · 活动 ${rallyId}` : ''}：${reason}${issue.members.length > 1 ? `；涉及 ${issue.members.length} 个本组账号` : ''}`;
-    const action = pending ? `暂时不可用，先做其他活动；30 秒后允许复查（${attempts}/${STAMP_RETRY_LIMIT}）`
-      : exhausted ? '本账号集章已跳过，其他任务继续' : `本组跳过该活动${retryable ? '（复查次数已用完）' : ''}，继续下一个`;
+    const action = pending ? `暂时不可用，30 秒后开始后台分批复查；恢复后在下一次活动切换时优先补做（${attempts}/${STAMP_RETRY_LIMIT}）`
+      : exhausted ? '本账号集章已跳过，其他任务继续' : `本组跳过该活动${retryable ? '（复查次数已用完）' : ''}；仅影响该活动，当前其他活动继续运行`;
     await deps.log(pending ? 'warn' : 'error', `集章${pending ? '待复查' : '异常'}：${text}；${action}`);
     if (!pending) deps.pushSummary?.('warn', `第 ${fleet.batchNo} 批集章异常`, `${text}；${action}`);
   }
@@ -2959,7 +3215,8 @@ function stampOwner(fleet, cid) {
 }
 
 function observeStamp(fleet, cid, task, fields) {
-  const row = { ...fleet.batch.stampRows?.[cid], cid:Number(cid), taskId:String(task.id), ...fields, checkedAt:Date.now() };
+  const previous = fleet.batch.stampRows?.[cid];
+  const row = { ...(previous?.taskId === String(task.id) ? previous : {}), cid:Number(cid), taskId:String(task.id), ...fields, checkedAt:Date.now() };
   return { ...fleet, batch:{...fleet.batch,stampRows:{...fleet.batch.stampRows,[cid]:row}} };
 }
 
@@ -2980,35 +3237,71 @@ async function confirmStampGoal(fleet, cid, task, identity, policy, deadline) {
   return { fleet,decision,waiting:!!uncertain && checks < STAMP_RECHECKS };
 }
 
+// Read-only probes run even while a different activity is running. Each tick has
+// a shared request/time budget; they never stop or create tasks or extend Timer.
+async function probeDeferredStamps(fleet, deadline) {
+  let reads=0;
+  for(const [owner, entries] of Object.entries(fleet.batch.stampDeferred??{})) {
+    const cid=Number(owner),policy=fleet.batch.stampPolicies?.[cid]??fleet.cfg;
+    for(const [id,row] of Object.entries(entries)) {
+      if(row.retryAt==null||row.retryAt>Date.now())continue;
+      const issue=(fleet.batch.stampIssues??[]).find(i=>i.cid===cid&&i.rallyId===id&&i.status==='pending');
+      const members=[...new Set([cid,...(issue?.members??[])])];
+      let cursor=row.probeCursor??0,allDone=row.probeAllDone??true;
+      while(cursor<members.length&&reads<2&&Date.now()<deadline) {
+        abortIfStopping();reads++;
+        let decision;
+        try {
+          const list=await deps.api.listStampRallies(members[cursor],{timeoutMs:Math.max(1,Math.min(4000,deadline-Date.now()))});
+          decision=chooseStampRally(list,{...policy,stampRallyId:id});
+        } catch(error) {
+          if(deps.classifyFailure(error).kind==='auth')throw new AuthHalt(error.message);
+          decision={error:String(error.message??error),temporary:true};
+        }
+        if(decision.error) {
+          fleet=await recordStampIssue(fleet,cid,`后台复查 ${formatAccount(fleet,members[cursor])}：${decision.error}`,id,false,{temporary:decision.temporary,members});
+          cursor=-1;break;
+        }
+        allDone=allDone&&!!decision.done;cursor++;
+      }
+      if(cursor>=0) {
+        const complete=cursor===members.length;
+        fleet={...fleet,batch:{...fleet.batch,stampDeferred:{...fleet.batch.stampDeferred,[cid]:{...fleet.batch.stampDeferred[cid],
+          [id]:{...row,probeCursor:cursor,probeAllDone:allDone,checkedAt:Date.now(),retryAt:complete?null:row.retryAt,ready:complete&&!allDone}}}}};
+        if(complete) {
+          if(allDone)fleet=settleStampIssue(fleet,cid,id);
+          await deps.log('info',`集章复查恢复：${formatAccount(fleet,cid)} · 活动 ${id}；${allDone?'已确认目标完成':'本组列表已恢复，当前任务继续；下次切换优先补做'}`);
+        }
+      }
+      if(!(await commitIfActive(fleet.id,fleet))) {abortIfStopping();return fleet;}
+      if(reads>=2||Date.now()>=deadline)return fleet;
+    }
+  }
+  return fleet;
+}
+
 async function resolveStampNext(fleet,cid,policy,deadline) {
-  const excluded = fleet.batch.stampExcluded?.[cid] ?? [];
-  let picked = await resolveStampConfig(cid,policy,deadline,excluded);
-  if (!picked.done) return {fleet,picked}; // Untried activities always go first.
-  const deferred = Object.entries(fleet.batch.stampDeferred?.[cid] ?? {}).filter(([,r])=>r.retryAt != null);
-  for (const [id,row] of deferred) {
-    if (row.retryAt > Date.now()) continue;
-    const decision = await resolveStampConfig(cid,{...policy,stampRallyId:id},deadline);
-    if (decision.done) {
-      fleet = settleStampIssue(fleet,cid,id);
-      continue;
-    }
-    if (decision.error) {
-      fleet = await recordStampIssue(fleet,cid,decision.error,id,false,{temporary:decision.temporary});
-      continue;
-    }
-    fleet = { ...fleet,batch:{...fleet.batch,stampExcluded:{...fleet.batch.stampExcluded,[cid]:excluded.filter(v=>v!==id)},
-      stampDeferred:{...fleet.batch.stampDeferred,[cid]:{...fleet.batch.stampDeferred[cid],[id]:{...row,retryAt:null}}}} };
-    if (!(await commitIfActive(fleet.id,fleet))) return {fleet,picked:{waiting:true}};
-    await deps.log('info',`集章复查恢复：${formatAccount(fleet,cid)} · 活动 ${id}；列表已恢复，允许再次启动`);
+  // Recovered activities precede untried activities, but only after the current
+  // task and its owned followers have reached a confirmed safe boundary.
+  for(const [id,row] of Object.entries(fleet.batch.stampDeferred?.[cid]??{})) {
+    if(!row.ready)continue;
+    const decision=await resolveStampConfig(cid,{...policy,stampRallyId:id},deadline);
+    if(decision.done){fleet=settleStampIssue(fleet,cid,id);continue;}
+    if(decision.error){fleet=await recordStampIssue(fleet,cid,decision.error,id,false,{temporary:decision.temporary});continue;}
+    fleet={...fleet,batch:{...fleet.batch,
+      stampExcluded:{...fleet.batch.stampExcluded,[cid]:(fleet.batch.stampExcluded?.[cid]??[]).filter(v=>v!==id)},
+      stampDeferred:{...fleet.batch.stampDeferred,[cid]:{...fleet.batch.stampDeferred[cid],[id]:{...row,ready:false,retryAt:null}}}}};
+    if(!(await commitIfActive(fleet.id,fleet)))return {fleet,picked:{waiting:true}};
     return {fleet,picked:decision};
   }
-  const waiting = Object.values(fleet.batch.stampDeferred?.[cid] ?? {}).some(r=>r.retryAt != null);
-  return {fleet,picked:waiting?{waiting:true}:picked};
+  const picked=await resolveStampConfig(cid,policy,deadline,fleet.batch.stampExcluded?.[cid]??[]);
+  const waiting=Object.values(fleet.batch.stampDeferred?.[cid]??{}).some(r=>r.retryAt!=null);
+  return {fleet,picked:picked.done&&waiting?{waiting:true}:picked};
 }
 
 function settleStampIssue(fleet,cid,rallyId) {
   return {...fleet,batch:{...fleet.batch,stampIssues:(fleet.batch.stampIssues ?? []).map(i=>i.cid===Number(cid)&&i.rallyId===rallyId?{...i,status:'resolved'}:i),
-    stampDeferred:{...fleet.batch.stampDeferred,[cid]:{...fleet.batch.stampDeferred?.[cid],[rallyId]:{...fleet.batch.stampDeferred?.[cid]?.[rallyId],retryAt:null}}}}};
+    stampDeferred:{...fleet.batch.stampDeferred,[cid]:{...fleet.batch.stampDeferred?.[cid],[rallyId]:{...fleet.batch.stampDeferred?.[cid]?.[rallyId],retryAt:null,ready:false}}}}};
 }
 
 async function stopStampTask(fleet,task) {
@@ -3029,6 +3322,9 @@ async function stopStampTask(fleet,task) {
  */
 // Persist before POST. After a renderer dies, reconcile a unique server record instead of replaying.
 async function createJournaledTask(fleet,cid,type,config,key) {
+  abortIfStopping();
+  if(deps.captureCollectionAudit)try{await deps.captureCollectionAudit(fleet,cid,'before',{shouldCancel:()=>stopRequested});}catch(error){await deps.log('warn','任务前对账读取失败：'+error.message);}
+  abortIfStopping();
   const intent=fleet.batch.taskIntents?.[key];
   if(intent){
     const tasks=await deps.api.listTasks();
@@ -3153,7 +3449,7 @@ async function phaseDispatch(fleet) {
   // 独立小号：用自己那套来源和预设解析
   if (soloCrew.length) {
     for (const taskType of soloTypesOf(cfg)) {
-      const opts = optsFor(soloSource, soloPresetIds, taskType, cfg.soloBundleConfigs);
+      const opts = optsFor(soloSource, soloPresetIds, taskType, cfg.soloConfigSource === 'inherit' ? cfg.bundleConfigs : cfg.soloBundleConfigs);
       for (const it of await resolveWithPage(cfg, soloCrew, taskType, opts)) {
         configOf.set(`${it.id}:${taskType}`, it.config ?? null);
         if (cfg.soloConfigSource !== 'inherit' && it.config?.rally_id) independentStampKeys.add(`${it.id}:${taskType}`);
@@ -3172,7 +3468,7 @@ async function phaseDispatch(fleet) {
       for (const item of await resolveWithPage(cfg, 
         [fleet.batch.leaderId],
         taskType,
-        optsFor(leaderSource, leaderPresetIds, taskType, cfg.leaderBundleConfigs),
+        optsFor(leaderSource, leaderPresetIds, taskType, cfg.leaderConfigSource === 'inherit' ? cfg.bundleConfigs : cfg.leaderBundleConfigs),
       )) {
         const key = `${item.id}:${taskType}`;
         configOf.set(key, item.config ?? null);
@@ -3189,7 +3485,7 @@ async function phaseDispatch(fleet) {
       for (const it of await resolveWithPage(cfg, 
         [plan.credentialId],
         taskType,
-        optsFor(source, presetIds, taskType, plan.bundleConfigs),
+        optsFor(source, presetIds, taskType, plan.configSource === 'inherit' ? cfg.bundleConfigs : plan.bundleConfigs),
       )) {
         configOf.set(`${it.id}:${taskType}`, it.config ?? null);
         if (plan.configSource !== 'inherit' && it.config?.rally_id) independentStampKeys.add(`${it.id}:${taskType}`);
@@ -3283,24 +3579,40 @@ async function phaseDispatch(fleet) {
         if (done.has(id)) continue;
         const ref = accountRef(fleet, id);
         let finished = false;
+        let captureResult;
+        let captureAttempts = 0;
+        const captureDeadline = Date.now() + 60_000;
+        fleet = { ...fleet, message: `正在更新仓库 ${done.size + 1}/${fleet.batch.activated.length}：${formatAccount(fleet, id)}` };
+        if (!(await commitIfActive(fleet.id, fleet))) return;
+        await deps.log('info', fleet.message);
         while (!finished) {
+          captureAttempts++;
           abortIfStopping();
           try {
             await deps.captureStandalone({ id, label: ref.label, auth_username: ref.username,
               fleetId: fleet.id, batchNo: fleet.batchNo });
             await deps.log('info', `✓ 仓库采集完成：${formatAccount(fleet, id)}`);
+            captureResult = {outcome:'done',reason:'仓库采集成功，已更新快照',at:Date.now()};
             finished = true;
           } catch (err) {
             abortIfStopping();
-            if (err?.name === 'AbortError') { await delay(500); continue; }
+            if (err?.name === 'AbortError') {
+              if (captureAttempts < 10 && Date.now() < captureDeadline) { await delay(1500); continue; }
+              await deps.log('warn', `仓库更新等待超时：${formatAccount(fleet, id)}；保留旧快照，继续收队，不重复用糖`);
+              captureResult = {outcome:'failed',reason:'仓库采集超时，保留旧快照',at:Date.now()};
+              finished = true;
+              continue;
+            }
             const reason = deps.classifyFailure(err);
-            if (reason.infra || reason.temporary || reason.kind === 'auth') throw err;
+            if (reason.kind === 'auth' || (!cfg.capacityCandy && (reason.infra || reason.temporary))) throw err;
             await deps.log('warn', `仓库采集失败，保留旧快照：${formatAccount(fleet, id)}：${err?.message ?? err}`);
+            captureResult = {outcome:'failed',reason:`仓库采集失败，保留旧快照：${err?.message ?? err}`,at:Date.now()};
             finished = true;
           }
         }
         done.add(id);
-        fleet = { ...fleet, batch: { ...fleet.batch, inventoryDone: [...done] } };
+        fleet = { ...fleet, stats:{...fleet.stats,failed:fleet.stats.failed+(captureResult.outcome==='failed'?1:0)},
+          batch: { ...fleet.batch, inventoryDone: [...done],inventoryResults:{...fleet.batch.inventoryResults,[id]:captureResult} } };
         if (!(await commitIfActive(fleet.id, fleet))) return;
         return; // One account per phase step; persist progress before yielding.
       }
@@ -3316,7 +3628,7 @@ async function phaseDispatch(fleet) {
     ].filter(Boolean).join(' + ') || '无任务';
     await deps.log('info',
       `✓ 第 ${fleet.batchNo} 批「${doneWhat}」完成：${formatAccountRange(fleet, fleet.batch.ids)}，`
-      + `共 ${fleet.batch.ids.length} 个账号；未派发常规任务，开始严格收队`);
+      + `共 ${fleet.batch.ids.length} 个账号；${fleet.batch.inventoryResults ? `仓库更新成功 ${Object.values(fleet.batch.inventoryResults).filter(r=>r.outcome==='done').length}，失败 ${Object.values(fleet.batch.inventoryResults).filter(r=>r.outcome==='failed').length}；` : ''}未派发常规任务，开始严格收队`);
     await transition(fleet.id, {
       ...fleet,
       phase: 'teardown',
@@ -3324,6 +3636,23 @@ async function phaseDispatch(fleet) {
       message: `第 ${fleet.batchNo} 批「${doneWhat}」完成，开始收队`,
     });
     return;
+  }
+
+  if (cfg.capacityCleanup && cfg.tether && !fleet.batch.capacityBoundary) {
+    const checks = [];
+    for (const cid of fleet.batch.activated) {
+      abortIfStopping();
+      const ref = accountRef(fleet, cid);
+      checks.push({ cid, ...await readCleanupCapacity(deps.api, { id: cid, label: ref.label, auth_username: ref.username }, cfg.capacityCleanup.filters) });
+    }
+    if (checks.some(r => !r.allowed)) {
+      const reason = '编队中有账号实时容量未达阈值或不可用；本批不派清理任务，请刷新名单后重选或使用独立模式';
+      const results = { ...fleet.capacityResults };
+      for (const row of checks) results[row.cid] = { state: 'skipped', reason: row.allowed ? reason : row.reason };
+      await deps.log('warn', reason);
+      await transition(fleet.id, { ...fleet, capacityResults: results, phase: 'teardown', message: reason });
+      return;
+    }
   }
 
   // 派发前先记下服务端已有的任务 id。createTask 万一没回 id，读回确认要靠"新出现的"来判断，
@@ -3347,9 +3676,13 @@ async function phaseDispatch(fleet) {
   } catch (error) {
     // Status mode needs a trustworthy pre-dispatch boundary for generated follower
     // tasks. Retry the read before starting work rather than accepting old tasks.
-    if (battle.mode === 'status' && !fleet.batch.battleMonitor || hasStampWork(cfg) && fleet.batch.tethered.length && !fleet.batch.stampBoundary) throw error;
+    if (cfg.capacityCleanup && cfg.tether || battle.mode === 'status' && !fleet.batch.battleMonitor || hasStampWork(cfg) && fleet.batch.tethered.length && !fleet.batch.stampBoundary) throw error;
   }
 
+  if (cfg.capacityCleanup && cfg.tether && !fleet.batch.capacityBoundary) {
+    fleet = { ...fleet, batch: { ...fleet.batch, capacityBoundary: [...preExistingTaskIds] } };
+    if (!(await commitIfActive(fleet.id, fleet))) return;
+  }
   if (battle.mode === 'status' && !fleet.batch.battleMonitor) {
     const followers = new Set(fleet.batch.tethered.map(Number));
     const protectedIds = await keep.protectedIds();
@@ -3359,7 +3692,7 @@ async function phaseDispatch(fleet) {
     const battleType = targets.flatMap(item => item.types).find(type => BATTLE_TYPES.has(type));
     if (!targets.length) throw new Error('本批没有可监控的战斗小号，无法启动状态模式');
     fleet = { ...fleet, batch: { ...fleet.batch, battleMonitor: {
-      type: battleType, targets: targets.map(({ cid }) => ({ cid })),
+      type: battleType, targets: targets.map(({ cid }) => ({ cid, targetRaids: configOf.get(`${followers.has(cid) ? fleet.batch.leaderId : cid}:raider`)?.max_raids ?? null })).concat(battle.raidCountEnabled ? cfg.anchorIds.filter(cid => !protectedIds.has(Number(cid)) && typesFor(cid).includes('raider')).map(cid => ({ cid:Number(cid), guardOnly:true })) : []),
       baselineIds: [...preExistingTaskIds], startedAt: Date.now(), ownedTaskIds: {}, bindings: {},
       candidateSince: null, summary: null, failures: 0,
     } } };
@@ -3376,7 +3709,7 @@ async function phaseDispatch(fleet) {
   // 外层按号、内层按任务：保证"一个号的任务全部起完，再起下一个号"，这正是打团要的顺序
   for (const credId of order) {
     abortIfStopping(); // 派发一批要走很多号，每个号开头给一个出口
-    if (cfg.capacityCleanup && !cur.batch.dispatchedIds.includes(`${credId}:${cfg.taskTypes[0]}`)) {
+    if (cfg.capacityCleanup && !cfg.tether && !cur.batch.dispatchedIds.includes(`${credId}:${cfg.taskTypes[0]}`)) {
       const ref = accountRef(cur, credId);
       const check = await readCleanupCapacity(deps.api, { id: credId, label: ref.label, auth_username: ref.username }, cfg.capacityCleanup.filters);
       abortIfStopping();
@@ -3523,7 +3856,9 @@ async function phaseDispatch(fleet) {
           taskOwners,
           battleMonitor: cur.batch.battleMonitor && taskType === cur.batch.battleMonitor.type
             && cur.batch.battleMonitor.targets.some(target => target.cid === Number(credId))
-            ? { ...cur.batch.battleMonitor, ownedTaskIds: { ...cur.batch.battleMonitor.ownedTaskIds, [credId]: String(taskId) } }
+            ? { ...cur.batch.battleMonitor, ownedTaskIds: { ...cur.batch.battleMonitor.ownedTaskIds, ...(taskId != null ? { [credId]: String(taskId) } : {}) },
+                targets:cur.batch.battleMonitor.targets.map(target => Number(target.cid) === Number(credId) || Number(credId) === Number(cur.batch.leaderId) && cur.batch.tethered.includes(Number(target.cid))
+                  ? { ...target, targetRaids: confirmed.config?.max_raids ?? taskConfig?.max_raids ?? target.targetRaids } : target) }
             : cur.batch.battleMonitor,
           stampPolicies: taskType === 'stamp_rally' ? { ...(cur.batch.stampPolicies ?? {}), [credId]: { stampScope: cfg.stampScope, stampCatchOnlyShiny: taskConfig?.catch_only_shiny ?? cfg.stampCatchOnlyShiny, stampSendNotification: taskConfig?.send_notification ?? cfg.stampSendNotification, stampEndMode: cfg.stampEndMode, stampRallyId: stampPick ? cfg.stampRallyId : String(taskConfig?.rally_id ?? confirmed.config?.rally_id ?? ''), stampAuto: !!stampPick } } : (cur.batch.stampPolicies ?? {}),
           stampSelections: stampPick ? { ...(cur.batch.stampSelections ?? {}), [credId]: stampProgress(stampPick) } : (cur.batch.stampSelections ?? {}),
@@ -3648,7 +3983,7 @@ async function checkStampFollowers(fleet, tasks, leaderTask, rallyId, policy, de
   const identity=stampTaskIdentity(fleet.batch,leaderTask,fleet.batch.leaderId,policy);
   const key=String(leaderTask.id), all=fleet.batch.stampFollowerChecks??{}, checks={...(all[key]??{})};
   const baseline=new Set(boundary.baselineIds), protectedIds=await keep.protectedIds();
-  const ids=boundary.followers.map(Number).filter(cid=>!protectedIds.has(cid)&&!fleet.cfg.anchorIds.includes(cid));
+  const ids=[...new Set(boundary.followers.map(Number))].filter(cid=>!protectedIds.has(cid)&&!fleet.cfg.anchorIds.includes(cid));
   let cursor=fleet.batch.stampFollowerCursor?.[key]??0, visited=0;
   while(visited<Math.min(2,ids.length)&&Date.now()<deadline){
     const cid=ids[cursor%ids.length];cursor++;visited++;
@@ -3710,6 +4045,74 @@ async function checkStampFollowers(fleet, tasks, leaderTask, rallyId, policy, de
   return {fleet,done:ids.every(cid=>checks[cid]?.done)};
 }
 
+// UI observations are independent of completion/STOP checks. Never attribute a
+// leader's counts to a follower, and never bind previous-activity history.
+async function observeRunningFollowers(fleet,tasks,leaderTask,rallyId,policy,deadline) {
+  const boundary=fleet.batch.stampBoundary;
+  if(!boundary?.followers?.length)return fleet;
+  const protectedIds=await keep.protectedIds();
+  const ids=[...new Set(boundary.followers.map(Number))].filter(cid=>!protectedIds.has(cid)&&!fleet.cfg.anchorIds.includes(cid));
+  const key=String(leaderTask.id),identity=stampTaskIdentity(fleet.batch,leaderTask,fleet.batch.leaderId,policy);
+  const interval=fleet.cfg.stampPollMs??CFG_DEFAULTS.stampPollMs;
+  const previous=fleet.batch.stampLiveRound;
+  stampReadBackoffUntil=Math.max(stampReadBackoffUntil,previous?.backoffUntil??0);
+  // A changed activity starts a fresh round; partial rounds resume before any new round.
+  if(previous?.key===key&&!previous.pending?.length&&Date.now()<previous.nextAt)return fleet;
+  let pending=previous?.key===key&&previous.pending?.length?previous.pending.filter(cid=>ids.includes(cid)):[...ids];
+  const startedAt=previous?.key===key&&previous.pending?.length?previous.startedAt:Date.now();
+  const read=async cid=>{
+    const candidates=tasks.filter(t=>Number(t.credential_id)===cid&&(t.type??t.task_type)==='stamp_rally'
+      &&!boundary.baselineIds.includes(String(t.id))&&Date.parse(t.started_at)>=boundary.startedAt-1000&&Date.parse(t.started_at)<=Date.now()+1000
+      &&(!t.config?.rally_id||[rallyId,String(leaderTask.config?.rally_id)].includes(String(t.config.rally_id))));
+    const task=candidates.length===1?candidates[0]:{id:''};
+    const fields={rallyId,name:identity.name||rallyId,state:'unknown',reason:candidates.length>1?'当前活动存在多条任务，等待确认':'等待当前活动的跟随任务',leaderTaskId:key};
+    if(candidates.length===1) {
+      try {
+        const list=await deps.api.listStampRallies(cid,{timeoutMs:Math.max(1,Math.min(4000,deadline-Date.now()))});
+        const d=chooseStampRally(list,{...policy,stampRallyId:rallyId});
+        fields.state=d.error?'unknown':d.done?'done':'active';fields.reason=d.error||d.goal?.label||(d.done?'本活动目标已完成':'进度待复核');
+        if(stampFailed(task)){fields.state='error';fields.reason=String(task.progress?.message||task.error||task.status);}
+        else if(TASK_TERMINAL_STATUSES.has(String(task.status).toLowerCase())&&!d.done){fields.state='unknown';fields.reason='任务已结束，目标进度待复核 · '+fields.reason;}
+      }catch(error){
+        if(deps.classifyFailure(error).kind==='auth')throw new AuthHalt(error.message);
+        if(error.status===429||error.code==='RATE_LIMITED') {
+          stampReadBackoffUntil=Math.max(stampReadBackoffUntil,Date.now()+Math.max(30000,Number(error.retryAfterMs)||0));
+          fields.reason='LPM 限速，已暂停本轮后续读取';
+        } else fields.reason=`读取未成功：${error.message??error}`;
+      }
+    }
+    return {cid,task,fields};
+  };
+  while(pending.length&&Date.now()<deadline&&Date.now()>=stampReadBackoffUntil) {
+    abortIfStopping();
+    const count=Math.min(fleet.cfg.stampReadConcurrency??3,STAMP_READ_GLOBAL_LIMIT-stampReadActive,pending.length);
+    if(count<=0)break;
+    const chunk=pending.slice(0,count);
+    stampReadActive+=count;
+    const results=await Promise.allSettled(chunk.map(async cid=>{try{return await read(cid);}finally{stampReadActive--;}}));
+    // Never leave reads running after the phase finishes or lose concurrent account results.
+    const rejected=results.find(r=>r.status==='rejected');if(rejected)throw rejected.reason;
+    abortIfStopping();
+    pending=pending.slice(count);
+    for(const r of results)fleet=observeStamp(fleet,r.value.cid,r.value.task,r.value.fields);
+    fleet={...fleet,batch:{...fleet.batch,stampLiveRound:{key,pending,startedAt,nextAt:pending.length?0:Date.now()+interval,backoffUntil:stampReadBackoffUntil>Date.now()?stampReadBackoffUntil:0}}};
+    if(!(await commitIfActive(fleet.id,fleet)))return fleet;
+  }
+  return {...fleet,batch:{...fleet.batch,stampLiveRound:{key,pending,startedAt,nextAt:pending.length?0:Date.now()+interval,
+    backoffUntil:stampReadBackoffUntil>Date.now()?stampReadBackoffUntil:0}}};
+}
+
+function resetStampFollowers(fleet,leaderTask,rallyId,name) {
+  if(Number(leaderTask.credential_id)!==Number(fleet.batch.leaderId))return fleet;
+  const rows={...fleet.batch.stampRows},history={...fleet.batch.stampRowHistory};
+  for(const cid of fleet.batch.stampBoundary?.followers??[]) {
+    if(rows[cid])history[cid]=[...(history[cid]??[]),rows[cid]].slice(-5);
+    rows[cid]={cid:Number(cid),taskId:'',leaderTaskId:String(leaderTask.id),rallyId,name,state:'following',
+      reason:'已切换活动，等待读取该账号的新进度',checkedAt:null};
+  }
+  return {...fleet,batch:{...fleet.batch,stampRows:rows,stampRowHistory:history}};
+}
+
 // Current-group stamp ownership is constrained by the before-dispatch boundary.
 // A failed member switches only this activity; other task types and anchors remain untouched.
 async function switchGroupStamp(fleet,tasks,leaderTask,policy,reason) {
@@ -3767,6 +4170,7 @@ async function tickStampTasks(fleet, tasks, remain) {
   const cids = [...new Set([...Object.keys(policies), ...Object.values(owners)].map(Number))];
   const result = done => ({ fleet, done });
   if (remain <= 0) return result(false);
+  fleet=await probeDeferredStamps(fleet,Math.min(deadline,Date.now()+5000));
   for (const cid of cids) {
     abortIfStopping();
     if ((fleet.batch.stampDone ?? []).map(Number).includes(cid)) continue;
@@ -3790,7 +4194,10 @@ async function tickStampTasks(fleet, tasks, remain) {
       fleet=group.fleet;if(group.error)return {fleet,error:group.error};if(!group.ready)return result(false);groupSwitched=group.switched===true;
     }
     if (!terminal && !groupSwitched) {
-      if (policy.stampEndMode === 'timer') continue;
+      if(Number(cid)===Number(fleet.batch.leaderId))fleet=await observeRunningFollowers(fleet,tasks,task,rallyId,policy,Math.min(deadline,Date.now()+20000));
+      if (policy.stampEndMode === 'timer') {
+        const observed=await confirmStampGoal(fleet,cid,task,identity,policy,deadline);fleet=observed.fleet;continue;
+      }
       const checked=await confirmStampGoal(fleet,cid,task,identity,policy,deadline);
       fleet=checked.fleet;const picked=checked.decision;
       if(checked.waiting)continue;
@@ -3891,8 +4298,9 @@ async function tickStampTasks(fleet, tasks, remain) {
       stampSelections: { ...fleet.batch.stampSelections, [cid]: stampProgress(picked.pick) },
       stampTasks: {...fleet.batch.stampTasks,[String(created.id)]:{rallyId:String(picked.pick.id),name:picked.pick.name||'',at:Date.now()}},
       stampGroupSwitch: null,
-      stampBoundary: groupAuto ? {...fleet.batch.stampBoundary,baselineIds:tasks.map(t=>String(t.id)),startedAt:fleet.batch.taskIntents?.['stamp-refill:'+tid]?.at??Date.now()} : fleet.batch.stampBoundary,
+      stampBoundary: Number(cid)===Number(fleet.batch.leaderId)&&fleet.batch.stampBoundary ? {...fleet.batch.stampBoundary,baselineIds:tasks.map(t=>String(t.id)),startedAt:fleet.batch.taskIntents?.['stamp-refill:'+tid]?.at??Date.now()} : fleet.batch.stampBoundary,
     }, stats: { ...fleet.stats, tasksStarted: fleet.stats.tasksStarted + 1 } };
+    fleet=resetStampFollowers(fleet,{...created,credential_id:cid},String(picked.pick.id),picked.pick.name||'');
     fleet=observeStamp(fleet,cid,created,{state:'active',rallyId:String(picked.pick.id),name:picked.pick.name||'',reason:picked.goal.label});
     if (!(await commitIfActive(fleet.id, fleet))) return result(false);
     await deps.log('info', `集章续跑：${formatAccount(fleet, cid)} → 「${picked.pick.name}」 · 活动 ${picked.pick.id} · 任务 ${created.id}（${picked.goal.label}）`);
@@ -3916,14 +4324,14 @@ async function phaseSoak(fleet) {
       if (!Array.isArray(tasks)) throw new Error('任务列表返回格式异常');
       fleet=captureFleetTasks(fleet,tasks);
       if (stampWork) {
-        const checked = await tickStampTasks(fleet, tasks, remain);
+        const checked = await tickStampTasks(fleet, tasks, Math.min(remain,soakRemaining(fleet)));
         fleet = checked.fleet;
         if (checked.error) { await failCurrentBatch(fleet, checked.error, { retry: false }); return; }
         stampsDone = checked.done;
       }
       fleet = { ...fleet, batch: { ...fleet.batch, stampReadFailures: 0 } };
       const byId = new Map(tasks.map(t => [String(t.id), t]));
-      const othersDone = fleet.batch.taskIds.every(id => {
+      let othersDone = fleet.batch.taskIds.every(id => {
         if (Object.hasOwn(fleet.batch.stampOwners ?? {}, String(id))) return true;
         const task = byId.get(String(id));
         return task && TASK_TERMINAL_STATUSES.has(String(task.status).toLowerCase());
@@ -3935,6 +4343,20 @@ async function phaseSoak(fleet) {
           if (cid == null || !task) continue;
           const state = String(task.status).toLowerCase();
           results[cid] = { state: state === 'completed' ? 'success' : TASK_TERMINAL_STATUSES.has(state) ? 'failed' : 'running', reason: `清理任务：${state}` };
+        }
+        if (fleet.cfg.tether) {
+          const boundary = new Set(fleet.batch.capacityBoundary ?? []);
+          for (const cid of fleet.batch.activated) {
+            const matches = tasks.filter(t => Number(t.credential_id) === Number(cid)
+              && (t.type ?? t.task_type) === fleet.cfg.taskTypes[0] && !boundary.has(String(t.id)));
+            if (!matches.length) { results[cid] = { state: 'unknown', reason: '等待本批跟随清理任务的独立回执' }; othersDone = false; }
+            else {
+              const settled = matches.every(t => TASK_TERMINAL_STATUSES.has(String(t.status).toLowerCase()));
+              const success = matches.every(t => String(t.status).toLowerCase() === 'completed');
+              results[cid] = { state: settled ? success ? 'success' : 'failed' : 'running', reason: settled ? success ? '本账号清理已完成' : '本账号清理未成功' : '本账号清理中' };
+              if (!settled) othersDone = false;
+            }
+          }
         }
         fleet = { ...fleet, capacityResults: results };
       }
@@ -3977,7 +4399,12 @@ async function phaseSoak(fleet) {
 async function phaseBattleSoak(fleet, stampsDone = true) {
   const cfg = normalizeBattleFinish(fleet.cfg.battleFinish);
   const remaining = () => soakRemaining(fleet);
-  const finish = async reason => {
+  const finish = async (reason, achieved = false) => {
+    if (achieved) {
+      fleet = { ...fleet, batch: { ...fleet.batch, completionVerified: true } };
+      const unresolved = (fleet.batch.battleMonitor?.summary?.rows ?? []).filter(r=>!r.guardOnly && r.state !== 'done');
+      if (unresolved.length) await deps.log('warn', `第 ${fleet.batchNo} 批达标收队；以下 ${unresolved.length} 个账号未确认完成，不计为完成、不自动补跑：${unresolved.map(r=>`${formatAccount(fleet,r.cid)}：${r.reason}`).join('；')}`);
+    }
     if (unresolvedStampIssues(fleet).length) return failCurrentBatch(fleet, stampIssuesText(fleet), { retry: false });
     if (!stampsDone && hasStampWork(fleet.cfg) && fleet.cfg.stampEndMode !== 'timer')
       return failCurrentBatch(fleet, `${reason}；集章尚未确认目标完成`, { retry: false });
@@ -3997,7 +4424,7 @@ async function phaseBattleSoak(fleet, stampsDone = true) {
   }
   const protectedNow = await keep.protectedIds();
   const excludedNow = new Set([...protectedNow, ...fleet.cfg.anchorIds].map(Number));
-  const targets = fleet.batch.battleMonitor.targets.filter(row => !excludedNow.has(Number(row.cid)));
+  const targets = fleet.batch.battleMonitor.targets.filter(row => row.guardOnly ? !protectedNow.has(Number(row.cid)) && fleet.cfg.anchorIds.includes(Number(row.cid)) : !excludedNow.has(Number(row.cid)));
   if (!targets.length) {
     if (stampsDone) return finish('本批已无需要监控的非保留小号');
     return transition(fleet.id, { ...fleet, message: '战斗监控已结束，等待集章目标完成' }, timewin.timerWake(fleet.cfg, fleet.soakClock, STAMP_POLL_MS));
@@ -4016,9 +4443,17 @@ async function phaseBattleSoak(fleet, stampsDone = true) {
     deps.pushSummary?.('warn', `第 ${fleet.batchNo} 批收尾超时`, details || '未取得可靠状态，执行严格收队。');
     return finish('达到最长收尾等待上限');
   }
+  const readBudget = tail ? tail.deadline - Date.now() : remaining();
+  if (readBudget < 1000) {
+    // Do not issue a nearly zero-budget GET and turn a healthy endpoint into a
+    // read failure. Keep the existing deadline and let its normal handler run.
+    const nextCheckAt = Date.now() + Math.max(1, readBudget);
+    return transition(fleet.id, { ...fleet, state: 'waiting', batch: { ...fleet.batch,
+      battleMonitor: { ...fleet.batch.battleMonitor, nextCheckAt } } }, nextCheckAt);
+  }
   let tasks = [], readError = '';
   try {
-    tasks = await deps.api.listTasks({ noAuthRetry: true, timeoutMs: Math.max(1, Math.min(10000, tail ? tail.deadline - Date.now() : remaining())) });
+    tasks = await deps.api.listTasks({ noAuthRetry: true, timeoutMs: Math.min(10000, readBudget) });
     if (!Array.isArray(tasks)) throw new Error('任务列表返回格式异常');
   } catch (err) {
     const info = deps.classifyFailure(err);
@@ -4030,6 +4465,17 @@ async function phaseBattleSoak(fleet, stampsDone = true) {
   const old = fleet.batch.battleMonitor;
   let monitor = evaluateBattleBatch(fleet.batch, tasks, cfg, Date.now(), readError);
   monitor.failures = readError ? Math.min(8, (old.failures ?? 0) + 1) : 0;
+  const uncertainRows = monitor.summary.rows.filter(r=>r.state === 'unknown' || r.state === 'error');
+  const diagnosticSignature = JSON.stringify(uncertainRows.map(r=>[r.cid,r.taskId,r.reason,r.diagnostic]));
+  monitor.diagnosticSignature = diagnosticSignature;
+  if (uncertainRows.length && diagnosticSignature !== old.diagnosticSignature) {
+    for (const row of uncertainRows) {
+      const role = row.guardOnly ? '大号保护' : (fleet.batch.soloIds ?? []).map(Number).includes(Number(row.cid)) ? '独立小号' : Number(row.cid) === Number(fleet.batch.leaderId) ? '车头' : fleet.batch.tethered.map(Number).includes(Number(row.cid)) ? '跟随' : '独立执行';
+      const d = row.diagnostic;
+      await deps.log('warn', `战斗状态待核对：${formatAccount(fleet,row.cid)} · CID ${row.cid} · ${role} · 任务 ${row.taskId??'未绑定'}：${row.reason}${d ? `；max_raids=${d.target??'缺失'}，胜=${d.won??'缺失'}，负=${d.lost??'缺失'}，任务状态=${d.status||'缺失'}` : ''}`);
+    }
+  }
+
   // Persist auto-generated follower tasks for cleanup too, even if they later roll
   // out of the 200-row window. Never add protected/anchor records to this ledger.
   const owners = { ...fleet.batch.taskOwners };
@@ -4041,9 +4487,9 @@ async function phaseBattleSoak(fleet, stampsDone = true) {
   }
   fleet = { ...fleet, batch: { ...fleet.batch, taskIds: [...ids.values()], taskOwners: owners, battleMonitor: monitor } };
   if (tailAllowed && remaining() <= 0) {
-    monitor.tail = evaluateBattleTail(old.tail, monitor.summary, cfg);
+    monitor.tail = evaluateBattleTail(old.tail, monitor.summary, cfg.raidCountEnabled ? { ...cfg, protectAllBattles:true } : cfg);
     // A newly protected/anchor account must never remain in our cleanup wait set.
-    monitor.tail.targets = monitor.tail.targets.filter(row => !excludedNow.has(Number(row.cid)));
+    monitor.tail.targets = monitor.tail.targets.filter(row => !protectedNow.has(Number(row.cid)));
     monitor.tail.ready = monitor.tail.targets.every(row => row.released);
     fleet = { ...fleet, batch: { ...fleet.batch, battleMonitor: monitor } };
     if (!(await commitIfActive(fleet.id, fleet))) return;
@@ -4060,7 +4506,7 @@ async function phaseBattleSoak(fleet, stampsDone = true) {
       batch: { ...fleet.batch, battleMonitor: monitor } }, nextCheckAt);
   }
   if (remaining() <= 0) return finish('达到等待时间上限');
-  if (stampsDone && monitor.summary.confirmed && !cfg.observeOnly) return finish(`${battleProgressText(monitor.summary)}，复核通过`);
+  if (stampsDone && monitor.summary.confirmed && !cfg.observeOnly) return finish(`${battleProgressText(monitor.summary)}，复核通过`, true);
   const delayMs = readError ? Math.min(300000, Math.max(30000, cfg.pollMs) * 2 ** (monitor.failures - 1))
     : monitor.summary.ready && !monitor.summary.confirmed ? cfg.confirmMs : cfg.pollMs;
   const nextCheckAt = timewin.timerWake(fleet.cfg, fleet.soakClock, hasStampWork(fleet.cfg) ? Math.min(STAMP_POLL_MS, delayMs) : delayMs);
@@ -4228,6 +4674,10 @@ async function runTeardown(fleet, { dedicatedStop = false } = {}) {
     }
     await delay(500); // 站点前端同款（§7.5）：落终态后再给服务端一点点收尾时间
 
+    if(deps.captureCollectionAudit)for(const cid of [...new Set([...pending,...anchorIds])]){
+      if(!dedicatedStop)abortIfStopping();
+      try{await deps.captureCollectionAudit(fleet,cid,'after',{shouldCancel:()=>stopRequested,skipReason:dedicatedStop?'手动停止或抢断，优先收队，未采集结束值':left>0?'未确认任务终态，结束值未采集':null});}catch(error){await deps.log('warn','任务后对账读取失败：'+error.message);}
+    }
     if (!untethered) {
       await untetherAll();
       untethered = true;
@@ -4372,6 +4822,7 @@ async function phaseTeardown(fleet) {
 
       // ——— 跳过模式：一批出问题不该让后面几十上百批全不跑 ———
       if (fleet.cfg.onBatchFailure === 'skip') {
+        fleet.batch.accounted=true;captureRunInsights(fleet);
         const skipped = [...(fleet.skippedIds ?? []), ...ids];
         await deps.log('warn',
           `⏭ 第 ${fleet.batchNo} 批已清场，${attemptsText} 次仍不完整：${reason}；`
@@ -4440,6 +4891,7 @@ async function phaseTeardown(fleet) {
   };
   const next = {
     ...fleet, stats,
+    batch: { ...fleet.batch, accounted: true },
     batchAttempt: 1,
     cleanupAttempt: 0,
     batchFailure: null,
@@ -4477,6 +4929,7 @@ async function phaseTeardown(fleet) {
 
 /** gap：轮次/游标推进 + 批间等待。 */
 async function phaseGap(fleet) {
+  fleet={...fleet,refill:null};
   let cfg = fleet.cfg;
   let { loop, cursor } = fleet;
   let deferred = [...fleet.deferred];
@@ -4680,6 +5133,7 @@ async function phaseGap(fleet) {
 
   const next = {
     ...fleet, cfg, symbiosis, loop, cursor, deferred, stats,
+    batch: { ...fleet.batch, gapAdvanced:true },
     phase: 'connect',
     state: cfg.batchGapMs > 0 ? 'waiting' : 'running',
     message: cfg.batchGapMs > 0 ? `批间等待 ${Math.round(cfg.batchGapMs / 1000)}s…` : '准备下一批…',
@@ -4687,8 +5141,8 @@ async function phaseGap(fleet) {
   await transition(fleet.id, next, Date.now() + Math.max(NEXT_PHASE_MS, cfg.batchGapMs));
 }
 
-return { FLEET_ALARM, FLEET_WATCHDOG_ALARM, initFleet, publicFleet, getPublicFleet, resetFleetCacheForTests, listKeepIds, setKeepIds, listAnchorIds, startFleet, resumeFleet, getRawFleet, stopFleet, advanceFleet, handleFleetError, rehydrateFleet };
+return { FLEET_ALARM, FLEET_WATCHDOG_ALARM, initFleet, publicFleet, getPublicFleet, controlRun, getAccountDiagnostic, getRunReports, controlRefill, resetFleetCacheForTests, listKeepIds, setKeepIds, listAnchorIds, startFleet, resumeFleet, getRawFleet, stopFleet, advanceFleet, handleFleetError, rehydrateFleet };
 }
 
 const singleton = createFleet();
-export const { FLEET_ALARM, FLEET_WATCHDOG_ALARM, initFleet, publicFleet, getPublicFleet, resetFleetCacheForTests, listKeepIds, setKeepIds, listAnchorIds, startFleet, resumeFleet, getRawFleet, stopFleet, advanceFleet, handleFleetError, rehydrateFleet } = singleton;
+export const { FLEET_ALARM, FLEET_WATCHDOG_ALARM, initFleet, publicFleet, getPublicFleet, controlRun, getAccountDiagnostic, getRunReports, controlRefill, resetFleetCacheForTests, listKeepIds, setKeepIds, listAnchorIds, startFleet, resumeFleet, getRawFleet, stopFleet, advanceFleet, handleFleetError, rehydrateFleet } = singleton;

@@ -1,3 +1,4 @@
+import { classifyRaidCount, isRaidFollowWaiting } from './raid_count.js';
 // Read-only decisions for one frozen batch. Unknown/failed tasks never count as done.
 export const BATTLE_TYPES = new Set(['raider', 'max_battler']);
 const integer = (value, min, max, fallback) => Number.isFinite(Number(value))
@@ -5,31 +6,35 @@ const integer = (value, min, max, fallback) => Number.isFinite(Number(value))
 
 export function normalizeBattleFinish(raw = {}) {
   return {
+    raidCountEnabled: raw?.raidCountEnabled === true,
+    raidCountMode: raw?.raidCountMode === 'wins' ? 'wins' : 'finished',
     mode: raw?.mode === 'status' ? 'status' : 'timer',
     timeoutEnabled: raw?.timeoutEnabled !== false,
     timeoutMs: integer(raw?.timeoutMs, 1000, 86_400_000, 900_000),
     thresholdEnabled: raw?.thresholdEnabled === true,
     thresholdKind: raw?.thresholdKind === 'percent' ? 'percent' : 'count',
     thresholdValue: integer(raw?.thresholdValue, 1, raw?.thresholdKind === 'percent' ? 100 : 10000, 1),
-    pollMs: integer(raw?.pollMs, 5000, 300_000, 15_000),
-    confirmMs: integer(raw?.confirmMs, 1000, 60_000, 3000),
+    pollMs: integer(raw?.pollMs, 100, 300_000, 15_000),
+    confirmMs: integer(raw?.confirmMs, 100, 60_000, 3000),
     observeOnly: raw?.observeOnly === true,
     waitForBattle: raw?.waitForBattle === true,
     tailEnabled: raw?.tailEnabled === true,
     tailThresholdKind: raw?.tailThresholdKind === 'percent' ? 'percent' : 'count',
     tailThresholdValue: integer(raw?.tailThresholdValue, 1, raw?.tailThresholdKind === 'percent' ? 100 : 10000, 18),
-    tailMaxMs: integer(raw?.tailMaxMs, 1000, 86_400_000, 300_000),
+    tailMaxMs: integer(raw?.tailMaxMs, 0, 86_400_000, 300_000),
   };
 }
 
 // An unfamiliar running message is deliberately NOT evidence of safe cleanup.
 // Max has no captured catching phrase yet, so such messages remain uncertain.
 export function battleActivity(row, type) {
+  if (row.activity) return row.activity;
   if (row.state === 'done') return 'settled';
   if (row.state !== 'active') return 'unknown';
   const message = String(row.reason ?? '').trim();
   if (/^(battle in progress\.{0,3}|rejoining battle \(\d+\)\.{0,3})$/i.test(message)) return 'battle';
   if (type === 'raider' && /^catching raid boss\.{0,3}$/i.test(message)) return 'catching';
+  if (type === 'raider' && isRaidFollowWaiting(message)) return 'settled';
   if (/^(in lobby\b|listen mode\b|raid complete\s*[—–-]\s*scanning\b|waiting for .+\(CD\s|scanning\b)/i.test(message)) return 'settled';
   return 'unknown';
 }
@@ -41,11 +46,11 @@ export function evaluateBattleTail(previous, summary, cfg, now = Date.now()) {
     thresholdKind: cfg.tailThresholdKind, thresholdValue: cfg.tailThresholdValue });
   // Do not decide that the threshold failed just because the first read failed.
   const reliable = summary.unknown === 0 && summary.errors === 0;
-  const waitForBattle = previous?.waitForBattle ?? (reliable ? summary.done < required : null);
+  const waitForBattle = cfg.protectAllBattles ? true : previous?.waitForBattle ?? (reliable ? summary.done < required : null);
   const rows = new Map(summary.rows.map(row => [String(row.cid), row]));
   let targets = first ? summary.rows.filter(row => {
     const activity = battleActivity(row, summary.type);
-    return activity === 'catching' || activity === 'unknown' || activity === 'battle' && waitForBattle !== false;
+    return activity === 'catching' || activity === 'unknown' && !summary.qualifies || activity === 'battle' && waitForBattle !== false;
   }).map(row => ({ cid: row.cid, taskId: row.taskId, released: false })) : previous.targets;
   targets = targets.map(target => {
     if (target.released) return target;
@@ -53,7 +58,7 @@ export function evaluateBattleTail(previous, summary, cfg, now = Date.now()) {
     const sameTask = row && (target.taskId == null || String(target.taskId) === String(row.taskId));
     const activity = sameTask ? battleActivity(row, summary.type) : 'unknown';
     // Below the frozen threshold, a battle -> catching transition stays protected.
-    const clear = activity === 'settled' || activity === 'battle' && waitForBattle === false;
+    const clear = activity === 'settled' || activity === 'unknown' && summary.qualifies || activity === 'battle' && waitForBattle === false;
     const clearSince = clear ? target.clearSince ?? now : null;
     return { ...target, taskId: target.taskId ?? row?.taskId ?? null, activity,
       reason: row?.reason || '未找到本批任务记录', clearSince,
@@ -84,13 +89,19 @@ export function classifyBattleTask(task, type) {
   if (['completed', 'stopped', 'done', 'finished', 'success', 'cancelled', 'canceled'].includes(status)) {
     return { state: 'done', reason: message || status };
   }
-  if (status === 'paused' || (status === 'running' && lower === 'paused')) return { state: 'done', reason: message || 'Paused' };
-  if (status === 'running') {
+  if (status === 'running' || status === 'paused') {
     if (type === 'raider' && lower === 'no raid pass available - paused') return { state: 'done', reason: message };
-    if (type === 'max_battler' && (/^max battles reached \(\d+\/\d+\) - paused$/.test(lower)
+    // A bare pause is ambiguous. A positive current-task target plus actual
+    // result counters can independently prove that this task reached its limit.
+    if (type === 'raider' && (status === 'paused' || lower === 'paused')) {
+      const counted = classifyRaidCount(task, null, 'finished');
+      if (counted.state === 'done' && counted.activity === 'settled') return {state:'done',reason:counted.reason};
+    }
+    const reached = /^max battles reached \((\d+)\/(\d+)\) - paused$/.exec(lower);
+    if (type === 'max_battler' && (reached && Number(reached[2]) > 0 && Number(reached[1]) >= Number(reached[2])
       || lower === 'insufficient max particles (daily loot cap reached) - paused')) return { state: 'done', reason: message };
     // New messages, lobbies, cooldowns, Listen mode and scanning all keep waiting.
-    return { state: 'active', reason: message || '运行中，尚未确认暂停' };
+    return { state: 'active', reason: message || '任务尚未确认结束；暂停不等于完成' };
   }
   if (['pending', 'stopping', 'queued'].includes(status)) return { state: 'active', reason: message || status };
   return { state: 'unknown', reason: message || '未知任务状态' };
@@ -98,14 +109,17 @@ export function classifyBattleTask(task, type) {
 
 export function evaluateBattleBatch(batch, tasks, cfg, now = Date.now(), readError = '') {
   const monitor = batch.battleMonitor;
+  const counting = cfg.raidCountEnabled && monitor?.type === 'raider';
+  const evidence = { ...monitor?.countEvidence };
   const prior = monitor?.bindings ?? {};
   const bindings = { ...prior };
   const baseline = new Set((monitor?.baselineIds ?? []).map(String));
   const floor = Math.floor((monitor?.startedAt ?? batch.activatedAt ?? now) / 1000) * 1000;
   const rows = (monitor?.targets ?? []).map(target => {
     const cid = String(target.cid);
-    const pinned = prior[cid] ?? monitor?.ownedTaskIds?.[cid];
-    if (readError) return { ...target, state: 'unknown', reason: readError, taskId: pinned ?? null };
+    const rawPinned = prior[cid] ?? monitor?.ownedTaskIds?.[cid];
+    const pinned = rawPinned == null || ['null','undefined',''].includes(String(rawPinned)) ? null : rawPinned;
+    if (readError) return { ...target, state: 'unknown', reason: readError, taskId: pinned ?? null, countProgress: evidence[pinned] ?? null };
     const candidates = tasks.filter(task => {
       if (String(task.credential_id) !== cid || String(task.type ?? task.task_type) !== monitor.type) return false;
       if (task.id == null) return false;
@@ -116,42 +130,46 @@ export function evaluateBattleBatch(batch, tasks, cfg, now = Date.now(), readErr
     // Multiple current runners are ambiguous; never just choose a convenient Paused one.
     if (candidates.length !== 1 || (pinned != null && String(candidates[0]?.id) !== String(pinned))) {
       return { ...target, state: 'unknown', taskId: pinned ?? null,
-        reason: candidates.length > 1 ? '存在多个本批同类任务，等待核对' : '未找到本批任务记录' };
+        reason: candidates.length > 1 ? `存在多个本批同类任务（${candidates.map(t=>t.id).join('、')}），等待核对` : pinned != null ? `任务列表中未找到本批绑定任务 ${pinned}；可能未包含在返回列表中` : '未找到账号、任务类型及本批启动时间均匹配的任务记录' };
     }
     const task = candidates[0];
     bindings[cid] = String(task.id);
-    const classified = classifyBattleTask(task, monitor.type);
-    return { ...target, taskId: String(task.id), ...classified, activity: battleActivity(classified, monitor.type) };
+    const countedTask = task.config?.max_raids != null || target.targetRaids == null ? task : { ...task, config:{ ...task.config, max_raids:target.targetRaids } };
+    const classified = counting && !target.guardOnly ? classifyRaidCount(countedTask, evidence[String(task.id)], cfg.raidCountMode) : classifyBattleTask(task, monitor.type);
+    if (counting && classified.evidence) evidence[String(task.id)] = classified.evidence;
+    return { ...target, taskId: String(task.id), ...classified, diagnostic: {status:String(task.status??''),target:countedTask.config?.max_raids??null,won:task.progress?.details?.battles_won??null,lost:task.progress?.details?.battles_lost??null}, activity: battleActivity(classified, monitor.type) };
   });
-  const done = rows.filter(r => r.state === 'done').length;
-  const battling = rows.filter(r => r.state === 'active' && /^(battle in progress\.{0,3}|rejoining battle \(\d+\)\.{0,3})$/i.test(String(r.reason).trim())).length;
-  const catching = monitor?.type === 'raider' ? rows.filter(r => r.state === 'active'
-    && /^catching raid boss\.{0,3}$/i.test(String(r.reason).trim())).length : 0;
-  const uncertain = rows.filter(r => r.state === 'unknown' || r.state === 'error').length;
-  const required = battleThreshold(rows.length, cfg);
+  const countedRows = rows.filter(r => !r.guardOnly);
+  const done = countedRows.filter(r => r.state === 'done').length;
+  const battling = rows.filter(r => r.activity === 'battle').length;
+  const catching = rows.filter(r => r.activity === 'catching').length;
+  const uncertain = rows.filter(r => r.state === 'unknown' || r.state === 'error' || counting && r.activity === 'unknown').length;
+  const required = battleThreshold(countedRows.length, cfg);
   const qualifies = required > 0 && done >= required;
-  const ready = qualifies && (!cfg.waitForBattle || (battling === 0 && catching === 0 && uncertain === 0));
+  const ready = qualifies && (!(cfg.waitForBattle || counting) || (battling === 0 && catching === 0));
   const previousDone = new Map((monitor?.summary?.rows ?? []).filter(r => r.state === 'done').map(r => [String(r.cid), String(r.taskId)]));
-  const stableDone = rows.filter(r => r.state === 'done' && previousDone.get(String(r.cid)) === String(r.taskId)).length;
+  const stableDone = countedRows.filter(r => r.state === 'done' && previousDone.get(String(r.cid)) === String(r.taskId)).length;
   const candidateSince = ready ? (monitor?.candidateSince ?? now) : null;
   const confirmed = ready && stableDone >= required && monitor?.candidateSince != null
     && now - monitor.candidateSince >= cfg.confirmMs;
   // If the qualifying set changed, begin a fresh confirmation window.
   const since = ready && monitor?.candidateSince != null && stableDone < required ? now : candidateSince;
-  const summary = { type: monitor?.type, total: rows.length, done, required,
-    active: rows.filter(r => r.state === 'active').length,
-    unknown: rows.filter(r => r.state === 'unknown').length,
-    errors: rows.filter(r => r.state === 'error').length,
+  const summary = { type: monitor?.type, total: countedRows.length, done, required,
+    active: countedRows.filter(r => r.state === 'active').length,
+    unknown: countedRows.filter(r => r.state === 'unknown').length,
+    errors: countedRows.filter(r => r.state === 'error').length,
     rows, checkedAt: now, qualifies, ready, confirmed, battling, catching, uncertain,
-    waitingForBattle: cfg.waitForBattle && qualifies && !ready,
+    raidCountMode: counting ? cfg.raidCountMode : null,
+    waitingForBattle: (cfg.waitForBattle || counting) && qualifies && !ready,
     checkCount: (monitor?.summary?.checkCount ?? 0) + 1,
     lastSuccessAt: readError ? monitor?.summary?.lastSuccessAt ?? null : now,
     observeOnly: cfg.observeOnly };
-  return { ...monitor, bindings, candidateSince: since, summary };
+  return { ...monitor, countEvidence: evidence, bindings, candidateSince: since, summary };
 }
 
 export function battleProgressText(summary) {
-  return `战斗状态：已满足 ${summary.done}/${summary.total}（门槛 ${summary.required}）· 进行中 ${summary.active} · 未知 ${summary.unknown} · 异常 ${summary.errors}`
+  return (summary.raidCountMode ? `团战场次（${summary.raidCountMode === 'wins' ? '仅胜利' : '胜负都算'}）：` : '') + `战斗状态：已满足 ${summary.done}/${summary.total}（门槛 ${summary.required}）· 进行中 ${summary.active} · 未知 ${summary.unknown} · 异常 ${summary.errors}`
     + ` · 抓奖励 ${summary.catching ?? 0}`
-    + (summary.waitingForBattle ? ` · 等待收尾：${summary.battling} 个战斗中，${summary.catching ?? 0} 个抓奖励，${summary.uncertain} 个状态待确认` : '');
+    + (summary.qualifies && summary.uncertain ? ` · ${summary.uncertain} 个状态未确认，不计完成，不单独阻止达标收队` : '')
+    + (summary.waitingForBattle ? ` · 等待收尾：${summary.battling} 个战斗中，${summary.catching ?? 0} 个抓奖励，实际战斗与捕捉结束后收队` : '');
 }

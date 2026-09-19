@@ -1,5 +1,7 @@
+import {mergeCollectionRecord} from './collection_data.js';
+import { parseFinderQuery, parseDexList } from './inventory_search.js';
 import { validateInventoryBackup } from './inventory_backup_format.js';
-import { matchesPokemon, effectiveAccountHealth } from './inventory_normalize.js';
+import { matchesPokemon, effectiveAccountHealth, normalizeInventorySnapshot } from './inventory_normalize.js';
 const DB_NAME = 'pokefleet_inventory_v1';
 const DB_VERSION = 2;
 const BACKUP_HANDLE_KEY = 'backupDirectoryHandle';
@@ -42,31 +44,31 @@ export function openInventoryDb() {
 export async function replaceAccountSnapshot(snapshot, { onlyNewer = false } = {}) {
   if (onlyNewer) validateInventoryBackup(snapshot);
   const db = await openInventoryDb();
-  const tx = db.transaction(['accounts', 'pokemon'], 'readwrite', { durability: 'relaxed' });
-  const txDone = done(tx);
-  const accounts = tx.objectStore('accounts');
-  const mons = tx.objectStore('pokemon');
-  const credentialId = String(snapshot.account.credentialId);
-  let changed = false;
-  const previous = accounts.get(credentialId);
-  previous.onsuccess = () => {
-  if (onlyNewer && previous.result && Number(previous.result.capturedAt) >= Number(snapshot.account.capturedAt)) return;
-  changed = true;
-  accounts.put({ ...snapshot.account, credentialId, items: snapshot.items ?? {} });
-  const cursorReq = mons.index('credentialId').openKeyCursor(IDBKeyRange.only(credentialId));
-  cursorReq.onsuccess = () => {
-    const cursor = cursorReq.result;
-    if (cursor) {
-      mons.delete(cursor.primaryKey);
-      cursor.continue();
-      return;
+  const tx = db.transaction(['accounts','pokemon','meta'], 'readwrite', {durability:'relaxed'});
+  const txDone = done(tx), accounts=tx.objectStore('accounts'), mons=tx.objectStore('pokemon'), meta=tx.objectStore('meta');
+  const credentialId=String(snapshot.account.credentialId), key='collection:'+credentialId;
+  const [prior,previousMons,saved]=await Promise.all([req(accounts.get(credentialId)),req(mons.index('credentialId').getAll(IDBKeyRange.only(credentialId))),req(meta.get(key))]);
+  const fullAt=Number(snapshot.account.capturedAt||0),itemAt=Number(snapshot.account.itemsUpdatedAt??fullAt);
+  const priorFullAt=Number(prior?.capturedAt||0),priorItemAt=Number(prior?.itemsUpdatedAt??priorFullAt);
+  let changed=false;
+  if(!(onlyNewer&&prior&&priorFullAt>=fullAt&&priorItemAt>=itemAt)){
+    changed=true;
+    const keepPokemon=prior&&priorFullAt>fullAt;
+    const next=keepPokemon?{...prior}:{...snapshot.account,credentialId,items:snapshot.items??{}};
+    const itemSource=prior&&priorItemAt>itemAt?prior:{...snapshot.account,items:snapshot.items??{}};
+    for(const name of ['items','itemDetails','itemCount','itemCountReliable','maxItemStorage','itemsUpdatedAt','capacityUpdatedAt','rareCandy','rareCandyXl'])next[name]=itemSource[name];
+    next.health=effectiveAccountHealth(next);if(next.collection)next.collection={version:1,attemptedAt:next.collection.attemptedAt,error:next.collection.error,stats:next.collection.stats};accounts.put(next);
+    if(!keepPokemon){
+      for(const mon of previousMons)mons.delete(mon.key);
+      for(const mon of snapshot.pokemon??[])mons.put(mon);
+      const previous=saved?.value??null;
+      const imported=snapshot.collectionRecord;
+      const value=imported?.version===1&&Number(imported.capturedAt)===fullAt&&onlyNewer?imported:
+        mergeCollectionRecord(previous,snapshot,prior?{account:prior,pokemon:previousMons,items:prior.items??{}}:null);
+      meta.put({key,value});
     }
-    for (const row of snapshot.pokemon ?? []) mons.put(row);
-  };
-  };
-  await txDone;
-  db.close();
-  return onlyNewer ? changed : snapshot.account;
+  }
+  await txDone;db.close();return onlyNewer?changed:snapshot.account;
 }
 
 export async function getAccounts() {
@@ -82,14 +84,15 @@ export async function getAccounts() {
 
 export async function getAccountSnapshot(credentialId) {
   const db = await openInventoryDb();
-  const tx = db.transaction(['accounts', 'pokemon'], 'readonly');
+  const tx = db.transaction(['accounts', 'pokemon','meta'], 'readonly');
   const txDone = done(tx);
+  const collectionReq=tx.objectStore('meta').get('collection:'+String(credentialId));
   const accountReq = tx.objectStore('accounts').get(String(credentialId));
   const pokemonReq = tx.objectStore('pokemon').index('credentialId').getAll(IDBKeyRange.only(String(credentialId)));
-  const [account, pokemon] = await Promise.all([req(accountReq), req(pokemonReq)]);
+  const [account, pokemon, collection] = await Promise.all([req(accountReq), req(pokemonReq),req(collectionReq)]);
   await txDone;
   db.close();
-  return account ? { version: account.inventorySchema ?? 1, capturedAt: account.capturedAt, account, pokemon, items: account.items ?? {} } : null;
+  return account ? { version: account.inventorySchema ?? 1, capturedAt: account.capturedAt, account, pokemon, items: account.items ?? {}, collectionRecord:collection?.value??null } : null;
 }
 
 export async function getAccountPokemonPage(credentialId, page = 1, pageSize = 60) {
@@ -143,6 +146,9 @@ export async function searchPokemon(filters = {}, limit = 200) {
 }
 
 export async function searchPokemonPage(filters = {}, page = 1, pageSize = 60) {
+  const parsed = parseFinderQuery(filters.query);
+  filters = { ...filters, ...parsed, speciesIds: filters.speciesIds ?? parsed.speciesIds,
+    excludedSpeciesIds: parseDexList(filters.excludedSpeciesIds?.join?.(',') ?? filters.excludedSpeciesIds) };
   filters = { ...filters, excludedCredentialIds: new Set(Array.from(filters.excludedCredentialIds ?? [], String)) };
   if (filters.includedCredentialIds != null) filters.includedCredentialIds = new Set(Array.from(filters.includedCredentialIds, String));
   const safePage = Math.max(1, Math.trunc(Number(page)) || 1);
@@ -159,25 +165,28 @@ export async function searchPokemonPage(filters = {}, page = 1, pageSize = 60) {
   const byAccount = filters.credentialId != null;
   const selectedAccounts = !byAccount && filters.includedCredentialIds != null
     ? [...filters.includedCredentialIds].filter(id => !filters.excludedCredentialIds.has(id)).sort() : null;
-  const source = byAccount || selectedAccounts ? store.index('credentialId') : bySpecies ? store.index('speciesId') : store;
+  const selectedSpecies = !byAccount && !selectedAccounts && !bySpecies && filters.speciesIds?.length
+    ? [...new Set(filters.speciesIds.map(Number))].filter(id=>Number.isInteger(id)&&id>0).sort((a,b)=>a-b) : null;
+  const selectedKeys = selectedAccounts ?? selectedSpecies;
+  const source = byAccount || selectedAccounts ? store.index('credentialId') : bySpecies || selectedSpecies ? store.index('speciesId') : store;
   const range = byAccount ? IDBKeyRange.only(String(filters.credentialId)) : bySpecies ? IDBKeyRange.only(species) : null;
   const rows = [];
-  let total = 0;
+  let total = 0;const matchedAccounts=new Map();
   await new Promise((resolve, reject) => {
     // Scan only selected account index ranges, without reading all inventories.
     let index = 0;
     const nextRange = () => {
-      if (selectedAccounts && index >= selectedAccounts.length) return resolve();
-      const cursorReq = source.openCursor(selectedAccounts ? IDBKeyRange.only(selectedAccounts[index++]) : range);
+      if (selectedKeys && index >= selectedKeys.length) return resolve();
+      const cursorReq = source.openCursor(selectedKeys ? IDBKeyRange.only(selectedKeys[index++]) : range);
       cursorReq.onerror = () => reject(cursorReq.error);
       cursorReq.onsuccess = () => {
         const cursor = cursorReq.result;
-        if (!cursor) return selectedAccounts ? nextRange() : resolve();
+        if (!cursor) return selectedKeys ? nextRange() : resolve();
         const account = byId.get(String(cursor.value.credentialId)) ?? null;
         const row = { ...cursor.value, account };
         if (matchesPokemon(row, filters)) {
           if (total >= offset && rows.length < safeSize) rows.push(row);
-          total += 1;
+          total += 1;matchedAccounts.set(String(row.credentialId),Number(account?.capturedAt)||null);
         }
         cursor.continue();
       };
@@ -188,6 +197,7 @@ export async function searchPokemonPage(filters = {}, page = 1, pageSize = 60) {
   db.close();
   return {
     rows,
+    snapshotTimes:(()=>{const all=[...matchedAccounts.values()],dates=all.filter(Boolean);return {oldest:dates.length?Math.min(...dates):null,newest:dates.length?Math.max(...dates):null,unknown:all.filter(x=>!x).length};})(),
     total,
     page: safePage,
     pageSize: safeSize,
@@ -217,7 +227,9 @@ export async function getStoredPokemon(key) {
 }
 
 // An item-only refresh must not pretend the entire Pokémon snapshot is newer.
-export async function updateAccountItems(credentialId, items, at = Date.now()) {
+export async function updateAccountItems(credentialId, items, at = Date.now(), context = null) {
+  const fresh = context ? normalizeInventorySnapshot({ credential: { id: credentialId },
+    player: context.player, inventory: context.inventory, pokemon: [], capturedAt: at }).account : null;
   const db = await openInventoryDb();
   const tx = db.transaction('accounts', 'readwrite');
   const finished = done(tx);
@@ -225,21 +237,17 @@ export async function updateAccountItems(credentialId, items, at = Date.now()) {
   const request = store.get(String(credentialId));
   request.onsuccess = () => {
     const account = request.result;
-    if (!account || Number(account.itemsUpdatedAt || 0) > at) return;
+    if (!account || Number(account.itemsUpdatedAt || account.capturedAt || 0) > at) return;
     account.items = items; account.itemsUpdatedAt = at;
-    const oldCandyTotal = Number(account.rareCandy ?? 0) + Number(account.rareCandyXl ?? 0);
-    const newCandyTotal = Number(items['1301'] ?? 0) + Number(items['1302'] ?? 0);
     account.rareCandy = Number(items['1301'] ?? 0);
     account.rareCandyXl = Number(items['1302'] ?? 0);
-    // A Candy-only refresh cannot reconstruct total bag usage from all Inventory
-    // rows. If a previous full snapshot supplied a reliable total, adjust only
-    // the known Candy delta until the next complete capture refreshes it.
-    if (account.itemCountReliable === true && Number.isFinite(Number(account.itemCount))) {
-      account.itemCount = Math.max(0, Number(account.itemCount) + newCandyTotal - oldCandyTotal);
-    } else {
-      account.itemCount = null;
-      account.itemCountReliable = false;
-    }
+    // Never infer total usage from a Candy delta, or pair a fresh count with
+    // an old capacity. Missing capacity is shown as unknown until refreshed.
+    account.itemCount = fresh?.itemCount ?? null;
+    account.itemCountReliable = fresh?.itemCountReliable === true;
+    account.maxItemStorage = fresh?.maxItemStorage ?? null;
+    account.capacityUpdatedAt = fresh ? at : null;
+    if (fresh) account.itemDetails = fresh.itemDetails;
     account.health = effectiveAccountHealth(account);
     store.put(account);
   };
@@ -248,15 +256,31 @@ export async function updateAccountItems(credentialId, items, at = Date.now()) {
 
 export async function clearInventoryIndex() {
   const db = await openInventoryDb();
-  const tx = db.transaction(['accounts', 'pokemon'], 'readwrite');
+  const tx = db.transaction(['accounts', 'pokemon','meta'], 'readwrite');
   const txDone = done(tx);
   tx.objectStore('accounts').clear();
   tx.objectStore('pokemon').clear();
+  const cursor=tx.objectStore('meta').openCursor();cursor.onsuccess=()=>{const c=cursor.result;if(c){if(String(c.key).startsWith('collection:')||String(c.key).startsWith('audit:'))c.delete();c.continue();}};
   await txDone;
   db.close();
 }
 
-async function setMeta(key, value) {
+// A cultivation read updates only the selected instances and item balances.
+// Do not replace the collection history or date the whole warehouse as fresh.
+export async function applyTrainingSnapshot(snapshot, keys) {
+  const allowed=new Set(keys),db=await openInventoryDb();
+  const tx=db.transaction(['accounts','pokemon'],'readwrite'),finished=done(tx);
+  const accounts=tx.objectStore('accounts'),mons=tx.objectStore('pokemon');
+  const previous=await req(accounts.get(snapshot.account.credentialId));
+  if(previous){
+    accounts.put({...previous,items:snapshot.items,itemsUpdatedAt:snapshot.capturedAt,
+      itemDetails:snapshot.account.itemDetails,rareCandy:Number(snapshot.items['1301']??0),rareCandyXl:Number(snapshot.items['1302']??0)});
+  }
+  for(const row of snapshot.pokemon)if(allowed.has(row.key))mons.put({...row,trainingUpdatedAt:snapshot.capturedAt});
+  await finished;db.close();
+}
+
+export async function setMeta(key, value) {
   const db = await openInventoryDb();
   const tx = db.transaction('meta', 'readwrite');
   const txDone = done(tx);
@@ -265,7 +289,7 @@ async function setMeta(key, value) {
   db.close();
 }
 
-async function getMeta(key) {
+export async function getMeta(key) {
   const db = await openInventoryDb();
   const tx = db.transaction('meta', 'readonly');
   const txDone = done(tx);
@@ -327,4 +351,23 @@ export async function restoreFromDirectory(root) {
     } catch { result.failed++; }
   }
   return result;
+}
+
+export const getCollectionRecord=id=>getMeta('collection:'+String(id));
+export async function getCollectionRecords(){
+ const db=await openInventoryDb(),tx=db.transaction('meta','readonly'),finished=done(tx);
+ const rows=await req(tx.objectStore('meta').getAll(IDBKeyRange.bound('collection:','collection:\uffff')));await finished;db.close();
+ return Object.fromEntries(rows.map(r=>[r.key.slice(11),r.value]));
+}
+export async function getAuditRecords(){
+ const db=await openInventoryDb(),tx=db.transaction('meta','readonly'),finished=done(tx);
+ const rows=await req(tx.objectStore('meta').getAll(IDBKeyRange.bound('audit:','audit:\uffff')));await finished;db.close();
+ return rows.map(r=>r.value).sort((a,b)=>b.at-a.at);
+}
+export async function saveAuditRecord(key,value){
+ const db=await openInventoryDb(),tx=db.transaction('meta','readwrite'),finished=done(tx),store=tx.objectStore('meta');
+ const all=await req(store.getAll(IDBKeyRange.bound('audit:','audit:\uffff')));
+ store.put({key:'audit:'+key,value});
+ const same=all.filter(r=>r.value.credentialId===value.credentialId&&r.key!=='audit:'+key).sort((a,b)=>b.value.at-a.value.at);
+ for(const r of same.slice(29))store.delete(r.key);await finished;db.close();
 }

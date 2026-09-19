@@ -133,3 +133,23 @@ html[data-theme="dark"] .shiny { color:#fff0a1; }
 .capacity-cleanup textarea{width:100%;min-height:100px;margin-top:12px;box-sizing:border-box}
 .capacity-confirm pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
 .capacity-result.failed,.capacity-result.unknown{color:var(--red,#c85454)}
+
+/* Account item detail: shares account snapshot, independent of Pokémon cards. */
+.inventory-account-tabs{display:flex;gap:10px;margin:18px 0;border-bottom:1px solid var(--line);padding-bottom:12px}
+.inventory-account-tabs [aria-selected=true]{background:var(--blue);color:var(--panel);border-color:var(--blue)}
+.item-summary{padding:18px;background:var(--panel2);border:1px solid var(--line);border-radius:14px}
+.item-summary>strong{font-size:20px}.item-summary p{margin:8px 0}
+.item-controls{display:flex;flex-wrap:wrap;gap:12px;margin:18px 0}.item-controls input{flex:1;min-width:180px}.item-controls select{min-width:130px}
+.item-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.item-card{display:flex;align-items:center;gap:12px;padding:15px;border:1px solid var(--line);border-radius:14px;background:var(--panel2);min-width:0}
+.item-art{flex:0 0 56px;width:56px;height:56px;display:grid;place-items:center}.item-art img{width:56px;height:56px;object-fit:contain}.item-art[data-missing=true]::after{content:'图片暂无';font-size:10px;color:var(--muted)}
+.item-copy{flex:1;min-width:0}.item-copy strong,.item-copy small{display:block;overflow-wrap:anywhere}.item-copy small{font-size:11px;margin-top:4px}.item-count{font-size:20px;white-space:nowrap}
+@media(max-width:600px){.item-grid{grid-template-columns:minmax(0,1fr)}}
+
+.finder-filters .search-help { flex-basis:100%; margin:4px 0; }
+.saved-search-controls { display:flex; flex-wrap:wrap; align-items:center; gap:8px; width:100%; }
+.saved-search-controls select, .saved-search-controls input { max-width:100%; min-width:160px; }
+.saved-search-controls [role="status"] { flex-basis:100%; font-size:13px; }
+.filter-tags{display:flex;flex-wrap:wrap;gap:6px;width:100%}.filter-tag{color:var(--text);padding:5px 10px;border-radius:20px;border:1px solid var(--line);background:var(--panel);font-size:12px}.filter-tags button{max-width:100%;overflow-wrap:anywhere;white-space:normal}
+
+#apply-inventory-updates.has-pending-update,#apply-account-updates.has-pending-update{border-color:var(--accent,#4c83da);color:var(--accent,#4c83da);font-weight:600}
