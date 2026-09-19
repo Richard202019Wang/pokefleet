@@ -1,4 +1,4 @@
-name: Source delivery data recovery
+name: Deliver PokeFleet 0.3.35 to main
 on:
   push:
     branches: ['delivery/desktop-0.3.35']
@@ -6,33 +6,109 @@ on:
 permissions:
   contents: write
 jobs:
-  recover:
+  deliver:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          persist-credentials: false
-      - run: python -m pip install --disable-pip-version-check numpy==2.3.5 Pillow==12.3.0
-      - run: python .delivery/recover-background.py
-      - name: Store recovered baseline object without changing any branch
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Preserve delivery payload and verify main baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp .delivery/payload.zst.b64 /tmp/payload.zst.b64
+          test "$(wc -c < /tmp/payload.zst.b64 | tr -d ' ')" = "503832"
+          git fetch origin main
+          ACTUAL_MAIN="$(git rev-parse origin/main)"
+          EXPECTED_MAIN="c44e0d992c84dd9f5846ef5e9eaba1666b4180bd"
+          echo "main=$ACTUAL_MAIN"
+          test "$ACTUAL_MAIN" = "$EXPECTED_MAIN"
+          git checkout --detach "$EXPECTED_MAIN"
+
+      - name: Restore exact 0.3.35 source payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          base64 -d /tmp/payload.zst.b64 > /tmp/payload.zst
+          echo "e1a28c07c8c3e18e734f9253af54cf3aa46b3480417de1cd147c75478c5d5255  /tmp/payload.zst" | sha256sum -c -
+          command -v zstd
+          zstd -d -q -f /tmp/payload.zst -o /tmp/payload.tar
+          echo "15a85e01f1cbbb8727943aa5e5c5baad6cc1429089a06b00846d21e25fdfa63b  /tmp/payload.tar" | sha256sum -c -
+          tar -xf /tmp/payload.tar
+
+      - name: Restore verified background mapping and artwork
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          API: ${{ github.api_url }}
+        shell: bash
         run: |
+          set -euo pipefail
           python - <<'PY'
-          import base64,json,os,pathlib,urllib.request
-          out=pathlib.Path('/tmp/pokefleet-delivery')
-          data=(out/'reconstructed-background.json').read_bytes()
-          body=json.dumps({'content':base64.b64encode(data).decode(),'encoding':'base64'}).encode()
-          req=urllib.request.Request(os.environ['GITHUB_API_URL']+'/repos/'+os.environ['GITHUB_REPOSITORY']+'/git/blobs',data=body,headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json','Content-Type':'application/json'},method='POST')
-          with urllib.request.urlopen(req,timeout=90) as r: result=json.load(r)
-          (out/'background-blob.json').write_text(json.dumps({'sha':result['sha']}))
-          print('Recovered baseline blob:',result['sha'])
+          import base64, json, os, pathlib, urllib.request
+
+          def api(path):
+              req = urllib.request.Request(
+                  os.environ["API"] + "/repos/" + os.environ["REPO"] + path,
+                  headers={
+                      "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                      "Accept": "application/vnd.github+json",
+                      "X-GitHub-Api-Version": "2022-11-28",
+                      "User-Agent": "pokefleet-0.3.35-delivery",
+                  },
+              )
+              with urllib.request.urlopen(req, timeout=90) as r:
+                  return json.load(r)
+
+          def blob(sha):
+              obj = api("/git/blobs/" + sha)
+              assert obj["encoding"] == "base64"
+              return base64.b64decode(obj["content"])
+
+          background_sha = "e272508ed03ebbea6c3b796485675e90f2d01d21"
+          background = blob(background_sha)
+          import hashlib
+          assert hashlib.sha256(background).hexdigest() == "e842f6b5ffa847efa39052f248b37a6828d18a8cc88eb7257d47c02db7f19d83"
+          p = pathlib.Path("extension/inventory/catalogs/background-mapping.json")
+          p.parent.mkdir(parents=True, exist_ok=True)
+          p.write_bytes(background)
+
+          tree = api("/git/trees/90fda50797e6b13f04e2a10141406b8a7cbc5d91")
+          assert len(tree["tree"]) == 20
+          root = pathlib.Path("desktop/src/assets/pokemon")
+          root.mkdir(parents=True, exist_ok=True)
+          for entry in tree["tree"]:
+              assert entry["type"] == "blob"
+              (root / entry["path"]).write_bytes(blob(entry["sha"]))
           PY
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
-        with:
-          name: pokefleet-data-baseline
-          path: /tmp/pokefleet-delivery/*
-          retention-days: 1
-          if-no-files-found: error
+
+      - name: Verify exact source tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, pathlib
+          v=json.loads(pathlib.Path("SOURCE-VERSION.json").read_text())
+          assert v.get("version") == "0.3.35", v
+          PY
+          git add -A
+          COUNT="$(git ls-files | wc -l | tr -d ' ')"
+          TREE="$(git write-tree)"
+          echo "file_count=$COUNT"
+          echo "tree=$TREE"
+          test "$COUNT" = "388"
+          test "$TREE" = "e30f8a634887769bcc3f7ad190162555dadd4218"
+
+      - name: Commit and update main
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "Richard202019Wang"
+          git config user.email "82163830+Richard202019Wang@users.noreply.github.com"
+          git commit -m "Release PokeFleet Desktop 0.3.35"
+          test "$(git rev-parse HEAD^)" = "c44e0d992c84dd9f5846ef5e9eaba1666b4180bd"
+          test "$(git rev-parse HEAD^{tree})" = "e30f8a634887769bcc3f7ad190162555dadd4218"
+          git push origin HEAD:refs/heads/main
