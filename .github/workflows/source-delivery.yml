@@ -1,27 +1,38 @@
-name: Source delivery preparation
+name: Source delivery data recovery
 on:
   push:
     branches: ['delivery/desktop-0.3.35']
     paths: ['.github/workflows/source-delivery.yml']
 permissions:
-  contents: read
+  contents: write
 jobs:
-  prepare:
+  recover:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - name: Export the immutable current source baseline
+      - run: python -m pip install --disable-pip-version-check numpy==2.3.5 Pillow==12.3.0
+      - run: python .delivery/recover-background.py
+      - name: Store recovered baseline object without changing any branch
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p /tmp/pokefleet-delivery
-          git archive c44e0d992c84dd9f5846ef5e9eaba1666b4180bd -o /tmp/pokefleet-delivery/baseline.tar
-          git ls-tree -r c44e0d992c84dd9f5846ef5e9eaba1666b4180bd > /tmp/pokefleet-delivery/baseline-tree.txt
+          python - <<'PY'
+          import base64,json,os,pathlib,urllib.request
+          out=pathlib.Path('/tmp/pokefleet-delivery')
+          data=(out/'reconstructed-background.json').read_bytes()
+          body=json.dumps({'content':base64.b64encode(data).decode(),'encoding':'base64'}).encode()
+          req=urllib.request.Request(os.environ['GITHUB_API_URL']+'/repos/'+os.environ['GITHUB_REPOSITORY']+'/git/blobs',data=body,headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json','Content-Type':'application/json'},method='POST')
+          with urllib.request.urlopen(req,timeout=90) as r: result=json.load(r)
+          (out/'background-blob.json').write_text(json.dumps({'sha':result['sha']}))
+          print('Recovered baseline blob:',result['sha'])
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
         with:
-          name: pokefleet-source-baseline
+          name: pokefleet-data-baseline
           path: /tmp/pokefleet-delivery/*
           retention-days: 1
           if-no-files-found: error
