@@ -20,7 +20,7 @@ jobs:
         run: |
           set -euo pipefail
           cp .delivery/payload.zst.b64 /tmp/payload.zst.b64
-          test "$(wc -c < /tmp/payload.zst.b64 | tr -d ' ')" = "503832"
+          test "$(wc -c < /tmp/payload.zst.b64 | tr -d ' ')" = "921444"
           git fetch origin main
           ACTUAL_MAIN="$(git rev-parse origin/main)"
           EXPECTED_MAIN="c44e0d992c84dd9f5846ef5e9eaba1666b4180bd"
@@ -33,7 +33,7 @@ jobs:
         run: |
           set -euo pipefail
           base64 -d /tmp/payload.zst.b64 > /tmp/payload.zst
-          echo "e1a28c07c8c3e18e734f9253af54cf3aa46b3480417de1cd147c75478c5d5255  /tmp/payload.zst" | sha256sum -c -
+          echo "7df36ebded7aec8a05d4371386ac88e44140596e7eb692c54721338e97a79942  /tmp/payload.zst" | sha256sum -c -
           command -v zstd
           zstd -d -q -f /tmp/payload.zst -o /tmp/payload.tar
           echo "15a85e01f1cbbb8727943aa5e5c5baad6cc1429089a06b00846d21e25fdfa63b  /tmp/payload.tar" | sha256sum -c -
