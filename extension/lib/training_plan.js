@@ -1,3 +1,4 @@
+import {hasCostume} from './inventory_normalize.js';
 // Pure planning: never sends a game request or changes an inventory.
 export const TRAINING_DEFAULTS = Object.freeze({execution:'online',evolve:'keep', targetDex:0, targetForm:0,
   power:'keep', targetLevel:40, partial:false, allowCandy:true, allowXL:false, useRareCandy:false, useRareXL:false, rareBudget:null, rareXLBudget:null, rareReserve:0, rareXLReserve:0, dustBudget:null, candyBudget:null, xlBudget:null,
@@ -29,8 +30,8 @@ export function trainingOptions(input={}) {
   return o;
 }
 export function movePools(catalog,row) {
-  const p=catalog.pokemon?.[row.speciesId], f=p?.forms?.[row.form]??{};
-  if (!p || row.form && !p.forms?.[row.form] && Number(row.form)!==p.default_form_id) return null;
+  const p=catalog.pokemon?.[row.speciesId], form=Number(row.form)||Number(p?.default_form_id)||0, f=p?.forms?.[form]??{};
+  if (!p || form && !p.forms?.[form] && form!==Number(p.default_form_id)) return null;
   return {fast:f.quick_moves??p.quick_moves??[], charged:f.charged_moves??p.charged_moves??[],
     eliteFast:f.elite_quick_moves??p.elite_quick_moves??[], eliteCharged:f.elite_charged_moves??p.elite_charged_moves??[]};
 }
@@ -64,7 +65,7 @@ function ruleFor(catalog,row,b) {
 export function evolutionBlock(catalog,row,b) {
   const r=ruleFor(catalog,row,b);
   if(b.metadata_missing)return '此进化路线缺少完整费用或条件，请更新资料后预览';
-  if (row.costume) return '装扮精灵的进化资格尚未核实，请在 LPM 中确认';
+  if (hasCostume(row)) return '装扮精灵的进化资格尚未核实，请在 LPM 中确认';
   if (row.tempEvoActive) return '精灵仍处于临时进化形态';
   if (b.is_random || r.evolutionLikelihoodWeight || [133,265].includes(row.speciesId) && !b.quest_template_id && !b.item_required && !b.lure_required)
     return '此分支可能随机进化，不能保证得到指定目标';
@@ -101,8 +102,9 @@ export function evolutionTargets(catalog,row,depth=0,seen=new Set(),route=[]) {
     return [{dex:next.speciesId,form:next.form,stage,path:[...path,{dex:next.speciesId,form:next.form}],label:`第 ${stage} 阶段 · ${speciesLabel(catalog,next.speciesId,next.form)}`,block:evolutionBlock(catalog,row,b)},...evolutionTargets(catalog,next,depth+1,seen,path)];
   }).filter((v,i,a)=>a.findIndex(w=>w.dex===v.dex&&w.form===v.form)===i);
 }
+export const trainingFormMatches=(catalog,dex,actual,expected)=>!Number(expected)||(Number(actual)||Number(catalog?.pokemon?.[dex]?.default_form_id)||0)===Number(expected);
 function findPath(catalog,row,dex,form,depth=0) {
-  if(row.speciesId===dex && (!form || Number(row.form)===form))return [];
+  if(row.speciesId===dex && trainingFormMatches(catalog,dex,row.form,form))return [];
   if(depth>=4)return null;
   for(const b of evolutionBranches(catalog,row)){
     const rest=findPath(catalog,{...row,speciesId:b.target_dex_id,form:b.target_form||0},dex,form,depth+1);
@@ -155,6 +157,7 @@ export function selectPower(catalog,row,resources,options,table,spent=costZero()
   return picked;
 }
 export function tmStep(catalog,row,options,used={fast:0,charged:0},items={}) {
+  if(!['fastTargets','chargedTargets','secondTargets'].some(k=>options[k].length))return null;
   const pool=movePools(catalog,row);if(!pool)throw Error('当前形态的技能表不完整，不能自动使用学习器');
   for(const [slot,targets,current,normal,elite,key] of [
     ['fast',options.fastTargets,row.moveFast,pool.fast,pool.eliteFast,'fast'],

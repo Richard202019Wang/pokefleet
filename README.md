@@ -2,11 +2,11 @@
 
 A local desktop application for LPM account rotation and Pokémon inventory management, with this release packaged for macOS Apple Silicon and Windows x64. Built with Electron, with a shared business core in `extension/`.
 
-**Current source version: Desktop 0.3.37 / Core 1.13.35.** See [0.3.37 release notes](RELEASE-NOTES-0.3.37.md) for rotation account selection, attack-IV ranking, advanced-stage priority and faster continuous training.
+**Current source version: Desktop 0.3.38 / Core 1.13.36.** See [0.3.38 release notes](RELEASE-NOTES-0.3.38.md) for sequential evolution/power/moves, live inventory replacement and automatic candidate fallback.
 
 ## Features
 
-- Independent batch Pokémon training: select accounts and species, choose exact instances by IV/CP, complete evolution stages, optional Rare Candy top-ups, shared-resource previews and bounded Fast/Charged TM plans.
+- Independent batch Pokémon training: select accounts and species, rank live candidates by attack-IV/IV/CP, complete evolution stages, optional Rare Candy top-ups, shared-resource previews and bounded Fast/Charged TM plans.
 - Sequential account rotation for training, with live previews, shared-resource limits and owned-session cleanup.
 - Persistent training checkpoints, result readback, explicit uncertain-request review, and operation locks shared with rotations.
 
@@ -33,7 +33,7 @@ A local desktop application for LPM account rotation and Pokémon inventory mana
 
 ## Release packages
 
-This delivery includes Windows x64 NSIS and macOS Apple Silicon DMG installers, each in a ZIP wrapper, plus source and SHA-256 checksums. The public in-app release channel is separate from these locally generated installers. See the release notes for verification and installation limitations.
+This delivery includes Windows x64 NSIS and macOS Apple Silicon DMG installers, plus a source ZIP. The public in-app release channel is separate from these locally generated installers. See the release notes for verification and installation limitations.
 
 ## Development
 

@@ -47,7 +47,7 @@ const api = new LpmApi();
 let trainingHeartbeat=null, trainingTimer=null;
 const training=createTraining({api,storage:chrome.storage.local,lock:operationLock,getPokemon:getStoredPokemon,
   isProtected:async cid=>(await keep.protectedIds()).has(Number(cid)),
-  saveSnapshot:applyTrainingSnapshot,interruptCapture:inventoryCapture.interruptInventoryCapture,emit,
+  saveSnapshot:async(snapshot,keys)=>{await applyTrainingSnapshot(snapshot,keys);emit({evt:'trainingInventoryUpdated',credentialId:String(snapshot.account.credentialId),capturedAt:snapshot.capturedAt});},interruptCapture:inventoryCapture.interruptInventoryCapture,emit,
   loadCatalog:async()=>{const r=await fetch(chrome.runtime.getURL('inventory/catalogs/training.json'));if(!r.ok)throw Error('培养资料读取失败');return r.json();},
   wake:async ms=>{clearTimeout(trainingTimer);trainingTimer=setTimeout(()=>{void training.tick();},ms);await chrome.alarms.create(TRAINING_ALARM,{when:Date.now()+ms});},
   heartbeat:active=>{if(active&&!trainingHeartbeat)trainingHeartbeat=startHeartbeat();if(!active){stopHeartbeat(trainingHeartbeat);trainingHeartbeat=null;}},
@@ -1598,6 +1598,7 @@ const handlers = {
     return inventoryCapture.captureStatus();
   },
 
+  async trainingReadAccounts(args) { await restoreToken();return training.readAccounts(args); },
   async trainingAccounts() {
     await restoreToken();const credentials=await api.listCredentials();await keep.refreshFromCredentials(credentials);
     const saved=(await chrome.storage.local.get('pokefleet_fleet_form')).pokefleet_fleet_form||{};
@@ -2360,7 +2361,7 @@ function keepAlive() {
 
 /** 这些指令可能跑很久，需要保活。其余都是毫秒级，不必加这个开销。 */
 const LONG_COMMANDS = new Set([
-  'trainingAccounts', 'trainingQueue', 'trainingPreview','trainingReconcile','trainingRefreshMetadata','trainingCleanup',
+  'trainingReadAccounts', 'trainingAccounts', 'trainingQueue', 'trainingPreview','trainingReconcile','trainingRefreshMetadata','trainingCleanup',
   'startFleet', 'stopFleet', 'resumeFleet', 'controlRefill', 'controlRun', 'killAll',
   'refresh', 'getState', 'diagnose', 'batchActivate', 'batchDeactivate',
   'dispatchTask', 'stopTasks', 'importAccounts', 'retryFailed',

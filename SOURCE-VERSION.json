@@ -1,7 +1,7 @@
 {
-  "desktop": "0.3.37",
-  "core": "1.13.35",
-  "baseline": "Desktop 0.3.36",
+  "desktop": "0.3.38",
+  "core": "1.13.36",
+  "baseline": "Desktop 0.3.37",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
@@ -9,7 +9,7 @@
   ],
   "tests": {
     "desktop_tests": 24,
-    "training_cases": 46,
+    "training_cases": 56,
     "electron_training_ui": "passed on Linux with simulated LPM",
     "package_integrity": "Windows/Mac ASAR identical; 208 src/core files match; PE version and ASAR integrity verified; 72 Windows runtime files and all 279 DMG bundle files/symlinks verified; Mac ad-hoc code/resource seals verified",
     "native_installation": "not performed",

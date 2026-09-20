@@ -1,8 +1,8 @@
 # Pokémon training
 
-Use the independent Training entry in the desktop sidebar (or the Batch Training tab in the extension warehouse). Select accounts, species/form and per-account attack-IV/IV/CP/all matching policy, then review or uncheck exact instances. No detail-card entry is needed. Never use a species ID as an instance ID: the write endpoints require the original uint64 string plus `X-Credential-ID`.
+Use the independent Training entry in the desktop sidebar (or the Batch Training tab in the extension warehouse). Select accounts, species/form and per-account attack-IV/IV/CP/all matching policy, then optionally exclude individual candidates. The queue stores selection rules and reranks live inventory before each specimen. No detail-card entry is needed. Never use a species ID as an instance ID: the write endpoints require the original uint64 string plus `X-Credential-ID`.
 
-Execution order is evolution, power-up, Fast TM, first Charged TM, second Charged TM. Preview uses current inventory and server upgrade costs. Shared family resources are reserved in selection order, while user budgets apply per selected Pokémon. Unknown requirements fail closed and appear alongside the affected entry.
+Execution order is evolution, power-up, Fast TM, first Charged TM, second Charged TM. Preview uses current inventory; power costs are deferred until evolution is confirmed. Shared family resources are reserved in selection order, while user budgets apply per selected Pokémon. Unknown requirements fail closed and appear alongside the affected entry.
 
 ## LPM contract evidence
 
@@ -19,7 +19,7 @@ TM items: 1201 Fast, 1202 Charged, 1203 Elite Fast, 1204 Elite Charged. Read met
 
 ## Account rotation
 
-The execution mode supports current online accounts or sequential account rotation. Direct execution is the default: queue identities locally, then read live resources and plan each selected Pokémon when its account is online. Optional preview reads live data in a separate rotation. Selections are grouped by account, preserving first-account and within-account selection order. At most one additional account is opened; `max_sessions` is read before admission. Sessions that existed before training are never owned or logged out. Protected accounts are excluded from selection and execution.
+The execution mode supports current online accounts or sequential account rotation. Direct execution is the default: queue account/species/ranking rules, then read live inventory and resources when each account is online. Optional preview reads live data in a separate rotation. Selections are grouped by account, preserving first-account and within-account selection order. At most one additional account is opened; `max_sessions` is read before admission. Sessions that existed before training are never owned or logged out. Protected accounts are excluded from selection and execution.
 
 `training_sessions.js` persists ownership before activation. A lost activation response is resolved by observing session status, never by repeating activation. Cleanup checks tasks and protected status before logout. Unconfirmed cleanup retains the session journal and operation lock; the warehouse queue exposes cleanup and an explicit offline acknowledgement for an uncertain activation. Restart pauses the queue and retains ownership. Updates, configuration imports and profile removal reject an outstanding training session.
 
@@ -37,14 +37,22 @@ Targets display full multi-step evolution routes with absolute stage labels. The
 
 Existing family Candy and XL Candy permissions are independent. Rare Candy (1301) and Rare Candy XL (1302) are disabled by default. Opting in adds only available, budgeted items to planning balances. Preview reserves conversion items across all Pokémon on an account and subtracts only the original family balance used, avoiding double reservations. During execution each shortfall is converted immediately before its action; the persisted request intent records both Pokémon and resource balances. A conversion is verified only when the item count decreases and the family count increases by exactly the expected amount with unchanged Pokémon identity/state. Unknown outcomes pause for reconciliation and are never replayed.
 
-Each batch accepts at most 100 exact instances. Accounts without a matching captured Pokémon are identified before preview. Live inventory still verifies the exact chosen instance before spending; selection never silently switches to a different Pokémon.
+The legacy exact-instance API still accepts at most 100 instances. The independent batch UI now uses the dynamic selection rules described below.
 
 ## Batch training 0.3.37
 
 Account pools use the same full-list label/credential-ID sorting as rotation: all nonprotected accounts, ordinal range, exact name list, or saved selected accounts, in forward/reverse order. A saved rotation selection can be applied directly. Ordinal ranges are sliced before protected accounts are removed. Snapshot retrieval is local and parallel; selection changes invalidate old candidates.
 
-Attack priority sorts attack IV descending, then CP descending. The optional advanced-stage priority selects a closer existing ancestor of the chosen final target before applying the normal ranking. It only includes the selected route, excludes the already-final target, and applies per-account limits after sorting. The candidate list always shows the exact selected stage and instance.
+Attack priority sorts attack IV descending, then CP descending. The optional advanced-stage priority selects a closer existing ancestor of the chosen final target before applying the normal ranking. It only includes the selected route, includes a final-stage specimen when it still needs power or moves, and applies per-account limits after sorting. The candidate list always shows the exact selected stage and instance.
 
 Maximum level displays automatic calculation; only a specified level exposes an editable number. Second Charge is hidden by default. Opt-in is offered only for already-unlocked specimens; locked specimens keep their first-slot plan, with no second-slot target or unlock debit.
 
 The direct queue avoids a separate preview login cycle and validates resources immediately before the first debit. Each confirmed readback feeds the next step, removing the duplicate inventory fetch and fixed inter-step delay. Inconsistent inventory is retried read-only at 0.5/1/2 seconds; mutations are never retried. Evolution can replace the instance ID: an exact ID returned by the evolution response is followed, or a unique new target specimen must match all three IVs, level and available invariant flags. Pre-existing target specimens are never used as a substitute. The original selection key stays stable in the job while subsequent writes use the confirmed evolved instance ID. Uncertain results remain reviewable after restart.
+
+## Batch training 0.3.38
+
+The independent UI submits account IDs, species/form, attack-IV/IV/CP policy, per-account quota, advanced-stage preference and exclusions. These are rules, not a frozen list of preview IDs. Each account is read live; already-achieved goals and previously attempted identities (including confirmed evolved aliases) are excluded. A missing or unsuitable candidate is replaced by the next eligible specimen. Exhausted accounts continue to the next account. The quota counts specimens with a confirmed resource-changing action; a partial result that already spent resources consumes a quota slot. Explicit pre-effect rejections do not. All-matching mode continues through eligible specimens. A mutation with an unknown result pauses for reconciliation and never causes substitution or replay.
+
+Every direct specimen follows evolution → power → Fast → Charge 1 → optional unlocked Charge 2. Evolution planning does not validate future move targets or power costs. After evolution, power costs use the confirmed new ID and CP; a cached power plan is reused only for the same fingerprint. Invalid move targets skip that slot and allow the other slots to proceed. Normal form zero/string-zero and costume zero are canonicalized. Second-slot unlocking remains unsupported.
+
+Full readbacks atomically replace the account inventory index: disappeared IDs are removed and all current/evolved IDs are inserted. Older snapshots cannot overwrite newer ones. The source species and final target are independent of the transient candidate list, so reread and batch completion retain stage, level and move selections. Explicit live reread clears stale candidates, rotates accounts and replaces their snapshots; quick account selection uses local display data, while execution always reads live. Optional preview never pins the execution identities and defers post-evolution power pricing.

@@ -265,18 +265,19 @@ export async function clearInventoryIndex() {
   db.close();
 }
 
-// A cultivation read updates only the selected instances and item balances.
-// Do not replace the collection history or date the whole warehouse as fresh.
-export async function applyTrainingSnapshot(snapshot, keys) {
-  const allowed=new Set(keys),db=await openInventoryDb();
-  const tx=db.transaction(['accounts','pokemon'],'readwrite'),finished=done(tx);
-  const accounts=tx.objectStore('accounts'),mons=tx.objectStore('pokemon');
-  const previous=await req(accounts.get(snapshot.account.credentialId));
-  if(previous){
-    accounts.put({...previous,items:snapshot.items,itemsUpdatedAt:snapshot.capturedAt,
-      itemDetails:snapshot.account.itemDetails,rareCandy:Number(snapshot.items['1301']??0),rareCandyXl:Number(snapshot.items['1302']??0)});
-  }
-  for(const row of snapshot.pokemon)if(allowed.has(row.key))mons.put({...row,trainingUpdatedAt:snapshot.capturedAt});
+// Training reads the complete live inventory. Replace this account's index so
+// removed IDs disappear and newly evolved IDs become selectable immediately.
+export async function applyTrainingSnapshot(snapshot) {
+  const db=await openInventoryDb(),tx=db.transaction(['accounts','pokemon'],'readwrite'),finished=done(tx);
+  const accounts=tx.objectStore('accounts'),mons=tx.objectStore('pokemon'),cid=String(snapshot.account.credentialId);
+  const [previous,old]=await Promise.all([req(accounts.get(cid)),req(mons.index('credentialId').getAll(IDBKeyRange.only(cid)))]);
+  if(Number(previous?.capturedAt||0)>Number(snapshot.capturedAt||0)){await finished;db.close();return;}
+  const next={...previous,...snapshot.account,credentialId:cid,items:snapshot.items,itemsUpdatedAt:snapshot.capturedAt,trainingUpdatedAt:snapshot.capturedAt};
+  for(const k of ['label','gameAccount','playerName'])if(!next[k]&&previous?.[k])next[k]=previous[k];
+  if(previous?.collection)next.collection=previous.collection;
+  accounts.put(next);
+  for(const row of old)mons.delete(row.key);
+  for(const row of snapshot.pokemon)mons.put({...row,trainingUpdatedAt:snapshot.capturedAt});
   await finished;db.close();
 }
 

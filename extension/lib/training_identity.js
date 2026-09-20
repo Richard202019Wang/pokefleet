@@ -1,3 +1,4 @@
+import {trainingFormMatches} from './training_plan.js';
 import {assertPokemonInstance} from './api.js';
 export function evolutionResponseId(response){
  const value=response?.data??response;
@@ -7,9 +8,9 @@ export function evolutionResponseId(response){
  if(typeof id==='number'&&!Number.isSafeInteger(id))return null;
  try{assertPokemonInstance(String(id));return String(id);}catch{return null;}
 }
-export function resolveEvolvedPokemon(rows,intent){
+export function resolveEvolvedPokemon(rows,intent,catalog=null){
  const {before,action}=intent,branch=action.branch;
- const atTarget=r=>Number(r.speciesId)===Number(branch.target_dex_id)&&(!branch.target_form||Number(r.form)===Number(branch.target_form));
+ const atTarget=r=>Number(r.speciesId)===Number(branch.target_dex_id)&&trainingFormMatches(catalog,r.speciesId,r.form,branch.target_form);
  const same=rows.find(r=>String(r.instanceId)===String(before.instanceId));
  if(same)return same;
  if(intent.resultInstanceId){const exact=rows.find(r=>String(r.instanceId)===intent.resultInstanceId);if(exact&&atTarget(exact))return exact;}

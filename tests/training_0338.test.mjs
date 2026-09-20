@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict';import {test} from 'node:test';import fs from 'node:fs';
+import '../desktop/node_modules/fake-indexeddb/auto/index.mjs';
+import {createTraining} from '../extension/lib/training.js';import {normalizeInventorySnapshot} from '../extension/lib/inventory_normalize.js';
+import {applyTrainingSnapshot,replaceAccountSnapshot,getAccountSnapshot,getStoredPokemon,clearInventoryIndex} from '../extension/lib/inventory_db.js';
+import {trainingOptions} from '../extension/lib/training_plan.js';import {rankedTrainingCandidates} from '../extension/lib/training_selection.js';
+const catalog=JSON.parse(fs.readFileSync(new URL('../extension/inventory/catalogs/training.json',import.meta.url)));
+const mon=(n,{dex=112,form=849,attack=15,level=20,cp=1000,...rest}={})=>({pokemon_id:String(2422050721214595924n+BigInt(n)),pokedex_id:dex,form,family_id:111,pokemon_name:dex===111?'Rhyhorn':dex===112?'Rhydon':'Rhyperior',level,cp,individual_attack:attack,individual_defense:14,individual_stamina:13,move_fast:233,move_charged_1:95,...rest});
+const selection={accountIds:['1'],speciesId:111,form:null,policy:'attack',perAccount:2,preferAdvanced:true,excludedKeys:[]};
+const goal={execution:'rotation',evolve:'target',targetDex:464,targetForm:852,power:'level',targetLevel:22,fastTargets:[297],secondUnlockedOnly:true};
+function fixture(input={1:[mon(1),mon(2,{attack:14})]}){
+ const store={},calls=[],online=new Set(),mons=new Map(Object.entries(input).map(([k,v])=>[Number(k),structuredClone(v)])),invs=new Map();let owner,missing=null,uncertain=false;
+ for(const cid of mons.keys())invs.set(cid,{stardust:1e6,player_level:70,candy:[{family_id:111,candy:1000,xl_candy:1000}],items:[{item_id:1106,count:20},{item_id:1201,count:20},{item_id:1202,count:20}]});
+ const snapshot=cid=>normalizeInventorySnapshot({credential:{id:cid,label:'Account '+cid},pokemon:{pokemon:mons.get(Number(cid))},inventory:invs.get(Number(cid)),player:{level:70}});
+ const find=(cid,id)=>mons.get(cid).find(m=>m.pokemon_id===id),api={
+  sessionStatus:async()=>({max_sessions:1,sessions:[...online].map(credential_id=>({credential_id,status:'online'}))}),listTasks:async()=>[],
+  activate:async cid=>{calls.push(['login',cid]);online.add(cid);},deactivate:async cid=>{calls.push(['logout',cid]);online.delete(cid);},
+  syncInventory:async cid=>structuredClone(invs.get(cid)),syncPokemon:async cid=>{calls.push(['read',cid]);return {pokemon:structuredClone(mons.get(cid))};},
+  powerUpPreview:async(cid,id,cp)=>{const m=find(cid,id);assert.ok(m,'power preview uses existing ID');assert.equal(cp,m.cp);calls.push(['powerPreview',cid,id,m.pokedex_id]);return {cost_table:Array.from({length:(50-m.level)*2},(_,i)=>({number_of_upgrades:i+1,total_stardust_cost:(i+1)*1000,total_candy_cost:(i+1)*2,total_xl_candy_cost:0}))};},
+  evolvePokemon:async(cid,id,b)=>{calls.push(['evolve',cid,id,b.target_dex_id]);if(id===missing){mons.set(cid,mons.get(cid).filter(m=>m.pokemon_id!==id));throw Object.assign(Error('not found'),{status:404});}if(uncertain)throw Error('lost response');const m=find(cid,id);assert.ok(m);m.pokemon_id=String(BigInt(id)+100n);m.pokedex_id=b.target_dex_id;m.form=b.target_form;m.cp+=500;m.pokemon_name='Rhyperior';m.move_fast=241;invs.get(cid).candy[0].candy-=b.candy_cost;return {status:'SUCCESS',evolved_pokemon:{pokemon_id:m.pokemon_id}};},
+  powerUpPokemon:async(cid,id,n,cp)=>{const m=find(cid,id);assert.equal(cp,m.cp);calls.push(['power',cid,id]);m.level+=n/2;m.cp+=n*10;invs.get(cid).candy[0].candy-=n*2;invs.get(cid).stardust-=n*1000;return {status:'SUCCESS'};},
+  useTrainingTM:async(cid,id,item,options)=>{const m=find(cid,id);calls.push(['tm',cid,id,item]);m[item===1201?'move_fast':options.secondSlot?'move_charged_2':'move_charged_1']=item===1201?297:32;invs.get(cid).items.find(i=>i.item_id===item).count--;return {status:'SUCCESS'};}
+ };
+ const deps={api,storage:{get:async key=>({[key]:structuredClone(store[key])}),set:async v=>Object.assign(store,structuredClone(v))},lock:{acquireOperation:async x=>owner=x.owner,renewOperation:async x=>x===owner,releaseOperation:async()=>owner=null},getPokemon:getStoredPokemon,saveSnapshot:applyTrainingSnapshot,loadCatalog:async()=>catalog,delay:async()=>{}};
+ return {runner:createTraining(deps),deps,store,calls,mons,invs,snapshot,reject:id=>missing=id,uncertain:()=>uncertain=true};
+}
+const writes=f=>f.calls.filter(c=>['evolve','power','tm'].includes(c[0]));
+async function run(f,s=selection,o=goal){await f.runner.queue({selection:s,options:o});await f.runner.tick();return f.runner.status();}
+test('full snapshot removes ghosts, adds evolved IDs, preserves account identity and rejects older snapshots',async()=>{
+ await clearInventoryIndex();const f=fixture(),old=f.snapshot(1);old.capturedAt=old.account.capturedAt=100;old.account.label='My account';await replaceAccountSnapshot(old);
+ f.mons.set(1,[mon(9,{dex:464,form:852,level:50})]);const fresh=f.snapshot(1);fresh.account.label='';fresh.capturedAt=fresh.account.capturedAt=200;await applyTrainingSnapshot(fresh,[old.pokemon[0].key]);
+ const actual=await getAccountSnapshot('1');assert.equal(actual.pokemon.length,1);assert.equal(actual.pokemon[0].instanceId,mon(9).pokemon_id);assert.equal(actual.account.label,'My account');assert.equal(actual.capturedAt,200);
+ await applyTrainingSnapshot(old,[]);assert.equal((await getAccountSnapshot('1')).pokemon[0].instanceId,mon(9).pokemon_id);
+});
+test('two batches use live middle-stage candidates; remove stale first stage and never retrain completed specimens',async()=>{
+ await clearInventoryIndex();const f=fixture();const stale=f.snapshot(1);stale.pokemon=[{...stale.pokemon[0],key:'1:999999999999999999',instanceId:'999999999999999999',speciesId:111,form:846}];await replaceAccountSnapshot(stale);
+ const j=await run(f);assert.equal(j.state,'done',j.message);assert.equal(j.completed['1'],2);assert.equal(j.rows.length,2);assert.ok(j.rows.every(r=>r.current.speciesId===464&&r.current.level===22&&r.current.moveFast===297));
+ assert.deepEqual(writes(f).map(c=>c[0]),['evolve','power','tm','evolve','power','tm']);assert.ok(f.calls.filter(c=>c[0]==='powerPreview').every(c=>c[3]===464));
+ const local=await getAccountSnapshot('1');assert.equal(local.pokemon.length,2);assert.ok(local.pokemon.every(r=>r.speciesId===464));
+ const before=writes(f).length;const second=await run(f);assert.equal(second.rows.length,0);assert.equal(writes(f).length,before);
+ f.mons.get(1).push(mon(3,{dex:111,form:846,attack:13}));const third=await run(f,{...selection,perAccount:1});assert.equal(third.completed['1'],1);assert.equal(third.rows[0].original.instanceId,mon(3).pokemon_id);
+});
+test('missing candidate rejected before any effect automatically falls through to next and does not consume quota',async()=>{
+ const f=fixture();f.reject(mon(1).pokemon_id);const j=await run(f,{...selection,perAccount:1});assert.equal(j.state,'done');assert.equal(j.completed['1'],1);assert.equal(j.rows.length,2);assert.equal(j.rows[0].confirmedActions,undefined);assert.equal(j.rows[1].current.instanceId,String(BigInt(mon(2).pokemon_id)+100n));
+});
+test('invalid Fast target cannot block evolution or power and valid Charge still runs last',async()=>{
+ const f=fixture({1:[mon(1,{dex:111,form:846})]});const j=await run(f,{...selection,perAccount:1},{...goal,fastTargets:[999999],chargedTargets:[32]});
+ assert.equal(j.rows[0].state,'partial');assert.match(j.rows[0].message,/Fast/);assert.equal(j.rows[0].current.level,22);assert.equal(j.rows[0].current.speciesId,464);assert.deepEqual(writes(f).map(c=>c[0]),['evolve','evolve','power','tm']);
+});
+test('preview defers power until after evolution and does not reject for final-form skills',async()=>{
+ const f=fixture();const p=await f.runner.preview({selection:{...selection,perAccount:1},options:{...goal,fastTargets:[999999]}});assert.equal(p.rows[0].error,undefined);assert.equal(p.rows[0].powerPending,true);assert.equal(f.calls.filter(c=>c[0]==='powerPreview').length,0);assert.equal(writes(f).length,0);
+ await f.runner.start({token:p.token});await f.runner.tick();assert.equal((await f.runner.status()).rows[0].current.level,22);
+});
+test('middle stage with omitted normal form outranks first stage and completed final is filtered',()=>{
+ const f=fixture({1:[mon(1,{dex:111,form:846}),mon(2,{form:0,attack:10}),mon(3,{dex:464,form:852,level:22,move_fast:297})]});
+ const rows=rankedTrainingCandidates(f.snapshot(1).pokemon,selection,catalog,trainingOptions(goal),70);assert.equal(rows[0].instanceId,mon(2).pokemon_id);assert.equal(rows.length,2);
+});
+test('unsuitable costume falls through; an exhausted account does not block next account',async()=>{
+ const f=fixture({1:[mon(1,{costume:1}),mon(2,{attack:14})],2:[],3:[mon(3)]});const j=await run(f,{...selection,accountIds:['1','2','3'],perAccount:1});assert.equal(j.state,'done');assert.equal(j.completed['1'],1);assert.equal(j.completed['3'],1);assert.equal(j.accountResults.find(a=>a.credentialId==='2').completed,0);
+});
+test('unconfirmed mutation does not substitute another specimen or replay on resume/restart',async()=>{
+ const f=fixture();f.uncertain();const j=await run(f);assert.equal(j.state,'review');assert.equal(writes(f).length,1);const runner=createTraining(f.deps);await runner.recover();await runner.tick();assert.equal(writes(f).length,1);
+});
+test('live refresh replaces snapshots even without a running training job',async()=>{
+ await clearInventoryIndex();const f=fixture();await replaceAccountSnapshot(f.snapshot(1));f.mons.set(1,[mon(9,{dex:464,form:852})]);const report=await f.runner.readAccounts({accountIds:['1'],execution:'rotation'});assert.equal(report.accounts[0].count,1);assert.equal((await getAccountSnapshot('1')).pokemon[0].instanceId,mon(9).pokemon_id);
+});
+
+test('normal costume zero and omitted normal form continue through evolution and power',async()=>{
+ const f=fixture({1:[mon(1,{costume:0,form:0})]});const evolve=f.deps.api.evolvePokemon;f.deps.api.evolvePokemon=async(...args)=>{const result=await evolve(...args);f.mons.get(1)[0].form=0;return result;};
+ const j=await run(f,{...selection,perAccount:1});assert.equal(j.completed['1'],1);assert.equal(j.rows[0].state,'done',j.rows[0].message);assert.equal(j.rows[0].current.level,22);
+});

@@ -1,5 +1,5 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),asar=require('@electron/asar'),{NtExecutable,NtExecutableResource,Resource}=require('resedit');
-const root=path.resolve(__dirname,'..'),base=process.argv[2],win=path.join(base,'win/resources/app.asar'),mac=path.join(base,'mac/PokeFleet Desktop 0.3.36/PokeFleet Desktop.app/Contents/Resources/app.asar');const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
+const root=path.resolve(__dirname,'..'),base=process.argv[2],win=path.join(base,'win/resources/app.asar'),mac=path.join(base,'mac/PokeFleet Desktop 0.3.37/PokeFleet Desktop.app/Contents/Resources/app.asar');const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
 const asarDigest=hash(fs.readFileSync(win)),headerDigest=hash(asar.getRawHeader(win).headerString);
 if(asarDigest!==hash(fs.readFileSync(mac)))throw Error('Platform ASAR mismatch');
 const retired=['/src/collection-stream.cjs','/src/collection-observation.cjs','/core/lib/collection_read.js'];const entries=asar.listPackage(win);for(const file of retired)if(entries.includes(file))throw Error('Retired connection packaged: '+file);
