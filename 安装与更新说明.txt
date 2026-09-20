@@ -1,4 +1,4 @@
-PokeFleet Desktop 0.3.35 / Core 1.13.33
+PokeFleet Desktop 0.3.36 / Core 1.13.34
 
 升级前停止任务并退出旧版，保留原有配置与仓库数据。
 Windows x64：运行安装程序，覆盖原安装目录。

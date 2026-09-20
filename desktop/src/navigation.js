@@ -16,7 +16,8 @@ const icons = {
   settings: '<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>'
 };
 icons.plans='<path d="M6 3h12v18H6zM9 7h6M9 11h6M9 15h4"/>';icons.accounts='<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/>';
-const labels = { console: '运行', plans:'方案', accounts:'账号', inventory: '仓库', settings: '桌面设置' };
+icons.training='<path d="M12 3v18M3 12h18M6 6l12 12M18 6 6 18"/>';
+const labels = { console: '运行', plans:'方案', accounts:'账号', inventory: '仓库', training:'精灵培养', settings: '桌面设置' };
 const consoleTabs={console:'run',plans:'fleet',accounts:'accounts'};
 const sidebar = document.createElement('aside');
 sidebar.className = 'desktop-sidebar';
@@ -27,6 +28,12 @@ sidebar.innerHTML = `<div class="desktop-brand"><span class="desktop-brand-mark"
 document.body.prepend(sidebar);
 sidebar.querySelector('.desktop-brand-mark').innerHTML=icon('ball');
 document.querySelectorAll('[data-open]').forEach(button => button.addEventListener('click', () => {
+  if(button.dataset.open==='training'){
+    if(page==='inventory'){document.querySelector('[data-view=training]')?.click();location.hash='training';}
+    else pfDesktop.call('open',{url:new URL('/core/inventory/dashboard.html#training',location.href).href}).catch(error=>{document.querySelector('#desktop-engine-state').textContent=error.message;});
+    return;
+  }
+  if(button.dataset.open==='inventory'&&page==='inventory'){document.querySelector('[data-view=accounts]')?.click();location.hash='';return;}
   const tab=consoleTabs[button.dataset.open];
   if(tab&&page==='console'){document.querySelector(`#tabs [data-tab="${tab}"]`)?.click();return;}
   if(tab)sessionStorage.setItem('pf-desktop-console-tab',tab);
@@ -106,3 +113,5 @@ if(page==='console'){
   const timer=setTimeout(()=>observer.disconnect(),30000);restore();
  }
 }
+
+if(page==='inventory'){const syncTrainingNav=()=>{const training=!document.querySelector('#view-training')?.hidden;const title=document.querySelector('.topbar .subtitle');if(title)title.textContent=training?'批量精灵培养':'仓库中心';for(const key of ['training','inventory']){const b=sidebar.querySelector(`[data-open=${key}]`);if((key==='training')===training)b?.setAttribute('aria-current','page');else b?.removeAttribute('aria-current');}};document.querySelectorAll('.nav').forEach(b=>b.addEventListener('click',()=>queueMicrotask(syncTrainingNav)));new MutationObserver(syncTrainingNav).observe(document.querySelector('#view-training'),{attributes:true,attributeFilter:['hidden']});syncTrainingNav();}

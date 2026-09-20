@@ -1,27 +1,24 @@
+import {installTrainingPicker} from './training-batch.js';
 import {TRAINING_DEFAULTS,moveLabel,speciesLabel,evolutionTargets,evolutionBranches,movePools} from '../lib/training_plan.js';
 
 const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n;};
 const button=(text,fn,cls='ghost')=>{const b=el('button',cls,text);b.type='button';b.onclick=fn;return b;};
 const states={queued:'已排队',running:'培养中',waiting:'等待空闲',paused:'已暂停',review:'结果待核对',done:'已结束',closed:'已结束',failed:'未完成',partial:'部分完成',skipped:'已跳过'};
-export function createTrainingUI({send,toast}) {
-  const selected=new Map(),bars=new Set();let catalog=null,rows=[],preview=null,job=null,busy=false,poll=null;
+export function createTrainingUI({send,toast,container,getAccounts,getSnapshot}) {
+  let catalog=null,rows=[],preview=null,job=null,busy=false,poll=null,picker=null,opened=false,draft=null;
   const css=el('link');css.rel='stylesheet';css.href=new URL('./training.css',import.meta.url).href;document.head.append(css);
-  const dialog=el('dialog','training-dialog');dialog.setAttribute('aria-labelledby','training-title');
-  const header=el('header','training-header'),heading=el('div');heading.append(el('h2','','精灵培养'),el('p','muted','进化 → 强化 → 技能。先预览，再按顺序执行。'));heading.firstChild.id='training-title';
-  header.append(heading,button('关闭',()=>dialog.close()));
+  const dialog=el('div','training-dialog training-workspace');dialog.setAttribute('aria-labelledby','training-title');
+  const header=el('header','training-header'),heading=el('div');heading.append(el('h2','','批量精灵培养'),el('p','muted','进化 → 强化 → 技能。先预览，再按顺序执行。'));heading.firstChild.id='training-title';
+  header.append(heading);
   const main=el('div','training-main'),form=el('form','training-form'),progress=el('section','training-progress'),result=el('section','training-preview');form.onsubmit=e=>e.preventDefault();
   const message=el('p','training-message');message.setAttribute('role','status');
   const footer=el('footer','training-footer'),check=button('读取资源并预览',()=>makePreview(),'primary'),start=button('按此计划开始',()=>startPlan(),'primary');start.disabled=true;
-  footer.append(message,check,start);main.append(form,result,progress);dialog.append(header,main,footer);document.body.append(dialog);
-  dialog.addEventListener('close',()=>{clearInterval(poll);poll=null;});
+  footer.append(message,check,start);main.append(form,result,progress);dialog.append(header,main,footer);container.append(dialog);
+
   const call=async(cmd,args={})=>{const r=await send({cmd,...args});if(!r.ok)throw Error(r.error);return r.data;};
   async function ensureCatalog(){return catalog??=await call('trainingCatalog');}
   function setMessage(text,error=false){message.textContent=text;message.classList.toggle('error',error);}
   function dirty(){preview=null;result.replaceChildren();start.disabled=true;setMessage('设置已变化，请重新预览。');}
-  function syncBars(){for(const b of bars){if(!b.isConnected){bars.delete(b);continue;}b.querySelector('span').textContent=`已选 ${selected.size} 只`;b.querySelector('button').disabled=!selected.size;}document.querySelectorAll('[data-training-key]').forEach(n=>{n.checked=selected.has(n.dataset.trainingKey);});}
-  function toolbar(){const bar=el('div','training-selection');bar.append(el('span','','已选 0 只'),button('培养所选精灵',()=>open([...selected.values()])),button('清空选择',()=>{selected.clear();syncBars();}));bars.add(bar);queueMicrotask(syncBars);return bar;}
-  function selector(row){const label=el('label','training-select'),input=el('input');input.type='checkbox';input.dataset.trainingKey=row.key;input.checked=selected.has(row.key);input.setAttribute('aria-label',`选择 ${row.name} 加入培养`);
-    label.append(input,el('span','','选择培养'));label.onclick=e=>e.stopPropagation();label.onkeydown=e=>e.stopPropagation();input.onchange=()=>{if(input.checked){if(selected.size>=100){input.checked=false;toast('每次最多选择 100 只');return;}selected.set(row.key,row);}else selected.delete(row.key);syncBars();};return label;}
   function field(label,control,hint=''){const wrap=el('label','training-field');wrap.append(el('span','',label),control);if(hint)wrap.append(el('small','muted',hint));return wrap;}
   function select(name,options,value){const s=el('select');s.name=name;for(const [v,label] of options){const o=el('option','',label);o.value=v;s.append(o);}s.value=String(value);return s;}
   function number(name,value,min=0,step=1){const n=el('input');n.type='number';n.name=name;n.min=min;n.step=step;n.value=value??'';if(value===null)n.placeholder='不限';return n;}
@@ -35,7 +32,7 @@ export function createTrainingUI({send,toast}) {
     const choice=String(data.get('targetIdentity')||'').split(':');o.targetDex=Number(choice[0])||0;o.targetForm=Number(choice[1])||0;return o;
   }
   function populateMoves(){
-    const options=controls(),first=rows[0];let r=options.evolve==='target'?{...first,speciesId:options.targetDex,form:options.targetForm}:first;
+    const options=controls(),first=rows[0];if(!first)return;let r=options.evolve==='target'?{...first,speciesId:options.targetDex,form:options.targetForm}:first;
     if(options.evolve==='highest')for(let i=0;i<4;i++){const branches=evolutionBranches(catalog,r);if(branches.length!==1)break;r={...r,speciesId:branches[0].target_dex_id,form:branches[0].target_form||0};}
     const pool=movePools(catalog,r); const elite=form.elements.elite.checked;
     for(const [name,ids,extras]of [['fastTargets',pool?.fast,pool?.eliteFast],['chargedTargets',pool?.charged,pool?.eliteCharged],['secondTargets',pool?.charged,pool?.eliteCharged]]){
@@ -43,27 +40,32 @@ export function createTrainingUI({send,toast}) {
       for(const id of [...new Set([...(ids??[]),...(extras??[])])]){const o=el('option','',`${moveLabel(catalog,id)}${!ids?.includes(id)?' · 厉害学习器限定':''}`);o.value=id;o.disabled=!elite&&!ids?.includes(id);o.selected=chosen.has(id)&&!o.disabled;select.append(o);}
     }
   }
-  function drawForm(){
-    form.replaceChildren();if(!rows.length){form.append(el('p','muted','从精灵详情进入培养，或在库存卡片勾选后点击“培养所选精灵”。'));check.hidden=true;start.hidden=true;return;}
+  function drawForm(saved=null){
+    form.replaceChildren();if(!rows.length){form.append(el('p','muted','请在上方勾选账号，选择精灵种类与每个账号的培养数量。'));check.hidden=true;start.hidden=true;return;}
     check.hidden=false;start.hidden=false;
     const summary=el('div','training-picked');summary.append(el('strong','',`${rows.length} 只精灵 · ${new Set(rows.map(r=>r.credentialId)).size} 个账号`),el('p','muted',rows.slice(0,5).map(r=>`${r.name} · CID ${r.credentialId} · Lv.${r.level??'?'}`).join('；')+(rows.length>5?'…':'')));
     if(rows.length>1)summary.append(el('p','muted','按选择顺序培养，预算按每只精灵设置；同账号资源共享。不适用的项目会在预览中说明。'));
     form.append(summary);
     const mode=section('执行模式');mode.append(field('账号处理方式',select('execution',[['online','仅培养已在线账号'],['rotation','账号轮换培养（逐个上线、完成后下线）']],'rotation')),el('p','muted','轮换按账号分组，同账号精灵连续培养。预览会逐个上线读取资源后下线；执行前再次核对。保留原本在线的账号，不挤占已有会话。'));
 
-    const evo=section('1. 进化与强化'),grid=el('div','training-grid');
+    const evo=section('2. 统一进化与强化目标'),grid=el('div','training-grid');
     const evolution=select('evolve',[['keep','保持当前阶段'],['target','指定进化阶段'],['highest','最高可达阶段']], 'keep');
-    const targets=evolutionTargets(catalog,rows[0]);
-    const target=select('targetIdentity',targets.map(t=>[`${t.dex}:${t.form}`,`${t.label}${t.block?' · 需核实条件':''}`]),targets[0]?`${targets[0].dex}:${targets[0].form}`:'');target.disabled=true;
+    const targets=[...new Map(rows.flatMap(r=>evolutionTargets(catalog,r)).map(t=>[`${t.dex}:${t.form}`,t])).values()];
+    const target=select('targetIdentity',[['keep','保持当前进化阶段'],['highest','沿唯一分支进化到最高阶段'],...targets.map(t=>[`${t.dex}:${t.form}`,`${t.label}${t.block?' · 需核实条件':''}`])],'keep');
+    evolution.hidden=true;
+    const route=el('p','muted training-route');
+    const syncTarget=()=>{evolution.value=['keep','highest'].includes(target.value)?target.value:'target';const t=targets.find(t=>`${t.dex}:${t.form}`===target.value);route.textContent=t?'完整路线：'+t.path.map(p=>speciesLabel(catalog,p.dex,p.form)).join(' → '):target.value==='highest'?'存在多个分支时会要求选择明确目标。':'保持每只精灵当前阶段。';populateMoves();};
     const power=select('power',[['keep','不强化'],['level','指定等级'],['max','资源允许的最高等级']],'keep'),level=number('targetLevel',40,1,.5);level.disabled=true;
-    grid.append(field('进化方式',evolution),field('目标阶段 / 分支',target),field('强化方式',power),field('目标等级',level));
-    evolution.onchange=()=>{target.disabled=evolution.value!=='target';populateMoves();};target.onchange=populateMoves;
+    grid.append(evolution,field('进化到哪个阶段 / 分支',target),field('强化方式',power),field('目标等级',level));
+    target.onchange=syncTarget;
     power.onchange=()=>{level.disabled=power.value!=='level';};
-    evo.append(grid,toggle('partial','资源不足时做到可达部分（关闭时，达不到指定目标的精灵跳过）'),el('p','muted','“最高阶段”遇到多分支会要求指定目标；临时形态、Mega 与随机进化不混入普通进化。'));
-    const budget=section('2. 资源限额'),resources=el('div','training-grid');
+    evo.append(grid,route,toggle('partial','资源不足时做到可达部分（关闭时，达不到指定目标的精灵跳过）'),el('p','muted','“最高阶段”遇到多分支会要求指定目标；临时形态、Mega 与随机进化不混入普通进化。'));
+    const budget=section('3. 糖果与资源限额'),resources=el('div','training-grid');
     for(const [k,label]of [['dust','星尘'],['candy','同族糖果'],['xl','XL 糖果']])resources.append(field(`${label}最多消耗`,number(k+'Budget',null)),field(`${label}至少保留`,number(k+'Reserve',0)));
-    budget.append(resources,toggle('allowXL','允许使用 XL 糖果'),el('p','muted','先预留进化费用，再计算可强化等级。不会自动兑换神奇糖果。'));
-    const moves=section('3. 目标技能'),moveGrid=el('div','training-grid three');
+    const budgetDetails=el('details'),budgetSummary=el('summary','','更多资源预算与保留量');budgetDetails.append(budgetSummary,resources);
+    budget.append(toggle('allowCandy','使用现有同族糖果（强化、进化通常需要）',true),toggle('allowXL','允许使用 XL 糖果（高等级强化需要）'),toggle('useRareCandy','同族糖果不足时，使用神奇糖果补足'),toggle('useRareXL','XL 糖果不足时，使用神奇糖果 XL 补足'),budgetDetails);
+    const rare=el('div','training-grid');for(const[k,label]of [['rare','神奇糖果'],['rareXL','神奇糖果 XL']])rare.append(field(`${label}每只最多使用`,number(k+'Budget',null)),field(`${label}账号至少保留`,number(k+'Reserve',0)));budgetDetails.append(rare);budget.append(el('p','muted','神奇糖果默认关闭，开启后只补足计划所需的差额；预览不消耗资源。预算按每只精灵计算，账号资源共享。'));
+    const moves=section('4. 统一目标技能'),moveGrid=el('div','training-grid three');
     for(const [name,label]of [['fastTargets','Fast · 普通招式'],['chargedTargets','Charge · 第一蓄力槽'],['secondTargets','Charge · 第二蓄力槽']]){
       const s=select(name,[],'');s.multiple=true;s.size=5;const search=el('input');search.type='search';search.placeholder='搜索名称 / 编号';search.setAttribute('aria-label','搜索'+label);
       search.oninput=()=>{const q=search.value.toLowerCase();for(const o of s.options)o.hidden=!o.textContent.toLowerCase().includes(q);};
@@ -73,8 +75,12 @@ export function createTrainingUI({send,toast}) {
     form.elements.elite.onchange=populateMoves;
     const caps=el('div','training-grid');for(const[k,label,val]of [['maxFast','普通招式学习器最多使用',20],['fastReserve','普通招式学习器至少保留',0],['maxCharged','蓄力学习器最多使用（两槽合计）',20],['chargedReserve','蓄力学习器至少保留',0]])caps.append(field(label,number(k,val)));
     moves.append(caps,el('p','muted','进化后重新检查技能。已有目标技能保留；第二蓄力槽需已解锁。达到上限或道具保留量就停止，不保证随机学习器一定命中。'));
-    const meta=section('资料');const update=button('更新技能与进化资料',async()=>{update.disabled=true;try{const r=await call('trainingRefreshMetadata');catalog=null;await ensureCatalog();drawForm();dirty();setMessage('已更新资料：'+r.version);}catch(e){setMessage(e.message,true);}finally{update.disabled=false;}});meta.append(el('p','muted','当前资料：'+catalog.version),update);
-    form.oninput=e=>{if(e.target.type!=='search')dirty();};form.onchange=dirty;populateMoves();
+    const meta=section('资料');const update=button('更新技能与进化资料',async()=>{update.disabled=true;try{const r=await call('trainingRefreshMetadata');catalog=null;await ensureCatalog();picker?.updateCatalog(catalog);dirty();setMessage('已更新资料：'+r.version);}catch(e){setMessage(e.message,true);}finally{update.disabled=false;}});meta.append(el('p','muted','当前资料：'+catalog.version),update);
+    form.oninput=e=>{if(e.target.type!=='search')dirty();};form.onchange=dirty;
+    if(saved){for(const[k,v]of Object.entries(saved)){const input=form.elements[k];if(!input||k.endsWith('Targets'))continue;if(input.type==='checkbox')input.checked=!!v;else if(v!=null)input.value=v;}
+      const value=saved.evolve==='target'?`${saved.targetDex}:${saved.targetForm}`:saved.evolve;target.value=[...target.options].some(o=>o.value===value)?value:'keep';}
+    syncTarget();level.disabled=power.value!=='level';
+    if(saved)for(const k of ['fastTargets','chargedTargets','secondTargets'])for(const o of form.elements[k].options)o.selected=!o.disabled&&saved[k]?.includes(Number(o.value));
   }
   function costText(cost){return `星尘 ${Number(cost?.dust||0).toLocaleString()} · 糖果 ${cost?.candy||0} · XL ${cost?.xl||0}${Object.entries(cost?.items??{}).map(([id,n])=>` · 道具 #${id} ×${n}`).join('')}`;}
   function drawPreview(){result.replaceChildren();if(!preview)return;result.append(el('h3','','执行预览'));
@@ -85,13 +91,14 @@ export function createTrainingUI({send,toast}) {
         for(const [key,label,current]of [['fastTargets','Fast',r.original.moveFast],['chargedTargets','Charge 1',r.original.moveCharged1],['secondTargets','Charge 2',r.original.moveCharged2]]){
           const targets=r.options[key];card.append(el('p','muted',`${label}：${current?moveLabel(catalog,current):'未解锁 / 未提供'} → ${targets.length?targets.map(id=>moveLabel(catalog,id)).join(' 或 '):r.path.length?'不使用学习器（进化可能改变技能）':'保留'}`));
         }
+        if(r.conversions?.candy||r.conversions?.xl)card.append(el('p','training-warning',`计划补足：神奇糖果 ${r.conversions.candy} 个 · 神奇糖果 XL ${r.conversions.xl} 个`));
         if(Object.keys(r.tmReservations).length)card.append(el('p','muted','学习器预算预留：'+Object.entries(r.tmReservations).map(([id,n])=>`#${id} 最多 ${n} 个`).join(' · ')+'；随机次数不能预先确定。'));
         if(r.reason)card.append(el('p','training-warning',r.reason));
       }result.append(card);
     }
     const ready=preview.rows.filter(r=>!r.error).length;start.disabled=!ready;start.textContent=`开始培养 ${ready} 只`;setMessage(`${ready} 只可执行，${preview.rows.length-ready} 只跳过。预览 5 分钟内有效。`);
   }
-  async function makePreview(){if(busy)return;if(!form.reportValidity()){setMessage('请修正已标出的输入项，再预览。',true);return;}busy=true;check.disabled=true;start.disabled=true;setMessage('正在读取最新库存、资源和费用…');try{preview=await call('trainingPreview',{keys:rows.map(r=>r.key),options:controls()});drawPreview();}catch(e){setMessage(e.message,true);job=await call('trainingStatus').catch(()=>null);drawProgress();}finally{busy=false;check.disabled=false;}}
+  async function makePreview(){if(busy)return;if(!form.reportValidity()){setMessage('请修正已标出的输入项，再预览。',true);return;}busy=true;main.inert=true;check.disabled=true;start.disabled=true;setMessage('正在读取最新库存、资源和费用…');try{preview=await call('trainingPreview',{keys:rows.map(r=>r.key),options:controls()});drawPreview();}catch(e){setMessage(e.message,true);job=await call('trainingStatus').catch(()=>null);drawProgress();}finally{busy=false;main.inert=false;check.disabled=false;}}
   async function startPlan(){if(busy||!preview)return;busy=true;start.disabled=true;try{job=await call('trainingStart',{token:preview.token});preview=null;setMessage('已加入培养队列，可在下方查看进度。');drawProgress();progress.scrollIntoView({block:'nearest'});}catch(e){setMessage(e.message,true);}finally{busy=false;}}
   async function action(cmd,args={}){try{job=await call(cmd,args);drawProgress();}catch(e){setMessage(e.message,true);}}
   function drawProgress(){progress.replaceChildren();if(!job)return;progress.append(el('h3','',`${job.options?.execution==='rotation'?'轮换培养':'培养队列'} · ${states[job.state]||job.state}`),el('p','',job.message||''));
@@ -110,9 +117,18 @@ export function createTrainingUI({send,toast}) {
     }
     const details=el('details'),summary=el('summary','','操作记录');details.append(summary);for(const entry of (job.log??[]).slice(-35))details.append(el('p','muted',`${new Date(entry.at).toLocaleTimeString()} ${entry.text}`));progress.append(details);
   }
-  async function open(pokemon=[]){rows=pokemon;preview=null;start.disabled=true;setMessage('');result.replaceChildren();if(!dialog.open)dialog.showModal();form.replaceChildren(el('p','muted','正在载入培养资料…'));
-    try{await ensureCatalog();drawForm();job=await call('trainingStatus');drawProgress();clearInterval(poll);poll=setInterval(async()=>{try{const latest=await call('trainingStatus');if(JSON.stringify(latest)!==JSON.stringify(job)){job=latest;drawProgress();}}catch{}},2000);}catch(e){setMessage(e.message,true);}
+  async function open(){
+    if(opened){picker?.refresh();job=await call('trainingStatus').catch(()=>job);drawProgress();return;}
+    opened=true;form.replaceChildren(el('p','muted','正在载入培养资料…'));
+    try{await ensureCatalog();
+      const selection=el('div');main.prepend(selection);
+      picker=installTrainingPicker({host:selection,catalog,getAccounts,getSnapshot,onChange:next=>{
+        if(rows.length&&form.elements.power)draft=controls();rows=next;dirty();drawForm(draft);
+      }});
+      drawForm();job=await call('trainingStatus');drawProgress();
+      poll=setInterval(async()=>{if(container.hidden)return;try{const latest=await call('trainingStatus');if(JSON.stringify(latest)!==JSON.stringify(job)){job=latest;drawProgress();}}catch{}},2000);
+    }catch(e){opened=false;setMessage(e.message,true);}
   }
-  chrome.runtime.onMessage.addListener(m=>{if(m?.evt==='trainingProgress'&&dialog.open){job=m.job;if(catalog)drawProgress();}});
-  return {open,toolbar,selector,entry:row=>button('培养这只精灵',()=>open([row]),'primary'),queueButton:()=>button('精灵培养 / 队列',()=>open())};
+  chrome.runtime.onMessage.addListener(m=>{if(m?.evt==='trainingProgress'){job=m.job;if(catalog)drawProgress();}});
+  return {open,refresh:()=>picker?.refresh()};
 }

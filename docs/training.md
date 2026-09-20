@@ -1,6 +1,6 @@
 # Pokémon training
 
-The warehouse owns this feature. Start from one account's Pokémon details or select exact inventory entries. Never use a species ID as an instance ID: the write endpoints require the original uint64 string plus `X-Credential-ID`.
+Use the independent Training entry in the desktop sidebar (or the Batch Training tab in the extension warehouse). Select accounts, species/form and per-account IV/CP/all matching policy, then review or uncheck exact instances. No detail-card entry is needed. Never use a species ID as an instance ID: the write endpoints require the original uint64 string plus `X-Credential-ID`.
 
 Execution order is evolution, power-up, Fast TM, first Charged TM, second Charged TM. Preview uses current inventory and server upgrade costs. Shared family resources are reserved in selection order, while user budgets apply per selected Pokémon. Unknown requirements fail closed and appear alongside the affected entry.
 
@@ -30,3 +30,11 @@ The execution mode supports current online accounts or sequential account rotati
 The queue holds the shared session operation lock and the same-account resource guard, preventing local rotations, cleanup, dispatch and Rare Candy use from interleaving. External LPM tasks are checked before each action, but another client may still modify the account between requests; server rejection or inconsistent readback stops that entry. Application restart pauses active plans. The desktop updater and configuration importer also check for running or uncertain training work.
 
 Second-slot unlocking is not included. Normal evolution with a costume, unknown form or unverified buddy/time/quest/lure requirement stops with a reason. No speculative raw RPC or historical battle-stat connection is introduced.
+
+## Batch training 0.3.36
+
+Targets display full multi-step evolution routes with absolute stage labels. The selector is always available; target move pools follow the selected final form. Incomplete pricing metadata may expose the route but cannot authorize a debit. Random or unverified evolution conditions retain explicit skip reasons.
+
+Existing family Candy and XL Candy permissions are independent. Rare Candy (1301) and Rare Candy XL (1302) are disabled by default. Opting in adds only available, budgeted items to planning balances. Preview reserves conversion items across all Pokémon on an account and subtracts only the original family balance used, avoiding double reservations. During execution each shortfall is converted immediately before its action; the persisted request intent records both Pokémon and resource balances. A conversion is verified only when the item count decreases and the family count increases by exactly the expected amount with unchanged Pokémon identity/state. Unknown outcomes pause for reconciliation and are never replayed.
+
+Each batch accepts at most 100 exact instances. Accounts without a matching captured Pokémon are identified before preview. Live inventory still verifies the exact chosen instance before spending; selection never silently switches to a different Pokémon.

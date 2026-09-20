@@ -1,6 +1,6 @@
 // Pure planning: never sends a game request or changes an inventory.
 export const TRAINING_DEFAULTS = Object.freeze({execution:'online',evolve:'keep', targetDex:0, targetForm:0,
-  power:'keep', targetLevel:40, partial:false, allowXL:false, dustBudget:null, candyBudget:null, xlBudget:null,
+  power:'keep', targetLevel:40, partial:false, allowCandy:true, allowXL:false, useRareCandy:false, useRareXL:false, rareBudget:null, rareXLBudget:null, rareReserve:0, rareXLReserve:0, dustBudget:null, candyBudget:null, xlBudget:null,
   dustReserve:0, candyReserve:0, xlReserve:0, fastTargets:[], chargedTargets:[], secondTargets:[],
   maxFast:20, maxCharged:20, fastReserve:0, chargedReserve:0, elite:false});
 export const moveLabel = (catalog,id) => {
@@ -14,7 +14,7 @@ export function trainingOptions(input={}) {
   const o={...TRAINING_DEFAULTS,...input};
   if(!['online','rotation'].includes(o.execution))throw Error('请选择在线培养或账号轮换');
   if (!['keep','target','highest'].includes(o.evolve) || !['keep','level','max'].includes(o.power)) throw Error('培养方式无效');
-  for (const k of ['dustBudget','candyBudget','xlBudget','dustReserve','candyReserve','xlReserve','maxFast','maxCharged','fastReserve','chargedReserve','targetDex','targetForm']) {
+  for (const k of ['rareBudget','rareXLBudget','rareReserve','rareXLReserve','dustBudget','candyBudget','xlBudget','dustReserve','candyReserve','xlReserve','maxFast','maxCharged','fastReserve','chargedReserve','targetDex','targetForm']) {
     if (k.endsWith('Budget') && (o[k]===null || o[k]==='')) { o[k]=null; continue; }
     const n=Number(o[k]); if (!Number.isSafeInteger(n) || n<0 || n>1e10) throw Error(`${k} 必须是非负整数`); o[k]=n;
   }
@@ -25,7 +25,7 @@ export function trainingOptions(input={}) {
   o.targetLevel=Number(o.targetLevel);
   if (o.power==='level' && (!Number.isFinite(o.targetLevel) || o.targetLevel<1 || o.targetLevel>100 || o.targetLevel*2%1)) throw Error('目标等级需为 0.5 的倍数');
   if(o.maxFast>1000||o.maxCharged>1000)throw Error('单只精灵每类学习器最多设置 1000 个');
-  for(const k of ['partial','allowXL','elite'])o[k]=o[k]===true;
+  for(const k of ['partial','allowCandy','allowXL','useRareCandy','useRareXL','elite'])o[k]=o[k]===true;
   return o;
 }
 export function movePools(catalog,row) {
@@ -35,12 +35,26 @@ export function movePools(catalog,row) {
     eliteFast:f.elite_quick_moves??p.elite_quick_moves??[], eliteCharged:f.elite_charged_moves??p.elite_charged_moves??[]};
 }
 export function evolutionBranches(catalog,row) {
-  const all=catalog.branches?.[row.speciesId]??[], p=catalog.pokemon?.[row.speciesId];
-  const form=Number(row.form)||p?.default_form_id||0, exact=all.filter(b=>b.source_form===form);
-  if (exact.length) return exact;
-  // An unrecognised alternate/costume form must never inherit normal evolution.
-  if (form && p?.default_form_id && form!==p.default_form_id) return [];
-  return all.filter(b=>!b.source_form);
+  const all=(catalog.branches?.[row.speciesId]??[]).map(b=>({...b,source_form:Number(b.source_form)||0,target_dex_id:Number(b.target_dex_id),target_form:Number(b.target_form)||0})), p=catalog.pokemon?.[row.speciesId];
+  const form=Number(row.form)||Number(p?.default_form_id)||0, exact=all.filter(b=>b.source_form===form);
+  const normal=!form||form===Number(p?.default_form_id);
+  const available=exact.length?exact:normal?all.filter(b=>!b.source_form):[];
+  // Some live metadata omits a priced edge while still listing the full form chain.
+  // Keep that target selectable; only verified Game Master costs may fill the edge.
+  const declared=p?.forms?.[form]?.evolutions??(normal?p?.evolutions:[])??[];
+  for(const edge of declared){
+    const dex=Number(edge.pokemon),targetForm=Number(edge.form)||0;
+    if(!dex||dex===Number(row.speciesId)||available.some(b=>b.target_dex_id===dex&&b.target_form===targetForm))continue;
+    const rules=catalog.rules?.[`${row.speciesId}:${form}`]??(normal?catalog.rules?.[`${row.speciesId}:0`]:null);
+    const rule=rules?.branches?.find(r=>Number(r.dex)===dex&&(!targetForm||!r.form||Number(r.form)===targetForm));
+    const r=rule?.requirements;
+    available.push({source_form:form,target_dex_id:dex,target_form:targetForm,candy_cost:r?.candyCost,
+      metadata_missing:!r||!!(r.evolutionItemRequirement&&!Number(r.evolutionItemRequirement))||!!(r.lureItemRequirement&&!Number(r.lureItemRequirement)),item_required:Number(r?.evolutionItemRequirement)||0,
+      must_be_buddy:r?.mustBeBuddy,buddy_distance_km:r?.kmBuddyDistance,only_daytime:r?.onlyDaytime,only_nighttime:r?.onlyNighttime,
+      quest_template_id:r?.questDisplay?.join?.(',')||r?.questTemplateId,lure_required:r?.lureItemRequirement,
+      gender_required:r?.genderRequirement==='MALE'?1:r?.genderRequirement==='FEMALE'?2:0});
+  }
+  return available.filter((b,i,a)=>a.findIndex(x=>x.target_dex_id===b.target_dex_id&&x.target_form===b.target_form)===i);
 }
 function ruleFor(catalog,row,b) {
   const form=Number(row.form)||catalog.pokemon?.[row.speciesId]?.default_form_id||0;
@@ -49,6 +63,7 @@ function ruleFor(catalog,row,b) {
 }
 export function evolutionBlock(catalog,row,b) {
   const r=ruleFor(catalog,row,b);
+  if(b.metadata_missing)return '此进化路线缺少完整费用或条件，请更新资料后预览';
   if (row.costume) return '装扮精灵的进化资格尚未核实，请在 LPM 中确认';
   if (row.tempEvoActive) return '精灵仍处于临时进化形态';
   if (b.is_random || r.evolutionLikelihoodWeight || [133,265].includes(row.speciesId) && !b.quest_template_id && !b.item_required && !b.lure_required)
@@ -60,12 +75,30 @@ export function evolutionBlock(catalog,row,b) {
   if(b.gender_required && Number(row.gender)!==b.gender_required)return '性别不符合此进化分支，或尚未读到性别';
   return '';
 }
-export function evolutionTargets(catalog,row,depth=0,seen=new Set()) {
+const stageCache=new WeakMap();
+export function evolutionStage(catalog,row) {
+  if(!stageCache.has(catalog)){
+    const parents=new Map();
+    for(const [id,branches] of Object.entries(catalog.branches??{}))for(const b of branches){
+      const dex=Number(b.target_dex_id);if(dex===Number(id))continue;
+      if(!parents.has(dex))parents.set(dex,new Set());parents.get(dex).add(Number(id));
+    }
+    stageCache.set(catalog,parents);
+  }
+  const parents=stageCache.get(catalog);
+  function depth(id,seen=new Set()){
+    if(seen.has(id))return 0;const before=[...(parents.get(id)??[])];
+    return before.length?1+Math.max(...before.map(p=>depth(p,new Set(seen).add(id)))):1;
+  }
+  return depth(Number(row.speciesId));
+}
+export function evolutionTargets(catalog,row,depth=0,seen=new Set(),route=[]) {
   if(depth>=4 || seen.has(row.speciesId+':'+row.form))return [];
   seen=new Set(seen).add(row.speciesId+':'+row.form);
   return evolutionBranches(catalog,row).flatMap(b=>{
     const next={...row,speciesId:b.target_dex_id,form:b.target_form||0};
-    return [{dex:next.speciesId,form:next.form,label:speciesLabel(catalog,next.speciesId,next.form),block:evolutionBlock(catalog,row,b)},...evolutionTargets(catalog,next,depth+1,seen)];
+    const path=[...route,{dex:row.speciesId,form:row.form}],stage=evolutionStage(catalog,next);
+    return [{dex:next.speciesId,form:next.form,stage,path:[...path,{dex:next.speciesId,form:next.form}],label:`第 ${stage} 阶段 · ${speciesLabel(catalog,next.speciesId,next.form)}`,block:evolutionBlock(catalog,row,b)},...evolutionTargets(catalog,next,depth+1,seen,path)];
   }).filter((v,i,a)=>a.findIndex(w=>w.dex===v.dex&&w.form===v.form)===i);
 }
 function findPath(catalog,row,dex,form,depth=0) {
@@ -82,6 +115,7 @@ export function canSpend(cost,resources,options,spent=costZero()) {
   for(const k of ['dust','candy','xl']){
     if(!(cost[k]>0))continue;
     if(!Number.isFinite(resources[k]))return `未读到${{dust:'星尘',candy:'糖果',xl:'XL 糖果'}[k]}余额`;
+    if(k==='candy'&&options.allowCandy===false)return '未开启使用同族糖果';
     if(k==='xl'&&!options.allowXL)return '未开启使用 XL 糖果';
     if(resources[k]-cost[k]<options[k+'Reserve'])return `${{dust:'星尘',candy:'糖果',xl:'XL 糖果'}[k]}不足或会低于保留量`;
     if(options[k+'Budget']!=null && (spent[k]||0)+cost[k]>options[k+'Budget'])return `${{dust:'星尘',candy:'糖果',xl:'XL 糖果'}[k]}超出本只精灵预算`;
@@ -90,7 +124,7 @@ export function canSpend(cost,resources,options,spent=costZero()) {
   return '';
 }
 export function addCost(a,b) {return {dust:(a.dust||0)+(b.dust||0),candy:(a.candy||0)+(b.candy||0),xl:(a.xl||0)+(b.xl||0),items:Object.fromEntries([...new Set([...Object.keys(a.items??{}),...Object.keys(b.items??{})])].map(k=>[k,(a.items?.[k]||0)+(b.items?.[k]||0)]))};}
-export function subtractCost(resources,cost) {return {...resources,dust:resources.dust-cost.dust,candy:resources.candy-cost.candy,xl:resources.xl-cost.xl,items:Object.fromEntries([...new Set([...Object.keys(resources.items??{}),...Object.keys(cost.items??{})])].map(k=>[k,(resources.items?.[k]||0)-(cost.items?.[k]||0)]))};}
+export function subtractCost(resources,cost) {return {...resources,dust:Number.isFinite(resources.dust)?resources.dust-cost.dust:null,candy:Number.isFinite(resources.candy)?resources.candy-cost.candy:null,xl:Number.isFinite(resources.xl)?resources.xl-cost.xl:null,items:Object.fromEntries([...new Set([...Object.keys(resources.items??{}),...Object.keys(cost.items??{})])].map(k=>[k,(resources.items?.[k]||0)-(cost.items?.[k]||0)]))};}
 export function evolutionCost(catalog,row,b) {
   const r=ruleFor(catalog,row,b);
   const base=Number(b.candy_cost);
@@ -141,8 +175,30 @@ export function tmStep(catalog,row,options,used={fast:0,charged:0},items={}) {
   }
   return null;
 }
+export function candyResources(resources,options,spent=costZero()) {
+  const out=structuredClone(resources);
+  for(const [kind,item,enabled,budget,reserve,allow] of [
+    ['candy',1301,'useRareCandy','rareBudget','rareReserve','allowCandy'],
+    ['xl',1302,'useRareXL','rareXLBudget','rareXLReserve','allowXL']]){
+    if(!options[enabled]||options[allow]===false||!Number.isFinite(out[kind]))continue;
+    const available=Math.max(0,(out.items?.[item]??0)-options[reserve]);
+    const remaining=options[budget]==null?available:Math.max(0,options[budget]-(spent.items?.[item]??0));
+    out[kind]+=Math.min(available,remaining);
+  }
+  return out;
+}
+export function candyConversion(cost,resources,options,spent=costZero()) {
+  const virtual=candyResources(resources,options,spent);
+  for(const [resource,itemId] of [['candy',1301],['xl',1302]]){
+    if(!(cost[resource]>0))continue;
+    const count=Math.max(0,cost[resource]+options[resource+'Reserve']-resources[resource]);
+    if(count && Number.isSafeInteger(count) && virtual[resource]-resources[resource]>=count)
+      return {kind:'candy',resource,itemId,count,cost:{...costZero(),items:{[itemId]:count}}};
+  }
+  return null;
+}
 export function planPokemon(catalog,row,resources,input,table=[]) {
-  const options=trainingOptions(input), original={...row};let current={...row}, pool=structuredClone(resources),cost=costZero(),path=[],reason='';
+  const options=trainingOptions(input), original={...row};let current={...row}, pool=candyResources(resources,options),cost=costZero(),path=[],reason='';
   if(options.evolve==='target'){
     path=findPath(catalog,row,options.targetDex,options.targetForm);
     if(!path)throw Error('指定进化目标不在这只精灵的进化链上');
@@ -168,6 +224,11 @@ export function planPokemon(catalog,row,resources,input,table=[]) {
     cost=addCost(cost,power.cost);pool=subtractCost(pool,power.cost);
     reason=[reason,power.reason].filter(Boolean).join('；');
   }
+  const conversions={candy:0,xl:0};
+  for(const [kind,item] of [['candy',1301],['xl',1302]]){
+    if(cost[kind]>0){conversions[kind]=Math.max(0,cost[kind]+options[kind+'Reserve']-resources[kind]);
+      if(conversions[kind]){cost.items[item]=conversions[kind];pool.items[item]=(pool.items[item]??0)-conversions[kind];}}
+  }
   // Validate every requested slot before any irreversible evolution or power-up.
   if(approved.length)current={...current,moveFast:null,moveCharged1:null,moveCharged2:current.moveCharged2?-1:null};
   const tmReservations={};
@@ -182,5 +243,5 @@ export function planPokemon(catalog,row,resources,input,table=[]) {
   if(options.secondTargets.length && options.chargedTargets.length && options.secondTargets.length===1 && options.chargedTargets.length===1 && options.secondTargets[0]===options.chargedTargets[0])throw Error('两个蓄力槽不能选择同一个技能');
   return {key:row.key,credentialId:String(row.credentialId),instanceId:row.instanceId,name:row.name,
     original,options,path:approved,target:{speciesId:current.speciesId,form:current.form,level:power.level},
-    cost,tmReservations,reason,power,resources,metadataVersion:catalog.version};
+    cost,conversions,tmReservations,reason,power,resources,metadataVersion:catalog.version};
 }

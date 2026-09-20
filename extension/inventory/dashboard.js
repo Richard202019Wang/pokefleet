@@ -8,7 +8,7 @@ import { installCollection } from './collection.js';
 import { installCapacity } from './capacity.js';
 import { capacityHealth, capacitySettings, CAPACITY_SETTINGS_KEY } from '../lib/inventory_capacity.js';
 import {
-  getAccounts, getAccountPokemonPage, searchPokemonPage, inventoryStats, clearInventoryIndex,
+  getAccounts, getAccountSnapshot, getAccountPokemonPage, searchPokemonPage, inventoryStats, clearInventoryIndex,
   setBackupDirectory, getBackupDirectory, backupAll, restoreFromDirectory, replaceAccountSnapshot,
 } from '../lib/inventory_db.js';
 import { effectiveAccountHealth, isPerfectPokemon, formatIv, hasCostume } from '../lib/inventory_normalize.js';
@@ -221,9 +221,7 @@ function renderAccounts() {
   list.append(frag);
 }
 
-const trainingUI=createTrainingUI({send,toast});
-document.querySelector('.topbar .top-actions')?.prepend(trainingUI.queueButton());
-$('pokemon-list').before(trainingUI.toolbar());
+const trainingUI=createTrainingUI({send,toast,container:$('view-training'),getAccounts:()=>accounts,getSnapshot:getAccountSnapshot});
 
 function pokemonCard(row) {
   const cardArt = locationCardArt(row);
@@ -265,7 +263,7 @@ function pokemonCard(row) {
     stats.append(badge);
     applyBackdrop(card, row, badge);
   }
-  body.append(stats,trainingUI.selector(row));
+  body.append(stats);
   card.append(artSlot, body);
   const open = () => showPokemon(row);
   card.addEventListener('click', open);
@@ -356,7 +354,7 @@ async function showAccount(id, page = 1) {
   if (Number(snapshot.account.inventorySchema ?? 1) < 3) pokemonPane.append(node('p', 'muted', '旧版快照可能缺少 PvP 排名，下次成功采集后补齐。'));
   const grid = node('div', 'pokemon-grid');
   result.rows.forEach((row) => grid.append(pokemonCard(row)));
-  pokemonPane.append(trainingUI.toolbar(),grid, pager(result.page, result.pages, (nextPage) => showAccount(id, nextPage), 'dialog-pager'));
+  pokemonPane.append(grid, pager(result.page, result.pages, (nextPage) => showAccount(id, nextPage), 'dialog-pager'));
   if(accountTab==='items')renderAccountItems(itemsPane,snapshot);
   body.scrollTop = 0;
 }
@@ -447,7 +445,7 @@ function showPokemon(row) {
     copy.append(node('p', 'muted', '已保存背卡 ID；当前 LPM 素材索引尚未收录对应图片，素材更新后可自动匹配。'));
   }
   hero.append(artSlot, copy);
-  body.append(hero,trainingUI.entry(row), candyPanel(row, sequence));
+  body.append(hero,candyPanel(row, sequence));
   openDialog($('pokemon-dialog'));
   body.scrollTop = 0;
 }
@@ -595,7 +593,7 @@ function refresh(){
  const revision=pendingRevision;++displayLoadSerial;
  displayWork=(async()=>{
   const [rows,stats,status]=await Promise.all([getAccounts(),inventoryStats(),send({cmd:'getInventoryOverview'})]);
-  accounts=rows;lastCheckedSignature=accountSignature(rows);
+  accounts=rows;trainingUI.refresh();lastCheckedSignature=accountSignature(rows);
   updateCaptureStatus(status);
   $('account-count').textContent=stats.accounts.toLocaleString();
   $('pokemon-count').textContent=stats.pokemon.toLocaleString();
@@ -630,6 +628,7 @@ async function refreshBackupState() {
 }
 
 document.querySelectorAll('.nav').forEach((button) => button.addEventListener('click', () => {
+  if(button.dataset.view==='training')void trainingUI.open();
   document.querySelectorAll('.nav').forEach((item) => item.classList.toggle('active', item === button));
   document.querySelectorAll('.view').forEach((view) => { view.hidden = view.id !== `view-${button.dataset.view}`; });
 }));
@@ -898,3 +897,5 @@ collectionView = installCollection({onPendingUpdate:markPendingUpdate,getAccount
   const checkbox=$('finder-'+({gigantamax:'gmax',background:'card'}[category]??category));if(checkbox?.type==='checkbox')checkbox.checked=true;
   void runFinder(1);
 }});
+
+if(location.hash==='#training')document.querySelector('[data-view=training]').click();

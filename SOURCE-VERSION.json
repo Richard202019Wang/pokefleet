@@ -1,18 +1,17 @@
 {
-  "desktop": "0.3.35",
-  "core": "1.13.33",
-  "baseline": "Desktop 0.3.34",
+  "desktop": "0.3.36",
+  "core": "1.13.34",
+  "baseline": "Desktop 0.3.35",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
     "macOS Apple Silicon DMG"
   ],
   "tests": {
-    "core_regression_files": 54,
     "desktop_tests": 24,
-    "training_cases": 24,
+    "training_cases": 34,
     "electron_training_ui": "passed on Linux with simulated LPM",
-    "package_integrity": "EXE and DMG passed; 205 src/core files match; 279 Mac bundle files and symlinks match",
+    "package_integrity": "Windows/Mac ASAR identical; 207 src/core files match; PE version and ASAR integrity verified; Mac ad-hoc code/resource seals verified",
     "native_installation": "not performed",
     "real_account_debits": "not performed"
   },

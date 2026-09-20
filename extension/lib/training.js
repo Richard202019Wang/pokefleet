@@ -2,7 +2,7 @@ import {assertPokemonInstance, ONLINE_STATUSES, TASK_TERMINAL_STATUSES} from './
 import {normalizeInventorySnapshot} from './inventory_normalize.js';
 import {createTrainingSessions,TRAINING_OWNER} from './training_sessions.js';
 import {withCandyAccount} from './candy_guard.js';
-import {trainingOptions,planPokemon,selectPower,tmStep,evolutionBlock,evolutionCost,canSpend,addCost,subtractCost} from './training_plan.js';
+import {trainingOptions,planPokemon,candyResources,candyConversion,selectPower,tmStep,evolutionBlock,evolutionCost,canSpend,addCost,subtractCost} from './training_plan.js';
 
 export const TRAINING_KEY='pokefleet_training_v1';
 export const TRAINING_ALARM='pokefleet_training';
@@ -79,10 +79,11 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
           const table=options.power==='keep'?[]:(await readRetry(()=>api.powerUpPreview(Number(cid),row.instanceId,row.cp)))?.cost_table;
           const planned=planPokemon(cat,row,resources,options,table);planned.fingerprint=fingerprint(row);planned.familyId=row.familyId;planned.label=stored.account?.label||cid;
           const reservation=addCost(planned.cost,{...emptyCost(),items:planned.tmReservations});
+          reservation.candy-=planned.conversions?.candy||0;reservation.xl-=planned.conversions?.xl||0;
           prior.dust+=reservation.dust;prior.items=addCost({items:prior.items},reservation).items;
           prior.families[row.familyId]=addCost(prior.families[row.familyId]??emptyCost(),{...reservation,dust:0,items:{}});budgets.set(cid,prior);
           rows.push(planned);
-        }catch(e){if(await sessions.status())throw e;rows.push({key,credentialId:cid,name:stored.name,error:e.message});}
+        }catch(e){const session=await sessions.status();if(e.code==='TRAINING_SESSION_REVIEW'||session&&session.phase!=='online')throw e;rows.push({key,credentialId:cid,name:stored.name,error:e.message});}
       }
       const result={token:crypto.randomUUID(),createdAt:now(),options,rows,metadataVersion:cat.version};
       await storage.set({[PREVIEW_KEY]:result});return result;
@@ -100,7 +101,10 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
     await storage.set({[PREVIEW_KEY]:{...preview,consumed:true},[STOP_KEY]:null});stopRequested=false;log(job,'培养计划已加入队列');await save(job);await wake(500);return publicJob(job);
   });}
   async function finishRow(job,row,state,message){row.state=state;row.message=message;row.finishedAt=now();log(job,`${row.name||row.key}：${message}`);job.index++;await save(job);}
-  function succeeded(action,before,after){
+  function succeeded(action,before,after,beforeResources,afterResources){
+    if(action.kind==='candy')return fingerprint(before)===fingerprint(after)&&beforeResources&&afterResources&&
+      afterResources[action.resource]===beforeResources[action.resource]+action.count&&
+      (afterResources.items[action.itemId]??0)===(beforeResources.items[action.itemId]??0)-action.count;
     if(action.kind==='evolve')return after.speciesId===action.branch.target_dex_id&&(!action.branch.target_form||Number(after.form)===action.branch.target_form);
     if(action.kind==='power')return after.level===action.level;
     const field={fast:'moveFast',charged:'moveCharged1',second:'moveCharged2'}[action.slot];
@@ -114,11 +118,12 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
   async function submit(job,row,action,before){
     // Debit budgets/attempt limits before sending. Retained even for uncertain results.
     row.spent=addCost(row.spent,action.cost);if(action.kind==='tm')row.used[action.key]++;
-    const intent={id:crypto.randomUUID(),key:row.key,at:now(),action,before,phase:'submitting'};job.pending=intent;
-    log(job,`${row.name}：${action.kind==='evolve'?'进化':action.kind==='power'?`强化到 ${action.level} 级`:`使用${action.key==='fast'?'普通':'蓄力'}学习器，第 ${row.used[action.key]} 次`}`);
+    const intent={id:crypto.randomUUID(),key:row.key,at:now(),action,before,beforeResources:clone(row.resources),phase:'submitting'};job.pending=intent;
+    log(job,`${row.name}：${action.kind==='candy'?`补充${action.resource==='xl'?'XL ':''}神奇糖果 ${action.count} 个`:action.kind==='evolve'?'进化':action.kind==='power'?`强化到 ${action.level} 级`:`使用${action.key==='fast'?'普通':'蓄力'}学习器，第 ${row.used[action.key]} 次`}`);
     await save(job);let response,error;
     try{
-      if(action.kind==='evolve')response=await api.evolvePokemon(Number(row.credentialId),row.instanceId,action.branch);
+      if(action.kind==='candy')response=await api.useRareCandy(Number(row.credentialId),before.speciesId,action.count,action.itemId);
+      else if(action.kind==='evolve')response=await api.evolvePokemon(Number(row.credentialId),row.instanceId,action.branch);
       else if(action.kind==='power')response=await api.powerUpPokemon(Number(row.credentialId),row.instanceId,action.upgrades,before.cp);
       else response=await api.useTrainingTM(Number(row.credentialId),row.instanceId,action.itemId,{secondSlot:action.slot==='second',targetMove:action.targetMove});
     }catch(e){error=e;}
@@ -127,7 +132,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
     // cause this write to be replayed after restarting the application.
     await save(job);
     let current;try{await delay(1000);({current}=await readback(job,row));}catch(e){intent.readError=e.message;}
-    const changed=current&&succeeded(action,before,current);
+    const changed=current&&succeeded(action,before,current,intent.beforeResources,row.resources);
     const explicitReject=(response?.status&&response.status!=='SUCCESS') || (error&&[400,401,403,404,409,412,422,429].includes(Number(error.status)));
     if(changed){if(action.kind==='evolve')row.evolved++;job.pending=null;log(job,`${row.name}：已核对最新库存，${action.kind==='tm'?'技能结果已更新':'本步已完成'}`);await save(job);return;}
     if(explicitReject){job.pending=null;row.lastRejected=true;await save(job);throw Error(`LPM 未执行本步：${response?.status||error.message}。已停止此精灵的培养`);}
@@ -150,11 +155,11 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
           const expected=row.evolved?{speciesId:row.path[row.evolved-1].target_dex_id,form:row.path[row.evolved-1].target_form}:row.original;
           if(current.speciesId!==expected.speciesId || expected.form&&Number(current.form)!==Number(expected.form))throw Error('当前进化阶段与已确认计划不一致，请重新预览');
           const branch=row.path[row.evolved],block=evolutionBlock(cat,current,branch);if(block)throw Error(block);
-          const cost=evolutionCost(cat,current,branch),reason=canSpend(cost,resources,job.options,row.spent);if(reason)throw Error(reason);
+          const cost=evolutionCost(cat,current,branch),reason=canSpend(cost,candyResources(resources,job.options,row.spent),job.options,row.spent);if(reason)throw Error(reason);
           action={kind:'evolve',branch,cost};
         }else if(job.options.power!=='keep'&&current.level<row.target.level){
           const table=(await readRetry(()=>api.powerUpPreview(Number(row.credentialId),row.instanceId,current.cp)))?.cost_table;
-          const power=selectPower(cat,current,resources,job.options,table,row.spent,row.target.level);
+          const power=selectPower(cat,current,candyResources(resources,job.options,row.spent),job.options,table,row.spent,row.target.level);
           if(power.level<row.target.level&&!job.options.partial)throw Error(power.reason||'资源变化，已停止强化');
           if(power.upgrades)action={kind:'power',...power};
           else {row.target.level=current.level;row.reason=[row.reason,power.reason].filter(Boolean).join('；');}
@@ -164,6 +169,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
           if(job.options.fastTargets.length&&!Number(current.moveFast) || job.options.chargedTargets.length&&!Number(current.moveCharged1))throw Error('未读到当前技能，已停止使用学习器');
           action=tmStep(cat,current,job.options,row.used,resources.items);if(!action){await finishRow(job,row,row.reason?'partial':'done',row.reason?`已完成可执行部分：${row.reason}`:'目标已达成');return;}
         }
+        if(action.kind!=='tm')action=candyConversion(action.cost,resources,job.options,row.spent)||action;
         if(stopRequested)break;
         await submit(job,row,action,current);
         if(job.state==='running')await delay(1500);
@@ -203,7 +209,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
     if(active||previewing)throw Error('仍在处理当前请求，请等待');const job=await read(TRAINING_KEY);if(!job?.pending)return publicJob(job);
     const row=job.rows[job.index],owner=TRAINING_OWNER;await lock.acquireOperation({owner,kind:'training',label:'培养结果核对'});interruptCapture();
     try{if(job.options.execution==='rotation')await sessions.ensure(row.credentialId);await withCandyAccount(row.credentialId,async()=>{const {current}=await readback(job,row);const p=job.pending;
-      if(succeeded(p.action,p.before,current)){if(p.action.kind==='evolve')row.evolved++;job.pending=null;job.state='paused';log(job,'已核对到本步结果，可继续剩余计划');}
+      if(succeeded(p.action,p.before,current,p.beforeResources,row.resources)){if(p.action.kind==='evolve')row.evolved++;job.pending=null;job.state='paused';log(job,'已核对到本步结果，可继续剩余计划');}
       else {p.checkedAt=now();p.current=current;log(job,'已读取最新库存，仍无法证明本次请求结果。请在 LPM 核对后结束此计划，再建立新预览');}
       await save(job);});return publicJob(job);
     }finally{try{await sessions.release();}finally{if(!await sessions.status())await lock.releaseOperation(owner);}}

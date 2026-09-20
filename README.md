@@ -2,11 +2,11 @@
 
 A local desktop application for LPM account rotation and Pokémon inventory management, with this release packaged for macOS Apple Silicon and Windows x64. Built with Electron, with a shared business core in `extension/`.
 
-**Current source version: Desktop 0.3.35 / Core 1.13.33.** See [0.3.35 release notes](RELEASE-NOTES-0.3.35.md) for Pokémon training, evolution and target-move learning.
+**Current source version: Desktop 0.3.36 / Core 1.13.34.** See [0.3.36 release notes](RELEASE-NOTES-0.3.36.md) for Pokémon training, evolution and target-move learning.
 
 ## Features
 
-- Pokémon training from inventory: exact-instance selection, evolution branches, affordable target levels, shared-resource previews and bounded Fast/Charged TM plans.
+- Independent batch Pokémon training: select accounts and species, choose exact instances by IV/CP, complete evolution stages, optional Rare Candy top-ups, shared-resource previews and bounded Fast/Charged TM plans.
 - Sequential account rotation for training, with live previews, shared-resource limits and owned-session cleanup.
 - Persistent training checkpoints, result readback, explicit uncertain-request review, and operation locks shared with rotations.
 

@@ -189,7 +189,7 @@ export function organizeWarehouse(){
   }
   for(const button of document.querySelectorAll('main > nav .nav'))button.addEventListener('click',()=>sessionStorage.setItem('pf-warehouse-view',button.dataset.view));
   // Core listeners are installed after this module; restore once they are ready.
-  addEventListener('load',()=>document.querySelector(`main > nav [data-view="${sessionStorage.getItem('pf-warehouse-view')||'accounts'}"]`)?.click());
+  addEventListener('load',()=>document.querySelector(`main > nav [data-view="${location.hash==='#training'?'training':sessionStorage.getItem('pf-warehouse-view')||'accounts'}"]`)?.click());
 }
 
 // Move static, lengthy help behind disclosures; live messages and confirmations stay visible.
