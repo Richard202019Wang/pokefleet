@@ -9,6 +9,7 @@ module.exports.fetch=async(input,options={})=>{
  if(!accounts.has(identity))accounts.set(identity,{sessions:new Map(process.env.POKEFLEET_TRAINING_QA==='1'?[[1,{credential_id:1,status:'online'}]]:[]),tasks:[],
   pokemon:[{pokemon_id:'2422050721214595924',pokedex_id:111,form:846,pokemon_name:'Rhyhorn',family_id:111,level:20,cp:1000,move_fast:233,move_charged_1:95}],dust:1000000,candy:1000,items:{1106:2,1201:20,1202:20,1203:2,1204:2}});
  const {sessions,tasks}=accounts.get(identity);
+ if(process.env.POKEFLEET_NONSHINY_QA==='1'&&!accounts.get(identity).nonShinySeeded){const a=accounts.get(identity);a.nonShinySeeded=true;a.pokemon.push({...a.pokemon[0],pokemon_id:'2422050721214599999',pokedex_id:112,form:849,pokemon_name:'Rhydon',shiny:true,cp:3000,individual_attack:15});}
  if(process.env.POKEFLEET_TRAINING_QA==='1'){
   const a=accounts.get(identity);
   if(process.env.POKEFLEET_TRAINING_BATCH_QA==='1'&&!a.batchSeeded){a.batchSeeded=true;a.items[1106]=10;a.pokemon.push(...[0,1].map(i=>({pokemon_id:String(2422050721214596924n+BigInt(i)*1000n),pokedex_id:112,form:i?849:0,pokemon_name:'Rhydon',family_id:111,level:20,cp:1100-i*50,individual_attack:14-i,individual_defense:14,individual_stamina:13,move_fast:233,move_charged_1:95})));}

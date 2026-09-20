@@ -68,3 +68,19 @@ test('normal costume zero and omitted normal form continue through evolution and
  const f=fixture({1:[mon(1,{costume:0,form:0})]});const evolve=f.deps.api.evolvePokemon;f.deps.api.evolvePokemon=async(...args)=>{const result=await evolve(...args);f.mons.get(1)[0].form=0;return result;};
  const j=await run(f,{...selection,perAccount:1});assert.equal(j.completed['1'],1);assert.equal(j.rows[0].state,'done',j.rows[0].message);assert.equal(j.rows[0].current.level,22);
 });
+
+// 0.3.39: selection applies to live preview, fallback, and every debit.
+test('non-shiny rule excludes higher ranked shiny at every stage and persists through preview/start',async()=>{
+ const f=fixture({1:[mon(1,{is_shiny:true,attack:15}),mon(2,{is_shiny:false,attack:14}),mon(3,{dex:464,form:852,is_shiny:true})]});
+ const sel={...selection,nonShinyOnly:true,perAccount:1};const preview=await f.runner.preview({selection:sel,options:goal});assert.equal(preview.rows.length,1);assert.equal(preview.rows[0].original.instanceId,mon(2).pokemon_id);
+ await f.runner.start({token:preview.token});await f.runner.tick();const j=await f.runner.status();assert.equal(j.selection.nonShinyOnly,true);assert.equal(j.completed['1'],1);assert.equal(j.rows[0].original.instanceId,mon(2).pokemon_id);assert.ok(f.mons.get(1).filter(m=>m.is_shiny).every(m=>m.level===20));
+ const all=rankedTrainingCandidates(f.snapshot(1).pokemon,{...selection,nonShinyOnly:false},catalog,trainingOptions(goal),70);assert.equal(all.length,2);
+});
+test('non-shiny fallback never fills quota with shiny and continues past shiny-only accounts',async()=>{
+ const f=fixture({1:[mon(1,{shiny:1})],2:[mon(2,{shiny:1}),mon(3,{attack:14}),mon(4,{attack:13}),mon(5,{attack:12})]});f.reject(mon(3).pokemon_id);
+ const j=await run(f,{...selection,accountIds:['1','2'],nonShinyOnly:true,perAccount:2});assert.equal(j.state,'done');assert.equal(j.accountResults[0].completed,0);assert.equal(j.completed['2'],2);assert.ok(j.rows.every(r=>r.original.shiny===0));assert.equal(f.mons.get(2).find(m=>m.shiny).level,20);
+});
+test('live shiny mismatch after evolution cannot power up or use a TM',async()=>{
+ const f=fixture({1:[mon(1)]});const evolve=f.deps.api.evolvePokemon;f.deps.api.evolvePokemon=async(...args)=>{const r=await evolve(...args);f.mons.get(1)[0].shiny=1;return r;};
+ const j=await run(f,{...selection,nonShinyOnly:true,perAccount:1});assert.match(j.rows[0].message,/仅培养非闪光/);assert.deepEqual(writes(f).map(c=>c[0]),['evolve']);
+});

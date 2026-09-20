@@ -1,7 +1,7 @@
 {
-  "desktop": "0.3.38",
-  "core": "1.13.36",
-  "baseline": "Desktop 0.3.37",
+  "desktop": "0.3.39",
+  "core": "1.13.37",
+  "baseline": "Desktop 0.3.38",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
@@ -9,11 +9,12 @@
   ],
   "tests": {
     "desktop_tests": 24,
-    "training_cases": 56,
-    "electron_training_ui": "passed on Linux with simulated LPM",
+    "training_cases": 59,
+    "electron_training_ui": "passed on Linux with simulated LPM; non-shiny selection and unchanged shiny specimen through consecutive batches",
     "package_integrity": "Windows/Mac ASAR identical; 208 src/core files match; PE version and ASAR integrity verified; 72 Windows runtime files and all 279 DMG bundle files/symlinks verified; Mac ad-hoc code/resource seals verified",
     "native_installation": "not performed",
-    "real_account_debits": "not performed"
+    "real_account_debits": "not performed",
+    "focused_training_cases_this_release": 13
   },
   "signing": {
     "mac": "Ad-hoc; not Apple notarized",
