@@ -1598,6 +1598,13 @@ const handlers = {
     return inventoryCapture.captureStatus();
   },
 
+  async trainingAccounts() {
+    await restoreToken();const credentials=await api.listCredentials();await keep.refreshFromCredentials(credentials);
+    const saved=(await chrome.storage.local.get('pokefleet_fleet_form')).pokefleet_fleet_form||{};
+    const fields=['_selectedIds','fleet-pool','fleet-pool=all','fleet-pool=range','fleet-pool=names','fleet-pool=selected','fleet-range-from','fleet-range-to','fleet-name-text','fleet-name-field','fleet-name-skip','fleet-account-order'];
+    return {credentials:credentials.map(c=>({id:c.id,label:c.label,auth_username:c.auth_username,locked:c.locked,is_locked:c.is_locked})),protectedIds:[...await keep.protectedIds()],saved:Object.fromEntries(fields.filter(k=>k in saved).map(k=>[k,saved[k]]))};
+  },
+  async trainingQueue(args) { await restoreToken(); return training.queue(args); },
   async trainingCleanup(args) { await restoreToken(); return training.cleanup(args); },
   async trainingCatalog() { return training.catalog(); },
   async trainingRefreshMetadata() { return training.refreshMetadata(); },
@@ -2353,7 +2360,7 @@ function keepAlive() {
 
 /** 这些指令可能跑很久，需要保活。其余都是毫秒级，不必加这个开销。 */
 const LONG_COMMANDS = new Set([
-  'trainingPreview','trainingReconcile','trainingRefreshMetadata','trainingCleanup',
+  'trainingAccounts', 'trainingQueue', 'trainingPreview','trainingReconcile','trainingRefreshMetadata','trainingCleanup',
   'startFleet', 'stopFleet', 'resumeFleet', 'controlRefill', 'controlRun', 'killAll',
   'refresh', 'getState', 'diagnose', 'batchActivate', 'batchDeactivate',
   'dispatchTask', 'stopTasks', 'importAccounts', 'retryFailed',

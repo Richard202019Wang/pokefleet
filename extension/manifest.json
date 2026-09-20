@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PokeFleet 控制台",
-  "version": "1.13.34",
+  "version": "1.13.35",
   "description": "多账号舰队批量指挥与本地仓库索引：分页 Smart Finder、容量健康状态、宝可梦详情与最新快照。直连 REST API。",
   "minimum_chrome_version": "114",
   "permissions": [

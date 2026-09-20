@@ -36,3 +36,32 @@ export function resolveAccountSelection(selection,credentials,protectedIds=[]){
  if(r.issues.length&&!selection.skipMissing)throw Error('名单需处理：'+r.issues.slice(0,8).map(x=>x.name+'（'+({missing:'未找到',ambiguous:'同名冲突',changed:'身份变化',invalid:'ID无效'}[x.status])+'）').join('、'));
  if(!r.ids.length)throw Error('名单中没有可运行账号；不会自动改用全部账号');return r;
 }
+
+// Shared with the rotation page: ordinals always refer to the full LPM list.
+export function sortAccountCredentials(credentials){
+ const collator=new Intl.Collator('zh',{numeric:false,sensitivity:'base'});
+ return credentials.slice().sort((a,b)=>collator.compare(String(a.label??''),String(b.label??''))||Number(a.id)-Number(b.id));
+}
+export function rotationSelectionFromSaved(saved={}){
+ return {mode:['all','range','names','selected'].find(m=>saved['fleet-pool='+m]===true)||saved['fleet-pool']||'range',from:saved['fleet-range-from']||1,to:saved['fleet-range-to']||20,
+ text:saved['fleet-name-text']||'',field:saved['fleet-name-field']||'auto',skipMissing:!!saved['fleet-name-skip'],order:saved['fleet-account-order']||'forward',selectedIds:saved._selectedIds||[]};
+}
+export function selectRotationAccounts(input,credentials,protectedIds=[]){
+ const sorted=sortAccountCredentials(credentials),blocked=new Set(protectedIds.map(Number));
+ const allowed=c=>!blocked.has(Number(c.id))&&!c.locked&&!c.is_locked;
+ let chosen;
+ if(input.mode==='names'){
+  const result=resolveAccountSelection(input,sorted,protectedIds);
+  chosen=result.ids.map(id=>sorted.find(c=>Number(c.id)===id)).filter(Boolean);
+ }else if(input.mode==='range'){
+  const from=Number(input.from),to=Number(input.to);
+  if(!Number.isInteger(from)||!Number.isInteger(to)||from<1||to<from||from>sorted.length)throw Error('请输入有效的起止序号（按完整 LPM 列表）');
+  chosen=sorted.slice(from-1,Math.min(to,sorted.length)).filter(allowed);
+ }else if(input.mode==='selected'){
+  const ids=new Set((input.selectedIds||[]).map(Number));chosen=sorted.filter(c=>ids.has(Number(c.id))&&allowed(c));
+ }else if(input.mode==='all')chosen=sorted.filter(allowed);
+ else throw Error('请选择账号池');
+ if(!chosen.length)throw Error('所选范围没有可运行账号');
+ if(input.order==='reverse')chosen.reverse();
+ return chosen.map(c=>({...c,ordinal:sorted.findIndex(x=>Number(x.id)===Number(c.id))+1}));
+}

@@ -2,7 +2,7 @@
 export const TRAINING_DEFAULTS = Object.freeze({execution:'online',evolve:'keep', targetDex:0, targetForm:0,
   power:'keep', targetLevel:40, partial:false, allowCandy:true, allowXL:false, useRareCandy:false, useRareXL:false, rareBudget:null, rareXLBudget:null, rareReserve:0, rareXLReserve:0, dustBudget:null, candyBudget:null, xlBudget:null,
   dustReserve:0, candyReserve:0, xlReserve:0, fastTargets:[], chargedTargets:[], secondTargets:[],
-  maxFast:20, maxCharged:20, fastReserve:0, chargedReserve:0, elite:false});
+  maxFast:20, maxCharged:20, fastReserve:0, chargedReserve:0, elite:false,secondUnlockedOnly:false});
 export const moveLabel = (catalog,id) => {
   const m=catalog.moves?.[id]; return m ? `${m.nameZh || m.name || m.nameEn} · ${m.nameEn || m.name} (#${id})` : `未知技能 #${id}`;
 };
@@ -25,7 +25,7 @@ export function trainingOptions(input={}) {
   o.targetLevel=Number(o.targetLevel);
   if (o.power==='level' && (!Number.isFinite(o.targetLevel) || o.targetLevel<1 || o.targetLevel>100 || o.targetLevel*2%1)) throw Error('目标等级需为 0.5 的倍数');
   if(o.maxFast>1000||o.maxCharged>1000)throw Error('单只精灵每类学习器最多设置 1000 个');
-  for(const k of ['partial','allowCandy','allowXL','useRareCandy','useRareXL','elite'])o[k]=o[k]===true;
+  for(const k of ['partial','allowCandy','allowXL','useRareCandy','useRareXL','elite','secondUnlockedOnly'])o[k]=o[k]===true;
   return o;
 }
 export function movePools(catalog,row) {
@@ -198,7 +198,7 @@ export function candyConversion(cost,resources,options,spent=costZero()) {
   return null;
 }
 export function planPokemon(catalog,row,resources,input,table=[]) {
-  const options=trainingOptions(input), original={...row};let current={...row}, pool=candyResources(resources,options),cost=costZero(),path=[],reason='';
+  const options=trainingOptions(input), original={...row};if(options.secondUnlockedOnly&&!Number(row.moveCharged2))options.secondTargets=[];let current={...row}, pool=candyResources(resources,options),cost=costZero(),path=[],reason='';
   if(options.evolve==='target'){
     path=findPath(catalog,row,options.targetDex,options.targetForm);
     if(!path)throw Error('指定进化目标不在这只精灵的进化链上');

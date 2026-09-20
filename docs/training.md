@@ -1,6 +1,6 @@
 # Pokémon training
 
-Use the independent Training entry in the desktop sidebar (or the Batch Training tab in the extension warehouse). Select accounts, species/form and per-account IV/CP/all matching policy, then review or uncheck exact instances. No detail-card entry is needed. Never use a species ID as an instance ID: the write endpoints require the original uint64 string plus `X-Credential-ID`.
+Use the independent Training entry in the desktop sidebar (or the Batch Training tab in the extension warehouse). Select accounts, species/form and per-account attack-IV/IV/CP/all matching policy, then review or uncheck exact instances. No detail-card entry is needed. Never use a species ID as an instance ID: the write endpoints require the original uint64 string plus `X-Credential-ID`.
 
 Execution order is evolution, power-up, Fast TM, first Charged TM, second Charged TM. Preview uses current inventory and server upgrade costs. Shared family resources are reserved in selection order, while user budgets apply per selected Pokémon. Unknown requirements fail closed and appear alongside the affected entry.
 
@@ -19,7 +19,7 @@ TM items: 1201 Fast, 1202 Charged, 1203 Elite Fast, 1204 Elite Charged. Read met
 
 ## Account rotation
 
-The execution mode supports current online accounts or sequential account rotation. Preview and execution both read live data. Selections are grouped by account, preserving first-account and within-account selection order. At most one additional account is opened; `max_sessions` is read before admission. Sessions that existed before training are never owned or logged out. Offline protected accounts must be logged in manually.
+The execution mode supports current online accounts or sequential account rotation. Direct execution is the default: queue identities locally, then read live resources and plan each selected Pokémon when its account is online. Optional preview reads live data in a separate rotation. Selections are grouped by account, preserving first-account and within-account selection order. At most one additional account is opened; `max_sessions` is read before admission. Sessions that existed before training are never owned or logged out. Protected accounts are excluded from selection and execution.
 
 `training_sessions.js` persists ownership before activation. A lost activation response is resolved by observing session status, never by repeating activation. Cleanup checks tasks and protected status before logout. Unconfirmed cleanup retains the session journal and operation lock; the warehouse queue exposes cleanup and an explicit offline acknowledgement for an uncertain activation. Restart pauses the queue and retains ownership. Updates, configuration imports and profile removal reject an outstanding training session.
 
@@ -38,3 +38,13 @@ Targets display full multi-step evolution routes with absolute stage labels. The
 Existing family Candy and XL Candy permissions are independent. Rare Candy (1301) and Rare Candy XL (1302) are disabled by default. Opting in adds only available, budgeted items to planning balances. Preview reserves conversion items across all Pokémon on an account and subtracts only the original family balance used, avoiding double reservations. During execution each shortfall is converted immediately before its action; the persisted request intent records both Pokémon and resource balances. A conversion is verified only when the item count decreases and the family count increases by exactly the expected amount with unchanged Pokémon identity/state. Unknown outcomes pause for reconciliation and are never replayed.
 
 Each batch accepts at most 100 exact instances. Accounts without a matching captured Pokémon are identified before preview. Live inventory still verifies the exact chosen instance before spending; selection never silently switches to a different Pokémon.
+
+## Batch training 0.3.37
+
+Account pools use the same full-list label/credential-ID sorting as rotation: all nonprotected accounts, ordinal range, exact name list, or saved selected accounts, in forward/reverse order. A saved rotation selection can be applied directly. Ordinal ranges are sliced before protected accounts are removed. Snapshot retrieval is local and parallel; selection changes invalidate old candidates.
+
+Attack priority sorts attack IV descending, then CP descending. The optional advanced-stage priority selects a closer existing ancestor of the chosen final target before applying the normal ranking. It only includes the selected route, excludes the already-final target, and applies per-account limits after sorting. The candidate list always shows the exact selected stage and instance.
+
+Maximum level displays automatic calculation; only a specified level exposes an editable number. Second Charge is hidden by default. Opt-in is offered only for already-unlocked specimens; locked specimens keep their first-slot plan, with no second-slot target or unlock debit.
+
+The direct queue avoids a separate preview login cycle and validates resources immediately before the first debit. Each confirmed readback feeds the next step, removing the duplicate inventory fetch and fixed inter-step delay. Inconsistent inventory is retried read-only at 0.5/1/2 seconds; mutations are never retried. Evolution can replace the instance ID: an exact ID returned by the evolution response is followed, or a unique new target specimen must match all three IVs, level and available invariant flags. Pre-existing target specimens are never used as a substitute. The original selection key stays stable in the job while subsequent writes use the confirmed evolved instance ID. Uncertain results remain reviewable after restart.

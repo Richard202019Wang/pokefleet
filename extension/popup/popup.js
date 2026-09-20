@@ -2,7 +2,7 @@ import {installPlanDiagnostics} from './plan_diagnostics_ui.js';
 import {installBulkTimes} from './bulk_times.js';
 import {installReservationsUI} from './reservations_ui.js';
 import {installAccountListUI} from './account_lists.js';
-import {resolveAccountSelection,matchAccountNames} from '../lib/account_selection.js';
+import {resolveAccountSelection,matchAccountNames,sortAccountCredentials} from '../lib/account_selection.js';
 import { refillRuleText } from '../lib/run_insights.js';
 import {validateRefill} from '../lib/fleet_refill.js';
 import { installRolePresetControls } from './role_presets.js';
@@ -151,7 +151,6 @@ const $ = (id) => document.getElementById(id);
  * 这里如果使用 numeric:true，账号列表、范围的第 N 个和查账号返回的第 N 个
  * 都会与站点错位。例如参照版实测的 ZT18 必须排在 ZT9 前面。
  */
-const collator = new Intl.Collator('zh', { numeric: false, sensitivity: 'base' });
 
 /* ---------------- 消息通道 ---------------- */
 
@@ -353,19 +352,7 @@ function applyState(data) {
   S.focusedId = data.focusedCredentialId ?? null;
   S.stateAt = Date.now();
 
-  S.credentials = (data.credentials || []).slice()
-    .sort((a, b) => {
-      // 第一排序键：标签。第二排序键：credential_id。
-      //
-      // 只按标签排是不稳定的：标签重名时（你 2000 个号里很容易有），
-      // 谁在前谁在后取决于服务端返回顺序，而那个顺序会变。
-      // 你的账号池用的是**序号范围**（"第 191 到 1492 个"），
-      // 排序一变，同一个序号明天就是另一个号 —— 池子会悄悄错位。
-      // credential_id 是服务端主键，永不重复也永不变，用它兜底就绝对稳定。
-      const byLabel = collator.compare(String(a.label ?? ''), String(b.label ?? ''));
-      if (byLabel !== 0) return byLabel;
-      return Number(a.id) - Number(b.id);
-    });
+  S.credentials = sortAccountCredentials(data.credentials || []);
   S.credentials.forEach((c,i)=>c._displayIndex=i+1);
   S.credById = new Map(S.credentials.map((c) => [c.id, c]));
 

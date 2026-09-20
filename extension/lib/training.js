@@ -1,3 +1,4 @@
+import {resolveEvolvedPokemon,evolutionResponseId} from './training_identity.js';
 import {assertPokemonInstance, ONLINE_STATUSES, TASK_TERMINAL_STATUSES} from './api.js';
 import {normalizeInventorySnapshot} from './inventory_normalize.js';
 import {createTrainingSessions,TRAINING_OWNER} from './training_sessions.js';
@@ -23,6 +24,7 @@ export function trainingResources(inventory,player,row) {
 export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()=>{},loadCatalog,
   isProtected=async()=>false,interruptCapture=()=>{},emit=()=>{},wake=async()=>{},heartbeat=()=>{},delay=ms=>new Promise(r=>setTimeout(r,ms)),now=()=>Date.now()}) {
   let active=false,previewing=false,stopRequested=false,catalogPromise=null,control=Promise.resolve();
+  const inventoryIds=new Map();
   const sessions=createTrainingSessions({api,storage,isProtected,delay,now});
   const serial=fn=>{const p=control.then(fn,fn);control=p.catch(()=>{});return p;};
   const read=async key=>(await storage.get(key))[key];
@@ -41,9 +43,9 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
     }
   }
   async function fresh(cid,keys){
+    if(await isProtected(cid))throw Error('此账号已设为保留，不执行培养');
     await onlineIdle(cid);
-    const inventory=await readRetry(()=>api.syncInventory(Number(cid),{noAuthRetry:true,timeoutMs:20000}));
-    const pokemon=await readRetry(()=>api.syncPokemon(Number(cid),{noAuthRetry:true,timeoutMs:20000}));
+    const [inventory,pokemon]=await Promise.all([readRetry(()=>api.syncInventory(Number(cid),{noAuthRetry:true,timeoutMs:20000})),readRetry(()=>api.syncPokemon(Number(cid),{noAuthRetry:true,timeoutMs:20000}))]);
     const player=unwrap(inventory)?.player_level!=null?{level:unwrap(inventory).player_level,stardust:unwrap(inventory).stardust}:
       await readRetry(()=>api.getPlayer(Number(cid),{noAuthRetry:true,timeoutMs:15000}));
     const snapshot=normalizeInventorySnapshot({credential:{id:cid},inventory,pokemon,player,capturedAt:now()});
@@ -100,6 +102,17 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
       index:0,log:[],pending:null,rows:preview.rows.map(r=>({...r,state:r.error?'skipped':'queued',spent:emptyCost(),used:{fast:0,charged:0},evolved:0,verified:false}))};
     await storage.set({[PREVIEW_KEY]:{...preview,consumed:true},[STOP_KEY]:null});stopRequested=false;log(job,'培养计划已加入队列');await save(job);await wake(500);return publicJob(job);
   });}
+  async function queue({keys,options:input}){return serial(async()=>{
+    if(!Array.isArray(keys)||!keys.length||keys.length>100)throw Error('每次请选择 1–100 只精灵');
+    if(active||previewing||await sessions.status())throw Error('正在处理培养或清理会话，请稍后');
+    const previous=await read(TRAINING_KEY);if(ACTIVE.has(previous?.state)||previous?.pending)throw Error('已有运行中或待核对的培养请求，请先处理');
+    const options=trainingOptions(input),cat=await catalog(),rows=[];
+    for(const key of [...new Set(keys)]){const row=await getPokemon(key);if(!row)throw Error('仓库中已找不到所选精灵，请重新选择');assertPokemonInstance(row.instanceId);
+      rows.push({key,credentialId:String(row.credentialId),instanceId:row.instanceId,name:row.name,original:row,deferred:true,state:'queued',spent:emptyCost(),used:{fast:0,charged:0},evolved:0,verified:false});}
+    const order=[...new Set(rows.map(r=>r.credentialId))];rows.sort((a,b)=>order.indexOf(a.credentialId)-order.indexOf(b.credentialId));
+    const job={id:crypto.randomUUID(),state:'queued',createdAt:now(),options,catalog:cat,metadataVersion:cat.version,index:0,log:[],pending:null,rows};
+    await storage.set({[STOP_KEY]:null});stopRequested=false;log(job,'已开始培养队列；每个账号上线后核对资源并立即培养');await save(job);await wake(500);return publicJob(job);
+  });}
   async function finishRow(job,row,state,message){row.state=state;row.message=message;row.finishedAt=now();log(job,`${row.name||row.key}：${message}`);job.index++;await save(job);}
   function succeeded(action,before,after,beforeResources,afterResources){
     if(action.kind==='candy')return fingerprint(before)===fingerprint(after)&&beforeResources&&afterResources&&
@@ -112,13 +125,18 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
     return action.targetMove?Number(after[field])===action.targetMove:Number(after[field])!==Number(before[field]);
   }
   async function readback(job,row){
-    const data=await fresh(row.credentialId,[row.key]);const current=getRow(data,row.key);
+    const data=await fresh(row.credentialId,[row.key]);
+    const intent=job.pending?.key===row.key&&job.pending.action.kind==='evolve'?job.pending:null;
+    const current=intent?resolveEvolvedPokemon(data.snapshot.pokemon,intent):getRow(data,`${row.credentialId}:${row.instanceId}`);
+    assertPokemonInstance(current.instanceId);
+    if(intent&&succeeded(intent.action,intent.before,current)){row.instanceId=current.instanceId;}
+    inventoryIds.set(row.key,data.snapshot.pokemon.map(r=>String(r.instanceId)));
     row.current=current;row.resources=trainingResources(data.inventory,data.player,current);return {data,current};
   }
   async function submit(job,row,action,before){
     // Debit budgets/attempt limits before sending. Retained even for uncertain results.
     row.spent=addCost(row.spent,action.cost);if(action.kind==='tm')row.used[action.key]++;
-    const intent={id:crypto.randomUUID(),key:row.key,at:now(),action,before,beforeResources:clone(row.resources),phase:'submitting'};job.pending=intent;
+    const intent={id:crypto.randomUUID(),key:row.key,at:now(),action,before,beforeResources:clone(row.resources),beforeInstanceIds:action.kind==='evolve'?inventoryIds.get(row.key):undefined,phase:'submitting'};job.pending=intent;
     log(job,`${row.name}：${action.kind==='candy'?`补充${action.resource==='xl'?'XL ':''}神奇糖果 ${action.count} 个`:action.kind==='evolve'?'进化':action.kind==='power'?`强化到 ${action.level} 级`:`使用${action.key==='fast'?'普通':'蓄力'}学习器，第 ${row.used[action.key]} 次`}`);
     await save(job);let response,error;
     try{
@@ -127,24 +145,34 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
       else if(action.kind==='power')response=await api.powerUpPokemon(Number(row.credentialId),row.instanceId,action.upgrades,before.cp);
       else response=await api.useTrainingTM(Number(row.credentialId),row.instanceId,action.itemId,{secondSlot:action.slot==='second',targetMove:action.targetMove});
     }catch(e){error=e;}
+    intent.resultInstanceId=action.kind==='evolve'?evolutionResponseId(response):null;
     intent.phase='checking';intent.responseStatus=response?.status??null;intent.error=error?.message??null;
     // Persist server acknowledgement before readback; a later read timeout cannot
     // cause this write to be replayed after restarting the application.
     await save(job);
-    let current;try{await delay(1000);({current}=await readback(job,row));}catch(e){intent.readError=e.message;}
-    const changed=current&&succeeded(action,before,current,intent.beforeResources,row.resources);
+    let current,changed=false;
     const explicitReject=(response?.status&&response.status!=='SUCCESS') || (error&&[400,401,403,404,409,412,422,429].includes(Number(error.status)));
-    if(changed){if(action.kind==='evolve')row.evolved++;job.pending=null;log(job,`${row.name}：已核对最新库存，${action.kind==='tm'?'技能结果已更新':'本步已完成'}`);await save(job);return;}
+    for(let attempt=0;attempt<4;attempt++){
+      if(attempt)await delay([0,500,1000,2000][attempt]);
+      try{({current}=await readback(job,row));intent.readError=null;changed=succeeded(action,before,current,intent.beforeResources,row.resources);}catch(e){intent.readError=e.message;}
+      if(changed||explicitReject)break;
+    }
+    if(changed){if(action.kind==='evolve')row.evolved++;job.pending=null;log(job,`${row.name}：已核对最新库存，${action.kind==='tm'?'技能结果已更新':'本步已完成'}`);await save(job);return {current};}
     if(explicitReject){job.pending=null;row.lastRejected=true;await save(job);throw Error(`LPM 未执行本步：${response?.status||error.message}。已停止此精灵的培养`);}
     job.state='review';log(job,`请求结果待核对：${intent.readError||intent.error||'服务端结果与库存尚未一致'}。本次请求不会重发`);await save(job);
   }
   async function executeRow(job,row){
-    const cat=job.catalog;
+    const cat=job.catalog;let confirmed=null;
     await withCandyAccount(row.credentialId,async()=>{
       while(!stopRequested&&job.state==='running'){
         if(await read(STOP_KEY)===job.id){stopRequested=true;break;}
         if(!await lock.renewOperation(TRAINING_OWNER))throw Error('培养操作锁已变化，已停止');
-        const {current}=await readback(job,row),resources=row.resources;
+        const {current}=confirmed??await readback(job,row),resources=row.resources;confirmed=null;
+        if(row.deferred){
+          const table=job.options.power==='keep'?[]:(await readRetry(()=>api.powerUpPreview(Number(row.credentialId),row.instanceId,current.cp)))?.cost_table;
+          const planned=planPokemon(cat,current,resources,job.options,table);
+          Object.assign(row,planned,{key:row.key,deferred:false,verified:true,fingerprint:fingerprint(current)});await save(job);
+        }
         if(!row.verified){
           if(fingerprint(current)!==row.fingerprint)throw Error('预览后精灵的等级、形态或技能已变化，请重新预览');
           row.verified=true;await save(job);
@@ -166,13 +194,12 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
         }
         if(!action){
           if(current.speciesId!==row.target.speciesId || row.target.form&&Number(current.form)!==Number(row.target.form))throw Error('精灵形态与确认目标已不一致，请重新预览');
-          if(job.options.fastTargets.length&&!Number(current.moveFast) || job.options.chargedTargets.length&&!Number(current.moveCharged1))throw Error('未读到当前技能，已停止使用学习器');
-          action=tmStep(cat,current,job.options,row.used,resources.items);if(!action){await finishRow(job,row,row.reason?'partial':'done',row.reason?`已完成可执行部分：${row.reason}`:'目标已达成');return;}
+          if((row.options??job.options).fastTargets.length&&!Number(current.moveFast) || (row.options??job.options).chargedTargets.length&&!Number(current.moveCharged1))throw Error('未读到当前技能，已停止使用学习器');
+          action=tmStep(cat,current,row.options??job.options,row.used,resources.items);if(!action){await finishRow(job,row,row.reason?'partial':'done',row.reason?`已完成可执行部分：${row.reason}`:'目标已达成');return;}
         }
         if(action.kind!=='tm')action=candyConversion(action.cost,resources,job.options,row.spent)||action;
         if(stopRequested)break;
-        await submit(job,row,action,current);
-        if(job.state==='running')await delay(1500);
+        confirmed=await submit(job,row,action,current);
       }
     });
   }
@@ -195,7 +222,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
           if([401,403,429].includes(Number(e.status)) || e.transport || e.name==='TimeoutError'){
             job.state='paused';log(job,'读取失败，保留断点：'+e.message);await save(job);break;
           }
-          await finishRow(job,row,'failed',e.message);
+          await finishRow(job,row,row.deferred?'skipped':'failed',e.message);
         }
       }
       if(stopRequested&&job.state!=='review'){job.state='paused';job.stopRequested=true;log(job,'已停止后续操作；已发出的请求已完成核对');}
@@ -208,7 +235,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
   async function reconcile(){return serial(async()=>{
     if(active||previewing)throw Error('仍在处理当前请求，请等待');const job=await read(TRAINING_KEY);if(!job?.pending)return publicJob(job);
     const row=job.rows[job.index],owner=TRAINING_OWNER;await lock.acquireOperation({owner,kind:'training',label:'培养结果核对'});interruptCapture();
-    try{if(job.options.execution==='rotation')await sessions.ensure(row.credentialId);await withCandyAccount(row.credentialId,async()=>{const {current}=await readback(job,row);const p=job.pending;
+    try{if(job.options.execution==='rotation')await sessions.ensure(row.credentialId);await withCandyAccount(row.credentialId,async()=>{const p=job.pending;let current;try{({current}=await readback(job,row));}catch(e){p.checkedAt=now();p.readError=e.message;log(job,'已重新核对，仍未找到可唯一对应的结果：'+e.message);await save(job);return;}
       if(succeeded(p.action,p.before,current,p.beforeResources,row.resources)){if(p.action.kind==='evolve')row.evolved++;job.pending=null;job.state='paused';log(job,'已核对到本步结果，可继续剩余计划');}
       else {p.checkedAt=now();p.current=current;log(job,'已读取最新库存，仍无法证明本次请求结果。请在 LPM 核对后结束此计划，再建立新预览');}
       await save(job);});return publicJob(job);
@@ -228,6 +255,6 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
   }
   async function cleanup(args={}){return serial(async()=>{if(active||previewing)throw Error('仍在处理培养请求，请等待');await lock.acquireOperation({owner:TRAINING_OWNER,kind:'training',label:'培养会话清理'});try{await sessions.release(args);}finally{if(!await sessions.status())await lock.releaseOperation(TRAINING_OWNER);}return status();});}
   async function status(){const job=publicJob(await read(TRAINING_KEY)),session=await sessions.status();return job?{...job,session}:session?{state:'paused',rows:[],createdAt:session.at,session,message:'培养会话待清理',log:[]}:null;}
-  return {catalog,preview,start,tick,stop,resume,reconcile,closeReviewed,recover,refreshMetadata,
+  return {catalog,preview,start,queue,tick,stop,resume,reconcile,closeReviewed,recover,refreshMetadata,
     status,cleanup,busy:async()=>active||previewing||!!await sessions.status()||!!(await read(TRAINING_KEY))?.pending||ACTIVE.has((await read(TRAINING_KEY))?.state)};
 }
