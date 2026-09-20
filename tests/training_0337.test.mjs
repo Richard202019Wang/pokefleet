@@ -75,3 +75,9 @@ test('ambiguous new evolution identities stop instead of picking highest CP',()=
 test('direct rotation skips unfundable account before debit and proceeds to next account',async()=>{
  const f=fixture({count:2});f.invs.get(1).candy[0].candy=0;await f.runner.queue({keys:f.stored.map(r=>r.key),options:goal});await f.runner.tick();const j=await f.runner.status();assert.equal(j.rows[0].state,'skipped');assert.equal(j.rows[1].state,'done');assert.equal(f.calls.filter(c=>c[0]==='evolve'&&c[1]===1).length,0);
 });
+
+test('advanced priority keeps candidates visible when already final or highest has multiple branches',()=>{
+ for(const row of [{...base,speciesId:464,form:852},{...base,speciesId:133,form:0}]){
+  const result=selectTrainingPokemon([row],{speciesId:row.speciesId,preferAdvanced:true,catalog,goal:{evolve:'highest'}});assert.equal(result.chosen.length,1);
+ }
+});

@@ -9,7 +9,7 @@
   ],
   "tests": {
     "desktop_tests": 24,
-    "training_cases": 45,
+    "training_cases": 46,
     "electron_training_ui": "passed on Linux with simulated LPM",
     "package_integrity": "Windows/Mac ASAR identical; 208 src/core files match; PE version and ASAR integrity verified; 72 Windows runtime files and all 279 DMG bundle files/symlinks verified; Mac ad-hoc code/resource seals verified",
     "native_installation": "not performed",

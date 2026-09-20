@@ -12,7 +12,7 @@ export function selectTrainingPokemon(rows,{speciesId,form=null,policy='iv',perA
   const distance=new Map();
   const matched=rows.filter(r=>{
     const base=Number(r.speciesId)===Number(speciesId)&&(form===null||Number(r.form||0)===Number(form));
-    if(!preferAdvanced||!catalog||!target)return base;
+    if(!preferAdvanced||!catalog||!target||!routes.length)return base;
     const onRoute=routes.some(p=>p.dex===Number(r.speciesId)&&(!p.form||p.form===Number(r.form)));
     if(!onRoute)return false;
     const route=evolutionTargets(catalog,r).find(t=>t.dex===target.dex&&(!target.form||t.form===target.form));
