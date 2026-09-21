@@ -1612,6 +1612,7 @@ const handlers = {
   async trainingPreview(args) { await restoreToken(); return training.preview(args); },
   async trainingStart(args) { await restoreToken(); return training.start(args); },
   async trainingStatus() { return training.status(); },
+  async trainingClearRecords(args) { return training.clearRecords(args); },
   async trainingStop() { return training.stop(); },
   async trainingResume() { await restoreToken(); return training.resume(); },
   async trainingReconcile() { await restoreToken(); return training.reconcile(); },

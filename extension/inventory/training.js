@@ -1,3 +1,4 @@
+import {createTrainingRecords} from './training-records.js';
 import {installTrainingPicker} from './training-batch.js';
 import {TRAINING_DEFAULTS,moveLabel,speciesLabel,evolutionTargets,evolutionBranches,movePools} from '../lib/training_plan.js';
 
@@ -13,11 +14,19 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
   const main=el('div','training-main'),form=el('form','training-form'),progress=el('section','training-progress'),result=el('section','training-preview');form.onsubmit=e=>e.preventDefault();
   const message=el('p','training-message');message.setAttribute('role','status');
   const footer=el('footer','training-footer'),check=button('预览费用（可选）',()=>makePreview(),'primary'),start=button('开始轮换培养',()=>startPlan(),'primary');start.disabled=true;
-  footer.append(message,check,start);main.append(form,result,progress);dialog.append(header,main,footer);container.append(dialog);
+  const settingsPanel=el('div','training-settings-panel');settingsPanel.append(form,result);progress.hidden=true;
+  const tabs=el('div','training-page-tabs'),settingsTab=button('培养设置',()=>setPage('settings')),recordsTab=button('本次记录',()=>setPage('records'));
+  settingsTab.dataset.trainingTab='settings';recordsTab.dataset.trainingTab='records';tabs.append(settingsTab,recordsTab);header.append(tabs);
+  footer.append(message,check,start);main.append(settingsPanel,progress);dialog.append(header,main,footer);container.append(dialog);
+  function setPage(page){settingsPanel.hidden=page!=='settings';progress.hidden=page!=='records';footer.hidden=page!=='settings';settingsTab.setAttribute('aria-pressed',String(page==='settings'));recordsTab.setAttribute('aria-pressed',String(page==='records'));}
+  setPage('settings');
 
   const call=async(cmd,args={})=>{const r=await send({cmd,...args});if(!r.ok)throw Error(r.error);return r.data;};
   async function ensureCatalog(){return catalog??=await call('trainingCatalog');}
   function setMessage(text,error=false){message.textContent=text;message.classList.toggle('error',error);}
+  const recordView=createTrainingRecords({host:progress,getCatalog:()=>catalog,onAction:action,onSettings:()=>setPage('settings'),onClear:async args=>{
+    try{await call('trainingClearRecords',args);preview=null;result.replaceChildren();receiveJob(null);setMessage('培养记录已清空，可以开始新的批次。');}catch(e){setMessage(e.message,true);toast?.(e.message);}
+  }});
   function dirty(){preview=null;result.replaceChildren();start.disabled=!selectionRule||!!job?.pending||['queued','running','waiting'].includes(job?.state);start.textContent='按规则开始培养';setMessage('按当前设置直接开始；也可先预览费用。');}
   function field(label,control,hint=''){const wrap=el('label','training-field');wrap.append(el('span','',label),control);if(hint)wrap.append(el('small','muted',hint));return wrap;}
   function select(name,options,value){const s=el('select');s.name=name;for(const [v,label] of options){const o=el('option','',label);o.value=v;s.append(o);}s.value=String(value);return s;}
@@ -111,35 +120,19 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
   }
   async function makePreview(){if(busy)return;if(!form.reportValidity()){setMessage('请修正已标出的输入项，再预览。',true);return;}busy=true;main.inert=true;check.disabled=true;start.disabled=true;setMessage('正在读取最新库存、资源和费用…');try{preview=await call('trainingPreview',{selection:selectionRule,options:controls()});drawPreview();}catch(e){setMessage(e.message,true);job=await call('trainingStatus').catch(()=>null);drawProgress();}finally{busy=false;main.inert=false;check.disabled=false;}}
   async function startPlan(){if(busy||!selectionRule)return;if(!form.reportValidity()){setMessage('请修正已标出的输入项。',true);return;}busy=true;start.disabled=true;check.disabled=true;main.inert=true;
-    try{job=await call('trainingQueue',{selection:selectionRule,options:controls()});preview=null;result.replaceChildren();setMessage('已加入培养队列，账号上线后核对资源并连续培养。');drawProgress();progress.scrollIntoView({block:'nearest'});}
+    try{job=await call('trainingQueue',{selection:selectionRule,options:controls()});preview=null;result.replaceChildren();setMessage('已加入培养队列，账号上线后核对资源并连续培养。');drawProgress();setPage('records');progress.scrollIntoView({block:'start'});}
     catch(e){setMessage(e.message,true);start.disabled=false;}finally{busy=false;check.disabled=false;main.inert=false;}}
-  async function action(cmd,args={}){try{job=await call(cmd,args);drawProgress();}catch(e){setMessage(e.message,true);}}
-  function drawProgress(){progress.replaceChildren();if(!job)return;progress.append(el('h3','',`${job.options?.execution==='rotation'?'轮换培养':'培养队列'} · ${states[job.state]||job.state}`),el('p','',job.message||''));
-    const complete=job.rows.filter(r=>['done','partial','failed','skipped'].includes(r.state)).length;
-    progress.append(el('p','muted',`${job.selection?'账号 '+job.accountIndex+' / '+job.selection.accountIds.length+' · ':''}已处理 ${complete} 只 · ${new Date(job.createdAt).toLocaleString()} · 资料 ${job.metadataVersion}`));
-    const actions=el('div','training-actions');
-    if(['running','queued','waiting'].includes(job.state))actions.append(button('停止后续培养',()=>action('trainingStop')));
-    if(job.id&&['paused','waiting'].includes(job.state)&&!job.pending)actions.append(button('继续剩余计划',()=>action('trainingResume')));
-    if(job.pending)actions.append(button('重新读取并核对结果',()=>action('trainingReconcile')));
-    if(job.pending?.checkedAt){const ack=toggle('reviewAck','我已在 LPM 核对本次结果');const close=button('结束此计划',()=>action('trainingCloseReviewed',{acknowledge:true}));close.disabled=true;ack.firstChild.onchange=()=>{close.disabled=!ack.firstChild.checked;};actions.append(ack,close);}
-    if(job.session){actions.append(button('清理培养会话',()=>action('trainingCleanup')));if(job.session.phase==='activating'){const ack=toggle('sessionAck','我已在 LPM 确认该账号离线');const clear=button('解除会话待核对',()=>action('trainingCleanup',{acknowledge:true}));clear.disabled=true;ack.firstChild.onchange=()=>clear.disabled=!ack.firstChild.checked;actions.append(ack,clear);}}
-    progress.append(actions);
-    for(const a of (job.accountResults||[]).slice(-20))progress.append(el('p','muted',`CID ${a.credentialId} · 已培养 ${a.completed} 只 · ${a.reason}`));
-    for(const r of job.rows.slice(-200)){const c=el('article','training-plan-card');c.append(el('strong','',`${r.name||r.key} · ${states[r.state]||r.state}`),el('p','',r.message||r.error||''));
-      if(r.current)c.append(el('p','muted',`${speciesLabel(catalog,r.current.speciesId,r.current.form)} · Lv.${r.current.level} · CP ${r.current.cp} · ${moveLabel(catalog,r.current.moveFast)} / ${moveLabel(catalog,r.current.moveCharged1)}${r.current.moveCharged2?' / '+moveLabel(catalog,r.current.moveCharged2):''}`));
-      c.append(el('p','muted',`本计划已提交：${costText(r.spent)} · Fast ${r.used?.fast||0} 次 · Charge ${r.used?.charged||0} 次${job.pending?.key===r.key?'（含待核对请求，不会重复发送）':''}`));progress.append(c);
-    }
-    const details=el('details'),summary=el('summary','','操作记录');details.append(summary);for(const entry of (job.log??[]).slice(-35))details.append(el('p','muted',`${new Date(entry.at).toLocaleTimeString()} ${entry.text}`));progress.append(details);
-  }
+  async function action(cmd,args={}){try{receiveJob(await call(cmd,args));}catch(e){setMessage(e.message,true);toast?.(e.message);}}
+  function drawProgress(){recordView.render(job);recordsTab.textContent='本次记录'+(job?' · '+job.rows.filter(r=>['done','partial','failed','skipped'].includes(r.state)).length:'');}
   async function open(){
     if(opened){picker?.refresh();job=await call('trainingStatus').catch(()=>job);drawProgress();return;}
     opened=true;form.replaceChildren(el('p','muted','正在载入培养资料…'));
     try{await ensureCatalog();
-      const selection=el('div');main.prepend(selection);
+      const selection=el('div');settingsPanel.prepend(selection);
       picker=installTrainingPicker({host:selection,catalog,getAccounts,getSnapshot,getSelection:()=>call('trainingAccounts'),readLive:args=>call('trainingReadAccounts',args),onChange:(next,context={})=>{
         if(form.elements.power)draft=controls();rows=next;selectionRule=context.selection||null;sourceAnchor=context.anchor||null;dirty();drawForm(draft);
       }});
-      drawForm();job=await call('trainingStatus');drawProgress();
+      drawForm();job=await call('trainingStatus');drawProgress();if(job&&['queued','running','waiting','review'].includes(job.state))setPage('records');
       poll=setInterval(async()=>{if(container.hidden)return;try{const latest=await call('trainingStatus');if(JSON.stringify(latest)!==JSON.stringify(job)){receiveJob(latest);}}catch{}},2000);
     }catch(e){opened=false;setMessage(e.message,true);}
   }

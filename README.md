@@ -2,7 +2,7 @@
 
 A local desktop application for LPM account rotation and Pokémon inventory management, with this release packaged for macOS Apple Silicon and Windows x64. Built with Electron, with a shared business core in `extension/`.
 
-**Current source version: Desktop 0.3.40 / Core 1.13.38.** See [0.3.40 release notes](RELEASE-NOTES-0.3.40.md) for the optional Dynamax/Gigantamax-only training filter, combined with non-shiny selection across preview, execution and automatic fallback.
+**Current source version: Desktop 0.3.41 / Core 1.13.39.** See [0.3.41 release notes](RELEASE-NOTES-0.3.41.md) for the warehouse navigation IPC fix and a dedicated current-batch records view with guarded clearing.
 
 ## Features
 

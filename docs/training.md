@@ -64,3 +64,13 @@ The optional “仅培养非闪光精灵” checkbox defaults off and adds `nonS
 ## Batch training 0.3.40
 
 The optional “仅培养极巨化或超极巨化精灵” checkbox defaults off and persists `maxOnly` in the selection rule. Either normalized Dynamax or Gigantamax capability qualifies; this uses the existing inventory traits parser (bread modes 1, 2 and 3 or explicit capability aliases), never a species-name inference. Ordinary, unknown and Eternamax-only flags do not qualify. Filtering precedes stage/attack/CP ranking and quota limits. It composes with `nonShinyOnly` by intersection and applies to preview, live queue, automatic fallback and each debit check. Reread and goal changes preserve both checkboxes. Accounts without matching candidates continue to the next account. This option selects eligible specimens for the existing evolution/power/move pipeline; it does not upgrade Max Moves or convert ordinary specimens into Max-capable ones.
+
+## Batch training 0.3.41
+
+Training settings and current-batch records are separate tabs. Starting a batch opens records, with current account/step, outcome counts, verified resource totals, latest-first structured operation entries, result filters, CID/specimen search and expandable before/current/step details. Each new batch replaces the current record. The UI may hide already-finished rows and older log entries to follow subsequent work; this changes only the view and can be reversed.
+
+Confirmed action readbacks record per-row events and confirmed spend separately from reserved/submitted budget. Explicit rejection never enters verified spend. Reconciliation records a confirmed action only when its pending result is verified. The job log retains the latest 300 entries and each row retains the latest 100 step entries. Lists page in increments of 50.
+
+`trainingClearRecords` requires the current job ID, no active processing/preview, no pending debit and no owned session. Completed/closed jobs may be cleared. A paused job requires explicit `endPaused:true`, which discards remaining work. Clearing deletes only the training job, preview and stop marker; warehouse snapshots/settings remain intact. Stale-window cleanup cannot clear a newer batch. Unknown write outcomes retain the existing review flow.
+
+Desktop IPC source matching ignores only URL fragments. Workspace host, document path, query/group and main-frame ownership remain checked, so warehouse ↔ training hash navigation works without weakening cross-workspace isolation.

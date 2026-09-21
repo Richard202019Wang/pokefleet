@@ -102,3 +102,16 @@ test('Max-only fallback never selects ordinary candidates and skips ordinary-onl
 test('live loss of Max capability cannot power up or use a TM',async()=>{
  const f=fixture({1:[mon(1,{bread_mode:1})]});const evolve=f.deps.api.evolvePokemon;f.deps.api.evolvePokemon=async(...args)=>{const r=await evolve(...args);f.mons.get(1)[0].bread_mode=0;return r;};const j=await run(f,{...selection,maxOnly:true,perAccount:1});assert.match(j.rows[0].message,/仅培养极巨化或超极巨化/);assert.deepEqual(writes(f).map(c=>c[0]),['evolve']);
 });
+
+// 0.3.41: visible confirmed records and guarded cleanup.
+test('confirmed records include account, step changes and verified spend; clearing preserves inventory and does not replay',async()=>{
+ await clearInventoryIndex();const f=fixture({1:[mon(1)]});const j=await run(f,{...selection,perAccount:1});const row=j.rows[0];assert.equal(row.confirmedSpent.dust,4000);assert.equal(row.confirmedSpent.candy,108);assert.ok(row.events.some(e=>e.text.includes('强化完成：Lv.20 → 22')));assert.ok(row.events.some(e=>e.text.includes('Fast 技能：')));assert.ok(j.log.some(e=>e.kind==='confirmed'&&e.text.includes('CID 1')));assert.ok(j.finishedAt>=j.createdAt);
+ const inventory=await getAccountSnapshot('1'),before=writes(f).length;await assert.rejects(f.runner.clearRecords({jobId:'stale'}),/记录已更新/);assert.equal((await f.runner.status()).id,j.id);await f.runner.clearRecords({jobId:j.id});assert.equal(await f.runner.status(),null);const restarted=createTraining(f.deps);assert.equal(await restarted.status(),null);assert.deepEqual((await getAccountSnapshot('1')).pokemon,inventory.pokemon);await restarted.tick();assert.equal(writes(f).length,before);
+});
+test('record clearing cannot discard active or uncertain requests; ending a paused plan must be explicit',async()=>{
+ const f=fixture();const queued=await f.runner.queue({selection,options:goal});await assert.rejects(f.runner.clearRecords({jobId:queued.id}),/先停止/);await f.runner.stop();await assert.rejects(f.runner.clearRecords({jobId:queued.id}),/结束暂停计划/);await f.runner.clearRecords({jobId:queued.id,endPaused:true});assert.equal(await f.runner.status(),null);
+ f.uncertain();const j=await run(f);assert.equal(j.state,'review');const intent=structuredClone(j.pending);await assert.rejects(f.runner.clearRecords({jobId:j.id,endPaused:true}),/待核对/);assert.deepEqual((await f.runner.status()).pending,intent);assert.equal(writes(f).length,1);
+});
+test('a rejected write is recorded without increasing verified resource spend',async()=>{
+ const f=fixture();f.reject(mon(1).pokemon_id);const j=await run(f,{...selection,perAccount:1});assert.equal(j.rows[0].confirmedSpent,undefined);assert.ok(j.rows[0].events.some(e=>e.kind==='warning'));assert.ok(j.rows[1].confirmedSpent.dust>0);
+});

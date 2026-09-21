@@ -1,6 +1,7 @@
 'use strict';
 const {app,BrowserWindow,ipcMain,protocol,net,Menu,dialog,shell,safeStorage,powerSaveBlocker,Tray,nativeImage}=require('electron');
 const fs=require('node:fs');const path=require('node:path');const {pathToFileURL}=require('node:url');
+const {sameDocumentSource}=require('./ipc-source.cjs');
 const {Profiles,scopedStorage}=require('./profiles.cjs');
 const {ProfileStore}=require('./store.cjs');const {DurableScheduler}=require('./scheduler.cjs');const {NetworkGateway}=require('./network.cjs');
 const {GoogleOAuth,SCOPE}=require('./oauth.cjs');const {LocalBackup,atomicJSON}=require('./backup.cjs');
@@ -111,7 +112,7 @@ function startEngine(profile=profiles.active){
 }
 function verify(event,source) {
  const ctx=contexts.get(event.sender.id),url=event.senderFrame?.url;
- if(!ctx||event.senderFrame!==event.sender.mainFrame||!url?.startsWith(profiles.origin(ctx.profile)+'/')||(source&&source!==url))throw new Error('拒绝过期页面或未授权的桌面调用');
+ if(!ctx||event.senderFrame!==event.sender.mainFrame||!url?.startsWith(profiles.origin(ctx.profile)+'/')||(source&&!sameDocumentSource(source,url)))throw new Error('拒绝过期页面或未授权的桌面调用');
  return {...ctx,url,group:new URL(url).searchParams.get('group')??'default',owner:event.sender.id};
 }
 async function quitSafely(){
