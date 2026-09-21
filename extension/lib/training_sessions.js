@@ -11,14 +11,14 @@ export function createTrainingSessions({api,storage,isProtected=async()=>false,
   const issue=(message,code='TRAINING_SESSION_REVIEW')=>Object.assign(Error(message),{code});
   async function status(){
     const s=await api.sessionStatus({noAuthRetry:true,timeoutMs:15000});
-    if(!Array.isArray(s?.sessions))throw issue('账号会话读取不完整，已停止轮换');
+    if(!Array.isArray(s?.sessions))throw issue('账号会话读取不完整，暂不切换账号','TRAINING_READ_STATE');
     return s;
   }
   const find=(s,cid)=>s.sessions.find(r=>String(r.credential_id)===String(cid));
   const online=s=>s&&ONLINE_STATUSES.has(String(s.status).toLowerCase());
   async function idle(cid){
     const tasks=await api.listTasks({noAuthRetry:true,timeoutMs:15000});
-    if(!Array.isArray(tasks))throw issue('任务状态读取不完整，未切换账号');
+    if(!Array.isArray(tasks))throw issue('任务状态读取不完整，未切换账号','TRAINING_READ_STATE');
     if(tasks.some(t=>String(t.credential_id)===String(cid)&&!TASK_TERMINAL_STATUSES.has(String(t.status).toLowerCase())))
       throw issue(`CID ${cid} 仍有任务运行，等待任务结束后再轮换`,'TRAINING_BUSY');
   }
@@ -27,13 +27,13 @@ export function createTrainingSessions({api,storage,isProtected=async()=>false,
       const session=find(await status(),cid);if(predicate(session))return session;
       await delay(2000);
     }
-    throw issue(`CID ${cid} 会话结果尚未确认，请核对账号状态后再清理；不会重复上线`);
+    throw issue(`CID ${cid} 会话结果尚未确认；继续核对状态，不会重复上线`,'TRAINING_SESSION_PENDING');
   }
   async function release({acknowledge=false}={}){
     let owned=await read();if(!owned)return;
     let current=find(await status(),owned.cid);
     if(!current){
-      if(owned.phase==='activating'&&!acknowledge)throw issue(`CID ${owned.cid} 上线结果不确定，请在 LPM 确认离线后解除待核对`);
+      if(owned.phase==='activating'&&!acknowledge)throw issue(`CID ${owned.cid} 上线结果不确定，请在 LPM 确认离线后解除待核对`,'TRAINING_SESSION_PENDING');
       await save(null);return;
     }
     if(await isProtected(owned.cid))throw issue(`CID ${owned.cid} 已设为保留账号，请在 LPM 处理会话后再清理`);
@@ -43,7 +43,7 @@ export function createTrainingSessions({api,storage,isProtected=async()=>false,
     await idle(owned.cid);
     owned={...owned,phase:'closing'};await save(owned);notify(`正在下线培养账号 CID ${owned.cid}`);
     let error;try{await api.deactivate(Number(owned.cid),{noAuthRetry:true,timeoutMs:25000});}catch(e){error=e;}
-    try{await waitFor(owned.cid,s=>!s);}catch(e){throw issue(error?.message||e.message);}
+    try{await waitFor(owned.cid,s=>!s);}catch(e){if([401,403].includes(Number(error?.status)))throw error;if(e.code||e.status||e.transport||e.name==='TimeoutError')throw e;throw issue(error?.message||e.message);}
     await save(null);
   }
   async function ensure(cid){
@@ -51,6 +51,9 @@ export function createTrainingSessions({api,storage,isProtected=async()=>false,
     let owned=await read();
     if(owned&&owned.cid!==cid){await release();owned=null;}
     let s=await status(),current=find(s,cid);
+    // A formerly confirmed online session may disconnect. Only a complete
+    // status response can release this ownership and permit a fresh activation.
+    if(owned?.phase==='online'&&!current){await save(null);owned=null;}
     if(owned){
       if(owned.phase==='closing'){await release();owned=null;s=await status();current=find(s,cid);}
       else{

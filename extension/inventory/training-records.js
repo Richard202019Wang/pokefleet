@@ -35,6 +35,7 @@ export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettin
     if(job.pending)overview.append(node('p','error','有尚未核对的请求，不能清空或重发。请先核对结果。'));
     if(rows.some(r=>r.spent&&!r.confirmedSpent&&r.confirmedActions))overview.append(node('p','muted','旧版记录未保存逐步已核对消耗，明细保留原提交预算。'));
     host.append(overview);
+    if(job.recovery)overview.append(node('p','training-recovery',`值守恢复 · 第 ${job.recovery.attempt} 次 · 下次 ${time(job.recovery.nextAt)} · ${job.recovery.reason}${job.pending?' · 仅核对，不重发消耗请求':''}`));
     const actions=node('div','training-actions');
     if(active)actions.append(button('停止后续培养',()=>onAction('trainingStop')));
     if(job.id&&['paused','waiting'].includes(job.state)&&!job.pending)actions.append(button('继续剩余计划',()=>onAction('trainingResume')));

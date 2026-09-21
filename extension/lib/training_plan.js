@@ -1,6 +1,6 @@
 import {hasCostume} from './inventory_normalize.js';
 // Pure planning: never sends a game request or changes an inventory.
-export const TRAINING_DEFAULTS = Object.freeze({execution:'online',evolve:'keep', targetDex:0, targetForm:0,
+export const TRAINING_DEFAULTS = Object.freeze({execution:'online',unattended:false,evolve:'keep', targetDex:0, targetForm:0,
   power:'keep', targetLevel:40, partial:false, allowCandy:true, allowXL:false, useRareCandy:false, useRareXL:false, rareBudget:null, rareXLBudget:null, rareReserve:0, rareXLReserve:0, dustBudget:null, candyBudget:null, xlBudget:null,
   dustReserve:0, candyReserve:0, xlReserve:0, fastTargets:[], chargedTargets:[], secondTargets:[],
   maxFast:20, maxCharged:20, fastReserve:0, chargedReserve:0, elite:false,secondUnlockedOnly:false});
@@ -26,7 +26,7 @@ export function trainingOptions(input={}) {
   o.targetLevel=Number(o.targetLevel);
   if (o.power==='level' && (!Number.isFinite(o.targetLevel) || o.targetLevel<1 || o.targetLevel>100 || o.targetLevel*2%1)) throw Error('目标等级需为 0.5 的倍数');
   if(o.maxFast>1000||o.maxCharged>1000)throw Error('单只精灵每类学习器最多设置 1000 个');
-  for(const k of ['partial','allowCandy','allowXL','useRareCandy','useRareXL','elite','secondUnlockedOnly'])o[k]=o[k]===true;
+  for(const k of ['unattended','partial','allowCandy','allowXL','useRareCandy','useRareXL','elite','secondUnlockedOnly'])o[k]=o[k]===true;
   return o;
 }
 export function movePools(catalog,row) {
@@ -103,6 +103,9 @@ export function evolutionTargets(catalog,row,depth=0,seen=new Set(),route=[]) {
   }).filter((v,i,a)=>a.findIndex(w=>w.dex===v.dex&&w.form===v.form)===i);
 }
 export const trainingFormMatches=(catalog,dex,actual,expected)=>!Number(expected)||(Number(actual)||Number(catalog?.pokemon?.[dex]?.default_form_id)||0)===Number(expected);
+export const evolutionGoalReached=(catalog,row,options)=>options.evolve==='keep'||(options.evolve==='target'
+  ?Number(row.speciesId)===Number(options.targetDex)&&trainingFormMatches(catalog,row.speciesId,row.form,options.targetForm)
+  :evolutionBranches(catalog,row).length===0);
 function findPath(catalog,row,dex,form,depth=0) {
   if(row.speciesId===dex && trainingFormMatches(catalog,dex,row.form,form))return [];
   if(depth>=4)return null;
@@ -220,8 +223,10 @@ export function planPokemon(catalog,row,resources,input,table=[]) {
     if(reason){if(!options.partial&&options.evolve!=='highest')throw Error(reason);break;}
     cost=addCost(cost,nextCost);pool=subtractCost(pool,nextCost);approved.push(b);current={...current,speciesId:b.target_dex_id,form:b.target_form||0};
   }
+  const evolutionComplete=evolutionGoalReached(catalog,current,options);
+  if(!evolutionComplete)reason=[reason,'未到目标进化阶段，不执行强化和技能'].filter(Boolean).join('；');
   let power={level:row.level,upgrades:0,cost:costZero()};
-  if(options.power!=='keep'){
+  if(options.power!=='keep'&&evolutionComplete){
     power=selectPower(catalog,row,pool,options,table,cost);
     if(options.power==='level'&&power.level<options.targetLevel&&!options.partial)throw Error(power.reason||'资源不足以达到指定等级');
     cost=addCost(cost,power.cost);pool=subtractCost(pool,power.cost);
@@ -236,6 +241,7 @@ export function planPokemon(catalog,row,resources,input,table=[]) {
   if(approved.length)current={...current,moveFast:null,moveCharged1:null,moveCharged2:current.moveCharged2?-1:null};
   const tmReservations={};
   for(const slot of ['fastTargets','chargedTargets','secondTargets']){
+    if(!evolutionComplete)break;
     if(!options[slot].length)continue;
     const only={...options,fastTargets:[],chargedTargets:[],secondTargets:[],[slot]:options[slot]};
     const step=tmStep(catalog,current,only,{fast:0,charged:0},pool.items);
@@ -245,6 +251,6 @@ export function planPokemon(catalog,row,resources,input,table=[]) {
   }
   if(options.secondTargets.length && options.chargedTargets.length && options.secondTargets.length===1 && options.chargedTargets.length===1 && options.secondTargets[0]===options.chargedTargets[0])throw Error('两个蓄力槽不能选择同一个技能');
   return {key:row.key,credentialId:String(row.credentialId),instanceId:row.instanceId,name:row.name,
-    original,options,path:approved,target:{speciesId:current.speciesId,form:current.form,level:power.level},
+    original,options,path:approved,evolutionComplete,target:{speciesId:current.speciesId,form:current.form,level:power.level},
     cost,conversions,tmReservations,reason,power,resources,metadataVersion:catalog.version};
 }

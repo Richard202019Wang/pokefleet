@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';import {test} from 'node:test';import fs
 import '../desktop/node_modules/fake-indexeddb/auto/index.mjs';
 import {createTraining} from '../extension/lib/training.js';import {normalizeInventorySnapshot} from '../extension/lib/inventory_normalize.js';
 import {applyTrainingSnapshot,replaceAccountSnapshot,getAccountSnapshot,getStoredPokemon,clearInventoryIndex} from '../extension/lib/inventory_db.js';
-import {trainingOptions} from '../extension/lib/training_plan.js';import {rankedTrainingCandidates} from '../extension/lib/training_selection.js';
+import {planPokemon,trainingOptions} from '../extension/lib/training_plan.js';import {rankedTrainingCandidates} from '../extension/lib/training_selection.js';
 const catalog=JSON.parse(fs.readFileSync(new URL('../extension/inventory/catalogs/training.json',import.meta.url)));
 const mon=(n,{dex=112,form=849,attack=15,level=20,cp=1000,...rest}={})=>({pokemon_id:String(2422050721214595924n+BigInt(n)),pokedex_id:dex,form,family_id:111,pokemon_name:dex===111?'Rhyhorn':dex===112?'Rhydon':'Rhyperior',level,cp,individual_attack:attack,individual_defense:14,individual_stamina:13,move_fast:233,move_charged_1:95,...rest});
 const selection={accountIds:['1'],speciesId:111,form:null,policy:'attack',perAccount:2,preferAdvanced:true,excludedKeys:[]};
@@ -21,7 +21,7 @@ function fixture(input={1:[mon(1),mon(2,{attack:14})]}){
   useTrainingTM:async(cid,id,item,options)=>{const m=find(cid,id);calls.push(['tm',cid,id,item]);m[item===1201?'move_fast':options.secondSlot?'move_charged_2':'move_charged_1']=item===1201?297:32;invs.get(cid).items.find(i=>i.item_id===item).count--;return {status:'SUCCESS'};}
  };
  const deps={api,storage:{get:async key=>({[key]:structuredClone(store[key])}),set:async v=>Object.assign(store,structuredClone(v))},lock:{acquireOperation:async x=>owner=x.owner,renewOperation:async x=>x===owner,releaseOperation:async()=>owner=null},getPokemon:getStoredPokemon,saveSnapshot:applyTrainingSnapshot,loadCatalog:async()=>catalog,delay:async()=>{}};
- return {runner:createTraining(deps),deps,store,calls,mons,invs,snapshot,reject:id=>missing=id,uncertain:()=>uncertain=true};
+ return {runner:createTraining(deps),deps,store,calls,mons,invs,snapshot,online,reject:id=>missing=id,uncertain:()=>uncertain=true};
 }
 const writes=f=>f.calls.filter(c=>['evolve','power','tm'].includes(c[0]));
 async function run(f,s=selection,o=goal){await f.runner.queue({selection:s,options:o});await f.runner.tick();return f.runner.status();}
@@ -155,4 +155,73 @@ test('highest evolution with no executable step skips the account without creati
 test('explicit partial evolution still completes an available first step when the final item is missing',async()=>{
  const f=fixture({1:[mon(1,{dex:111,form:846})]});f.invs.get(1).items.find(i=>i.item_id===1106).count=0;
  const j=await run(f,{...selection,perAccount:1},{...goal,power:'keep',fastTargets:[],partial:true});assert.equal(j.rows.length,1);assert.equal(j.rows[0].current.speciesId,112);assert.equal(j.completed['1'],1);assert.deepEqual(writes(f).map(c=>c[0]),['evolve']);
+});
+
+// 0.3.43: gate subsequent spending on the requested evolution, and observe/recover.
+function watchdog(f){
+ let clock=Date.now();const wakes=[];f.deps.now=()=>clock;f.deps.wake=async ms=>wakes.push(ms);f.runner=createTraining(f.deps);
+ return {wakes,next:async()=>{const j=await f.runner.status();clock=Math.max(clock,j?.recovery?.nextAt||clock);await f.runner.tick();return f.runner.status();}};
+}
+test('partial evolution stops before power previews and TMs until the requested stage is reached',async()=>{
+ const f=fixture({1:[mon(1,{dex:111,form:846})]});f.invs.get(1).items.find(i=>i.item_id===1106).count=0;
+ const j=await run(f,{...selection,perAccount:1},{...goal,partial:true});assert.equal(j.rows[0].current.speciesId,112);assert.equal(j.rows[0].current.level,20);assert.equal(j.rows[0].state,'partial');assert.match(j.rows[0].message,/未到目标进化阶段/);assert.deepEqual(writes(f).map(c=>c[0]),['evolve']);assert.equal(f.calls.filter(c=>c[0]==='powerPreview').length,0);
+});
+test('highest-stage partial evolution also blocks strengthening and skills at a middle stage',async()=>{
+ const f=fixture({1:[mon(1,{dex:111,form:846})]});f.invs.get(1).items.find(i=>i.item_id===1106).count=0;
+ const j=await run(f,{...selection,perAccount:1},{...goal,evolve:'highest',partial:true});assert.equal(j.rows[0].current.speciesId,112);assert.deepEqual(writes(f).map(c=>c[0]),['evolve']);
+});
+test('zero possible evolution steps skip the account despite enabling partial power and skills',async()=>{
+ const f=fixture();f.invs.get(1).items.find(i=>i.item_id===1106).count=0;const j=await run(f,selection,{...goal,partial:true});assert.equal(j.rows.length,0);assert.equal(writes(f).length,0);assert.match(j.accountResults[0].reason,/未到目标进化阶段/);
+});
+test('partial preview reserves only achievable evolution, while full evolution still powers and trains',async()=>{
+ const f=fixture({1:[mon(1,{dex:111,form:846})]}),row=f.snapshot(1).pokemon[0];
+ const p=planPokemon(catalog,row,{dust:1e6,candy:1000,xl:1000,playerLevel:70,items:{1201:20}}, {...goal,partial:true});assert.equal(p.evolutionComplete,false);assert.equal(p.power.upgrades,0);assert.deepEqual(p.tmReservations,{});assert.equal(p.cost.candy,25);
+ const preview=await f.runner.preview({selection:{...selection,perAccount:1},options:{...goal,partial:true}});assert.equal(preview.rows[0].evolutionComplete,true);
+ const j=await run(f,{...selection,perAccount:1},{...goal,partial:true});assert.equal(j.rows[0].current.level,22);assert.deepEqual(writes(f).map(c=>c[0]),['evolve','evolve','power','tm']);
+});
+test('unattended malformed session state retries without skipping an account and later completes',async()=>{
+ const f=fixture({1:[mon(1)]}),w=watchdog(f),status=f.deps.api.sessionStatus;let bad=true;f.deps.api.sessionStatus=async()=>bad?{}:status();
+ let j=await run(f,{...selection,perAccount:1},{...goal,unattended:true});assert.equal(j.state,'waiting');assert.ok(j.recovery.nextAt>j.updatedAt);assert.equal(j.accountIndex,0);assert.equal(writes(f).length,0);bad=false;j=await w.next();assert.equal(j.state,'done');assert.equal(j.completed['1'],1);assert.equal(j.recovery,null);
+});
+test('unattended incomplete task state retries before any activation or debit',async()=>{
+ const f=fixture({1:[mon(1)]}),w=watchdog(f);let bad=true;f.deps.api.listTasks=async()=>bad?{}:[];
+ let j=await run(f,{...selection,perAccount:1},{...goal,unattended:true});assert.equal(j.state,'waiting');assert.equal(f.calls.length,0);bad=false;j=await w.next();assert.equal(j.state,'done');assert.equal(j.completed['1'],1);
+});
+test('incomplete inventory responses preserve the saved warehouse and retry instead of treating it as empty',async()=>{
+ await clearInventoryIndex();const f=fixture({1:[mon(1)]}),w=watchdog(f);await replaceAccountSnapshot(f.snapshot(1));const sync=f.deps.api.syncPokemon;let bad=true;f.deps.api.syncPokemon=async cid=>bad?{}:sync(cid);
+ let j=await run(f,{...selection,perAccount:1},{...goal,unattended:true});assert.equal(j.state,'waiting');assert.equal(j.accountIndex,0);assert.equal((await getAccountSnapshot('1')).pokemon.length,1);bad=false;j=await w.next();assert.equal(j.state,'done');assert.equal(f.calls.filter(c=>c[0]==='login').length,1);
+});
+test('a transient power preview error resumes the evolved specimen without repeating evolution',async()=>{
+ const f=fixture({1:[mon(1)]}),w=watchdog(f),preview=f.deps.api.powerUpPreview;let bad=true;f.deps.api.powerUpPreview=async(...args)=>{if(bad)throw Object.assign(Error('service unavailable'),{status:503});return preview(...args);};
+ let j=await run(f,{...selection,perAccount:1},{...goal,unattended:true});assert.equal(j.state,'waiting');assert.equal(j.rows[0].evolved,1);assert.deepEqual(writes(f).map(c=>c[0]),['evolve']);bad=false;j=await w.next();assert.equal(j.state,'done');assert.deepEqual(writes(f).map(c=>c[0]),['evolve','power','tm']);assert.equal(f.calls.filter(c=>c[0]==='login').length,1);
+});
+test('watchdog backoff is bounded, ignores early ticks, and manual stop survives restart',async()=>{
+ const f=fixture(),w=watchdog(f);let reads=0;f.deps.api.sessionStatus=async()=>{reads++;return {};};
+ let j=await run(f,selection,{...goal,unattended:true});const first=reads;await f.runner.tick();assert.equal(reads,first);
+ const delays=[j.recovery.nextAt-j.updatedAt];for(let i=0;i<5;i++){j=await w.next();delays.push(j.recovery.nextAt-j.updatedAt);}assert.deepEqual(delays,[5000,10000,20000,40000,60000,60000]);
+ await f.runner.stop();const before=reads;f.runner=createTraining(f.deps);await f.runner.recover();await f.runner.tick();assert.equal(reads,before);assert.equal((await f.runner.status()).state,'paused');assert.equal((await f.runner.status()).recovery,null);
+});
+test('a pending evolution is only observed until a delayed result appears, then continues exactly once',async()=>{
+ const f=fixture({1:[mon(1)]}),w=watchdog(f);f.deps.api.evolvePokemon=async(cid,id,b)=>{f.calls.push(['evolve',cid,id,b.target_dex_id]);throw Error('reply lost');};
+ let j=await run(f,{...selection,perAccount:1},{...goal,unattended:true});assert.equal(j.state,'waiting');assert.ok(j.pending);assert.equal(j.recovery.phase,'verify');await w.next();assert.equal(writes(f).length,1);
+ const m=f.mons.get(1)[0];m.pokemon_id=String(BigInt(m.pokemon_id)+100n);m.pokedex_id=464;m.form=852;m.cp+=500;m.move_fast=241;f.invs.get(1).candy[0].candy-=100;
+ j=await w.next();assert.equal(j.state,'done');assert.equal(j.pending,null);assert.equal(j.rows[0].evolved,1);assert.deepEqual(writes(f).map(c=>c[0]),['evolve','power','tm']);assert.equal(j.rows[0].confirmedActions,3);
+});
+test('stopping pending verification preserves the intent and prevents automatic replay after restart',async()=>{
+ const f=fixture({1:[mon(1)]}),w=watchdog(f);f.uncertain();const j=await run(f,{...selection,perAccount:1},{...goal,unattended:true});assert.ok(j.pending);await w.next();await f.runner.stop();const stopped=await f.runner.status();assert.equal(stopped.state,'review');assert.ok(stopped.pending);assert.equal(stopped.recovery,null);f.runner=createTraining(f.deps);await f.runner.recover();await f.runner.tick();assert.equal(writes(f).length,1);assert.equal((await f.runner.status()).pending.id,j.pending.id);
+});
+test('an unattended queued job resumes after restart while legacy mode retains manual recovery',async()=>{
+ const f=fixture({1:[mon(1)]}),w=watchdog(f);await f.runner.queue({selection:{...selection,perAccount:1},options:{...goal,unattended:true}});f.runner=createTraining(f.deps);await f.runner.recover();assert.equal((await f.runner.status()).state,'waiting');assert.equal((await w.next()).state,'done');
+ const other=fixture();await other.runner.queue({selection,options:goal});other.runner=createTraining(other.deps);await other.runner.recover();assert.equal((await other.runner.status()).state,'paused');
+});
+test('cleanup read failure recovers the owned session without training completed rows again',async()=>{
+ const f=fixture({1:[mon(1)]}),w=watchdog(f),status=f.deps.api.sessionStatus,deactivate=f.deps.api.deactivate;let bad=false;f.deps.api.sessionStatus=async()=>bad?{}:status();f.deps.api.deactivate=async cid=>{await deactivate(cid);bad=true;};
+ let j=await run(f,{...selection,perAccount:1},{...goal,unattended:true});assert.equal(j.state,'waiting');assert.equal(j.recovery.phase,'cleanup');const n=writes(f).length;j=await w.next();assert.equal(j.state,'waiting');assert.equal(j.recovery.phase,'cleanup');bad=false;j=await w.next();assert.equal(j.state,'done');assert.equal(j.session,null);assert.equal(writes(f).length,n);
+});
+test('unknown activation is observed without a duplicate login and resumes when the session appears',async()=>{
+ const f=fixture({1:[mon(1)]}),w=watchdog(f);f.deps.api.activate=async cid=>{f.calls.push(['login',cid]);throw Error('reply lost');};
+ let j=await run(f,{...selection,perAccount:1},{...goal,unattended:true});assert.equal(j.state,'waiting');await w.next();assert.equal(f.calls.filter(c=>c[0]==='login').length,1);f.online.add(1);j=await w.next();assert.equal(j.state,'done');assert.equal(f.calls.filter(c=>c[0]==='login').length,1);
+});
+test('permanent authorization denial pauses rather than endlessly retrying or skipping accounts',async()=>{
+ const f=fixture({1:[mon(1)]});watchdog(f);f.deps.api.sessionStatus=async()=>{throw Object.assign(Error('forbidden'),{status:403});};const j=await run(f,selection,{...goal,unattended:true});assert.equal(j.state,'paused');assert.equal(j.recovery,null);assert.equal(j.accountIndex,0);assert.equal(writes(f).length,0);
 });

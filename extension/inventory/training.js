@@ -57,6 +57,7 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
     if(selectionRule)summary.append(el('p','muted','执行时读取最新背包并自动补选，已达标精灵不重复培养。预算按每只精灵设置，同账号资源共享。'));
     form.append(summary);
     const mode=section('执行模式');mode.append(field('账号处理方式',select('execution',[['online','仅培养已在线账号'],['rotation','账号轮换培养（逐个上线、完成后下线）']],'rotation')),el('p','muted','轮换按账号分组，同账号精灵连续培养。直接开始时只轮换一遍；每个账号上线后核对资源，能培养就立即执行，资源不足则跳过。可选费用预览会额外轮换读取一遍。保留原本在线的账号，不挤占已有会话。'));
+    mode.append(toggle('unattended','值守模式：状态读取失败后自动恢复',true),el('p','muted','读取失败会从 5 秒起逐步延长重试间隔，最长 60 秒。恢复后继续断点；请求结果不确定时只核对，不重复消耗。手动停止后不会自动重启。'));
 
     const evo=section('2. 统一进化与强化目标'),grid=el('div','training-grid');
     const evolution=select('evolve',[['keep','保持当前阶段'],['target','指定进化阶段'],['highest','最高可达阶段']], 'keep');
@@ -71,7 +72,7 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
     grid.append(evolution,field('进化到哪个阶段 / 分支',target),field('强化方式',power),levelField,maxHint);
     target.onchange=syncTarget;
     power.onchange=syncPower;
-    evo.append(grid,route,toggle('partial','资源不足时做到可达部分（关闭时，达不到指定目标的精灵跳过）'),el('p','muted','“最高阶段”遇到多分支会要求指定目标；临时形态、Mega 与随机进化不混入普通进化。'));
+    evo.append(grid,route,toggle('partial','资源不足时做到可达部分（未到目标进化阶段，不强化、不洗技能）'),el('p','muted','关闭时，达不到指定目标的精灵跳过。“最高阶段”遇到多分支会要求指定目标；临时形态、Mega 与随机进化不混入普通进化。'));
     const budget=section('3. 糖果与资源限额'),resources=el('div','training-grid');
     for(const [k,label]of [['dust','星尘'],['candy','同族糖果'],['xl','XL 糖果']])resources.append(field(`${label}最多消耗`,number(k+'Budget',null)),field(`${label}至少保留`,number(k+'Reserve',0)));
     const budgetDetails=el('details'),budgetSummary=el('summary','','更多资源预算与保留量');budgetDetails.append(budgetSummary,resources);
