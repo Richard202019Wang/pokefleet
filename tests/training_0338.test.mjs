@@ -84,3 +84,21 @@ test('live shiny mismatch after evolution cannot power up or use a TM',async()=>
  const f=fixture({1:[mon(1)]});const evolve=f.deps.api.evolvePokemon;f.deps.api.evolvePokemon=async(...args)=>{const r=await evolve(...args);f.mons.get(1)[0].shiny=1;return r;};
  const j=await run(f,{...selection,nonShinyOnly:true,perAccount:1});assert.match(j.rows[0].message,/仅培养非闪光/);assert.deepEqual(writes(f).map(c=>c[0]),['evolve']);
 });
+
+// 0.3.40: Max-capable candidates, combined with the non-shiny rule.
+test('Max-only ranking accepts both Max kinds and aliases, excludes ordinary/unknown/eternamax, and combines with non-shiny',()=>{
+ const f=fixture({1:[mon(1,{bread_mode:0,cp:9000}),mon(2,{bread_mode:1}),mon(3,{bread_mode:2}),mon(4,{bread_mode:'3'}),mon(5,{bread_mode:4}),mon(6,{is_dynamax:true}),mon(7,{is_gmax:true}),mon(8),mon(9,{bread_mode:1,shiny:true})]});
+ const rows=f.snapshot(1).pokemon,sel={...selection,maxOnly:true,policy:'all'},opts=trainingOptions(goal);
+ assert.deepEqual(rankedTrainingCandidates(rows,sel,catalog,opts,70).map(r=>r.instanceId).sort(),[2,3,4,6,7,9].map(n=>mon(n).pokemon_id).sort());
+ assert.equal(rankedTrainingCandidates(rows,{...sel,nonShinyOnly:true},catalog,opts,70).length,5);assert.equal(rankedTrainingCandidates(rows,{...sel,maxOnly:false},catalog,opts,70).length,9);
+});
+test('Max and non-shiny preview/start preserve both rules and leave stronger ordinary and shiny Max specimens unchanged',async()=>{
+ const f=fixture({1:[mon(1,{cp:9000}),mon(2,{bread_mode:1,attack:14}),mon(3,{bread_mode:3,attack:13}),mon(4,{bread_mode:2,shiny:true,cp:8000})]});const sel={...selection,maxOnly:true,nonShinyOnly:true};
+ const preview=await f.runner.preview({selection:sel,options:goal});assert.equal(preview.rows.length,2);assert.ok(preview.rows.every(r=>r.original.dynamax||r.original.gigantamax));await f.runner.start({token:preview.token});await f.runner.tick();const j=await f.runner.status();assert.equal(j.selection.maxOnly,true);assert.equal(j.selection.nonShinyOnly,true);assert.equal(j.completed['1'],2);assert.ok(j.rows.every(r=>r.current.level===22&&r.current.speciesId===464));assert.equal(f.mons.get(1).find(m=>m.pokemon_id===mon(1).pokemon_id).cp,9000);assert.equal(f.mons.get(1).find(m=>m.shiny).cp,8000);
+});
+test('Max-only fallback never selects ordinary candidates and skips ordinary-only accounts',async()=>{
+ const f=fixture({1:[mon(1)],2:[mon(2,{bread_mode:1}),mon(3,{bread_mode:0,attack:14}),mon(4,{bread_mode:2,attack:13})]});f.reject(mon(2).pokemon_id);const j=await run(f,{...selection,accountIds:['1','2'],maxOnly:true,perAccount:1});assert.equal(j.state,'done');assert.equal(j.accountResults[0].completed,0);assert.equal(j.completed['2'],1);assert.deepEqual(j.rows.map(r=>r.original.instanceId),[mon(2).pokemon_id,mon(4).pokemon_id]);
+});
+test('live loss of Max capability cannot power up or use a TM',async()=>{
+ const f=fixture({1:[mon(1,{bread_mode:1})]});const evolve=f.deps.api.evolvePokemon;f.deps.api.evolvePokemon=async(...args)=>{const r=await evolve(...args);f.mons.get(1)[0].bread_mode=0;return r;};const j=await run(f,{...selection,maxOnly:true,perAccount:1});assert.match(j.rows[0].message,/仅培养极巨化或超极巨化/);assert.deepEqual(writes(f).map(c=>c[0]),['evolve']);
+});

@@ -1,6 +1,7 @@
 import {evolutionTargets,evolutionBranches} from './training_plan.js';
+export const isMaxTrainingPokemon=row=>Number(row.dynamax)===1||Number(row.gigantamax)===1;
 // Candidate ranking is local; execution checks the selected instance again.
-export function selectTrainingPokemon(rows,{speciesId,form=null,policy='iv',perAccount=1,preferAdvanced=false,nonShinyOnly=false,catalog,goal={},includeFinal=false}={}) {
+export function selectTrainingPokemon(rows,{speciesId,form=null,policy='iv',perAccount=1,preferAdvanced=false,nonShinyOnly=false,maxOnly=false,catalog,goal={},includeFinal=false}={}) {
   let target=goal.evolve==='target'?{dex:Number(goal.targetDex),form:Number(goal.targetForm)||0}:null;
   const anchors=[...new Map(rows.filter(r=>Number(r.speciesId)===Number(speciesId)&&(form===null||Number(r.form||0)===Number(form))).map(r=>[r.form,r])).values()];
   if(!anchors.length)anchors.push({speciesId:Number(speciesId),form:form??0});
@@ -13,6 +14,7 @@ export function selectTrainingPokemon(rows,{speciesId,form=null,policy='iv',perA
   const distance=new Map();
   const matched=rows.filter(r=>{
     if(nonShinyOnly&&r.shiny!==0&&r.shiny!==false)return false;
+    if(maxOnly&&!isMaxTrainingPokemon(r))return false;
     const base=Number(r.speciesId)===Number(speciesId)&&(form===null||Number(r.form||0)===Number(form));
     if(!preferAdvanced||!catalog||!target||!routes.length)return base;
     const onRoute=routes.some(p=>p.dex===Number(r.speciesId)&&(!p.form||canonical(p.dex,p.form)===canonical(r.speciesId,r.form)));
@@ -37,7 +39,7 @@ export function trainingSelection(input){
  const speciesId=Number(input.speciesId),perAccount=Number(input.perAccount),form=input.form==null?null:Number(input.form);
  if(!Number.isInteger(speciesId)||speciesId<=0||!Number.isInteger(perAccount)||perAccount<1||perAccount>100||form!==null&&(!Number.isInteger(form)||form<0))throw Error('精灵种类、形态或每号数量无效');
  if(!['iv','attack','cp','all'].includes(input.policy))throw Error('培养排序无效');
- return {accountIds,speciesId,form,perAccount,policy:input.policy,preferAdvanced:input.preferAdvanced===true,nonShinyOnly:input.nonShinyOnly===true,excludedKeys:Array.isArray(input.excludedKeys)?input.excludedKeys.map(String):[]};
+ return {accountIds,speciesId,form,perAccount,policy:input.policy,preferAdvanced:input.preferAdvanced===true,nonShinyOnly:input.nonShinyOnly===true,maxOnly:input.maxOnly===true,excludedKeys:Array.isArray(input.excludedKeys)?input.excludedKeys.map(String):[]};
 }
 export function trainingGoalReached(catalog,row,options,playerLevel=null){
  if(options.evolve==='target'&&(Number(row.speciesId)!==Number(options.targetDex)||options.targetForm&&(Number(row.form)||Number(catalog.pokemon?.[row.speciesId]?.default_form_id))!==Number(options.targetForm)))return false;

@@ -13,6 +13,7 @@ module.exports.fetch=async(input,options={})=>{
  if(process.env.POKEFLEET_TRAINING_QA==='1'){
   const a=accounts.get(identity);
   if(process.env.POKEFLEET_TRAINING_BATCH_QA==='1'&&!a.batchSeeded){a.batchSeeded=true;a.items[1106]=10;a.pokemon.push(...[0,1].map(i=>({pokemon_id:String(2422050721214596924n+BigInt(i)*1000n),pokedex_id:112,form:i?849:0,pokemon_name:'Rhydon',family_id:111,level:20,cp:1100-i*50,individual_attack:14-i,individual_defense:14,individual_stamina:13,move_fast:233,move_charged_1:95})));}
+  if(process.env.POKEFLEET_MAX_QA==='1'&&!a.maxSeeded){a.maxSeeded=true;a.pokemon.forEach((m,i)=>m.bread_mode=i%2?3:1);a.pokemon.push({...a.pokemon[0],pokemon_id:'2422050721214598888',pokedex_id:112,form:849,pokemon_name:'Rhydon',bread_mode:0,cp:5000,individual_attack:15});}
   const mon=b.pokemon_id?a.pokemon.find(m=>m.pokemon_id===b.pokemon_id):a.pokemon[0];if(b.pokemon_id&&!mon)return new Response(JSON.stringify({error:'Pokemon not found'}),{status:404});
   if(p==='/api/game/pokemon')return json({pokemon:a.pokemon});
   if(p==='/api/game/inventory')return json({stardust:a.dust,player_level:70,candy:[{family_id:111,candy:a.candy,xl_candy:100}],items:Object.entries(a.items).map(([item_id,count])=>({item_id:Number(item_id),count}))});

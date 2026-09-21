@@ -1,4 +1,4 @@
-import {trainingSelection,rankedTrainingCandidates,trainingGoalReached} from './training_selection.js';
+import {isMaxTrainingPokemon,trainingSelection,rankedTrainingCandidates,trainingGoalReached} from './training_selection.js';
 import {resolveEvolvedPokemon,evolutionResponseId} from './training_identity.js';
 import {assertPokemonInstance, ONLINE_STATUSES, TASK_TERMINAL_STATUSES} from './api.js';
 import {normalizeInventorySnapshot} from './inventory_normalize.js';
@@ -216,6 +216,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
   }
   async function submit(job,row,action,before){
     if(job.selection?.nonShinyOnly&&before.shiny!==0&&before.shiny!==false)throw Error('仅培养非闪光精灵：当前精灵不符合筛选，已跳过');
+    if(job.selection?.maxOnly&&!isMaxTrainingPokemon(before))throw Error('仅培养极巨化或超极巨化精灵：当前精灵不符合筛选，已跳过');
     // Debit budgets/attempt limits before sending. Retained even for uncertain results.
     row.spent=addCost(row.spent,action.cost);if(action.kind==='tm')row.used[action.key]++;
     const intent={id:crypto.randomUUID(),key:row.key,at:now(),action,before,beforeResources:clone(row.resources),beforeInstanceIds:action.kind==='evolve'?inventoryIds.get(row.key):undefined,phase:'submitting'};job.pending=intent;

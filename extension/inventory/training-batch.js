@@ -38,9 +38,10 @@ export function installTrainingPicker({host,catalog,getAccounts,getSnapshot,getS
   const limit=el('input');limit.type='number';limit.min=1;limit.max=100;limit.step=1;limit.value=1;limit.name='batchPerAccount';
   const advanced=el('input');advanced.type='checkbox';advanced.name='preferAdvanced';const advancedLabel=el('label','training-toggle');advancedLabel.append(advanced,el('span','','优先使用已有较高进化阶段（例如先用第二阶段进化到第三阶段）'));
   const nonShiny=el('input');nonShiny.type='checkbox';nonShiny.name='nonShinyOnly';const nonShinyLabel=el('label','training-toggle');nonShinyLabel.append(nonShiny,el('span','','仅培养非闪光精灵'));
+  const maxOnly=el('input');maxOnly.type='checkbox';maxOnly.name='maxOnly';const maxLabel=el('label','training-toggle');maxLabel.append(maxOnly,el('span','','仅培养极巨化或超极巨化精灵'));
   const grid=el('div','training-grid');grid.append(field('精灵名称 / 图鉴编号',speciesSearch),field('要培养的精灵',species),field('形态筛选',form),field('同种精灵的选择方式',policy),field('每个账号培养几只（自动补选）',limit));
   const status=el('p','muted'),candidates=el('div','training-candidates');status.setAttribute('role','status');
-  section.append(accountGrid,range,nameBox,count,actions,grid,nonShinyLabel,advancedLabel,el('p','muted','账号上线后按规则重新选择；不存在、已达标或不适用时补选下一只。阶段优先按目标进化链选择，再按攻击 IV / CP 排序。'),status,candidates);host.append(section);
+  section.append(accountGrid,range,nameBox,count,actions,grid,nonShinyLabel,maxLabel,advancedLabel,el('p','muted','账号上线后按规则重新选择；不存在、已达标或不适用时补选下一只。阶段优先按目标进化链选择，再按攻击 IV / CP 排序。'),status,candidates);host.append(section);
   function fillSpecies(){
     const old=species.value,counts=new Map();for(const snap of snapshots)for(const r of snap?.pokemon??[])counts.set(Number(r.speciesId),(counts.get(Number(r.speciesId))||0)+1);
     species.replaceChildren();
@@ -56,7 +57,7 @@ export function installTrainingPicker({host,catalog,getAccounts,getSnapshot,getS
     form.value=[...form.options].some(o=>o.value===old)?old:'all';
   }
   function filterSpecies(){const q=speciesSearch.value.trim().toLowerCase();for(const o of species.options)o.hidden=!o.textContent.toLowerCase().includes(q);}
-  function rule(){return {accountIds:loadedIds,speciesId:Number(species.value),form:form.value==='all'?null:Number(form.value),policy:policy.value,perAccount:Number(limit.value),preferAdvanced:advanced.checked,nonShinyOnly:nonShiny.checked,excludedKeys:[...excluded]};}
+  function rule(){return {accountIds:loadedIds,speciesId:Number(species.value),form:form.value==='all'?null:Number(form.value),policy:policy.value,perAccount:Number(limit.value),preferAdvanced:advanced.checked,nonShinyOnly:nonShiny.checked,maxOnly:maxOnly.checked,excludedKeys:[...excluded]};}
   function anchor(){return {speciesId:Number(species.value),form:form.value==='all'?Number(catalog.pokemon?.[species.value]?.default_form_id)||0:Number(form.value),name:speciesLabel(catalog,species.value),credentialId:loadedIds[0]};}
   async function load(live=false){
     if(!accountData)return;let selected;try{selected=selectRotationAccounts(settings(),accountData.credentials,accountData.protectedIds);}catch(e){invalidate();status.textContent=e.message;return;}
@@ -97,12 +98,12 @@ export function installTrainingPicker({host,catalog,getAccounts,getSnapshot,getS
     for(const r of chosen){
       const label=el('label','training-candidate'),input=el('input');input.type='checkbox';input.checked=!excluded.has(r.key);input.dataset.trainingKey=r.key;
       input.onchange=()=>{input.checked?excluded.delete(r.key):excluded.add(r.key);recompute();};
-      const info=el('span');info.append(el('strong','',`CID ${r.credentialId} · ${r.nickname||speciesLabel(catalog,r.speciesId,r.form)}`),el('small','muted',`${r.shiny?'闪光':'非闪光'} · Lv.${r.level??'?'} · CP ${r.cp??'?'} · 攻击 IV ${r.attackIv??'?'} · IV ${r.iv==null?'?':Number(r.iv).toFixed(1)+'%'} · ID …${String(r.instanceId).slice(-8)}`));label.append(input,info);candidates.append(label);
+      const info=el('span');info.append(el('strong','',`CID ${r.credentialId} · ${r.nickname||speciesLabel(catalog,r.speciesId,r.form)}`),el('small','muted',`${r.shiny?'闪光':'非闪光'}${r.gigantamax?' · 超极巨化':r.dynamax?' · 极巨化':''} · Lv.${r.level??'?'} · CP ${r.cp??'?'} · 攻击 IV ${r.attackIv??'?'} · IV ${r.iv==null?'?':Number(r.iv).toFixed(1)+'%'} · ID …${String(r.instanceId).slice(-8)}`));label.append(input,info);candidates.append(label);
     }
   }
   for(const input of [pool,order,from,to,names,nameField,skip])input.onchange=invalidate;
   for(const input of [from,to,names])input.oninput=invalidate;speciesSearch.oninput=filterSpecies;
-  species.onchange=()=>{excluded.clear();fillForms();recompute();};for(const input of [form,policy,limit,advanced,nonShiny])input.onchange=()=>{excluded.clear();recompute();};
+  species.onchange=()=>{excluded.clear();fillForms();recompute();};for(const input of [form,policy,limit,advanced,nonShiny,maxOnly])input.onchange=()=>{excluded.clear();recompute();};
   range.hidden=false;nameBox.hidden=true;void refresh();
   return {refresh:renderAccounts,refreshLocal,getRule:()=>rule(),setGoal:next=>{if(JSON.stringify(goal)===JSON.stringify(next))return;goal=next;recompute();},updateCatalog:next=>{catalog=next;fillSpecies();recompute();}};
 }
