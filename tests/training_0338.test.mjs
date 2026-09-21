@@ -115,3 +115,44 @@ test('record clearing cannot discard active or uncertain requests; ending a paus
 test('a rejected write is recorded without increasing verified resource spend',async()=>{
  const f=fixture();f.reject(mon(1).pokemon_id);const j=await run(f,{...selection,perAccount:1});assert.equal(j.rows[0].confirmedSpent,undefined);assert.ok(j.rows[0].events.some(e=>e.kind==='warning'));assert.ok(j.rows[1].confirmedSpent.dust>0);
 });
+
+// 0.3.42: account-wide eligibility from one current inventory, without per-mon retries.
+test('missing evolution items skip a large account after one read and continue to the next account',async()=>{
+ const f=fixture({1:Array.from({length:150},(_,i)=>mon(i+1)),2:[mon(500)]});f.invs.get(1).items.find(i=>i.item_id===1106).count=0;
+ const j=await run(f,{...selection,accountIds:['1','2'],perAccount:1});assert.equal(j.state,'done');assert.equal(f.calls.filter(c=>c[0]==='read'&&c[1]===1).length,1);assert.equal(writes(f).filter(c=>c[1]===1).length,0);assert.equal(j.rows.length,1);assert.equal(j.completed['2'],1);
+ const skipped=j.accountResults.find(a=>a.credentialId==='1');assert.equal(skipped.outcome,'skipped');assert.equal(skipped.skippedCandidates,150);assert.match(skipped.reason,/1106.*150 只/);assert.equal(j.log.filter(e=>e.text.includes('1106')).length,1);
+});
+test('unavailable evolution conditions are grouped locally while eligible lower-ranked specimens still run',async()=>{
+ const costumes=Array.from({length:60},(_,i)=>mon(i+1,{costume:1,cp:6000-i})),f=fixture({1:costumes,2:[...costumes,mon(500,{attack:10})]});
+ const j=await run(f,{...selection,accountIds:['1','2'],perAccount:1});assert.equal(j.state,'done');assert.equal(j.accountResults[0].skippedCandidates,60);assert.equal(f.calls.filter(c=>c[0]==='read'&&c[1]===1).length,1);assert.equal(j.rows.length,1);assert.equal(j.rows[0].original.instanceId,mon(500).pokemon_id);assert.equal(j.completed['2'],1);
+});
+test('missing evolution items do not skip an already evolved candidate that can still power and train moves',async()=>{
+ const f=fixture({1:[mon(1),mon(2,{dex:464,form:852,attack:12})]});f.invs.get(1).items.find(i=>i.item_id===1106).count=0;
+ const j=await run(f,{...selection,perAccount:2});assert.equal(j.state,'done');assert.equal(j.completed['1'],1);assert.equal(j.rows.length,1);assert.equal(j.rows[0].current.level,22);assert.deepEqual(writes(f).map(c=>c[0]),['power','tm']);assert.match(j.accountResults[0].reason,/跳过本账号剩余培养.*1106/);
+});
+test('after consuming the last item, the remaining account is skipped without one read per remaining candidate',async()=>{
+ const f=fixture({1:Array.from({length:80},(_,i)=>mon(i+1)),2:[mon(500)]});f.invs.get(1).items.find(i=>i.item_id===1106).count=1;
+ const evolve=f.deps.api.evolvePokemon;f.deps.api.evolvePokemon=async(...args)=>{const r=await evolve(...args);if(args[2].item_required)f.invs.get(args[0]).items.find(i=>i.item_id===args[2].item_required).count--;return r;};
+ const j=await run(f,{...selection,accountIds:['1','2'],perAccount:2});assert.equal(j.completed['1'],1);assert.equal(j.completed['2'],1);assert.equal(j.rows.length,2);assert.equal(f.calls.filter(c=>c[0]==='read'&&c[1]===1).length,5);assert.equal(j.accountResults[0].skippedCandidates,79);
+});
+test('configured rare candy remains available to account eligibility and is used before evolving',async()=>{
+ const f=fixture({1:[mon(1)]}),inv=f.invs.get(1);inv.candy[0].candy=0;inv.items.push({item_id:1301,count:100});
+ f.deps.api.useRareCandy=async(cid,dex,count,item)=>{f.calls.push(['rare',cid,count]);f.invs.get(cid).candy[0].candy+=count;f.invs.get(cid).items.find(i=>i.item_id===item).count-=count;return {status:'SUCCESS'};};
+ const j=await run(f,{...selection,perAccount:1},{...goal,power:'keep',fastTargets:[],useRareCandy:true});assert.equal(j.rows[0].state,'done');assert.equal(j.completed['1'],1);assert.deepEqual(f.calls.filter(c=>['rare','evolve'].includes(c[0])).map(c=>c[0]),['rare','evolve']);
+});
+test('missing family candy skips the account without trying every specimen',async()=>{
+ const f=fixture({1:Array.from({length:70},(_,i)=>mon(i+1)),2:[mon(500)]});f.invs.get(1).candy[0].candy=0;
+ const j=await run(f,{...selection,accountIds:['1','2'],perAccount:1});assert.equal(j.state,'done');assert.equal(j.completed['2'],1);assert.match(j.accountResults[0].reason,/糖果不足/);assert.equal(f.calls.filter(c=>c[0]==='read'&&c[1]===1).length,1);
+});
+test('TM-only batches with no usable TM skip the account and continue without blocking valid training',async()=>{
+ const f=fixture({1:Array.from({length:60},(_,i)=>mon(i+1,{dex:464,form:852})),2:[mon(500,{dex:464,form:852})]});f.invs.get(1).items.find(i=>i.item_id===1201).count=0;
+ const j=await run(f,{...selection,speciesId:464,accountIds:['1','2'],perAccount:1},{...goal,evolve:'keep',power:'keep'});assert.equal(j.state,'done');assert.equal(j.rows.length,1);assert.equal(j.completed['2'],1);assert.match(j.accountResults[0].reason,/学习器 #1201/);assert.equal(f.calls.filter(c=>c[0]==='read'&&c[1]===1).length,1);
+});
+test('highest evolution with no executable step skips the account without creating zero-progress rows',async()=>{
+ const f=fixture({1:Array.from({length:40},(_,i)=>mon(i+1))});f.invs.get(1).items.find(i=>i.item_id===1106).count=0;
+ const j=await run(f,selection,{...goal,evolve:'highest',power:'keep',fastTargets:[]});assert.equal(j.state,'done');assert.equal(j.rows.length,0);assert.equal(j.accountResults[0].skippedCandidates,40);assert.equal(f.calls.filter(c=>c[0]==='read').length,1);assert.equal(writes(f).length,0);
+});
+test('explicit partial evolution still completes an available first step when the final item is missing',async()=>{
+ const f=fixture({1:[mon(1,{dex:111,form:846})]});f.invs.get(1).items.find(i=>i.item_id===1106).count=0;
+ const j=await run(f,{...selection,perAccount:1},{...goal,power:'keep',fastTargets:[],partial:true});assert.equal(j.rows.length,1);assert.equal(j.rows[0].current.speciesId,112);assert.equal(j.completed['1'],1);assert.deepEqual(writes(f).map(c=>c[0]),['evolve']);
+});

@@ -1,7 +1,7 @@
 {
-  "desktop": "0.3.41",
-  "core": "1.13.39",
-  "baseline": "Desktop 0.3.40",
+  "desktop": "0.3.42",
+  "core": "1.13.40",
+  "baseline": "Desktop 0.3.41",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
@@ -9,12 +9,12 @@
   ],
   "tests": {
     "desktop_tests": 25,
-    "training_cases": 66,
-    "electron_training_ui": "passed on Linux with simulated LPM; detached fragment navigation IPC, records/outcomes/detail/filter/clear, and combined Max/non-shiny batches",
+    "training_cases": 75,
+    "electron_training_ui": "passed on Linux with simulated LPM; account-level skip reasons/counts without per-mon retries, records/clear, IPC navigation, and combined Max/non-shiny batches",
     "package_integrity": "Windows/Mac ASAR identical; 210 src/core files match; PE version and ASAR integrity verified; 72 Windows runtime files and all 279 DMG bundle files/symlinks verified; Mac ad-hoc code/resource seals verified",
     "native_installation": "not performed",
     "real_account_debits": "not performed",
-    "focused_training_cases_this_release": 20
+    "focused_training_cases_this_release": 29
   },
   "signing": {
     "mac": "Ad-hoc; not Apple notarized",

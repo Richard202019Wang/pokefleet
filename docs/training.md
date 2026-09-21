@@ -74,3 +74,9 @@ Confirmed action readbacks record per-row events and confirmed spend separately 
 `trainingClearRecords` requires the current job ID, no active processing/preview, no pending debit and no owned session. Completed/closed jobs may be cleared. A paused job requires explicit `endPaused:true`, which discards remaining work. Clearing deletes only the training job, preview and stop marker; warehouse snapshots/settings remain intact. Stale-window cleanup cannot clear a newer batch. Unknown write outcomes retain the existing review flow.
 
 Desktop IPC source matching ignores only URL fragments. Workspace host, document path, query/group and main-frame ownership remain checked, so warehouse ↔ training hash navigation works without weakening cross-workspace isolation.
+
+## 0.3.42：无法培养的账号快速跳过
+
+每个账号读取一次最新背包后，在本地批量检查进化路线、道具、糖果和条件；全部候选无法执行时，合并原因并直接换下一个账号。不会为了同一种缺道具原因逐只重读库存。仍有适用精灵则按原排序继续，已有最终形态可强化或洗技能的不会因缺进化道具被误跳过。仅洗技能且没有可用学习器也合并跳过。
+
+本次记录显示跳过账号数量，操作记录和账号结果保留原因及排除数量。账号级跳过不生成大量逐只失败记录。已允许的神奇糖果、部分培养、保留量和预算仍参与判断；结果不确定时仍须先核对。

@@ -151,7 +151,23 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
         const data=await withCandyAccount(cid,()=>fresh(cid,[]));
         const ranked=rankedTrainingCandidates(data.snapshot.pokemon,selection,job.catalog,job.options,data.snapshot.account.level,job.attempted[cid]||[]);
         if(!ranked.length){const reason=completed?'其余精灵已达标或均已尝试':'没有尚需培养的匹配精灵';job.accountResults.push({credentialId:cid,completed,reason});log(job,`CID ${cid}：${reason}，继续下一个账号`);job.accountIndex++;await save(job);continue;}
-        const mon=ranked[0];assertPokemonInstance(mon.instanceId);
+        // Check known eligibility against this one live snapshot. A shared item
+        // shortage must not cause another full inventory read for every specimen.
+        const blocked=[],reasons=new Map();let mon;
+        for(const candidate of ranked){
+          const reason=localCandidateBlock(job.catalog,candidate,trainingResources(data.inventory,data.player,candidate),job.options);
+          if(!reason){mon=candidate;break;}
+          blocked.push(candidate.key);reasons.set(reason,(reasons.get(reason)||0)+1);
+        }
+        const summary=[...reasons].slice(0,3).map(([reason,count])=>`${reason}（${count} 只）`).join('；')+(reasons.size>3?'；另有其他不适用条件':'');
+        if(blocked.length)job.attempted[cid]=[...new Set([...(job.attempted[cid]||[]),...blocked])];
+        if(!mon){
+          const reason=`${completed?'跳过本账号剩余培养':'跳过账号'}：${summary}`;
+          job.accountResults.push({credentialId:cid,completed,outcome:completed?'partial':'skipped',skippedCandidates:blocked.length,reason});
+          log(job,`CID ${cid}：${reason}，继续下一个账号`,null,'skipped');job.accountIndex++;await save(job);continue;
+        }
+        if(blocked.length)log(job,`CID ${cid}：已一次排除 ${blocked.length} 只不适用精灵；${summary}，继续可执行候选`,null,'skipped');
+        assertPokemonInstance(mon.instanceId);
         job.rows.push({key:mon.key,credentialId:cid,instanceId:mon.instanceId,name:mon.name,original:mon,deferred:true,sequential:true,state:'queued',spent:emptyCost(),used:{fast:0,charged:0},evolved:0,verified:false});
         seeded.set(mon.key,data);log(job,`CID ${cid}：从最新背包选择 ${mon.name} · ID …${mon.instanceId.slice(-8)}`);await save(job);return true;
       }catch(e){
@@ -160,6 +176,20 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
       }
     }
     return false;
+  }
+  function localCandidateBlock(cat,mon,resources,options){
+    let planned;
+    try{planned=planPokemon(cat,mon,resources,{...options,power:'keep',fastTargets:[],chargedTargets:[],secondTargets:[]});}catch(e){return e.message;}
+    // Evolution and power remain ahead of skill checks. Missing TMs or an
+    // invalid final-form skill must never block otherwise executable training.
+    if(planned.path.length||options.power!=='keep')return '';
+    const reasons=[planned.reason].filter(Boolean);
+    for(const key of ['fastTargets','chargedTargets','secondTargets']){
+      if(key==='secondTargets'&&options.secondUnlockedOnly&&!Number(mon.moveCharged2))continue;
+      try{if(tmStep(cat,mon,{...options,fastTargets:[],chargedTargets:[],secondTargets:[],[key]:options[key]},{fast:0,charged:0},resources.items))return '';}
+      catch(e){reasons.push(e.message);}
+    }
+    return reasons.join('；')||'没有可执行的培养步骤';
   }
   async function readAccounts({accountIds,execution='rotation'}){
     if(!Array.isArray(accountIds)||!accountIds.length||accountIds.length>20000||accountIds.some(id=>!Number.isSafeInteger(Number(id))||Number(id)<=0))throw Error('账号列表无效');
