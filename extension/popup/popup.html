@@ -243,6 +243,7 @@
 
     <!-- Tab: 账号管理 -->
     <section id="tab-accounts" class="tab">
+      <p id="disconnect-all-status" class="muted" role="status" hidden></p>
       <div class="toolbar">
         <input id="search" type="search" placeholder="搜索 序号 / 用户名…" spellcheck="false">
         <button id="btn-select-all" class="btn tiny" title="选中全部账号（含当前过滤结果之外的）">全选</button>
@@ -257,13 +258,15 @@
         <label class="inline-num" title="同时上号的并发数">并发
           <input id="concurrency" type="number" value="4" min="1" max="16">
         </label>
+        <button id="btn-disconnect-all" class="btn danger" type="button">全部断开（含 tether）</button>
+        <button id="btn-release-disconnect" class="btn" type="button" hidden>解除断开保护</button>
         <button id="btn-deactivate" class="btn" disabled>批量下号</button>
         <button id="btn-dispatch" class="btn" disabled>派发任务 ▾</button>
         <button id="btn-stoptasks" class="btn danger" disabled>停止任务</button>
       <button id="btn-export-names" class="btn ghost"
                 title="LPM 保存名称 ↔ Pokemon GO 训练师名 ↔ Pokemon GO 游戏账号">名字对照</button>
         <button id="btn-killall" class="btn danger ghost"
-                title="把当前所有在线的号全部下线（保留账号与打团大号除外）。收队没退干净时用它清场。">全部下线</button>
+                title="把当前所有在线的号全部下线（保留账号与打团大号除外）。收队没退干净时用它清场。">清场（保留大号）</button>
         <span class="spacer"></span>
         <span id="session-quota" class="muted" title="当前在线会话 / 账户会话上限"></span>
       </div>

@@ -1,3 +1,4 @@
+import {createDisconnectAll,DISCONNECT_ALARM} from './lib/disconnect_all.js';
 import {createCollectionAuditor} from './lib/collection_audit.js';
 import {Reservations,RESERVATION_ALARM} from './lib/reservations.js';
 import { normalizeImportGap, importRetryWait } from './lib/import_timing.js';
@@ -68,6 +69,7 @@ const batchCandy = createBatchCandy({ api, storage: chrome.storage.local, saveIt
  */
 keep.installKeepGuard(api, {
   log: (lvl, txt) => log(lvl, txt),
+  allowManualDisconnect: (id, options) => disconnectAll.allow(id, options),
   allowTaskControl: async (credentialId) => (await groups.anchors())
     .some((id) => Number(id) === Number(credentialId)),
 });
@@ -588,11 +590,27 @@ const groups = new FleetGroups({
 });
 
 const reservations=new Reservations({storage:chrome.storage.local,scheme:schemes.getScheme,
+ trainingBusy:()=>training.busy(),preemptTraining:name=>training.preempt(name),
  fleets:()=>groups.raw(),jobsBusy:async()=>{const jobs=await listJobs();const c=await inventoryCapture.captureStatus();return await training.busy()||jobs.some(j=>['running','waiting','paused'].includes(j.state))||!!c.currentId||c.pending>0&&!c.paused;},
  start:cfg=>groups.start('default',cfg),stop:async name=>{for(const row of await groups.raw())if(row.fleet&&row.fleet.state!=='done'&&!(row.fleet.state==='stopped'&&row.fleet.teardownDone))await groups.instance(row.id).stopFleet({waitForCleanup:false,preemptName:name});},
  log,wake:async()=>{const alarm=await chrome.alarms.get(RESERVATION_ALARM);if(!alarm)await chrome.alarms.create(RESERVATION_ALARM,{delayInMinutes:0.1,periodInMinutes:0.1});}
 });
-async function onFleetSettled(reason=''){if(await readManualRestart())await legacyOnFleetSettled(reason);else await reservations.tick();}
+let disconnectTimer;
+const disconnectAll=createDisconnectAll({storage:chrome.storage.local,api,restoreToken,emit,
+ wake:async ms=>{clearTimeout(disconnectTimer);disconnectTimer=setTimeout(()=>void disconnectAll.tick(),ms);await chrome.alarms.create(DISCONNECT_ALARM,{when:Date.now()+ms});},
+ pauseSources:async()=>{
+  await reservations.control({action:'pause',value:true,reason:'全部断开后暂停，需手动恢复预约'});
+  await saveManualRestart(null);
+  await inventoryCapture.stopInventoryCapture();
+  await training.stop();
+  for(const job of await listJobs())if(['running','waiting','paused'].includes(job.state))await handlers.stopJob({jobId:job.id});
+  for(const row of await groups.raw())if(row.fleet&&row.fleet.state!=='done'&&row.fleet.state!=='stopped')await groups.stop(row.id,{waitForCleanup:false});
+ },
+ inFlight:async()=>api.activeWrites>0||activeJobs.size>0||training.inFlight(),
+ unsettled:async()=> (await groups.raw()).some(row=>needsCleanup(row.fleet)),
+});
+api.setRequestGuard((path,method)=>disconnectAll.guard(path,method));
+async function onFleetSettled(reason=''){if(await disconnectAll.isHeld())return;if(await readManualRestart())await legacyOnFleetSettled(reason);else await reservations.tick();}
 
 /**
  * 保留账号（多大号）在任何批量路径下都不得被操作：所有批量 handler 进 pipeline 前统一剔除。
@@ -1321,7 +1339,7 @@ async function buildState() {
 
   return {
     loggedIn: true, user: outUser, credentials, sessions, focusedCredentialId, onlineCount, jobs,
-    auth: await publicAuthConfig(),
+    auth: await publicAuthConfig(),disconnectAll:await disconnectAll.status(),
   };
 }
 
@@ -1767,6 +1785,10 @@ const handlers = {
     const job = await startImportJob(prepared, gapMs, itemAttempts);
     return { jobId: job.id, total: prepared.length, skippedDuplicate, skippedExisting };
   },
+
+  async disconnectAllStart(args) {return disconnectAll.start(args);},
+  async disconnectAllStatus(){return disconnectAll.status();},
+  async disconnectAllRelease(){return disconnectAll.release();},
 
   async batchActivate({ credentialIds, concurrency }) {
     if (!Array.isArray(credentialIds) || !credentialIds.length) throw new Error('没有选中任何账号');
@@ -2382,7 +2404,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
   if (msg.groupId && msg.groupId !== 'default' && ['saveSchedule','toggleSchedule'].includes(cmd)) { sendResponse({ ok: false, error: '预约属于默认组，请切换默认组管理；本组使用独立启动和停止' }); return false; }
   const stop = LONG_COMMANDS.has(cmd) ? keepAlive() : null;
-  handlers[cmd](msg)
+  Promise.resolve().then(async()=>{if(await disconnectAll.isHeld() && /^(start|resume|batch|dispatch|restart|training(Start|Queue|Resume)|inventoryCandy(Use|CapacityStart)|inventoryCleanupStart)/.test(cmd))throw Error('全部断开保护中，请先到账号页解除断开保护');return handlers[cmd](msg);})
     .then((data) => { stop?.(); sendResponse({ ok: true, data }); })
     .catch((err) => { stop?.(); sendResponse({ ok: false, error: String(err?.message ?? err) }); });
 
@@ -2392,6 +2414,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 // ——— 生命周期：更新/重启后自恢复（F8） ———
 
 async function bootstrap() {
+  await disconnectAll.recover();
   await restoreToken().catch(() => {});
   await training.recover().catch(() => {});
   await pruneJobs().catch(() => {});
@@ -2425,3 +2448,5 @@ chrome.runtime.onStartup.addListener(() => {
 // A normal MV3 worker revival does not fire onStartup/onInstalled. Repair only
 // Fleet's local alarms here; do not rerun the import pipeline or any game API.
 void groups.recover().catch(e => appendLog('error', `轮换唤醒检查失败：${e?.message ?? e}`).catch(() => {}));
+
+chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name===DISCONNECT_ALARM)void disconnectAll.tick();});

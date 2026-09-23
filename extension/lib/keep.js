@@ -213,7 +213,7 @@ export class KeptAccountError extends Error {
  * @param {object} api      LpmApi 实例
  * @param {object} deps     { log, allowTaskControl }；后者仅为当前互动大号开放任务生命周期
  */
-export function installKeepGuard(api, { log, allowTaskControl } = {}) {
+export function installKeepGuard(api, { log, allowTaskControl, allowManualDisconnect } = {}) {
   const warn = (msg) => { try { log?.('warn', msg); } catch { /* 日志挂了不能连累业务 */ } };
 
   const canControlTask = async (credentialId) => {
@@ -240,7 +240,7 @@ export function installKeepGuard(api, { log, allowTaskControl } = {}) {
     const orig = api[name].bind(api);
     api[name] = async (credentialId, ...rest) => {
       if (await isKept(credentialId)) {
-        if (!(taskControl && await canControlTask(credentialId))) block(credentialId, action);
+        if (!(allowManualDisconnect?.(credentialId, rest[0]) === true || taskControl && await canControlTask(credentialId))) block(credentialId, action);
       }
       return orig(credentialId, ...rest);
     };
@@ -253,7 +253,7 @@ export function installKeepGuard(api, { log, allowTaskControl } = {}) {
     api[name] = async (taskId, ...rest) => {
       const owner = taskOwners.get(String(taskId));
       if (owner != null && await isKept(owner)) {
-        if (!(taskControl && await canControlTask(owner))) block(owner, action);
+        if (!(allowManualDisconnect?.(owner, rest[0]) === true || taskControl && await canControlTask(owner))) block(owner, action);
       }
       return orig(taskId, ...rest);
     };
@@ -266,7 +266,7 @@ export function installKeepGuard(api, { log, allowTaskControl } = {}) {
       warn('🔒 已阻止「全部下线」：该调用无法排除保留账号，请显式传入 credential_id');
       throw new KeptAccountError('*', '全部下线');
     }
-    if (await isKept(credentialId)) block(credentialId, '下号');
+    if (await isKept(credentialId) && allowManualDisconnect?.(credentialId, rest[0]) !== true) block(credentialId, '下号');
     return origDeactivate(credentialId, ...rest);
   };
 

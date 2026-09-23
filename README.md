@@ -2,7 +2,7 @@
 
 A local desktop application for LPM account rotation and Pokémon inventory management, with this release packaged for macOS Apple Silicon and Windows x64. Built with Electron, with a shared business core in `extension/`.
 
-**Current source version: Desktop 0.3.43 / Core 1.13.41.** See [0.3.43 release notes](RELEASE-NOTES-0.3.43.md) for the requested-evolution gate before power/TMs and unattended recovery of read failures with pending-request observation.
+**Current source version: Desktop 0.3.44 / Core 1.13.42.** See [0.3.44 release notes](RELEASE-NOTES-0.3.44.md) for whole-workspace disconnect including tethered accounts, training reservation preemption, and complete inventory search instructions.
 
 ## Features
 

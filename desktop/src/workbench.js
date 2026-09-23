@@ -184,7 +184,7 @@ export function organizeWarehouse(){
   const assets=$('assets-state');if(assets){if(assets.previousElementSibling?.tagName==='P')guidance.append(assets.previousElementSibling);guidance.append(assets);finder.append(guidance);}
   if(filters){
     const primary=el('div','finder-primary'),advanced=el('details','finder-advanced');advanced.append(el('summary',null,'更多筛选 · 属性、形态与 PvP'));const rows=el('div','finder-filter-grid');advanced.append(rows);
-    const visible=[];for(const node of [...filters.children])if(['finder-query','finder-run'].includes(node.id))primary.append(node);else if(['finder-tags','finder-snapshot-times'].includes(node.id))visible.push(node);else rows.append(node);
+    const visible=[];for(const node of [...filters.children])if(['finder-query','finder-run'].includes(node.id))primary.append(node);else if(['finder-search-help','finder-tags','finder-snapshot-times'].includes(node.id))visible.push(node);else rows.append(node);
     filters.append(primary,...visible,advanced);
   }
   for(const button of document.querySelectorAll('main > nav .nav'))button.addEventListener('click',()=>sessionStorage.setItem('pf-warehouse-view',button.dataset.view));

@@ -346,8 +346,20 @@ function bindTwoClick(btn, armedText, fn) {
 
 /* ---------------- 状态载入 ---------------- */
 
+function renderDisconnectAll(data){
+ const status=$('disconnect-all-status'),release=$('btn-release-disconnect'),button=$('btn-disconnect-all');
+ status.hidden=!data;const failures=(data?.rows??[]).filter(r=>r.state==='unconfirmed'&&r.error);status.textContent=(data?.message??'')+(failures.length?' '+failures.slice(0,5).map(r=>'CID '+r.id+'：'+r.error).join('；'):'');
+ release.hidden=!data?.held;release.disabled=data?.state!=='done';
+ button.disabled=data?.state==='running';
+}
+let disconnectPoll;
+async function pollDisconnectAll(){
+ clearTimeout(disconnectPoll);
+ try{const r=await chrome.runtime.sendMessage({cmd:'disconnectAllStatus'});if(r.ok){renderDisconnectAll(r.data);if(r.data?.state==='running')disconnectPoll=setTimeout(pollDisconnectAll,1500);}}catch{}
+}
 function applyState(data) {
   S.user = data.user || null;
+  renderDisconnectAll(data.disconnectAll);
   S.auth = data.auth ?? S.auth;
   S.focusedId = data.focusedCredentialId ?? null;
   S.stateAt = Date.now();
@@ -951,6 +963,11 @@ function bindBatchOps() {
         { cmd: 'batchActivate', credentialIds: t.ids, concurrency }, '批量上号'));
   });
 
+  $('btn-disconnect-all').addEventListener('click',()=>showConfirm('全部断开当前 LPM 空间的所有在线账号，包含 tether 跟随、车头和保留账号。停止全部工作组、培养与批量作业，并暂停预约。其他 LPM 空间不受影响。确认全部断开？',async()=>{
+    try{const r=await chrome.runtime.sendMessage({cmd:'disconnectAllStart',acknowledge:true});if(!r.ok)throw Error(r.error);renderDisconnectAll(r.data);void pollDisconnectAll();}catch(e){toast(e.message,'error');}
+  }));
+  $('btn-release-disconnect').addEventListener('click',async()=>{try{const r=await chrome.runtime.sendMessage({cmd:'disconnectAllRelease'});if(!r.ok)throw Error(r.error);renderDisconnectAll(r.data);toast('保护已解除，请手动启动需要的任务');}catch(e){toast(e.message,'error');}});
+  void pollDisconnectAll();
   $('btn-deactivate').addEventListener('click', () => {
     const t = snapshotTargets({ excludeFocus: true });
     if (!t.ids.length) {

@@ -68,6 +68,10 @@ export class ApiError extends Error {
 
 export class LpmApi {
   #token = null;
+  #requestGuard = null;
+  #activeWrites = 0;
+  setRequestGuard(fn) { this.#requestGuard = fn; }
+  get activeWrites() { return this.#activeWrites; }
   #activityObserver = null;
 
   setActivityObserver(observer) { this.#activityObserver = observer; }
@@ -133,11 +137,16 @@ export class LpmApi {
   }
 
   async #requestOnce(path, { method = 'GET', body, credentialId, signal, skipAuth = false, timeoutMs, cache } = {}) {
+    if (this.#requestGuard) await this.#requestGuard(path.split('?')[0], method);
+    const writing = !/^(GET|HEAD)$/i.test(method);
+    if (writing) this.#activeWrites++;
+    try {
     const limit = /^(GET|HEAD)$/i.test(method) ? READ_TIMEOUT_MS : DEFAULT_TIMEOUT_MS;
     timeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.min(timeoutMs, limit) : limit;
-    return withRequestDeadline(effectiveSignal => this.#fetchResponse(path,
+    return await withRequestDeadline(effectiveSignal => this.#fetchResponse(path,
       { method, body, credentialId, signal: effectiveSignal, skipAuth, cache }),
     { signal, timeoutMs, label: `${method} ${path.split('?')[0]}` });
+    } finally { if (writing) this.#activeWrites--; }
   }
 
   async #fetchResponse(path, { method, body, credentialId, signal, skipAuth, cache }) {

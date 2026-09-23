@@ -71,6 +71,7 @@ export class Reservations {
   let next=active?.status==='preempting'?active:s.items.find(r=>r.enabled&&r.status==='pending'&&r.preempt&&r.mode==='time'&&r.at<=now&&(!active||active.mode==='after'||r.at>active.at));
   if(!next&&!active)next=s.items.find(r=>r.enabled&&r.status==='pending'&&(r.mode==='after'||r.at<=now));
   if(!next){await this.write(s);return;}
+  if(next.preempt&&await this.io.trainingBusy?.()){try{await this.io.preemptTraining(next.name);next.message='正在停止培养并核对在途请求；待核对结果未解决前不会启动预约';}catch(e){next.message='培养交接待处理：'+e.message;}if(await this.io.trainingBusy()){await this.write(s);return;}}
   const jobsBusy=await this.io.jobsBusy();if(jobsBusy){next.message='等待独立作业或仓库采集结束';await this.write(s);return;}
   if(running){
    if(!next.preempt){next.message='等待全部工作组及共生页面结束';await this.write(s);return;}

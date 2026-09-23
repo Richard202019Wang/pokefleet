@@ -225,3 +225,15 @@ test('unknown activation is observed without a duplicate login and resumes when 
 test('permanent authorization denial pauses rather than endlessly retrying or skipping accounts',async()=>{
  const f=fixture({1:[mon(1)]});watchdog(f);f.deps.api.sessionStatus=async()=>{throw Object.assign(Error('forbidden'),{status:403});};const j=await run(f,selection,{...goal,unattended:true});assert.equal(j.state,'paused');assert.equal(j.recovery,null);assert.equal(j.accountIndex,0);assert.equal(writes(f).length,0);
 });
+
+// 0.3.44: reservation handoff never resumes an interrupted training plan.
+test('reservation preempts unattended retry and records handoff without further debit',async()=>{
+ const f=fixture({1:[mon(1)]}),w=watchdog(f);f.deps.api.powerUpPreview=async()=>{throw Object.assign(Error('preview unavailable'),{status:503});};
+ await run(f,{...selection,perAccount:1},{...goal,unattended:true});assert.equal((await f.runner.status()).state,'waiting');await f.runner.preempt('定时任务');const j=await f.runner.status();assert.equal(j.preempted.by,'定时任务');assert.equal(j.stopRequested,true);assert.equal(j.recovery,null);assert.equal(await f.runner.busy(),false);await f.runner.tick();assert.deepEqual(writes(f).map(c=>c[0]),['evolve']);f.runner=createTraining(f.deps);await f.runner.recover();await f.runner.tick();assert.deepEqual(writes(f).map(c=>c[0]),['evolve']);
+});
+test('reservation preemption retains uncertain debit as busy and never replays it',async()=>{
+ const f=fixture({1:[mon(1)]});f.uncertain();await run(f,{...selection,perAccount:1},{...goal,unattended:true});await f.runner.preempt('定时任务');assert.equal(await f.runner.busy(),true);assert.ok((await f.runner.status()).pending);await f.runner.preempt('定时任务');assert.equal(writes(f).length,1);
+});
+test('reservation during in-flight evolution finishes readback, records preemption and skips power/TMs',async()=>{
+ const f=fixture({1:[mon(1)]});const evolve=f.deps.api.evolvePokemon;f.deps.api.evolvePokemon=async(...args)=>{const r=await evolve(...args);await f.runner.preempt('抢断');return r;};await run(f,{...selection,perAccount:1},goal);const j=await f.runner.status();assert.equal(j.preempted.by,'抢断');assert.equal(j.pending,null);assert.equal(await f.runner.busy(),false);assert.deepEqual(writes(f).map(c=>c[0]),['evolve']);assert.ok(j.log.some(e=>e.text.includes('被预约')));
+});
