@@ -2,7 +2,7 @@
 
 A local desktop application for LPM account rotation and Pokémon inventory management, with this release packaged for macOS Apple Silicon and Windows x64. Built with Electron, with a shared business core in `extension/`.
 
-**Current source version: Desktop 0.3.47 / Core 1.13.45.** See [0.3.47 release notes](RELEASE-NOTES-0.3.47.md) for multiple Max-output attributes with custom priority, saved ordering, and shared-family allocation fixes. Prior disconnect, reservation and search improvements are retained.
+**Current source version: Desktop 0.3.48 / Core 1.13.46.** See [0.3.48 release notes](RELEASE-NOTES-0.3.48.md) for independent candy allocation, stronger replacement candidates, explicit all-candy fallback destinations and per-account diagnostics. Prior disconnect, reservation and search improvements are retained.
 
 ## Features
 

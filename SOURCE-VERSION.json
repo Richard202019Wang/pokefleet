@@ -1,17 +1,17 @@
 {
-  "desktop": "0.3.47",
-  "core": "1.13.45",
-  "baseline": "Desktop 0.3.46",
+  "desktop": "0.3.48",
+  "core": "1.13.46",
+  "baseline": "Desktop 0.3.47",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
     "macOS Apple Silicon DMG"
   ],
   "tests": {
-    "core_regression": "62 files passed via desktop/scripts/test-core.mjs",
-    "new_multi_type_cases": 9,
-    "focused_regression_cases": 57,
-    "electron_multi_type_ui": "Multi-select/reorder/remove, training preset reload, rotation scheme reload, persisted execution order; simulated LPM",
+    "core_regression": "63 files passed via desktop/scripts/test-core.mjs",
+    "new_candy_cases": 12,
+    "focused_regression_cases": 69,
+    "electron_smart_candy_ui": "Ordered attributes and presets; stronger candidate setting; 500 ordinary + 11 XL fully converted; default fallback and detailed diagnostics; simulated LPM",
     "native_installation": "not performed",
     "real_account_debits": "not performed"
   },
@@ -29,8 +29,8 @@
   },
   "packaging": {
     "source_core_files_verified": 217,
-    "asar_sha256": "706c9175735a460d3cdc5364bdc1b18f81aacb3e0894e78e95f8bc77cf92c872",
-    "asar_header_sha256": "94d9afa4095eae116dbcaeb568f5f6b9c52e484c571e2b546d521ce8de57888e",
+    "asar_sha256": "e6b21335a04e0ed259a0a164f2e1bb339e9e534a8b4a6913393ed24af7219746",
+    "asar_header_sha256": "2942fcb7853676294b05a53da4f6038ab286586f6d0fbb2c0147df198b12a861",
     "windows_payload_files_verified": 72,
     "mac_bundle_entries_verified": 279
   }

@@ -5,7 +5,7 @@ export function smartCandyControls(host,{prefix='smart',onChange=()=>{},includeA
  const hint=document.createElement('p');hint.className='muted';hint.textContent='从实际持有的极巨化 / 超极巨化精灵及其进化形态中选择。先补目标家族缺口，再按设置储备。普通糖果和 XL 分开分配。';root.append(hint);
  const grid=document.createElement('div');grid.className='training-grid candy-topline';root.append(grid);
  function add(key,label,options,value){const l=document.createElement('label');l.className='training-field';const text=document.createElement('span');text.textContent=label;l.append(text);const n=document.createElement(Array.isArray(options)?'select':'input');n.id=prefix+'-'+key;n.name=prefix+'-'+key;
-  if(Array.isArray(options))for(const[v,t]of options)n.append(new Option(t,v));else {n.type=options==='bool'?'checkbox':'number';if(n.type==='number'){n.min=0;n.max=1000000;n.step=1;}}
+  if(Array.isArray(options))for(const[v,t]of options)n.append(new Option(t,v));else {n.type=options==='bool'?'checkbox':options==='text'?'text':'number';if(n.type==='number'){n.min=0;n.max=1000000;n.step=1;}}
   n.type==='checkbox'?n.checked=!!value:n.value=value;l.append(n);grid.append(l);controls[key]=n;n.addEventListener('change',onChange);return n;
  }
  add('type','输出属性',[['auto','自动补齐各属性主力'],['custom','自选多个属性 · 按我的顺序'],...Object.entries(MAX_TYPES).map(([k,v])=>[k,'只选'+v+'系'])],'auto');
@@ -34,7 +34,10 @@ export function smartCandyControls(host,{prefix='smart',onChange=()=>{},includeA
  add('nonShiny','只选非闪光','bool',false);add('targetLevel','规划到多少级','number',40);controls.targetLevel.min=1;controls.targetLevel.max=50;
  add('quantity','每属性规划主力数量','number',1);controls.quantity.min=1;controls.quantity.max=3;
  add('minPercent','最低输出参考比例 %','number',75);controls.minPercent.max=100;
- add('overflow','所选目标补足后，剩余存给第一优先家族','bool',true);
+ add('preferStronger','发现更强合格候选时，替换已达标主力','bool',true);
+ add('overflow','指定数量 / 保留模式：补足后也将余量转给兜底','bool',true);
+ const fallback=add('fallbackSpecies','清糖兜底编号（按顺序；留空使用默认名单）','text','');fallback.placeholder='例如 94, 890, 888, 889';
+ const fallbackHint=document.createElement('p');fallbackHint.className='muted';fallbackHint.style.gridColumn='1 / -1';fallbackHint.textContent='全部用掉：先逐属性补缺口，再将剩余转给兜底。留空默认 无极汰那 #890 → 苍响 #888 → 藏玛然特 #889；填写后仅按你的名单。兜底只转糖，不受属性、极巨化类型或非闪光筛选限制，不会培养兜底对象。前者不在背包或被明确拒绝时顺位；全部不可用则报告剩余数量。';grid.append(fallbackHint);
  if(allowTraining){add('execution','账号处理方式',[['rotation','逐个轮换账号'],['online','仅处理已在线账号']],'rotation');add('unattended','读取失败后自动恢复','bool',true);}
  if(allowTraining)add('continueTraining','转换后继续进化、强化和匹配输出属性的 Fast 技能','bool',false);
  if(includeAmounts)for(const[type,label]of [['regular','普通彩糖'],['xl','彩糖 XL']]){
@@ -46,5 +49,5 @@ export function smartCandyControls(host,{prefix='smart',onChange=()=>{},includeA
  function syncAmounts(){if(!includeAmounts)return;for(const t of ['regular','xl']){const on=controls[t+'Enabled'].checked,mode=controls[t+'Mode'].value;controls[t+'Mode'].disabled=!on;controls[t+'Amount'].disabled=!on||mode!=='fixed';controls[t+'Reserve'].disabled=!on||mode==='all';}}
  const refresh=()=>{syncAmounts();refreshTypes();};root.addEventListener('change',syncAmounts);refresh();
  const read=()=>Object.fromEntries(Object.entries(controls).map(([k,n])=>[k,k==='types'?readTypes():n.type==='checkbox'?n.checked:n.type==='number'?Number(n.value):n.value]));
- return {root,read,refresh,set:v=>{typesInput.value=JSON.stringify(Array.isArray(v?.types)?v.types:[]);for(const[k,n]of Object.entries(controls))if(k!=='types'&&v?.[k]!=null)n.type==='checkbox'?n.checked=!!v[k]:n.value=v[k];refresh();},config:()=>{const v=read();return {enabled:true,strategy:'smart',smart:v,...Object.fromEntries(['regular','xl'].map(t=>[t,{enabled:!!v[t+'Enabled'],mode:v[t+'Mode'],amount:v[t+'Amount'],reserve:v[t+'Reserve'],accountCap:1000000,budget:1000000}]))};}};
+ return {root,read,refresh,set:v=>{controls.fallbackSpecies.value=Array.isArray(v?.fallbackSpecies)?v.fallbackSpecies.join(', '):v?.fallbackSpecies||'';controls.preferStronger.checked=v?.preferStronger!==false;typesInput.value=JSON.stringify(Array.isArray(v?.types)?v.types:[]);for(const[k,n]of Object.entries(controls))if(k!=='types'&&v?.[k]!=null)n.type==='checkbox'?n.checked=!!v[k]:n.value=v[k];refresh();},config:()=>{const v=read();return {enabled:true,strategy:'smart',smart:v,...Object.fromEntries(['regular','xl'].map(t=>[t,{enabled:!!v[t+'Enabled'],mode:v[t+'Mode'],amount:v[t+'Amount'],reserve:v[t+'Reserve'],accountCap:1000000,budget:1000000}]))};}};
 }

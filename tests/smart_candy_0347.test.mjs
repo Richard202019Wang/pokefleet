@@ -42,10 +42,10 @@ test('XL independently obeys same priority and existing family balance is consum
  const q=run(['fire','water','flying'],{inventory:{candy:[{family_id:10,candy:25,xl_candy:0},{family_id:20,candy:0,xl_candy:0}]}});
  assert.deepEqual(q.actions.map(a=>[a.familyId,a.count]),[[20,20],[10,10]]);
 });
-test('overflow waits until all selected gaps are filled then returns to first priority',()=>{
- const p=run(['water','fire'],{config:{type:'custom',types:['water','fire'],minPercent:0,overflow:true},amounts:{regular:100,xl:0}});
- assert.deepEqual(p.actions.map(a=>[a.familyId,a.count]),[[20,80],[10,20]]);
- assert.match(p.actions[0].reason,/未来储备 60/);
+test('overflow waits until all selected gaps are filled then uses explicit fallback',()=>{
+ const p=run(['water','fire'],{config:{type:'custom',types:['water','fire'],minPercent:0,overflow:true,fallbackSpecies:[2]},amounts:{regular:100,xl:0}});
+ assert.deepEqual(p.actions.map(a=>[a.familyId,a.count]),[[20,20],[10,20],[20,60]]);
+ assert.match(p.actions[2].reason,/剩余 60/);
 });
 test('missing first attribute skips forward and unselected types consume nothing',()=>{
  const p=run(['ice','water']);assert.deepEqual(p.actions.map(a=>a.familyId),[20]);assert.match(p.skipped[0],/冰系/);

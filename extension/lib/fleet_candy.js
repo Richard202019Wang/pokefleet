@@ -173,9 +173,9 @@ export function createBatchCandy({ api, storage, saveItems = async () => {}, sav
       const {catalog,reference}=journal.smartData??=await loadSmartData();
       const rows=snapshot.pokemon.filter(r=>!cfg.excluded.includes(r.speciesId)&&(!cfg.minIv||r.iv>=cfg.minIv));
       const amounts=Object.fromEntries(['regular','xl'].map((type,i)=>[type,candyAmount(Number(snapshot.items[1301+i]||0),cfg[type],cfg[type].budget)]));
-      const plan=planSmartCandy({catalog,reference,rows,inventory,config:{...cfg.smart,excluded:cfg.excluded},amounts});
+      const plan=planSmartCandy({catalog,reference,rows,fallbackRows:snapshot.pokemon.filter(r=>!cfg.excluded.includes(r.speciesId)),inventory,config:{...cfg.smart,excluded:cfg.excluded,clearTypes:['regular','xl'].filter(t=>cfg[t].enabled&&cfg[t].mode==='all')},amounts,limits:cfg});
       if(!plan.actions.length)return skip(plan.skipped.join('；')||'没有符合极巨输出规则的糖果缺口 / 候选');
-      entry={batchKey,selected:{name:'智能极巨主力',reason:reference.version},smartPlan:plan.actions,actions:[],done:false};
+      entry={batchKey,selected:{name:'智能极巨主力',reason:reference.version},smartPlan:plan.actions,diagnostics:plan.diagnostics,skipped:plan.skipped,actions:[],done:false};
     }
     if(!smart&&!selected)return skip('当前仓库没有符合名单/排除/IV/权重规则的种类');
     if(!smart&&!snapshot.pokemon.some(p=>p.speciesId===selected.speciesId))return skip('之前选中的种类已不在当前仓库，不改选后继续扣糖');
@@ -239,12 +239,13 @@ export function createBatchCandy({ api, storage, saveItems = async () => {}, sav
         } catch { action.refreshPending = true; }
         await onSuccess(Number(cid)).catch(() => {});
       }
-      // Rejection or uncertainty ends this account, including any second Candy type.
+      // Only a definitive rejection may advance an explicit fallback list.
+      if(action.state==='rejected'&&!entry.servicePause&&operation.reserve){const nextIndex=(operation.fallbackIndex||0)+1,next=operation.fallbacks?.[nextIndex];if(next){action.supersededFallback=true;operations.splice(operationIndex+1,0,{...operation,...next,fallbackIndex:nextIndex,reason:'清糖兜底 · 前序被明确拒绝，继续 '+next.name});await persist();continue;}}
       if (action.state !== 'success') break;
     }
     entry.done = true;
     entry.state = entry.actions.some(a => ['unknown', 'submitting'].includes(a.state)) ? 'unknown'
-      : entry.actions.some(a => a.state === 'rejected') ? 'rejected'
+      : entry.actions.some(a => a.state === 'rejected'&&!a.supersededFallback) ? 'rejected'
         : entry.actions.some(a => a.state === 'success') ? 'success'
           : entry.actions.some(a => a.state === 'preview') ? 'preview' : 'skipped';
     await persist(); return entry;

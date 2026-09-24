@@ -12,7 +12,7 @@ export function normalizeTrainingGoals(inputs,selection,common,catalog,maxGoals=
     if(!['any','either','dynamax','gigantamax'].includes(maxType))throw Error('极巨化类型无效');
     if(!catalog.pokemon?.[s.speciesId]||o.evolve==='target'&&!catalog.pokemon?.[o.targetDex])throw Error('目标精灵不在当前资料中');
     if(o.evolve==='target'&&s.speciesId!==o.targetDex&&!evolutionTargets(catalog,{speciesId:s.speciesId,form:s.form||0}).some(t=>t.dex===o.targetDex&&(!o.targetForm||t.form===o.targetForm)))throw Error('目标进化阶段不在所选精灵的进化链上');
-    return {id:'goal-'+(i+1),selection:s,options:o,maxType,quantity:s.perAccount};
+    return {id:'goal-'+(i+1),selection:s,options:o,maxType,quantity:s.perAccount,...Array.isArray(g.candidateKeys)?{candidateKeys:[...new Set(g.candidateKeys.map(String))]}:{}};
   });
   if(result.reduce((n,g)=>n+g.quantity,0)>100)throw Error('每账号目标数量合计最多 100 只');
   return result;
@@ -26,9 +26,10 @@ export function goalReached(catalog,row,goal,playerLevel){
   const level=requestedGoalLevel(catalog,goal.options,playerLevel);
   return maxTypeMatches(row,goal.maxType)&&trainingGoalReached(catalog,row,{...goal.options,...level===null?{}:{power:'level',targetLevel:level}},playerLevel);
 }
-export function goalCandidates(catalog,rows,goal){
+export function goalCandidates(catalog,rows,goal,history=[]){
   const s=goal.selection,excluded=new Set(s.excludedKeys);
-  const list=selectTrainingPokemon(rows,{...s,policy:'all',preferAdvanced:true,catalog,goal:goal.options,includeFinal:true}).chosen.filter(r=>!excluded.has(r.key)&&maxTypeMatches(r,goal.maxType));
+  const pinned=goal.candidateKeys&&new Set([...goal.candidateKeys,...history.filter(r=>r.goalId===goal.id).flatMap(r=>[r.current?.key,...(r.aliases||[])])]);
+  const list=selectTrainingPokemon(rows,{...s,policy:'all',preferAdvanced:true,catalog,goal:goal.options,includeFinal:true}).chosen.filter(r=>!excluded.has(r.key)&&(!pinned||pinned.has(r.key))&&maxTypeMatches(r,goal.maxType));
   if(!s.preferAdvanced){const value=(r,k)=>Number.isFinite(r[k])?r[k]:-1,key=s.policy==='cp'?'cp':s.policy==='iv'?'iv':'attackIv';list.sort((a,b)=>value(b,key)-value(a,key)||value(b,'cp')-value(a,'cp')||a.key.localeCompare(b.key));}
   return list;
 }
@@ -36,7 +37,7 @@ export function goalSlots(catalog,goals,playerLevel){
   return goals.flatMap(g=>Array.from({length:g.quantity},(_,i)=>({id:g.id+':'+(i+1),goal:g,ordinal:i+1}))).sort((a,b)=>(requestedGoalLevel(catalog,b.goal.options,playerLevel)||0)-(requestedGoalLevel(catalog,a.goal.options,playerLevel)||0)||Number(b.goal.maxType!=='any'&&b.goal.maxType!=='either')-Number(a.goal.maxType!=='any'&&a.goal.maxType!=='either')||a.goal.id.localeCompare(b.goal.id)||a.ordinal-b.ordinal);
 }
 export function allocateGoalSlots(catalog,rows,goals,playerLevel,history=[]){
-  const slots=goalSlots(catalog,goals,playerLevel),byKey=new Map(rows.map(r=>[r.key,r])),used=new Set(),lists=new Map(goals.map(g=>[g.id,goalCandidates(catalog,rows,g)]));
+  const slots=goalSlots(catalog,goals,playerLevel),byKey=new Map(rows.map(r=>[r.key,r])),used=new Set(),lists=new Map(goals.map(g=>[g.id,goalCandidates(catalog,rows,g,history)]));
   // A partially trained specimen occupies one slot. Never train excess copies
   // simply because its final level or random TM target was unaffordable.
   for(const slot of slots){

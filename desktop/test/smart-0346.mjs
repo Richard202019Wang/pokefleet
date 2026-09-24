@@ -10,13 +10,13 @@ try{
  await page.reload();await page.waitForFunction(()=>document.querySelector('#view-main')?.hidden===false);
  await page.locator('.desktop-navigation [data-open="training"]').click();await page.waitForURL('**/dashboard.html#training');
  await page.locator('[name=trainingAccountSearch]').fill('CID 1');await page.getByRole('button',{name:'只选此号',exact:true}).click();await page.waitForFunction(()=>!!document.querySelector('[name=power]'));
- await page.locator('[name=trainingWorkMode]').selectOption('smart');await page.locator('[name=trainingSmart-type]').selectOption('ground');await page.locator('[name=trainingSmart-regularMode]').selectOption('all');
+ await page.locator('[name=trainingWorkMode]').selectOption('smart');await page.locator('[name=trainingSmart-type]').selectOption('ground');await page.locator('[name=trainingSmart-regularMode]').selectOption('all');await page.locator('#trainingSmart-fallbackSpecies').fill('111');
  await page.locator('[name=trainingPresetName]').fill('自动清包测试');await page.getByRole('button',{name:'保存当前培养设置',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[name=trainingPresetSelect]')?.options.length===2);
  await page.locator('[name=trainingSmart-type]').selectOption('fire');await page.getByRole('button',{name:'载入设置',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[name=trainingSmart-type]')?.value==='ground');assert.equal(await page.locator('[name=trainingWorkMode]').inputValue(),'smart');
  await page.locator('#trainingSmart-type').scrollIntoViewIfNeeded();await page.screenshot({path:path.join(qa,'smart-settings.png')});await page.locator('#trainingSmart-regularMode').scrollIntoViewIfNeeded();await page.screenshot({path:path.join(qa,'smart-amounts.png')});
  await page.getByRole('button',{name:'开始轮换智能分配',exact:true}).click();
  let j;for(let n=0;n<100;n++){j=await page.evaluate(async()=>(await chrome.runtime.sendMessage({cmd:'trainingStatus'})).data);if(['done','review','paused'].includes(j?.state))break;await new Promise(r=>setTimeout(r,250));}
- assert.equal(j.state,'done',j.message);assert.equal(j.rows.filter(r=>r.smartDone).length,1,JSON.stringify(j.rows));assert.equal(j.rows[0].smartAction.count,500);assert.equal(j.rows[0].confirmedSpent.items[1301],500);
+ assert.equal(j.state,'done',j.message);assert.equal(j.rows.filter(r=>r.smartDone).length,2,JSON.stringify(j.rows));assert.equal(j.rows.reduce((n,r)=>n+(r.confirmedSpent?.items?.[1301]||0),0),500);
  await page.screenshot({path:path.join(qa,'smart-result.png')});await page.reload();await page.waitForFunction(()=>document.querySelector('[name=trainingPresetSelect]')?.options.length===2);
  assert.equal(errors.length,0,errors.join('\n'));console.log('Smart UI PASS: account lookup, save/load after reload, 500 candy converted once, no cultivation.');
 }catch(e){if(app){const p=(await app.windows()).find(p=>p.url().includes('dashboard.html'));await p?.screenshot({path:path.join(qa,'failed.png')}).catch(()=>{});}throw e;}

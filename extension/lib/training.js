@@ -213,20 +213,21 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
         const amounts=Object.fromEntries(['regular','xl'].map((type,i)=>[type,candyAmount(Number(data.snapshot.items[1301+i]||0),job.smart[type],job.smart[type].budget)]));
         // Budget is reserved by persisted rows, including uncertain submissions.
         for(const [type,itemId]of [['regular',1301],['xl',1302]])amounts[type]=Math.min(amounts[type],Math.max(0,job.smart[type].budget-job.rows.filter(r=>r.smartAction?.itemId===itemId).reduce((n,r)=>n+r.smartAction.count,0)));
-        const plan=planSmartCandy({catalog:job.catalog,reference:job.maxReference,rows:data.snapshot.pokemon,inventory:data.inventory,config:job.smart.smart,amounts});
-        const goals=plan.candidates.map(c=>({selection:{...job.selection,speciesId:c.mon.speciesId,form:c.mon.form,policy:'attack',perAccount:1,nonShinyOnly:job.smart.smart.nonShiny,maxOnly:true,preferAdvanced:true},quantity:1,maxType:c.kind,options:{...job.options,evolve:'target',targetDex:c.target.dex,targetForm:c.target.form,power:'level',targetLevel:job.smart.smart.targetLevel,partial:true,useRareCandy:false,useRareXL:false,allowCandy:true,allowXL:true,fastTargets:c.fastTargets,chargedTargets:[],secondTargets:[],secondUnlockedOnly:true}}));
-        const grouped=new Map();for(const g of goals){const k=JSON.stringify([g.selection.speciesId,g.selection.form,g.options.targetDex,g.options.targetForm,g.maxType,g.options.fastTargets]);if(grouped.has(k))grouped.get(k).selection.perAccount++;else grouped.set(k,g);}
-        job.smartAccounts[cid]={prepared:true,referenceVersion:plan.referenceVersion,typeOrder:plan.typeOrder,actions:plan.actions,goals:[...grouped.values()],skipped:plan.skipped};
-        for(const a of plan.actions){const mon=data.snapshot.pokemon.find(r=>r.speciesId===a.speciesId&&r.familyId===a.familyId&&(r.dynamax===1||r.gigantamax===1)&&(!job.smart.smart.nonShiny||r.shiny===0));if(!mon)continue;
-          job.rows.push({key:mon.key,credentialId:cid,instanceId:mon.instanceId,name:a.name,original:mon,smartAction:a,smartDone:false,state:'queued',spent:emptyCost(),used:{fast:0,charged:0},evolved:0,goalSelection:{maxOnly:true,nonShinyOnly:job.smart.smart.nonShiny}});
+        const plan=planSmartCandy({catalog:job.catalog,reference:job.maxReference,rows:data.snapshot.pokemon,inventory:data.inventory,config:{...job.smart.smart,clearTypes:['regular','xl'].filter(t=>job.smart[t].enabled&&job.smart[t].mode==='all')},amounts,limits:job.smart});
+        const goals=plan.candidates.map(c=>({candidateKeys:[c.mon.key],selection:{...job.selection,speciesId:c.mon.speciesId,form:c.mon.form,policy:'attack',perAccount:1,nonShinyOnly:job.smart.smart.nonShiny,maxOnly:true,preferAdvanced:true},quantity:1,maxType:c.kind,options:{...job.options,evolve:'target',targetDex:c.target.dex,targetForm:c.target.form,power:'level',targetLevel:job.smart.smart.targetLevel,partial:true,useRareCandy:false,useRareXL:false,allowCandy:true,allowXL:true,fastTargets:c.fastTargets,chargedTargets:[],secondTargets:[],secondUnlockedOnly:true}}));
+        const grouped=new Map();for(const g of goals){const k=JSON.stringify([g.selection.speciesId,g.selection.form,g.options.targetDex,g.options.targetForm,g.maxType,g.options.fastTargets]);if(grouped.has(k)){grouped.get(k).selection.perAccount++;grouped.get(k).candidateKeys.push(...g.candidateKeys);}else grouped.set(k,g);}
+        job.smartAccounts[cid]={prepared:true,referenceVersion:plan.referenceVersion,typeOrder:plan.typeOrder,actions:plan.actions,goals:[...grouped.values()],skipped:plan.skipped,diagnostics:plan.diagnostics};
+        for(const a of plan.actions){const mon=data.snapshot.pokemon.find(r=>r.speciesId===a.speciesId&&r.familyId===a.familyId&&(!a.instanceId||r.instanceId===a.instanceId)&&(a.reserve||(r.dynamax===1||r.gigantamax===1)&&(!job.smart.smart.nonShiny||r.shiny===0)));if(!mon)continue;
+          job.rows.push({key:mon.key+':candy:'+crypto.randomUUID(),credentialId:cid,instanceId:mon.instanceId,name:a.name,original:mon,smartAction:a,smartDone:false,state:'queued',spent:emptyCost(),used:{fast:0,charged:0},evolved:0,goalSelection:{maxOnly:!a.reserve,nonShinyOnly:!a.reserve&&job.smart.smart.nonShiny}});
         }
         log(job,`CID ${cid}：智能分配 ${plan.actions.reduce((n,a)=>n+a.count,0)} 个彩色糖果，共 ${plan.actions.length} 项；属性顺序 ${plan.priorityLabel}；资料 ${plan.referenceVersion}${plan.skipped.length?'；'+plan.skipped.join('；'):''}`);
+        for(const t of ['regular','xl']){const ds=plan.diagnostics.allocations.filter(a=>a.type===t);log(job,`CID ${cid} · ${t==='xl'?'XL':'普通'}分配：`+(ds.map(a=>`${a.name}：已有 ${a.owned??'?'}，需 ${a.need}，缺 ${a.gap??'?'}，分配 ${a.count}（${a.reason}）`).join('；')||'无培养候选')+`；未分配 ${plan.diagnostics.remaining[t]}`);}
         await save(job);if(job.index<job.rows.length)return true;
       }
       if(job.smart.smart.continueTraining&&job.smartAccounts[cid].goals.length){
         job.goals=normalizeTrainingGoals(job.smartAccounts[cid].goals,job.selection,job.options,job.catalog,60);
         if(await nextGoalCandidate(job,cid))return true;
-      }else{const saved=job.smartAccounts[cid];job.accountResults.push({credentialId:cid,completed:job.rows.filter(r=>r.credentialId===cid&&r.smartDone).length,reason:saved.actions.length?'糖果分配已结束，具体数量与去向见本次记录':'无合适候选或无需补糖；'+saved.skipped.join('；')});job.accountIndex++;await save(job);}
+      }else{const saved=job.smartAccounts[cid];job.accountResults.push({credentialId:cid,completed:job.rows.filter(r=>r.credentialId===cid&&r.smartDone).length,outcome:job.rows.some(r=>r.credentialId===cid&&r.state!=='done')||Object.values(saved.diagnostics?.remaining||{}).some(n=>n>0)||['regular','xl'].some(t=>job.smart[t].enabled&&job.smart[t].mode==='all'&&saved.diagnostics?.stockAfterPlan?.[t]>0)?'partial':'done',reason:'糖果分配已结束；'+(saved.skipped.join('；')||'具体数量与去向见分配明细')});job.accountIndex++;await save(job);}
       }catch(e){if(recoverable(e)||[401,403].includes(Number(e.status))||e.code==='TRAINING_SESSION_REVIEW')throw e;job.accountResults.push({credentialId:cid,completed:0,outcome:'skipped',reason:e.message});log(job,`CID ${cid}：智能分配跳过：${e.message}`);job.accountIndex++;await save(job);}
     }
     return false;
@@ -412,9 +413,17 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
       if(changed||explicitReject)break;
     }
     if(changed){recordConfirmed(job,row,action,before,current);job.pending=null;await save(job);return {current};}
-    if(explicitReject){job.pending=null;row.lastRejected=true;await save(job);throw Error(`LPM 未执行本步：${response?.status||error.message}。已停止此精灵的培养`);}
+    if(explicitReject){job.pending=null;row.lastRejected=true;row.fallbackRejectionAllowed=![401,403,429].includes(Number(error?.status));await save(job);throw Error(`LPM 未执行本步：${response?.status||error.message}。已停止此精灵的培养`);}
     const reason=intent.readError||intent.error||'服务端结果与库存尚未一致';
     if(!await retryLater(job,Error(reason),'verify')){job.state='review';log(job,`请求结果待核对：${reason}。本次请求不会重发`);await save(job);}
+  }
+  async function advanceCandyFallback(job,row,reason){
+    const a=row.smartAction;if(job.pending||row.smartDone||!a?.reserve)return false;
+    const index=(a.fallbackIndex||0)+1,next=a.fallbacks?.[index];if(!next)return false;
+    log(job,`清糖兜底 ${a.name} 不可用：${reason}；继续 ${next.name}`,row,'warning');
+    Object.assign(a,next,{fallbackIndex:index,reason:`清糖兜底 · ${next.name} · 前序对象不可用，顺位接收 ${a.count} 个`});
+    row.instanceId=next.instanceId;row.name=next.name;row.original={...row.original,key:next.key,instanceId:next.instanceId,speciesId:next.speciesId,familyId:next.familyId,name:next.name};row.current=null;row.resources=null;row.lastRejected=false;
+    await save(job);return true;
   }
   async function executeRow(job,row){
     const cat=job.catalog,options=row.planOptions||job.options;let confirmed=null;
@@ -422,12 +431,12 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
       while(!stopRequested&&job.state==='running'){
         if(await read(STOP_KEY)===job.id){stopRequested=true;break;}
         if(!await lock.renewOperation(TRAINING_OWNER))throw Error('培养操作锁已变化，已停止');
-        const {current}=confirmed??await readback(job,row),resources=row.resources;confirmed=null;
+        let current;try{({current}=confirmed??await readback(job,row));}catch(e){if(e.code==='TRAINING_MISSING'&&await advanceCandyFallback(job,row,e.message))continue;throw e;}const resources=row.resources;confirmed=null;
         if(row.smartAction){
           if(row.smartDone){await finishRow(job,row,'done',`${row.smartAction.itemId===1302?'XL':'普通'}彩糖 ${row.smartAction.count} → ${row.smartAction.name}；${row.smartAction.reason}`);return;}
           const a=row.smartAction,type=a.itemId===1302?'xl':'regular',limit=job.smart[type];
           if(current.familyId!==a.familyId||!(resources.items[a.itemId]>=a.count)||(limit.mode!=='all'&&resources.items[a.itemId]-a.count<limit.reserve))throw Error('糖果余额或家族已变化，跳过此项，不重复补发');
-          confirmed=await submit(job,row,{kind:'candy',resource:type==='xl'?'xl':'candy',itemId:a.itemId,count:a.count,cost:{...emptyCost(),items:{[a.itemId]:a.count}}},current);continue;
+          try{row.lastRejected=false;confirmed=await submit(job,row,{kind:'candy',resource:type==='xl'?'xl':'candy',itemId:a.itemId,count:a.count,cost:{...emptyCost(),items:{[a.itemId]:a.count}}},current);}catch(e){if(row.lastRejected&&row.fallbackRejectionAllowed&&await advanceCandyFallback(job,row,e.message))continue;throw e;}continue;
         }
         if(row.deferred){
           if(row.sequential){const planned=planPokemon(cat,current,resources,{...options,power:'keep',fastTargets:[],chargedTargets:[],secondTargets:[]});Object.assign(row,planned,{key:row.key,options:{...options,secondTargets:options.secondUnlockedOnly&&!Number(current.moveCharged2)?[]:options.secondTargets},deferred:false,verified:true,powerPlanned:false,fingerprint:fingerprint(current)});await save(job);}

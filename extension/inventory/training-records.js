@@ -8,12 +8,12 @@ const rowNames={done:'成功',partial:'部分完成',failed:'失败',skipped:'�
 const time=value=>value?new Date(value).toLocaleString():'—';
 const resources=c=>`星尘 ${Number(c?.dust||0).toLocaleString()} · 糖果 ${c?.candy||0} · XL ${c?.xl||0}${Object.entries(c?.items||{}).map(([id,n])=>` · ${{1301:'普通彩糖',1302:'彩糖 XL'}[id]||'道具 #'+id} ×${n}`).join('')}`;
 export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettings,onRetry}){
-  let job=null,identity=null,filter='all',query='',limit=50,hiddenKeys=new Set(),afterLog=null,expanded=new Set(),logOpen=true,accountsOpen=false,searchTimer=null;
+  let job=null,identity=null,filter='all',query='',limit=50,hiddenKeys=new Set(),afterLog=null,expanded=new Set(),logOpen=true,accountsOpen=false,searchTimer=null,diagnosticLimit=50,smartExpanded=new Set();
   const reportHost=node('section','training-goal-reports'),reportView=createGoalReportView({host:reportHost,getCatalog,onRetry});
   const isLater=e=>!afterLog||(afterLog.sequence==null&&e.sequence!=null)||(afterLog.sequence!=null&&e.sequence!=null?e.sequence>afterLog.sequence:e.at>afterLog.at);
   function render(next){
     const nextId=next?.id??null;
-    if(nextId!==identity){identity=nextId;filter='all';query='';limit=50;hiddenKeys.clear();afterLog=null;expanded.clear();}
+    if(nextId!==identity){identity=nextId;filter='all';query='';limit=50;hiddenKeys.clear();afterLog=null;expanded.clear();smartExpanded.clear();diagnosticLimit=50;}
     job=next;draw();
   }
   function draw(){
@@ -28,7 +28,7 @@ export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettin
     const total=Object.values(counts).reduce((a,b)=>a+b,0),running=rows.find(r=>r.state==='running')||rows[job.index];
     const overview=node('section','training-record-overview');
     const heading=node('div','training-record-top');heading.append(node('strong','',stateNames[job.state]||job.state),node('span','muted',`开始 ${time(job.createdAt)}${job.finishedAt&&['done','closed'].includes(job.state)?' · 结束 '+time(job.finishedAt):''}`));overview.append(heading);
-    if(job.selection){overview.append(node('p','muted',`账号 ${job.accountIndex||0} / ${job.selection.accountIds.length} 已处理 · 跳过账号 ${(job.accountResults||[]).filter(a=>a.outcome==='skipped').length} 个 · ${job.smart?'智能分配 · 规划每属性 '+job.smart.smart.quantity+' 只':'每号'} ${job.smart?'':job.selection.policy==='all'?'全部匹配精灵':job.selection.perAccount+' 只'} · ${job.selection.nonShinyOnly?'仅非闪光 · ':''}${job.selection.maxOnly?'仅极巨化 / 超极巨化':''}`));}
+    if(job.selection){overview.append(node('p','muted',`账号 ${job.accountIndex||0} / ${job.selection.accountIds.length} 已处理 · 跳过账号 ${(job.accountResults||[]).filter(a=>a.outcome==='skipped').length} 个 · ${job.smart?'智能分配 · 规划每属性 '+job.smart.smart.quantity+' 只':'每号'} ${job.smart?'':job.selection.policy==='all'?'全部匹配精灵':job.selection.perAccount+' 只'} · ${(job.smart?job.smart.smart.nonShiny:job.selection.nonShinyOnly)?'仅非闪光 · ':''}${job.smart?({either:'极巨化 / 超极巨化',dynamax:'仅极巨化',gigantamax:'仅超极巨化'}[job.smart.smart.maxType]||''):job.selection.maxOnly?'仅极巨化 / 超极巨化':''}`));}
     overview.append(node('p','training-live-step',job.pending?`CID ${running?.credentialId||'?'} · ${running?.name||''} · 请求结果待核对`:active&&running?`正在处理 CID ${running.credentialId} · ${running.name||running.key} · ${running.phase||'读取与计划'}`:job.message||'等待处理'));
     const stats=node('div','training-result-stats');
     for(const [key,label]of [['done','成功'],['partial','部分完成'],['skipped','跳过'],['failed','失败']]){const s=node('div','training-stat');s.dataset.state=key;s.append(node('strong','',counts[key]),node('span','',label));stats.append(s);}overview.append(stats);
@@ -60,6 +60,21 @@ export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettin
     for(const [value,label]of [['all','全部'],['done','成功'],['partial','部分完成'],['skipped','跳过'],['failed','失败']]){const b=button(label,()=>{filter=value;limit=50;draw();});b.dataset.recordFilter=value;b.setAttribute('aria-pressed',String(filter===value));filters.append(b);}
     const search=node('input');search.type='search';search.name='trainingRecordSearch';search.placeholder='搜索账号 CID / 精灵 / ID';search.setAttribute('aria-label','搜索培养记录');search.value=query;search.oninput=()=>{query=search.value;limit=50;clearTimeout(searchTimer);searchTimer=setTimeout(draw,180);};tools.append(filters,search);host.append(tools);
     const q=query.trim().toLowerCase();const matching=rows.filter(r=>!hiddenKeys.has(r.key)&&(filter==='all'||r.state===filter)&&(!q||[r.credentialId,r.name,r.original?.name,r.current?.name,r.instanceId,r.original?.instanceId,r.message].join(' ').toLowerCase().includes(q))).slice().reverse();
+    if(job.smartAccounts){
+      const report=node('section','training-smart-diagnostics');report.append(node('h3','','每账号糖果分配明细'));
+      const accounts=Object.entries(job.smartAccounts).filter(([cid,a])=>a.diagnostics&&(!q||[cid,...a.diagnostics.allocations.map(d=>d.name)].join(' ').toLowerCase().includes(q))).reverse();
+      for(const[cid,a]of accounts.slice(0,diagnosticLimit)){
+        const d=a.diagnostics,card=node('details','training-account-results'),summary=node('summary','',`CID ${cid} · 普通计划 ${a.actions.filter(x=>x.itemId===1301).reduce((n,x)=>n+x.count,0)} / XL 计划 ${a.actions.filter(x=>x.itemId===1302).reduce((n,x)=>n+x.count,0)} · 预计背包剩余 普通 ${d.stockAfterPlan?.regular??d.remaining.regular} / XL ${d.stockAfterPlan?.xl??d.remaining.xl}`),body=node('div');card.dataset.smartAccount=cid;card.append(summary,body);
+        const fill=()=>{body.replaceChildren();body.append(node('p','muted',`这是读取时的分配计划；实际扣除以成功记录为准。背包彩糖：普通 ${d.stock?.regular??'?'} / XL ${d.stock?.xl??'?'}`));
+          body.append(node('p','',`候选过滤：${Object.entries(d.filtered).map(([k,v])=>k+' '+v+' 只').join('；')||'无'}`));
+          for(const t of d.attributes)body.append(node('p','muted',`${({normal:'一般',fire:'火',water:'水',electric:'电',grass:'草',ice:'冰',fighting:'格斗',poison:'毒',ground:'地面',flying:'飞行',psychic:'超能力',bug:'虫',rock:'岩石',ghost:'幽灵',dragon:'龙',dark:'恶',steel:'钢',fairy:'妖精'})[t.type]}系：${t.reason}`));
+          for(const x of d.allocations)body.append(node('p','',`${x.type==='xl'?'XL':'普通'} · ${x.name} · Lv.${x.level} → ${x.targetLevel} · 同族已有 ${x.owned??'未知'}，扣除前序需求后可用 ${x.available??'未知'}；需要 ${x.need}，缺口 ${x.gap??'未知'}，计划分配 ${x.count} · ${x.reason}`));
+          for(const x of d.fallback)body.append(node('p','muted',`${x.type==='xl'?'XL':'普通'}兜底 · ${x.name} #${x.speciesId}：${x.reason}`));
+        };
+        card.open=smartExpanded.has(cid);if(card.open)fill();card.ontoggle=()=>{if(!card.isConnected)return;if(card.open){smartExpanded.add(cid);fill();}else{smartExpanded.delete(cid);body.replaceChildren();}};report.append(card);
+      }
+      if(accounts.length>diagnosticLimit)report.append(button(`再显示 50 个账号明细（共 ${accounts.length} 个）`,()=>{diagnosticLimit+=50;draw();}));host.append(report);
+    }
     const list=node('div','training-record-list');
     for(const r of matching.slice(0,limit)){
       const card=node('details','training-record-row');card.dataset.state=r.state;card.dataset.recordKey=r.key;card.open=expanded.has(r.key);card.ontoggle=()=>{if(card.isConnected){if(card.open)expanded.add(r.key);else expanded.delete(r.key);}};
