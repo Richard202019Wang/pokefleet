@@ -216,11 +216,11 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
         const plan=planSmartCandy({catalog:job.catalog,reference:job.maxReference,rows:data.snapshot.pokemon,inventory:data.inventory,config:job.smart.smart,amounts});
         const goals=plan.candidates.map(c=>({selection:{...job.selection,speciesId:c.mon.speciesId,form:c.mon.form,policy:'attack',perAccount:1,nonShinyOnly:job.smart.smart.nonShiny,maxOnly:true,preferAdvanced:true},quantity:1,maxType:c.kind,options:{...job.options,evolve:'target',targetDex:c.target.dex,targetForm:c.target.form,power:'level',targetLevel:job.smart.smart.targetLevel,partial:true,useRareCandy:false,useRareXL:false,allowCandy:true,allowXL:true,fastTargets:c.fastTargets,chargedTargets:[],secondTargets:[],secondUnlockedOnly:true}}));
         const grouped=new Map();for(const g of goals){const k=JSON.stringify([g.selection.speciesId,g.selection.form,g.options.targetDex,g.options.targetForm,g.maxType,g.options.fastTargets]);if(grouped.has(k))grouped.get(k).selection.perAccount++;else grouped.set(k,g);}
-        job.smartAccounts[cid]={prepared:true,referenceVersion:plan.referenceVersion,actions:plan.actions,goals:[...grouped.values()],skipped:plan.skipped};
+        job.smartAccounts[cid]={prepared:true,referenceVersion:plan.referenceVersion,typeOrder:plan.typeOrder,actions:plan.actions,goals:[...grouped.values()],skipped:plan.skipped};
         for(const a of plan.actions){const mon=data.snapshot.pokemon.find(r=>r.speciesId===a.speciesId&&r.familyId===a.familyId&&(r.dynamax===1||r.gigantamax===1)&&(!job.smart.smart.nonShiny||r.shiny===0));if(!mon)continue;
           job.rows.push({key:mon.key,credentialId:cid,instanceId:mon.instanceId,name:a.name,original:mon,smartAction:a,smartDone:false,state:'queued',spent:emptyCost(),used:{fast:0,charged:0},evolved:0,goalSelection:{maxOnly:true,nonShinyOnly:job.smart.smart.nonShiny}});
         }
-        log(job,`CID ${cid}：智能分配 ${plan.actions.reduce((n,a)=>n+a.count,0)} 个彩色糖果，共 ${plan.actions.length} 项；资料 ${plan.referenceVersion}${plan.skipped.length?'；'+plan.skipped.join('；'):''}`);
+        log(job,`CID ${cid}：智能分配 ${plan.actions.reduce((n,a)=>n+a.count,0)} 个彩色糖果，共 ${plan.actions.length} 项；属性顺序 ${plan.priorityLabel}；资料 ${plan.referenceVersion}${plan.skipped.length?'；'+plan.skipped.join('；'):''}`);
         await save(job);if(job.index<job.rows.length)return true;
       }
       if(job.smart.smart.continueTraining&&job.smartAccounts[cid].goals.length){

@@ -4619,6 +4619,7 @@ function collectCandyCfg() {
 }
 function renderCandyControls() {
   const enabled = $('fleet-candy-enabled').checked;
+  fleetSmartControls?.refresh();
   if(fleetSmartControls)fleetSmartControls.root.hidden=$('fleet-candy-strategy').value!=='smart';
   const preview = $('fleet-candy-mode').value !== 'execute';
   $('fleet-candy-settings').hidden = !enabled;
@@ -4976,7 +4977,7 @@ function applyFleetSnapshot(snapshot) {
   // Old pages lack Candy fields: restore safe defaults instead of inheriting the
   // previous page's enabled/execute state. Only the new add-on is reset here.
   if(snapshot['fleet-refill-retry-startup']==null&&snapshot['fleet-refill-retries']!=null)snapshot={...snapshot,'fleet-refill-retry-startup':snapshot['fleet-refill-retries']};
-  snapshot = { ...Object.fromEntries(Object.entries(defaultFleetSnapshot ?? {}).filter(([k]) => k.startsWith('fleet-refill-') || k.startsWith('fleet-recovery-') || k.startsWith('fleet-candy-') || k.startsWith('fleet-battle-') || ['fleet-window-prelogin', 'fleet-stamp-end', 'fleet-stamp-poll', 'fleet-stamp-concurrency', 'fleet-stamp-notification', 'fleet-account-order'].includes(k))), ...snapshot };
+  snapshot = { ...Object.fromEntries(Object.entries(defaultFleetSnapshot ?? {}).filter(([k]) => k.startsWith('fleet-refill-') || k.startsWith('fleet-recovery-') || k.startsWith('fleet-candy-') || k.startsWith('fleet-smart-') || k.startsWith('fleet-battle-') || ['fleet-window-prelogin', 'fleet-stamp-end', 'fleet-stamp-poll', 'fleet-stamp-concurrency', 'fleet-account-order'].includes(k))), ...snapshot };
   for (const slot of Object.keys(ANCHOR_SLOTS)) {
     const sourceName = anchorDef(slot).sourceName;
     for (const value of ['bundle', 'inherit', 'server', 'preset', 'assigned']) {
