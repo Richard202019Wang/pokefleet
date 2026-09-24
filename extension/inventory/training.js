@@ -1,3 +1,5 @@
+import {goalDescription} from '../lib/training_goals.js';
+import {createGoalReportView} from './training-goal-report.js';
 import {createTrainingRecords} from './training-records.js';
 import {installTrainingPicker} from './training-batch.js';
 import {TRAINING_DEFAULTS,moveLabel,speciesLabel,evolutionTargets,evolutionBranches,movePools} from '../lib/training_plan.js';
@@ -7,6 +9,7 @@ const button=(text,fn,cls='ghost')=>{const b=el('button',cls,text);b.type='butto
 const states={queued:'已排队',running:'培养中',waiting:'等待空闲',paused:'已暂停',review:'结果待核对',done:'已结束',closed:'已结束',failed:'未完成',partial:'部分完成',skipped:'已跳过'};
 export function createTrainingUI({send,toast,container,getAccounts,getSnapshot}) {
   let catalog=null,rows=[],preview=null,job=null,busy=false,poll=null,picker=null,opened=false,draft=null,selectionRule=null,sourceAnchor=null,refreshTimer=null,refreshStamp=null;
+  let goalDrafts=[],goalEdit=-1,quotaMode=true;
   const css=el('link');css.rel='stylesheet';css.href=new URL('./training.css',import.meta.url).href;document.head.append(css);
   const dialog=el('div','training-dialog training-workspace');dialog.setAttribute('aria-labelledby','training-title');
   const header=el('header','training-header'),heading=el('div');heading.append(el('h2','','批量精灵培养'),el('p','muted','进化 → 强化 → 技能。可直接开始轮换，账号上线后核对资源并连续培养。'));heading.firstChild.id='training-title';
@@ -24,7 +27,7 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
   const call=async(cmd,args={})=>{const r=await send({cmd,...args});if(!r.ok)throw Error(r.error);return r.data;};
   async function ensureCatalog(){return catalog??=await call('trainingCatalog');}
   function setMessage(text,error=false){message.textContent=text;message.classList.toggle('error',error);}
-  const recordView=createTrainingRecords({host:progress,getCatalog:()=>catalog,onAction:action,onSettings:()=>setPage('settings'),onClear:async args=>{
+  const recordView=createTrainingRecords({onRetry:retryGoals,host:progress,getCatalog:()=>catalog,onAction:action,onSettings:()=>setPage('settings'),onClear:async args=>{
     try{await call('trainingClearRecords',args);preview=null;result.replaceChildren();receiveJob(null);setMessage('培养记录已清空，可以开始新的批次。');}catch(e){setMessage(e.message,true);toast?.(e.message);}
   }});
   function dirty(){preview=null;result.replaceChildren();start.disabled=!selectionRule||!!job?.pending||['queued','running','waiting'].includes(job?.state);start.textContent='按规则开始培养';setMessage('按当前设置直接开始；也可先预览费用。');}
@@ -38,7 +41,7 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
     else if(typeof o[k]==='boolean')o[k]=data.has(k);
     else if(data.has(k))o[k]=data.get(k);
   }
-    o.trainSecond=data.has('trainSecond');o.secondUnlockedOnly=true;if(!o.trainSecond)o.secondTargets=[];
+    o.quotaMode=quotaMode;o.goalMaxType=data.get('goalMaxType')||'';o.trainSecond=data.has('trainSecond');o.secondUnlockedOnly=true;if(!o.trainSecond)o.secondTargets=[];
     const choice=String(data.get('targetIdentity')||'').split(':');o.targetDex=Number(choice[0])||0;o.targetForm=Number(choice[1])||0;return o;
   }
   function populateMoves(){
@@ -86,23 +89,53 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
       search.oninput=()=>{const q=search.value.toLowerCase();for(const o of s.options)o.hidden=!o.textContent.toLowerCase().includes(q);};
       const f=field(label,s,'不选则保留。可按 Ctrl / ⌘ 多选，命中任意一个就停止。');if(name==='secondTargets'){f.dataset.secondSlot='true';f.hidden=true;s.disabled=true;}f.insertBefore(search,s);f.append(button('清除此槽目标',()=>{for(const o of s.options)o.selected=false;dirty();}));moveGrid.append(f);
     }
-    const syncSecond=()=>{const enabled=!!unlocked&&form.elements.trainSecond.checked;form.elements.trainSecond.checked=enabled;const f=moveGrid.querySelector('[data-second-slot]');f.hidden=!enabled;form.elements.secondTargets.disabled=!enabled;if(!enabled)for(const o of form.elements.secondTargets.options)o.selected=false;};
+    const syncSecond=()=>{const enabled=rows.some(r=>Number(r.moveCharged2)>0)&&form.elements.trainSecond.checked;form.elements.trainSecond.checked=enabled;const f=moveGrid.querySelector('[data-second-slot]');f.hidden=!enabled;form.elements.secondTargets.disabled=!enabled;if(!enabled)for(const o of form.elements.secondTargets.options)o.selected=false;};
     secondToggle.firstChild.onchange=syncSecond;
     moves.append(secondToggle,moveGrid,toggle('elite','使用厉害学习器定向学习（稀有道具，默认关闭）'));
     form.elements.elite.onchange=populateMoves;
     const caps=el('div','training-grid');for(const[k,label,val]of [['maxFast','普通招式学习器最多使用',20],['fastReserve','普通招式学习器至少保留',0],['maxCharged','蓄力学习器最多使用',20],['chargedReserve','蓄力学习器至少保留',0]])caps.append(field(label,number(k,val)));
     moves.append(caps,el('p','muted','进化后重新检查技能。默认仅培养 Fast 和第一 Charge。第二 Charge 只处理已解锁的精灵，不会自动开槽。已有目标技能保留。达到上限或道具保留量就停止，不保证随机学习器一定命中。'));
+    drawGoalEditor();
     const meta=section('资料');const update=button('更新技能与进化资料',async()=>{update.disabled=true;try{const r=await call('trainingRefreshMetadata');catalog=null;await ensureCatalog();picker?.updateCatalog(catalog);dirty();setMessage('已更新资料：'+r.version);}catch(e){setMessage(e.message,true);}finally{update.disabled=false;}});meta.append(el('p','muted','当前资料：'+catalog.version),update);
     form.oninput=e=>{if(e.target.type!=='search')dirty();};form.onchange=e=>{if(e.target.type==='search')return;dirty();draft=controls();picker?.setGoal(draft);};
     if(saved){for(const[k,v]of Object.entries(saved)){const input=form.elements[k];if(!input||k.endsWith('Targets'))continue;if(input.type==='checkbox')input.checked=!!v;else if(v!=null)input.value=v;}
       const value=saved.evolve==='target'?`${saved.targetDex}:${saved.targetForm}`:saved.evolve;target.value=[...target.options].some(o=>o.value===value)?value:'';}
+    if(quotaMode){form.elements.partial.checked=true;form.elements.partial.disabled=true;}
     syncTarget();syncPower();
     syncSecond();
     if(saved&&target.value!=='')for(const k of ['fastTargets','chargedTargets','secondTargets'])for(const o of form.elements[k].options)o.selected=!o.disabled&&saved[k]?.includes(Number(o.value));
     syncSecond();
   }
+
+  function currentGoal(){
+    if(!selectionRule)throw Error('请先应用账号范围并选择精灵');
+    const options=controls(),maxType=options.goalMaxType||(selectionRule.maxOnly?'either':'any');
+    return {selection:{...structuredClone(selectionRule),maxOnly:maxType!=='any',policy:selectionRule.policy==='all'?'attack':selectionRule.policy},options:{...options,partial:true},maxType,quantity:Number(selectionRule.perAccount)};
+  }
+  function requestPlan(){return {selection:selectionRule,options:controls(),...(quotaMode?{goals:goalDrafts.length?structuredClone(goalDrafts):[currentGoal()]}:{})};}
+  function drawGoalEditor(){
+    const box=section('5. 每账号目标清单'),enable=toggle('quotaMode','按持有数量补足目标（已有达标精灵计入数量）',quotaMode);
+    enable.firstChild.onchange=()=>{quotaMode=enable.firstChild.checked;dirty();draft=controls();drawForm(draft);};box.append(enable);
+    if(!quotaMode){box.append(el('p','muted','当前使用原培养模式：每号数量表示本次要处理的数量。'));return;}
+    box.append(el('p','muted','数量不够也尽量完成可做的部分。必须先达到指定进化阶段，才强化和洗技能；等级不足就升到资源、预算及开关允许的最高等级，并报告原因。等级目标表示至少达到。'));
+    box.append(field('本条目标的极巨化类型',select('goalMaxType',[['','沿用上方极巨化筛选'],['any','不限类型'],['either','极巨化或超极巨化均可'],['dynamax','仅极巨化（不含超极巨化）'],['gigantamax','仅超极巨化']],draft?.goalMaxType||'')));
+    const add=button(goalEdit<0?'把当前设置加入目标清单':'保存这条目标的修改',()=>{try{if(!form.reportValidity())return;const g=currentGoal();if(goalEdit<0)goalDrafts.push(g);else goalDrafts[goalEdit]=g;goalEdit=-1;dirty();draft=controls();drawForm(draft);}catch(e){setMessage(e.message,true);}});box.append(add);
+    box.append(el('p','muted',goalDrafts.length?'开始后只执行下面清单中的目标。调整上方种类、数量、阶段、等级和技能，再加入下一条；预算各自保存，执行模式和值守使用当前设置。':'清单为空时，直接把当前设置作为一个目标。不同等级 / 种类可分别加入多条，总数每账号最多 100 只。'));
+    for(const [i,g] of goalDrafts.entries()){
+      const card=el('article','training-plan-card');card.append(el('strong','',`${i+1}. ${goalDescription(catalog,{...g,id:'goal-'+(i+1)})}`));
+      card.append(el('p','muted',['fastTargets','chargedTargets','secondTargets'].filter(k=>g.options[k].length).map(k=>`${{fastTargets:'Fast',chargedTargets:'Charge 1',secondTargets:'Charge 2'}[k]}：${g.options[k].map(id=>moveLabel(catalog,id)).join(' 或 ')}`).join('；')||'技能保持不变'));
+      const actions=el('div','training-actions');actions.append(button('编辑此目标',()=>{goalEdit=i;draft={...g.options,goalMaxType:g.maxType};picker.setPokemonSelection(g.selection);draft={...g.options,goalMaxType:g.maxType};drawForm(draft);}),button('移除此目标',()=>{goalDrafts.splice(i,1);goalEdit=-1;dirty();draft=controls();drawForm(draft);}));card.append(actions);box.append(card);
+    }
+  }
+  async function retryGoals(accountIds){
+    if(busy||!job?.goals||!['done','closed'].includes(job.state)||job.pending)return;
+    busy=true;
+    try{receiveJob(await call('trainingQueue',{selection:{...job.selection,accountIds},options:job.options,goals:job.goals}));setPage('records');}
+    catch(e){toast?.(e.message);setMessage(e.message,true);}finally{busy=false;}
+  }
   function costText(cost){return `星尘 ${Number(cost?.dust||0).toLocaleString()} · 糖果 ${cost?.candy||0} · XL ${cost?.xl||0}${Object.entries(cost?.items??{}).map(([id,n])=>` · 道具 #${id} ×${n}`).join('')}`;}
   function drawPreview(){result.replaceChildren();if(!preview)return;result.append(el('h3','','执行预览'));
+    if(preview.goalReports){createGoalReportView({host:result.appendChild(el('section','training-goal-reports')),getCatalog:()=>catalog}).render(preview.goalReports);start.disabled=!selectionRule;setMessage('已核对当前目标缺口；未消耗资源。开始时重新读取，进化完成后再计算强化费用。');return;}
     for(const r of preview.rows){const card=el('article','training-plan-card');card.append(el('strong','',`${r.name||r.key} · CID ${r.credentialId||'?'}`));
       if(r.error)card.append(el('p','error','跳过：'+r.error));else{
         card.append(el('p','',`${speciesLabel(catalog,r.original.speciesId,r.original.form)} · Lv.${r.original.level} → ${speciesLabel(catalog,r.target.speciesId,r.target.form)} · Lv.${r.target.level}`),el('p','muted','进化与强化费用：'+costText(r.cost)));
@@ -119,9 +152,9 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
     }
     const ready=preview.rows.filter(r=>!r.error).length;start.disabled=!selectionRule;start.textContent='按规则开始培养';setMessage(`当前参考 ${ready} 只。开始后按最新背包重新选择并自动补选，进化后再计算强化费用。`);
   }
-  async function makePreview(){if(busy)return;if(!form.reportValidity()){setMessage('请修正已标出的输入项，再预览。',true);return;}busy=true;main.inert=true;check.disabled=true;start.disabled=true;setMessage('正在读取最新库存、资源和费用…');try{preview=await call('trainingPreview',{selection:selectionRule,options:controls()});drawPreview();}catch(e){setMessage(e.message,true);job=await call('trainingStatus').catch(()=>null);drawProgress();}finally{busy=false;main.inert=false;check.disabled=false;}}
-  async function startPlan(){if(busy||!selectionRule)return;if(!form.reportValidity()){setMessage('请修正已标出的输入项。',true);return;}busy=true;start.disabled=true;check.disabled=true;main.inert=true;
-    try{job=await call('trainingQueue',{selection:selectionRule,options:controls()});preview=null;result.replaceChildren();setMessage('已加入培养队列，账号上线后核对资源并连续培养。');drawProgress();setPage('records');progress.scrollIntoView({block:'start'});}
+  async function makePreview(){if(busy)return;if(!(quotaMode&&goalDrafts.length)&&!form.reportValidity()){setMessage('请修正已标出的输入项，再预览。',true);return;}busy=true;main.inert=true;check.disabled=true;start.disabled=true;setMessage('正在读取最新库存、资源和费用…');try{preview=await call('trainingPreview',requestPlan());drawPreview();}catch(e){setMessage(e.message,true);job=await call('trainingStatus').catch(()=>null);drawProgress();}finally{busy=false;main.inert=false;check.disabled=false;}}
+  async function startPlan(){if(busy||!selectionRule)return;if(!(quotaMode&&goalDrafts.length)&&!form.reportValidity()){setMessage('请修正已标出的输入项。',true);return;}busy=true;start.disabled=true;check.disabled=true;main.inert=true;
+    try{job=await call('trainingQueue',requestPlan());preview=null;result.replaceChildren();setMessage('已加入培养队列，账号上线后核对资源并连续培养。');drawProgress();setPage('records');progress.scrollIntoView({block:'start'});}
     catch(e){setMessage(e.message,true);start.disabled=false;}finally{busy=false;check.disabled=false;main.inert=false;}}
   async function action(cmd,args={}){try{receiveJob(await call(cmd,args));}catch(e){setMessage(e.message,true);toast?.(e.message);}}
   function drawProgress(){recordView.render(job);recordsTab.textContent='本次记录'+(job?' · '+job.rows.filter(r=>['done','partial','failed','skipped'].includes(r.state)).length:'');}
@@ -131,7 +164,10 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
     try{await ensureCatalog();
       const selection=el('div');settingsPanel.prepend(selection);
       picker=installTrainingPicker({host:selection,catalog,getAccounts,getSnapshot,getSelection:()=>call('trainingAccounts'),readLive:args=>call('trainingReadAccounts',args),onChange:(next,context={})=>{
-        if(form.elements.power)draft=controls();rows=next;selectionRule=context.selection||null;sourceAnchor=context.anchor||null;dirty();drawForm(draft);
+        const previousAnchor=sourceAnchor,hadForm=!!form.elements.power;
+        if(hadForm)draft=controls();rows=next;selectionRule=context.selection||null;sourceAnchor=context.anchor||null;dirty();
+        if(!hadForm||!sourceAnchor||previousAnchor?.speciesId!==sourceAnchor.speciesId||previousAnchor?.form!==sourceAnchor.form)drawForm(draft);
+        else {const summary=form.querySelector('.training-picked strong');if(summary)summary.textContent=`${selectionRule?.accountIds.length||0} 个账号 · 每号 ${selectionRule?.perAccount||1} 只 · 当前优先候选 ${rows.length} 只`;const unlocked=rows.some(r=>Number(r.moveCharged2)>0);form.elements.trainSecond.disabled=!unlocked;if(!unlocked){form.elements.trainSecond.checked=false;form.elements.secondTargets.disabled=true;form.querySelector('[data-second-slot]').hidden=true;}}
       }});
       drawForm();job=await call('trainingStatus');drawProgress();if(job&&['queued','running','waiting','review'].includes(job.state))setPage('records');
       poll=setInterval(async()=>{if(container.hidden)return;try{const latest=await call('trainingStatus');if(JSON.stringify(latest)!==JSON.stringify(job)){receiveJob(latest);}}catch{}},2000);

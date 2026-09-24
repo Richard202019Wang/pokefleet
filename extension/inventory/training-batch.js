@@ -105,5 +105,5 @@ export function installTrainingPicker({host,catalog,getAccounts,getSnapshot,getS
   for(const input of [from,to,names])input.oninput=invalidate;speciesSearch.oninput=filterSpecies;
   species.onchange=()=>{excluded.clear();fillForms();recompute();};for(const input of [form,policy,limit,advanced,nonShiny,maxOnly])input.onchange=()=>{excluded.clear();recompute();};
   range.hidden=false;nameBox.hidden=true;void refresh();
-  return {refresh:renderAccounts,refreshLocal,getRule:()=>rule(),setGoal:next=>{if(JSON.stringify(goal)===JSON.stringify(next))return;goal=next;recompute();},updateCatalog:next=>{catalog=next;fillSpecies();recompute();}};
+  return {setPokemonSelection:s=>{species.value=String(s.speciesId);fillForms();form.value=s.form==null?'all':String(s.form);policy.value=s.policy;limit.value=s.perAccount;advanced.checked=s.preferAdvanced;nonShiny.checked=s.nonShinyOnly;maxOnly.checked=s.maxOnly;excluded.clear();recompute();},refresh:renderAccounts,refreshLocal,getRule:()=>rule(),setGoal:next=>{if(JSON.stringify(goal)===JSON.stringify(next))return;goal=next;recompute();},updateCatalog:next=>{catalog=next;fillSpecies();recompute();}};
 }

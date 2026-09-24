@@ -1,9 +1,9 @@
 {
   "name": "pokefleet-desktop",
   "productName": "PokeFleet Desktop",
-  "version": "0.3.44",
+  "version": "0.3.45",
   "private": true,
-  "description": "PokeFleet desktop: independent batch Pokemon training; core v1.13.42",
+  "description": "PokeFleet desktop: independent batch Pokemon training; core v1.13.43",
   "author": "Richard",
   "license": "UNLICENSED",
   "main": "src/main.cjs",
@@ -17,7 +17,8 @@
     "test:core": "node scripts/test-core.mjs",
     "test:ui": "npm run prepare:core && node test/workspace-ui.mjs",
     "test:training-ui": "npm run prepare:core && node test/training-0343.mjs",
-    "test:disconnect-ui": "npm run prepare:core && node test/disconnect-0344.mjs"
+    "test:disconnect-ui": "npm run prepare:core && node test/disconnect-0344.mjs",
+    "test:goals-ui": "npm run prepare:core && node test/training-0345.mjs"
   },
   "devDependencies": {
     "electron": "44.2.0",

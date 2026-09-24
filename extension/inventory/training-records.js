@@ -1,3 +1,4 @@
+import {createGoalReportView} from './training-goal-report.js';
 import {moveLabel,speciesLabel} from '../lib/training_plan.js';
 const node=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n;};
 const button=(label,fn)=>{const b=node('button','ghost',label);b.type='button';b.onclick=fn;return b;};
@@ -6,8 +7,9 @@ const stateNames={queued:'已排队',running:'培养中',waiting:'等待空闲',
 const rowNames={done:'成功',partial:'部分完成',failed:'失败',skipped:'跳过',running:'培养中',queued:'待执行'};
 const time=value=>value?new Date(value).toLocaleString():'—';
 const resources=c=>`星尘 ${Number(c?.dust||0).toLocaleString()} · 糖果 ${c?.candy||0} · XL ${c?.xl||0}${Object.entries(c?.items||{}).map(([id,n])=>` · 道具 #${id} ×${n}`).join('')}`;
-export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettings}){
+export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettings,onRetry}){
   let job=null,identity=null,filter='all',query='',limit=50,hiddenKeys=new Set(),afterLog=null,expanded=new Set(),logOpen=true,accountsOpen=false,searchTimer=null;
+  const reportHost=node('section','training-goal-reports'),reportView=createGoalReportView({host:reportHost,getCatalog,onRetry});
   const isLater=e=>!afterLog||(afterLog.sequence==null&&e.sequence!=null)||(afterLog.sequence!=null&&e.sequence!=null?e.sequence>afterLog.sequence:e.at>afterLog.at);
   function render(next){
     const nextId=next?.id??null;
@@ -47,6 +49,7 @@ export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettin
     if(hiddenKeys.size||afterLog)actions.append(button('显示本批全部',()=>{hiddenKeys.clear();afterLog=null;draw();}));
     host.append(actions,node('p','muted training-record-note',hiddenKeys.size||afterLog?`已隐藏 ${hiddenKeys.size} 条旧结果，只显示后续记录；本批统计仍完整保留。`:'开始新批次后，这里只显示新批次。清空仅删除培养记录，不删除背包或配置。'));
 
+    if(job.goalReports?.length){host.append(reportHost);reportView.render(job.goalReports,{canRetry:!active&&!job.pending&&!job.session&&['done','closed'].includes(job.state)});}
     const journal=node('details','training-journal');journal.open=logOpen;journal.ontoggle=()=>{if(journal.isConnected)logOpen=journal.open;};
     const entries=(job.log||[]).filter(isLater).slice().reverse();journal.append(node('summary','',`操作记录 · 最近 ${entries.length} 条（最新在前）`));
     const events=node('div','training-event-list');events.setAttribute('aria-label','本次培养操作记录');

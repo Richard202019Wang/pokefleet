@@ -1,3 +1,4 @@
+import {normalizeTrainingGoals,allocateGoalSlots,assignGoalCandidates,describeGoalSlot,goalDescription,evolutionRequirement,requestedGoalLevel,maxTypeMatches} from './training_goals.js';
 import {isMaxTrainingPokemon,trainingSelection,rankedTrainingCandidates,trainingGoalReached} from './training_selection.js';
 import {resolveEvolvedPokemon,evolutionResponseId} from './training_identity.js';
 import {assertPokemonInstance, ONLINE_STATUSES, TASK_TERMINAL_STATUSES} from './api.js';
@@ -51,6 +52,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
   const stepName=action=>action.kind==='evolve'?'进化':action.kind==='power'?'强化':action.kind==='candy'?'补充糖果':({fast:'Fast 技能',charged:'Charge 1 技能',second:'Charge 2 技能'}[action.slot]||'技能');
   function recordConfirmed(job,row,action,before,current){
     job.recovery=null;
+    if(action.kind==='power'&&row.powerRemainingCost){for(const key of ['dust','candy','xl'])row.powerRemainingCost[key]=Math.max(0,row.powerRemainingCost[key]-(action.cost[key]||0));}
     row.confirmedActions=(row.confirmedActions||0)+1;row.confirmedSpent=addCost(row.confirmedSpent||emptyCost(),action.cost);row.phase=stepName(action)+'已完成';
     let text;
     if(action.kind==='evolve'){row.evolved++;text=`进化完成：${speciesLabel(job.catalog,before.speciesId,before.form)} → ${speciesLabel(job.catalog,current.speciesId,current.form)}`;}
@@ -86,7 +88,8 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
     return {snapshot,inventory,player};
   }
   const getRow=(data,key)=>{const r=data.snapshot.pokemon.find(r=>r.key===key);if(!r){const e=Error('此精灵已不在最新库存中');e.code='TRAINING_MISSING';throw e;}assertPokemonInstance(r.instanceId);return r;};
-  async function preview({keys,selection,options:input}){
+  async function preview({keys,selection,options:input,goals}){
+    if(goals)return previewGoals({selection,options:input,goals});
     if(selection)return previewRules({selection,options:input});
     if(!Array.isArray(keys)||!keys.length||keys.length>100)throw Error('每次请选择 1–100 只精灵');
     keys=[...new Set(keys)];const options=trainingOptions(input);
@@ -127,15 +130,15 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
     const previous=await read(TRAINING_KEY);if(ACTIVE.has(previous?.state)||previous?.pending)throw Error('已有运行中或待核对的培养请求，请先处理');
     const preview=await read(PREVIEW_KEY);
     if(!preview||preview.token!==token||preview.consumed||now()-preview.createdAt>300000)throw Error('培养预览已失效，请重新读取并预览');
-    if(preview.selection){await storage.set({[PREVIEW_KEY]:{...preview,consumed:true}});return ruleJob(preview.selection,preview.options);}
+    if(preview.selection){await storage.set({[PREVIEW_KEY]:{...preview,consumed:true}});return ruleJob(preview.selection,preview.options,preview.goals);}
     if(!preview.rows.some(r=>!r.error))throw Error('没有可执行的培养项目');
     const cat=await catalog();if(cat.version!==preview.metadataVersion)throw Error('技能资料已更新，请重新预览');
     const job={id:crypto.randomUUID(),state:'queued',createdAt:now(),options:preview.options,catalog:cat,metadataVersion:cat.version,
       index:0,log:[],pending:null,rows:preview.rows.map(r=>({...r,state:r.error?'skipped':'queued',spent:emptyCost(),used:{fast:0,charged:0},evolved:0,verified:false}))};
     await storage.set({[PREVIEW_KEY]:{...preview,consumed:true},[STOP_KEY]:null});stopRequested=false;log(job,'培养计划已加入队列');await save(job);await wake(500);return publicJob(job);
   });}
-  async function queue({keys,selection,options:input}){return serial(async()=>{
-    if(selection){if(active||previewing||await sessions.status())throw Error('正在处理培养，请稍后');const previous=await read(TRAINING_KEY);if(ACTIVE.has(previous?.state)||previous?.pending)throw Error('已有运行中或待核对的培养请求，请先处理');return ruleJob(selection,input);}
+  async function queue({keys,selection,options:input,goals}){return serial(async()=>{
+    if(selection){if(active||previewing||await sessions.status())throw Error('正在处理培养，请稍后');const previous=await read(TRAINING_KEY);if(ACTIVE.has(previous?.state)||previous?.pending)throw Error('已有运行中或待核对的培养请求，请先处理');return ruleJob(selection,input,goals);}
     if(!Array.isArray(keys)||!keys.length||keys.length>100)throw Error('每次请选择 1–100 只精灵');
     if(active||previewing||await sessions.status())throw Error('正在处理培养或清理会话，请稍后');
     const previous=await read(TRAINING_KEY);if(ACTIVE.has(previous?.state)||previous?.pending)throw Error('已有运行中或待核对的培养请求，请先处理');
@@ -147,14 +150,16 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
     await storage.set({[STOP_KEY]:null});stopRequested=false;log(job,'已开始培养队列；每个账号上线后核对资源并立即培养');await save(job);await wake(500);return publicJob(job);
   });}
   const hasGoal=o=>o.evolve!=='keep'||o.power!=='keep'||o.fastTargets.length||o.chargedTargets.length||o.secondTargets.length;
-  async function ruleJob(input,optionsInput){
+  async function ruleJob(input,optionsInput,goalInputs){
     const selection=trainingSelection(input),options=trainingOptions(optionsInput),cat=await catalog();
-    if(!hasGoal(options))throw Error('请设置进化、强化或目标技能');
+    if(!goalInputs&&!hasGoal(options))throw Error('请设置进化、强化或目标技能');
     if(!cat.pokemon?.[selection.speciesId])throw Error('精灵种类不在当前资料中');
     const job={id:crypto.randomUUID(),state:'queued',createdAt:now(),options,catalog:cat,metadataVersion:cat.version,selection,accountIndex:0,completed:{},attempted:{},accountResults:[],index:0,rows:[],log:[],pending:null};
+    if(goalInputs){job.goals=normalizeTrainingGoals(goalInputs,selection,options,cat);job.goalReports=[];}
     await storage.set({[STOP_KEY]:null});stopRequested=false;log(job,'按最新背包动态选择：跳过已达标或不适用精灵，自动补选下一只');await save(job);await wake(500);return publicJob(job);
   }
   async function nextCandidate(job){
+    if(job.goals)return nextGoalCandidate(job);
     const selection=job.selection;
     while(job.accountIndex<selection.accountIds.length&&!stopRequested){
       if(await read(STOP_KEY)===job.id){stopRequested=true;return false;}
@@ -191,6 +196,71 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
       }
     }
     return false;
+  }
+  function goalReport(job,cid,data,allocation,complete=false){
+    const history=job.rows.filter(r=>String(r.credentialId)===cid),used=new Set(allocation.used),playerLevel=data.snapshot.account.level;
+    const slots=allocation.slots.map(slot=>{
+      let mon=slot.mon,record=slot.record;
+      if(!mon){mon=allocation.lists.get(slot.goal.id).find(r=>!used.has(r.key));if(mon)used.add(mon.key);}
+      if(mon&&!record)record=history.find(r=>r.goalSlot===slot.id&&(r.current?.key===mon.key||r.key===mon.key));
+      return describeGoalSlot(job.catalog,slot,mon,mon?trainingResources(data.inventory,data.player,mon):{},playerLevel,record);
+    });
+    const target=slots.length,attained=slots.filter(s=>s.attained).length;
+    const requiredItems={};for(const slot of slots){if(slot.evolutionReached||!slot.current)continue;const goal=job.goals.find(g=>g.id===slot.goalId),mon=data.snapshot.pokemon.find(r=>r.key===slot.current.key);const requirement=evolutionRequirement(job.catalog,mon,goal.options,trainingResources(data.inventory,data.player,mon));for(const [id,n]of Object.entries(requirement.cost.items))requiredItems[id]=(requiredItems[id]||0)+n;}
+    const items=unwrap(data.inventory).items,materialSummary=Object.entries(requiredItems).map(([id,required])=>{const available=Number(items.find(i=>Number(i.item_id??i.id)===Number(id))?.count)||0;return {itemId:Number(id),required,available,missing:Math.max(0,required-available)};});
+    const report={credentialId:cid,capturedAt:data.snapshot.capturedAt,complete,target,attained,missing:target-attained,materialSummary,slots,goals:job.goals.map(g=>({id:g.id,label:goalDescription(job.catalog,g),quantity:g.quantity,attained:slots.filter(s=>s.goalId===g.id&&s.attained).length}))};
+    job.goalReports??=[];const index=job.goalReports.findIndex(r=>r.credentialId===cid);if(index<0)job.goalReports.push(report);else job.goalReports[index]=report;
+    return report;
+  }
+  async function nextGoalCandidate(job){
+    while(job.accountIndex<job.selection.accountIds.length&&!stopRequested){
+      if(await read(STOP_KEY)===job.id){stopRequested=true;return false;}
+      const cid=job.selection.accountIds[job.accountIndex];
+      try{
+        if(job.options.execution==='rotation')await sessions.ensure(cid);
+        const data=await withCandyAccount(cid,()=>fresh(cid,[]));job.recovery=null;
+        if(job.goals.some(g=>g.options.power!=='keep')&&(!Number.isFinite(data.snapshot.account.level)||data.snapshot.account.level<1))throw readIssue('未读到训练师等级，保留目标并等待重新读取');
+        const history=job.rows.filter(r=>String(r.credentialId)===cid),allocation=allocateGoalSlots(job.catalog,data.snapshot.pokemon,job.goals,data.snapshot.account.level,history);
+        goalReport(job,cid,data,allocation);
+        const open=allocation.slots.filter(slot=>!slot.mon),eligible=new Map(),byGoal=new Map();
+        for(const slot of open){
+          if(!byGoal.has(slot.goal.id)){
+            const attempted=new Set(history.filter(r=>r.goalId===slot.goal.id).flatMap(r=>[r.key,r.current?.key,...r.aliases||[]]));
+            const candidates=allocation.lists.get(slot.goal.id).filter(r=>!allocation.used.has(r.key)&&!attempted.has(r.key));
+            byGoal.set(slot.goal.id,candidates.filter(candidate=>!localCandidateBlock(job.catalog,candidate,trainingResources(data.inventory,data.player,candidate),slot.goal.options)));
+          }
+          eligible.set(slot.id,byGoal.get(slot.goal.id));
+        }
+        const assignments=assignGoalCandidates(open,eligible);
+        for(const slot of open){
+          const mon=assignments.get(slot.id);if(!mon)continue;
+          assertPokemonInstance(mon.instanceId);
+          job.rows.push({key:mon.key,credentialId:cid,instanceId:mon.instanceId,name:mon.name,original:mon,goalSlot:slot.id,goalId:slot.goal.id,goalSelection:slot.goal.selection,goalMaxType:slot.goal.maxType,planOptions:slot.goal.options,deferred:true,sequential:true,state:'queued',spent:emptyCost(),used:{fast:0,charged:0},evolved:0,verified:false});
+          seeded.set(mon.key,data);log(job,`CID ${cid}：补足目标 ${slot.goal.id} 第 ${slot.ordinal} 只，从最新背包选择 ${mon.name} · ID …${mon.instanceId.slice(-8)}`);await save(job);return true;
+        }
+        const report=goalReport(job,cid,data,allocation,true),reason=`目标达标 ${report.attained} / ${report.target}；${report.missing?'未达标 '+report.missing+' 只，详见目标缺口报告':'本账号全部目标已满足'}`;
+        job.accountResults.push({credentialId:cid,completed:job.completed[cid]||0,attained:report.attained,target:report.target,outcome:report.missing?'partial':'done',reason});log(job,`CID ${cid}：${reason}，继续下一个账号`);job.accountIndex++;await save(job);
+      }catch(e){
+        if(recoverable(e)||[401,403].includes(Number(e.status))||e.code==='TRAINING_SESSION_REVIEW')throw e;
+        job.goalReports??=[];job.goalReports=job.goalReports.filter(r=>r.credentialId!==cid);job.goalReports.push({credentialId:cid,complete:true,unknown:true,error:e.message,target:job.goals.reduce((n,g)=>n+g.quantity,0),slots:[]});
+        job.accountResults.push({credentialId:cid,completed:job.completed[cid]||0,outcome:'skipped',reason:e.message});log(job,`CID ${cid}：无法核对目标：${e.message}，继续下一个账号`);job.accountIndex++;await save(job);
+      }
+    }
+    return false;
+  }
+  async function previewGoals({selection:input,options:optionsInput,goals:inputs}){
+    const selection=trainingSelection(input),options=trainingOptions(optionsInput),cat=await catalog(),goals=normalizeTrainingGoals(inputs,selection,options,cat);
+    if(active||previewing||ACTIVE.has((await read(TRAINING_KEY))?.state)||(await read(TRAINING_KEY))?.pending)throw Error('已有运行中或待核对的培养请求');
+    await lock.acquireOperation({owner:TRAINING_OWNER,kind:'training',label:'读取目标缺口'});previewing=true;interruptCapture();heartbeat(true);
+    try{
+      await sessions.release();const reportJob={catalog:cat,goals,rows:[],goalReports:[]};
+      for(const cid of selection.accountIds){
+        if(options.execution==='rotation')await sessions.ensure(cid);
+        const data=await withCandyAccount(cid,()=>fresh(cid,[]));if(goals.some(g=>g.options.power!=='keep')&&(!Number.isFinite(data.snapshot.account.level)||data.snapshot.account.level<1))throw readIssue('未读到训练师等级，无法核对目标');const allocation=allocateGoalSlots(cat,data.snapshot.pokemon,goals,data.snapshot.account.level);
+        goalReport(reportJob,cid,data,allocation);
+      }
+      const result={token:crypto.randomUUID(),createdAt:now(),selection,options,goals,goalReports:reportJob.goalReports,rows:[],metadataVersion:cat.version};await storage.set({[PREVIEW_KEY]:result});return result;
+    }finally{try{await sessions.release();}finally{previewing=false;heartbeat(false);if(!await sessions.status())await lock.releaseOperation(TRAINING_OWNER);}}
   }
   function localCandidateBlock(cat,mon,resources,options){
     let planned;
@@ -255,6 +325,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
   }
   async function finishRow(job,row,state,message){
     job.recovery=null;
+    if(row.goalSlot)row.goalOccupied=!!row.confirmedActions||!row.lastRejected&&evolutionGoalReached(job.catalog,row.current||row.original,row.planOptions)&&['done','partial'].includes(state);
     if(job.selection){const cid=String(row.credentialId),attempts=job.attempted[cid]??=[];for(const key of [row.key,...(row.aliases||[]),row.current?.key])if(key&&!attempts.includes(key))attempts.push(key);
       if(row.confirmedActions>0||row.evolved>0)job.completed[cid]=(job.completed[cid]||0)+1;}
     row.state=state;row.message=message;row.finishedAt=now();row.phase='已结束';log(job,message,row,state==='done'?'success':state==='skipped'?'skipped':'warning');job.index++;await save(job);}
@@ -278,8 +349,10 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
     row.current=current;row.resources=trainingResources(data.inventory,data.player,current);return {data,current};
   }
   async function submit(job,row,action,before){
-    if(job.selection?.nonShinyOnly&&before.shiny!==0&&before.shiny!==false)throw Error('仅培养非闪光精灵：当前精灵不符合筛选，已跳过');
-    if(job.selection?.maxOnly&&!isMaxTrainingPokemon(before))throw Error('仅培养极巨化或超极巨化精灵：当前精灵不符合筛选，已跳过');
+    const selection=row.goalSelection||job.selection;
+    if(selection?.nonShinyOnly&&before.shiny!==0&&before.shiny!==false)throw Error('仅培养非闪光精灵：当前精灵不符合筛选，已跳过');
+    if(selection?.maxOnly&&!isMaxTrainingPokemon(before))throw Error('仅培养极巨化或超极巨化精灵：当前精灵不符合筛选，已跳过');
+    if(row.goalSlot&&!maxTypeMatches(before,row.goalMaxType))throw Error('当前精灵已不符合目标极巨化类型，停止培养');
     // Debit budgets/attempt limits before sending. Retained even for uncertain results.
     row.spent=addCost(row.spent,action.cost);if(action.kind==='tm')row.used[action.key]++;
     const intent={id:crypto.randomUUID(),key:row.key,at:now(),action,before,beforeResources:clone(row.resources),beforeInstanceIds:action.kind==='evolve'?inventoryIds.get(row.key):undefined,phase:'submitting'};job.pending=intent;
@@ -309,16 +382,16 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
     if(!await retryLater(job,Error(reason),'verify')){job.state='review';log(job,`请求结果待核对：${reason}。本次请求不会重发`);await save(job);}
   }
   async function executeRow(job,row){
-    const cat=job.catalog;let confirmed=null;
+    const cat=job.catalog,options=row.planOptions||job.options;let confirmed=null;
     await withCandyAccount(row.credentialId,async()=>{
       while(!stopRequested&&job.state==='running'){
         if(await read(STOP_KEY)===job.id){stopRequested=true;break;}
         if(!await lock.renewOperation(TRAINING_OWNER))throw Error('培养操作锁已变化，已停止');
         const {current}=confirmed??await readback(job,row),resources=row.resources;confirmed=null;
         if(row.deferred){
-          if(row.sequential){const planned=planPokemon(cat,current,resources,{...job.options,power:'keep',fastTargets:[],chargedTargets:[],secondTargets:[]});Object.assign(row,planned,{key:row.key,options:{...job.options,secondTargets:job.options.secondUnlockedOnly&&!Number(current.moveCharged2)?[]:job.options.secondTargets},deferred:false,verified:true,powerPlanned:false,fingerprint:fingerprint(current)});await save(job);}
-          else {const table=job.options.power==='keep'?[]:(await readRetry(()=>api.powerUpPreview(Number(row.credentialId),row.instanceId,current.cp)))?.cost_table;
-          const planned=planPokemon(cat,current,resources,job.options,table);
+          if(row.sequential){const planned=planPokemon(cat,current,resources,{...options,power:'keep',fastTargets:[],chargedTargets:[],secondTargets:[]});Object.assign(row,planned,{key:row.key,options:{...options,secondTargets:options.secondUnlockedOnly&&!Number(current.moveCharged2)?[]:options.secondTargets},deferred:false,verified:true,powerPlanned:false,fingerprint:fingerprint(current)});await save(job);}
+          else {const table=options.power==='keep'?[]:(await readRetry(()=>api.powerUpPreview(Number(row.credentialId),row.instanceId,current.cp)))?.cost_table;
+          const planned=planPokemon(cat,current,resources,options,table);
           Object.assign(row,planned,{key:row.key,deferred:false,verified:true,fingerprint:fingerprint(current)});await save(job);}
         }
         if(!row.verified){
@@ -326,16 +399,17 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
           row.verified=true;await save(job);
         }
         if(stopRequested)break;
-        if(row.evolved>=row.path.length&&!evolutionGoalReached(cat,current,job.options)){
+        if(row.evolved>=row.path.length&&!evolutionGoalReached(cat,current,options)){
           await finishRow(job,row,row.confirmedActions>0||row.evolved>0?'partial':'skipped',`未到目标进化阶段，已停止后续强化和技能${row.reason?'；'+row.reason:''}`);return;
         }
         let action;
         if(row.sequential&&row.evolved>=row.path.length&&!row.powerPlanned){
           row.powerPlanned=true;row.target.level=current.level;
-          if(job.options.power!=='keep')try{
+          if(options.power!=='keep')try{
             const table=(await readRetry(()=>api.powerUpPreview(Number(row.credentialId),row.instanceId,current.cp)))?.cost_table;
-            const power=selectPower(cat,current,candyResources(resources,job.options,row.spent),job.options,table,row.spent);
-            if(job.options.power==='level'&&power.level<job.options.targetLevel&&!job.options.partial)throw Error(power.reason||'资源不足以达到指定等级');
+            const power=selectPower(cat,current,candyResources(resources,options,row.spent),options,table,row.spent);
+            if(options.power==='level'&&power.level<options.targetLevel&&!options.partial)throw Error(power.reason||'资源不足以达到指定等级');
+            if(row.goalSlot){const requested=requestedGoalLevel(cat,options,resources.playerLevel),entry=table?.find(e=>Number(e.number_of_upgrades)===(requested-current.level)*2);if(entry)row.powerRemainingCost={dust:Number(entry.total_stardust_cost),candy:Number(entry.total_candy_cost),xl:Number(entry.total_xl_candy_cost||0),items:{}};}
             row.target.level=power.level;row.power=power;row.powerFingerprint=fingerprint(current);row.reason=[row.reason,power.reason].filter(Boolean).join('；');
           }catch(e){if(recoverable(e)||[401,403].includes(Number(e.status))){row.powerPlanned=false;throw e;}row.reason=[row.reason,'强化：'+e.message].filter(Boolean).join('；');}
           await save(job);
@@ -344,18 +418,18 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
           const expected=row.evolved?{speciesId:row.path[row.evolved-1].target_dex_id,form:row.path[row.evolved-1].target_form}:row.original;
           if(current.speciesId!==expected.speciesId || !trainingFormMatches(cat,current.speciesId,current.form,expected.form))throw Error('当前进化阶段与已确认计划不一致，请重新预览');
           const branch=row.path[row.evolved],block=evolutionBlock(cat,current,branch);if(block)throw Error(block);
-          const cost=evolutionCost(cat,current,branch),reason=canSpend(cost,candyResources(resources,job.options,row.spent),job.options,row.spent);if(reason)throw Error(reason);
+          const cost=evolutionCost(cat,current,branch),reason=canSpend(cost,candyResources(resources,options,row.spent),options,row.spent);if(reason)throw Error(reason);
           action={kind:'evolve',branch,cost};
-        }else if(job.options.power!=='keep'&&current.level<row.target.level){
+        }else if(options.power!=='keep'&&current.level<row.target.level){
           const table=row.sequential&&row.power&&row.power.level===row.target.level&&row.powerFingerprint===fingerprint(current)?null:(await readRetry(()=>api.powerUpPreview(Number(row.credentialId),row.instanceId,current.cp)))?.cost_table;
-          const power=table===null?row.power:selectPower(cat,current,candyResources(resources,job.options,row.spent),job.options,table,row.spent,row.target.level);
-          if(power.level<row.target.level&&!job.options.partial)throw Error(power.reason||'资源变化，已停止强化');
-          if(power.upgrades){const blocked=canSpend(power.cost,candyResources(resources,job.options,row.spent),job.options,row.spent);if(blocked)throw Error(blocked);action={kind:'power',...power};}
+          const power=table===null?row.power:selectPower(cat,current,candyResources(resources,options,row.spent),options,table,row.spent,row.target.level);
+          if(power.level<row.target.level&&!options.partial)throw Error(power.reason||'资源变化，已停止强化');
+          if(power.upgrades){const blocked=canSpend(power.cost,candyResources(resources,options,row.spent),options,row.spent);if(blocked)throw Error(blocked);action={kind:'power',...power};}
           else {row.target.level=current.level;row.reason=[row.reason,power.reason].filter(Boolean).join('；');}
         }
         if(!action){
           if(current.speciesId!==row.target.speciesId || !trainingFormMatches(cat,current.speciesId,current.form,row.target.form))throw Error('精灵形态与确认目标已不一致，请重新预览');
-          if(!row.sequential&&((row.options??job.options).fastTargets.length&&!Number(current.moveFast) || (row.options??job.options).chargedTargets.length&&!Number(current.moveCharged1)))throw Error('未读到当前技能，已停止使用学习器');
+          if(!row.sequential&&((row.options??options).fastTargets.length&&!Number(current.moveFast) || (row.options??options).chargedTargets.length&&!Number(current.moveCharged1)))throw Error('未读到当前技能，已停止使用学习器');
           if(row.sequential){
             row.skillIssues??={};
             for(const [key,label]of [['fastTargets','Fast'],['chargedTargets','Charge 1'],['secondTargets','Charge 2']]){
@@ -363,10 +437,10 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
               try{const field={fastTargets:'moveFast',chargedTargets:'moveCharged1',secondTargets:'moveCharged2'}[key];if(row.options[key].length&&!Number(current[field]))throw Error('未读到当前技能或技能槽未解锁');action=tmStep(cat,current,{...row.options,fastTargets:[],chargedTargets:[],secondTargets:[],[key]:row.options[key]},row.used,resources.items);}catch(e){row.skillIssues[key]=`${label}：${e.message}`;log(job,'技能步骤跳过：'+row.skillIssues[key],row,'warning');}
               if(action)break;
             }
-          }else action=tmStep(cat,current,row.options??job.options,row.used,resources.items);
+          }else action=tmStep(cat,current,row.options??options,row.used,resources.items);
           if(!action){const reason=[row.reason,...Object.values(row.skillIssues||{})].filter(Boolean).join('；');await finishRow(job,row,reason?'partial':'done',reason?`已完成可执行步骤；${reason}`:'目标已达成');return;}
         }
-        if(action.kind!=='tm')action=candyConversion(action.cost,resources,job.options,row.spent)||action;
+        if(action.kind!=='tm')action=candyConversion(action.cost,resources,options,row.spent)||action;
         if(stopRequested)break;
         confirmed=await submit(job,row,action,current);
       }

@@ -1,22 +1,24 @@
 {
-  "desktop": "0.3.44",
-  "core": "1.13.42",
-  "baseline": "Desktop 0.3.43",
+  "desktop": "0.3.45",
+  "core": "1.13.43",
+  "baseline": "Desktop 0.3.44",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
     "macOS Apple Silicon DMG"
   ],
   "tests": {
-    "regression_cases": 149,
+    "regression_cases": 165,
     "desktop_tests": 25,
-    "training_cases": 93,
+    "training_cases": 109,
     "disconnect_and_handoff_cases": 10,
     "electron_training_ui": "Passed on Linux with simulated LPM; prior 0.3.43 training suite retained",
     "native_installation": "not performed",
     "real_account_debits": "not performed",
     "electron_disconnect_ui": "Passed: all/tether/kept disconnect, verified zero live, persisted hold and explicit release, paused reservations, visible search help",
-    "package_integrity": "Identical Windows/Mac ASAR; 211 source/core files; PE version + integrity; Mac ad-hoc seals; 279 DMG bundle entries and partition CRC; 72 Windows runtime files"
+    "package_integrity": "Identical Windows/Mac ASAR; 213 source/core files; PE version + integrity; Mac ad-hoc seals; 279 DMG bundle entries and partition CRC; 72 Windows runtime files",
+    "goal_cases": 16,
+    "electron_goals_ui": "Passed on Linux with simulated LPM: target list add/edit/remove, types, preview, partial evolution/level/TM deficits, report filters and missing-account retry"
   },
   "signing": {
     "mac": "Ad-hoc; not Apple notarized",
