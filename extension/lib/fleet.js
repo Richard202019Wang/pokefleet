@@ -3060,10 +3060,10 @@ async function phaseCandy(fleet) {
     result = { state: error.candyUncertain ? 'unknown' : 'skipped', reason: String(error?.message ?? error), actions: [] };
   }
   const names = { success: '成功', preview: '预览，未扣糖', skipped: '跳过', unknown: '结果未知，禁止自动重扣', rejected: '服务端拒绝' };
-  const actions = (result.actions ?? []).map(a => `${a.itemId === 1302 ? 'XL' : '普通'} ${a.count} 个 [${names[a.state] ?? a.state}]${a.reason ? '：' + a.reason : ''}`).join('；');
+  const actions = (result.actions ?? []).map(a => `${a.itemId === 1302 ? 'XL' : '普通'} ${a.count} 个${a.name?' → '+a.name:''} [${names[a.state] ?? a.state}]${a.reason ? '：' + a.reason : ''}`).join('；');
   await deps.log(['unknown', 'rejected'].includes(result.state) ? 'warn' : 'info',
     `🍬 ${formatAccount(fleet, cid)}：${names[result.state] ?? result.state}${result.replaySkipped ? '（已记录，同批重试不重复消费）' : ''}`
-    + (result.selected ? ` → ${result.selected.name} #${result.selected.speciesId}；依据：${result.selected.reason}；` : '；')
+    + (result.selected ? ` → ${result.selected.name}${result.selected.speciesId?' #'+result.selected.speciesId:''}；依据：${result.selected.reason}；` : '；')
     + (actions || result.reason || '无需使用'));
   if (result.reason && actions) await deps.log('warn', `🍬 ${formatAccount(fleet, cid)}：${result.reason}`);
   done.add(cid);

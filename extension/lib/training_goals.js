@@ -3,8 +3,8 @@ import {trainingSelection,selectTrainingPokemon,trainingGoalReached} from './tra
 
 const zero=()=>({dust:0,candy:0,xl:0,items:{}});
 export const maxTypeMatches=(row,type='any')=>type==='any'||type==='either'&&(Number(row.dynamax)===1||Number(row.gigantamax)===1)||type==='dynamax'&&Number(row.dynamax)===1&&Number(row.gigantamax)!==1||type==='gigantamax'&&Number(row.gigantamax)===1;
-export function normalizeTrainingGoals(inputs,selection,common,catalog){
-  if(!Array.isArray(inputs)||!inputs.length||inputs.length>20)throw Error('每账号目标清单需要 1–20 项');
+export function normalizeTrainingGoals(inputs,selection,common,catalog,maxGoals=20){
+  if(!Array.isArray(inputs)||!inputs.length||inputs.length>maxGoals)throw Error(`每账号目标清单需要 1–${maxGoals} 项`);
   const result=inputs.map((g,i)=>{
     const s=trainingSelection({...selection,...g.selection,accountIds:selection.accountIds,policy:g.selection?.policy==='all'?'attack':g.selection?.policy||selection.policy});
     const o=trainingOptions({...common,...g.options,execution:common.execution,unattended:common.unattended,partial:true});

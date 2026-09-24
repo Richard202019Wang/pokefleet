@@ -1,3 +1,4 @@
+import {smartCandyOptions,planSmartCandy} from './smart_candy.js';
 import { ONLINE_STATUSES } from './api.js';
 import { normalizeInventorySnapshot, inventoryItemCounts, isPerfectPokemon, hasCostume } from './inventory_normalize.js';
 import { withCandyAccount, CANDY_INTENT_PREFIX } from './candy_guard.js';
@@ -30,14 +31,14 @@ export function normalizeCandyConfig(raw = {}) {
   }
   const typeCfg = (v = {}, regular = false) => ({
     enabled: v.enabled === true,
-    mode: ['fixed', 'percent', 'excess'].includes(v.mode) ? v.mode : 'fixed',
+    mode: ['fixed', 'percent', 'excess', 'all', 'slots'].includes(v.mode) ? v.mode : 'fixed',
     amount: integer(v.amount, regular ? 10 : 1), reserve: integer(v.reserve, regular ? 100 : 20),
     accountCap: integer(v.accountCap, regular ? 50 : 5), budget: integer(v.budget, regular ? 200 : 20),
   });
   return {
     enabled: raw.enabled === true, preview: raw.preview !== false,
-    strategy: ['priority', 'priority_weighted', 'weighted', 'highest'].includes(raw.strategy) ? raw.strategy : 'priority_weighted',
-    preferred: parseCandySpecies(raw.preferred), excluded: parseCandySpecies(raw.excluded),
+    strategy: ['priority', 'priority_weighted', 'weighted', 'highest', 'smart'].includes(raw.strategy) ? raw.strategy : 'priority_weighted',
+    smart:smartCandyOptions(raw.smart), preferred: parseCandySpecies(raw.preferred), excluded: parseCandySpecies(raw.excluded),
     weights: Object.fromEntries(CANDY_RULES.map(([id, , weight]) => [id, integer(raw.weights?.[id], raw.weights ? 0 : (id === 'any' ? 0 : weight), 10000)])),
     minIv: Math.min(100, Math.max(0, Number(raw.minIv) || 0)),
     glRank: Math.max(1, integer(raw.glRank, 100, 4096)), ulRank: Math.max(1, integer(raw.ulRank, 100, 4096)),
@@ -51,9 +52,9 @@ export function validateCandyConfig(cfg) {
   if (!cfg.enabled) return;
   if (!cfg.regular.enabled && !cfg.xl.enabled) throw new Error('自动 Candy：至少启用普通或 XL 中的一种');
   if (cfg.strategy === 'priority' && !cfg.preferred.length) throw new Error('自动 Candy：仅固定名单模式需要填写图鉴编号');
-  if (!cfg.preferred.length && !Object.values(cfg.weights).some(w => w > 0)) throw new Error('自动 Candy：请填写固定名单或启用至少一项候选权重');
+  if (cfg.strategy!=='smart' && !cfg.preferred.length && !Object.values(cfg.weights).some(w => w > 0)) throw new Error('自动 Candy：请填写固定名单或启用至少一项候选权重');
   for (const [label, c] of [['普通', cfg.regular], ['XL', cfg.xl]]) if (c.enabled) {
-    if (c.mode !== 'excess' && c.amount < 1) throw new Error(`自动 Candy：${label}数量/比例必须大于 0`);
+    if (!['excess','all'].includes(c.mode) && c.amount < 1) throw new Error(`自动 Candy：${label}数量/比例必须大于 0`);
     if (c.mode === 'percent' && c.amount > 100) throw new Error(`自动 Candy：${label}比例不能超过 100%`);
     if (c.accountCap < 1 || c.budget < 1) throw new Error(`自动 Candy：${label}每号上限和整批预算必须为正整数`);
   }
@@ -101,6 +102,7 @@ export function selectCandySpecies(rows, cfg, random = Math.random) {
 }
 export function candyAmount(stock, cfg, budgetLeft) {
   if (!cfg.enabled || !Number.isSafeInteger(stock) || stock < 0) return 0;
+  if(cfg.mode==='all')return Math.max(0,Math.min(stock,budgetLeft));
   const excess = Math.max(0, stock - cfg.reserve);
   const desired = cfg.mode === 'percent' ? Math.floor(excess * cfg.amount / 100) : cfg.mode === 'excess' ? excess : cfg.amount;
   return Math.max(0, Math.min(desired, excess, cfg.accountCap, budgetLeft));
@@ -109,7 +111,7 @@ const uncertain = intent => intent && (intent.needsReview || ['submitting', 'unk
 
 /** No automatic retry of a consuming request. All writes precede POST. A failed
  * final journal write is safe: the persisted `submitting` entry blocks replay. */
-export function createBatchCandy({ api, storage, saveItems = async () => {}, saveSnapshot = async () => {}, onSuccess = async () => {}, random = Math.random }) {
+export function createBatchCandy({ api, storage, saveItems = async () => {}, saveSnapshot = async () => {}, onSuccess = async () => {}, random = Math.random, loadSmartData }) {
   return { runAccount: (args) => withCandyAccount(args.credential.id, async cid => {
     const { runId, scope, batchKey, credential, assertActive = async () => {} } = args;
     const cfg = normalizeCandyConfig(args.config);
@@ -164,14 +166,26 @@ export function createBatchCandy({ api, storage, saveItems = async () => {}, sav
         return skip('未读到该账号真实背包占用量，不推测是否达到触发线');
       if (itemCount / maxItemStorage * 100 < cfg.bagThreshold) return skip(`背包 ${itemCount}/${maxItemStorage}（${(itemCount / maxItemStorage * 100).toFixed(1)}%），未达到 ${cfg.bagThreshold}% 触发线 · 读取于 ${new Date(snapshot.capturedAt).toLocaleTimeString()}`);
     }
-    const selected = entry?.selected ?? selectCandySpecies(snapshot.pokemon, cfg, random);
-    if (!selected) return skip('当前仓库没有符合名单/排除/IV/权重规则的种类');
-    if (!snapshot.pokemon.some(p => p.speciesId === selected.speciesId)) return skip('之前选中的种类已不在当前仓库，不改选后继续扣糖');
-    entry ??= { batchKey, selected, actions: [], done: false };
-    await persist(); // Persist random selection independently of resource submission.
-    let items = snapshot.items;
-    for (const [type, itemId] of [['regular', 1301], ['xl', 1302]]) {
-      if (!cfg[type].enabled || entry.actions.some(a => a.itemId === itemId)) continue;
+    const smart=cfg.strategy==='smart';
+    let selected=entry?.selected ?? (smart?null:selectCandySpecies(snapshot.pokemon,cfg,random));
+    if(smart&&!entry?.smartPlan){
+      if(!loadSmartData)throw Error('智能极巨资料未接入');
+      const {catalog,reference}=journal.smartData??=await loadSmartData();
+      const rows=snapshot.pokemon.filter(r=>!cfg.excluded.includes(r.speciesId)&&(!cfg.minIv||r.iv>=cfg.minIv));
+      const amounts=Object.fromEntries(['regular','xl'].map((type,i)=>[type,candyAmount(Number(snapshot.items[1301+i]||0),cfg[type],cfg[type].budget)]));
+      const plan=planSmartCandy({catalog,reference,rows,inventory,config:{...cfg.smart,excluded:cfg.excluded},amounts});
+      if(!plan.actions.length)return skip(plan.skipped.join('；')||'没有符合极巨输出规则的糖果缺口 / 候选');
+      entry={batchKey,selected:{name:'智能极巨主力',reason:reference.version},smartPlan:plan.actions,actions:[],done:false};
+    }
+    if(!smart&&!selected)return skip('当前仓库没有符合名单/排除/IV/权重规则的种类');
+    if(!smart&&!snapshot.pokemon.some(p=>p.speciesId===selected.speciesId))return skip('之前选中的种类已不在当前仓库，不改选后继续扣糖');
+    entry ??= {batchKey,selected,actions:[],done:false};
+    await persist();
+    let items=snapshot.items;
+    const operations=smart?entry.smartPlan:[{type:'regular',itemId:1301,...selected},{type:'xl',itemId:1302,...selected}];
+    for(const [operationIndex,operation] of operations.entries()){
+      const {type,itemId}=operation;selected=operation;
+      if(!cfg[type].enabled||entry.actions.some(a=>smart?a.operationIndex===operationIndex:a.itemId===itemId))continue;
       await assertActive();
       const committed = Object.values(journal.entries).filter(e => e.batchKey === batchKey)
         .flatMap(e => e.actions ?? []).filter(a => a.itemId === itemId && a.state !== 'rejected' && a.state !== 'skipped')
@@ -183,13 +197,16 @@ export function createBatchCandy({ api, storage, saveItems = async () => {}, sav
         items = inventoryItemCounts(await api.syncInventory(Number(cid)));
       }
       const before = Number(items[String(itemId)] ?? 0);
-      const count = candyAmount(before, cfg[type], Math.max(0, cfg[type].budget - committed));
-      const action = { itemId, count, before, state: count ? (cfg.preview ? 'preview' : 'submitting') : 'skipped' };
+      const allowance=candyAmount(before,cfg[type],Math.max(0,cfg[type].budget-committed));
+      const already=smart?entry.actions.filter(a=>a.itemId===itemId&&a.state!=='rejected').reduce((n,a)=>n+a.count,0):0;
+      const limit=cfg[type].mode==='all'?Infinity:cfg[type].accountCap;
+      const count=smart?Math.min(operation.count,allowance,Math.max(0,limit-already)):allowance;
+      const action = { operationIndex,speciesId:selected.speciesId,name:selected.name,reason:selected.reason,itemId, count, before, state: count ? (cfg.preview ? 'preview' : 'submitting') : 'skipped' };
       entry.actions.push(action);
       if (!count) { action.reason = '余额/保留量/每号上限/整批预算限制，无可用数量'; await persist(); continue; }
       await assertActive();
       await persist();
-      if (cfg.preview) continue;
+      if(cfg.preview){items={...items,[itemId]:before-count};continue;}
       // Single atomic storage.set for the per-account unknown guard. The batch
       // journal is already submitting, so either write can independently block replay.
       const intent = { source: 'batch', token: crypto.randomUUID(), credentialId: cid,

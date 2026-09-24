@@ -1,3 +1,4 @@
+import {smartCandyControls} from '../inventory/smart-candy-controls.js';
 import {installPlanDiagnostics} from './plan_diagnostics_ui.js';
 import {installBulkTimes} from './bulk_times.js';
 import {installReservationsUI} from './reservations_ui.js';
@@ -4584,7 +4585,9 @@ function buildFleetPresetRows() {
 
 /* —— 启动 / 停止 —— */
 
+let fleetSmartControls;
 function buildCandyControls() {
+  if(!fleetSmartControls){fleetSmartControls=smartCandyControls($('fleet-candy-settings'),{prefix:'fleet-smart',onChange:saveFleetForm});fleetSmartControls.root.hidden=true;}
   const host = $('fleet-candy-weights');
   if (host.children.length) return;
   for (const [id, label, weight] of CANDY_RULES) {
@@ -4606,7 +4609,7 @@ function collectCandyCfg() {
     amount: Number($(`fleet-candy-${name}-amount`).value), reserve: Number($(`fleet-candy-${name}-reserve`).value),
     accountCap: Number($(`fleet-candy-${name}-account-cap`).value), budget: Number($(`fleet-candy-${name}-budget`).value),
   });
-  const cfg = normalizeCandyConfig({ enabled, preview: $('fleet-candy-mode').value !== 'execute', strategy: $('fleet-candy-strategy').value,
+  const cfg = normalizeCandyConfig({ smart:fleetSmartControls?.read(), enabled, preview: $('fleet-candy-mode').value !== 'execute', strategy: $('fleet-candy-strategy').value,
     preferred: enabled ? $('fleet-candy-preferred').value : '', excluded: enabled ? $('fleet-candy-excluded').value : '',
     weights: Object.fromEntries(CANDY_RULES.map(([id]) => [id, Number($(`fleet-candy-weight-${id}`).value)])),
     minIv: Number($('fleet-candy-min-iv').value), glRank: Number($('fleet-candy-gl-rank').value), ulRank: Number($('fleet-candy-ul-rank').value),
@@ -4616,6 +4619,7 @@ function collectCandyCfg() {
 }
 function renderCandyControls() {
   const enabled = $('fleet-candy-enabled').checked;
+  if(fleetSmartControls)fleetSmartControls.root.hidden=$('fleet-candy-strategy').value!=='smart';
   const preview = $('fleet-candy-mode').value !== 'execute';
   $('fleet-candy-settings').hidden = !enabled;
   $('fleet-candy-status').textContent = !enabled ? '已关闭，不影响原流程' : preview ? '只预览 · 不扣糖' : '实际使用 · 不可撤销';

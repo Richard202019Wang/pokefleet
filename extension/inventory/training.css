@@ -19,3 +19,5 @@
 @media(max-width:700px){.training-page-tabs{width:100%}.training-page-tabs button{flex:1}.training-result-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.training-record-tools input{width:100%;flex-basis:100%}.training-event{grid-template-columns:70px minmax(0,1fr);gap:7px}.training-record-overview{padding:13px}}
 
 .training-goal-materials{margin:10px 16px;font-size:12px;line-height:1.7}
+
+.training-field input[type=checkbox]{width:18px;height:18px}.training-actions [data-goal-filter][aria-pressed=true]{background:var(--blue,#316db3);color:#fff}.training-account-hits{max-height:300px;overflow:auto}.training-account-hits .training-actions{padding:8px 0;border-bottom:1px solid var(--line)}

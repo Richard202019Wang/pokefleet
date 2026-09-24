@@ -16,6 +16,8 @@ module.exports.fetch=async(input,options={})=>{
   if(process.env.POKEFLEET_MAX_QA==='1'&&!a.maxSeeded){a.maxSeeded=true;a.pokemon.forEach((m,i)=>m.bread_mode=i%2?3:1);a.pokemon.push({...a.pokemon[0],pokemon_id:'2422050721214598888',pokedex_id:112,form:849,pokemon_name:'Rhydon',bread_mode:0,cp:5000,individual_attack:15});}
   if(process.env.POKEFLEET_RECORDS_QA==='1'&&!a.recordsSeeded){a.recordsSeeded=true;a.pokemon.push({...a.pokemon[0],pokemon_id:'2422050721214597777',pokedex_id:112,form:849,pokemon_name:'Rhydon',bread_mode:1,costume:1,cp:6000,individual_attack:15});}
   if(process.env.POKEFLEET_GOALS_QA==='1'&&!a.goalsSeeded){a.goalsSeeded=true;a.items[1106]=1;a.dust=7500;a.items[1201]=0;}
+  if(process.env.POKEFLEET_SMART_QA==='1'&&!a.smartSeeded){a.smartSeeded=true;a.candy=0;a.items[1301]=500;a.items[1302]=0;}
+  if(p==='/api/game/use_rare_candy'){a.items[b.item_id]-=b.count;if(b.item_id===1301)a.candy+=b.count;return json({status:'SUCCESS'});}
   const mon=b.pokemon_id?a.pokemon.find(m=>m.pokemon_id===b.pokemon_id):a.pokemon[0];if(b.pokemon_id&&!mon)return new Response(JSON.stringify({error:'Pokemon not found'}),{status:404});
   if(p==='/api/game/pokemon')return json({pokemon:a.pokemon});
   if(p==='/api/game/inventory')return json({stardust:a.dust,player_level:70,candy:[{family_id:111,candy:a.candy,xl_candy:100}],items:Object.entries(a.items).map(([item_id,count])=>({item_id:Number(item_id),count}))});

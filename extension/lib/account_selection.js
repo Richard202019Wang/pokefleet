@@ -65,3 +65,12 @@ export function selectRotationAccounts(input,credentials,protectedIds=[]){
  if(input.order==='reverse')chosen.reverse();
  return chosen.map(c=>({...c,ordinal:sorted.findIndex(x=>Number(x.id)===Number(c.id))+1}));
 }
+
+export function lookupRotationAccounts(credentials,query){
+ const rows=sortAccountCredentials(credentials).map((c,i)=>({...c,ordinal:i+1})),q=String(query||'').trim(),low=q.toLowerCase();if(!q)return [];
+ if(/^#\d+$/.test(q))return rows.filter(c=>c.ordinal===Number(q.slice(1)));
+ if(/^cid\s*[:：]?\s*\d+$/i.test(q))return rows.filter(c=>Number(c.id)===Number(q.replace(/^cid\s*[:：]?\s*/i,'')));
+ let hits=rows.filter(c=>String(c.label||'').toLowerCase()===low);if(!hits.length)hits=rows.filter(c=>String(c.auth_username||'').toLowerCase()===low);
+ if(!hits.length&&/^\d+$/.test(q))hits=rows.filter(c=>c.ordinal===Number(q));
+ return hits.length?hits:rows.filter(c=>[c.label,c.auth_username].some(v=>String(v||'').toLowerCase().includes(low)));
+}

@@ -1,4 +1,4 @@
-import {selectRotationAccounts,rotationSelectionFromSaved} from '../lib/account_selection.js';
+import {lookupRotationAccounts,selectRotationAccounts,rotationSelectionFromSaved} from '../lib/account_selection.js';
 import {speciesLabel} from '../lib/training_plan.js';
 import {selectTrainingPokemon,rankedTrainingCandidates} from '../lib/training_selection.js';
 const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n;};
@@ -6,7 +6,7 @@ const btn=(label,fn)=>{const b=el('button','ghost',label);b.type='button';b.oncl
 const field=(label,input)=>{const n=el('label','training-field');n.append(el('span','',label),input);return n;};
 const select=(name,options)=>{const n=el('select');n.name=name;for(const [value,label]of options){const o=el('option','',label);o.value=value;n.append(o);}return n;};
 export function installTrainingPicker({host,catalog,getAccounts,getSnapshot,getSelection,readLive,onChange}) {
-  const excluded=new Set();let snapshots=[],generation=0,loadedIds=[],matched=[],chosen=[],accountData=null,goal={},loading=false,readGeneration=0;
+  const excluded=new Set();let snapshots=[],generation=0,loadedIds=[],matched=[],chosen=[],accountData=null,goal={},loading=false,readGeneration=0,selectedIds=null;
   const section=el('section','training-section training-picker');section.append(el('h3','','1. 选择账号与精灵'));
   const pool=select('trainingAccountPool',[['range','序号范围'],['all','全部非保留账号'],['names','名称名单'],['selected','沿用轮换勾选账号']]);
   const order=select('trainingAccountOrder',[['forward','正序'],['reverse','倒序']]);
@@ -21,11 +21,19 @@ export function installTrainingPicker({host,catalog,getAccounts,getSnapshot,getS
   const apply=btn('应用选号（执行时读取最新库存）',()=>void load(false));apply.disabled=true;
   const reload=btn('重新读取最新库存',()=>void load(true));reload.disabled=true;
   actions.append(apply,reload,btn('沿用轮换选号设置',()=>{if(!accountData)return;applySaved();invalidate();void load(false);}),btn('刷新账号列表',()=>void refresh()));
-  function settings(){return {mode:pool.value,from:Number(from.value),to:Number(to.value),text:names.value,field:nameField.value,skipMissing:skip.checked,order:order.value,selectedIds:rotationSelectionFromSaved(accountData?.saved).selectedIds};}
-  function applySaved(){const v=rotationSelectionFromSaved(accountData?.saved);pool.value=v.mode;order.value=v.order;from.value=v.from;to.value=v.to;names.value=v.text;nameField.value=v.field;skip.checked=v.skipMissing;}
+  function settings(){return {mode:pool.value,from:Number(from.value),to:Number(to.value),text:names.value,field:nameField.value,skipMissing:skip.checked,order:order.value,selectedIds:selectedIds??rotationSelectionFromSaved(accountData?.saved).selectedIds};}
+  function applySaved(){const v=rotationSelectionFromSaved(accountData?.saved);selectedIds=v.selectedIds;pool.value=v.mode;order.value=v.order;from.value=v.from;to.value=v.to;names.value=v.text;nameField.value=v.field;skip.checked=v.skipMissing;}
+  const lookup=el('input');lookup.type='search';lookup.name='trainingAccountSearch';lookup.placeholder='名称 / #序号 / CID 13025';lookup.setAttribute('aria-label','搜索培养账号');
+  const hits=el('div','training-account-hits'),lookupBox=el('div','training-section');lookupBox.append(field('查账号（与轮换相同）',lookup),hits);
+  function showHits(){hits.replaceChildren();if(!accountData||!lookup.value.trim())return;const found=lookupRotationAccounts(accountData.credentials,lookup.value);hits.append(el('p','muted',`找到 ${found.length} 个账号${found.length>30?'，显示前 30 个，请缩小搜索范围':''}`));
+    for(const c of found.slice(0,30)){const line=el('div','training-actions');line.append(el('span','',`#${c.ordinal} · ${c.label||c.auth_username} · CID ${c.id}`));
+      for(const [text,which]of [['设为起始',from],['设为结束',to]])line.append(btn(text,()=>{pool.value='range';which.value=c.ordinal;invalidate();}));
+      line.append(btn('只选此号',()=>{pool.value='range';from.value=to.value=c.ordinal;invalidate();void load(false);}));hits.append(line);}
+  }
+  lookup.oninput=showHits;
   function renderAccounts(){
     range.hidden=pool.value!=='range';nameBox.hidden=pool.value!=='names';
-    if(!accountData)return;
+    if(!accountData)return;showHits();
     try{const selected=selectRotationAccounts(settings(),accountData.credentials,accountData.protectedIds),first=selected[0],last=selected.at(-1);count.textContent=`完整列表 ${accountData.credentials.length} 个 · 已选 ${selected.length} 个 · 从 #${first.ordinal} ${first.label||first.auth_username} 到 #${last.ordinal} ${last.label||last.auth_username}。序号包含保留账号，执行时跳过保留账号。`;}
     catch(e){count.textContent=e.message;}
   }
@@ -41,7 +49,7 @@ export function installTrainingPicker({host,catalog,getAccounts,getSnapshot,getS
   const maxOnly=el('input');maxOnly.type='checkbox';maxOnly.name='maxOnly';const maxLabel=el('label','training-toggle');maxLabel.append(maxOnly,el('span','','仅培养极巨化或超极巨化精灵'));
   const grid=el('div','training-grid');grid.append(field('精灵名称 / 图鉴编号',speciesSearch),field('要培养的精灵',species),field('形态筛选',form),field('同种精灵的选择方式',policy),field('每个账号培养几只（自动补选）',limit));
   const status=el('p','muted'),candidates=el('div','training-candidates');status.setAttribute('role','status');
-  section.append(accountGrid,range,nameBox,count,actions,grid,nonShinyLabel,maxLabel,advancedLabel,el('p','muted','账号上线后按规则重新选择；不存在、已达标或不适用时补选下一只。阶段优先按目标进化链选择，再按攻击 IV / CP 排序。'),status,candidates);host.append(section);
+  section.append(accountGrid,range,nameBox,lookupBox,count,actions,grid,nonShinyLabel,maxLabel,advancedLabel,el('p','muted','账号上线后按规则重新选择；不存在、已达标或不适用时补选下一只。阶段优先按目标进化链选择，再按攻击 IV / CP 排序。'),status,candidates);host.append(section);
   function fillSpecies(){
     const old=species.value,counts=new Map();for(const snap of snapshots)for(const r of snap?.pokemon??[])counts.set(Number(r.speciesId),(counts.get(Number(r.speciesId))||0)+1);
     species.replaceChildren();
@@ -104,6 +112,6 @@ export function installTrainingPicker({host,catalog,getAccounts,getSnapshot,getS
   for(const input of [pool,order,from,to,names,nameField,skip])input.onchange=invalidate;
   for(const input of [from,to,names])input.oninput=invalidate;speciesSearch.oninput=filterSpecies;
   species.onchange=()=>{excluded.clear();fillForms();recompute();};for(const input of [form,policy,limit,advanced,nonShiny,maxOnly])input.onchange=()=>{excluded.clear();recompute();};
-  range.hidden=false;nameBox.hidden=true;void refresh();
-  return {setPokemonSelection:s=>{species.value=String(s.speciesId);fillForms();form.value=s.form==null?'all':String(s.form);policy.value=s.policy;limit.value=s.perAccount;advanced.checked=s.preferAdvanced;nonShiny.checked=s.nonShinyOnly;maxOnly.checked=s.maxOnly;excluded.clear();recompute();},refresh:renderAccounts,refreshLocal,getRule:()=>rule(),setGoal:next=>{if(JSON.stringify(goal)===JSON.stringify(next))return;goal=next;recompute();},updateCatalog:next=>{catalog=next;fillSpecies();recompute();}};
+  range.hidden=false;nameBox.hidden=true;const ready=refresh();
+  return {setSmartMode:enabled=>{for(const n of [grid,nonShinyLabel,maxLabel,advancedLabel,candidates])n.hidden=enabled;},getSettings:()=>({accounts:settings(),pokemon:rule()}),setSettings:async value=>{await ready;const v=value.accounts||{};selectedIds=v.selectedIds||[];pool.value=v.mode||'range';order.value=v.order||'forward';from.value=v.from||1;to.value=v.to||20;names.value=v.text||'';nameField.value=v.field||'auto';skip.checked=!!v.skipMissing;invalidate();await load(false);const p=value.pokemon;if(p){species.value=String(p.speciesId);fillForms();form.value=p.form==null?'all':String(p.form);policy.value=p.policy||'attack';limit.value=p.perAccount||1;advanced.checked=!!p.preferAdvanced;nonShiny.checked=!!p.nonShinyOnly;maxOnly.checked=!!p.maxOnly;excluded.clear();recompute();}},setPokemonSelection:s=>{species.value=String(s.speciesId);fillForms();form.value=s.form==null?'all':String(s.form);policy.value=s.policy;limit.value=s.perAccount;advanced.checked=s.preferAdvanced;nonShiny.checked=s.nonShinyOnly;maxOnly.checked=s.maxOnly;excluded.clear();recompute();},refresh:renderAccounts,refreshLocal,getRule:()=>rule(),setGoal:next=>{if(JSON.stringify(goal)===JSON.stringify(next))return;goal=next;recompute();},updateCatalog:next=>{catalog=next;fillSpecies();recompute();}};
 }

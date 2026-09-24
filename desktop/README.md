@@ -1,6 +1,6 @@
 # PokeFleet Desktop
 
-Electron runtime for **Desktop 0.3.45 / Core 1.13.43**, sharing the business modules in `../extension`. Supports independent LPM workspaces, fixed-slot rotation groups, standalone inventory windows, configurable capacity cleanup and reusable role presets. See the [current version notes](../RELEASE-NOTES-0.3.45.md).
+Electron runtime for **Desktop 0.3.46 / Core 1.13.44**, sharing the business modules in `../extension`. Supports independent LPM workspaces, fixed-slot rotation groups, standalone inventory windows, configurable capacity cleanup and reusable role presets. See the [current version notes](../RELEASE-NOTES-0.3.46.md).
 
 ## Development
 

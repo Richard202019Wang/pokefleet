@@ -11,17 +11,19 @@ export function goalReportCSV(reports){
   return '\ufeff'+rows.map(row=>row.map(value=>'"'+String(value??'').replace(/^(?=\d{16,}$)/,"'").replace(/^[=+@\-\t\r]/,"'$&").replaceAll('"','""')+'"').join(',')).join('\r\n');
 }
 export function createGoalReportView({host,getCatalog,onRetry}){
-  let canRetry=false,last='',reports=[],onlyMissing=false,query='',expanded=new Set(),limit=30;
+  let canRetry=false,last='',reports=[],filter='all',query='',expanded=new Set(),limit=30;
   function render(next,options={}){const value=JSON.stringify([next,options.canRetry]);if(value===last)return;last=value;reports=next||[];canRetry=options.canRetry===true;draw();}
   function draw(){
     host.replaceChildren();if(!reports.length)return;
     const cat=getCatalog(),missing=reports.filter(r=>r.unknown||r.missing>0),bar=el('div','training-actions');
     bar.append(el('h3','','每账号目标与缺口'),el('span','muted',`已核对 ${reports.filter(r=>!r.unknown).length} 个 · 未达标 / 待核对 ${missing.length} 个`));
-    const toggle=btn(onlyMissing?'显示全部账号':'只看未达标账号',()=>{onlyMissing=!onlyMissing;limit=30;draw();});toggle.dataset.goalFilter='missing';toggle.setAttribute('aria-pressed',String(onlyMissing));bar.append(toggle,btn('导出目标报告 CSV',()=>{const url=URL.createObjectURL(new Blob([goalReportCSV(reports)],{type:'text/csv;charset=utf-8'})),a=el('a');a.href=url;a.download='PokeFleet-培养目标报告.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}));
+    const filters=[['all','全部',()=>true],['attained','全部达标',r=>!r.unknown&&r.missing===0],['partial','部分达标',r=>!r.unknown&&r.attained>0&&r.missing>0],['missing','未达标',r=>!r.unknown&&r.missing>0],['unknown','待核对',r=>r.unknown]];
+    for(const [key,label,predicate]of filters){const button=btn(`${label} ${reports.filter(predicate).length}`,()=>{filter=key;limit=30;draw();});button.dataset.goalFilter=key;button.setAttribute('aria-pressed',String(filter===key));bar.append(button);}
+    bar.append(btn('导出目标报告 CSV',()=>{const url=URL.createObjectURL(new Blob([goalReportCSV(reports)],{type:'text/csv;charset=utf-8'})),a=el('a');a.href=url;a.download='PokeFleet-培养目标报告.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}));
     if(onRetry&&canRetry&&missing.length)bar.append(btn('仅重跑未达标账号',()=>onRetry(missing.map(r=>r.credentialId))));
     const search=el('input');search.type='search';search.placeholder='输入账号 CID 筛选';search.setAttribute('aria-label','筛选目标报告账号');search.value=query;search.onchange=()=>{query=search.value.trim();limit=30;draw();};bar.append(search);host.append(bar);
     host.append(el('p','muted','按最后一次成功读取的背包核对；等级按至少达到目标计算，同一精灵只占一个目标名额。材料缺口按每只列出，同账号余额共享；普通学习器命中所需次数无法保证。'));
-    const filtered=(onlyMissing?missing:reports).filter(r=>!query||r.credentialId.includes(query));
+    const filtered=reports.filter(filters.find(f=>f[0]===filter)[2]).filter(r=>!query||r.credentialId.includes(query));
     for(const r of filtered.slice(0,limit)){
       const card=el('details','training-goal-account');card.open=expanded.has(r.credentialId);card.ontoggle=()=>{if(card.isConnected){if(card.open)expanded.add(r.credentialId);else expanded.delete(r.credentialId);}};
       const summary=el('summary');summary.append(el('strong','',`CID ${r.credentialId} · ${r.unknown?'无法核对':`达标 ${r.attained} / ${r.target} · 未达标 ${r.missing} 只`}`),el('small','muted',r.unknown?r.error:`${r.complete?'本账号已结束':'当前核对结果'} · ${new Date(r.capturedAt).toLocaleString()}`));card.append(summary);

@@ -848,7 +848,7 @@
             <p class="muted">本批上号/初始化后、编队与派任务前运行；不必开启其他任务。仅处理本批账号，不处理保留号和主/副大号。每个账号只选择一个种类，普通和 XL 可投给同一种类。</p>
             <div class="candy-topline">
               <label>运行方式<select id="fleet-candy-mode"><option value="preview">只预览，不消耗任何 Candy</option><option value="execute">实际使用（不可撤销）</option></select></label>
-              <label>选择策略<select id="fleet-candy-strategy"><option value="priority_weighted">固定名单优先，没有则加权随机</option><option value="priority">仅固定名单，没有就跳过</option><option value="weighted">仅按权重随机</option><option value="highest">最高总权重优先，同分随机</option></select></label>
+              <label>选择策略<select id="fleet-candy-strategy"><option value="priority_weighted">固定名单优先，没有则加权随机</option><option value="priority">仅固定名单，没有就跳过</option><option value="weighted">仅按权重随机</option><option value="highest">最高总权重优先，同分随机</option><option value="smart">极巨输出 · 智能分配彩色糖果</option></select></label>
             </div>
             <div class="candy-topline">
               <label>固定优先名单 · 按从左到右顺序<textarea id="fleet-candy-preferred" rows="2" placeholder="图鉴编号，例如 150,384,483；只选当前账号确实有的"></textarea></label>
@@ -867,7 +867,7 @@
             <p class="muted">最低 IV 与排除名单也约束固定名单。GL/UL 仅使用 LPM 返回的排名，不自行猜测。糖果是种类/家族资源，不会强化或改变被选中的那一只精灵。</p>
             <div class="candy-topline">
               <fieldset><legend><label><input id="fleet-candy-regular-enabled" type="checkbox" checked> 普通 Rare Candy</label></legend>
-                <label>数量方式<select id="fleet-candy-regular-mode"><option value="fixed">每号固定数量</option><option value="percent">使用超出保留量部分的百分比</option><option value="excess">使用超出保留量部分</option></select></label>
+                <label>数量方式<select id="fleet-candy-regular-mode"><option value="fixed">每号固定数量</option><option value="percent">使用超出保留量部分的百分比</option><option value="excess">使用超出保留量部分</option><option value="all">全部使用（仍受整批预算限制）</option></select></label>
                 <div class="candy-numbers">
                   <label>数量 / 百分比<input id="fleet-candy-regular-amount" type="number" min="0" max="1000000" value="10"></label>
                   <label>每号保留<input id="fleet-candy-regular-reserve" type="number" min="0" max="1000000" value="100"></label>
@@ -876,7 +876,7 @@
                 </div>
               </fieldset>
               <fieldset><legend><label><input id="fleet-candy-xl-enabled" type="checkbox"> XL Rare Candy</label></legend>
-                <label>数量方式<select id="fleet-candy-xl-mode"><option value="fixed">每号固定数量</option><option value="percent">使用超出保留量部分的百分比</option><option value="excess">使用超出保留量部分</option></select></label>
+                <label>数量方式<select id="fleet-candy-xl-mode"><option value="fixed">每号固定数量</option><option value="percent">使用超出保留量部分的百分比</option><option value="excess">使用超出保留量部分</option><option value="all">全部使用（仍受整批预算限制）</option></select></label>
                 <div class="candy-numbers">
                   <label>数量 / 百分比<input id="fleet-candy-xl-amount" type="number" min="0" max="1000000" value="1"></label>
                   <label>每号保留<input id="fleet-candy-xl-reserve" type="number" min="0" max="1000000" value="20"></label>

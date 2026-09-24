@@ -6,7 +6,7 @@ const finished=new Set(['done','partial','failed','skipped']);
 const stateNames={queued:'已排队',running:'培养中',waiting:'等待空闲',paused:'已暂停',review:'结果待核对',done:'已结束',closed:'已结束'};
 const rowNames={done:'成功',partial:'部分完成',failed:'失败',skipped:'跳过',running:'培养中',queued:'待执行'};
 const time=value=>value?new Date(value).toLocaleString():'—';
-const resources=c=>`星尘 ${Number(c?.dust||0).toLocaleString()} · 糖果 ${c?.candy||0} · XL ${c?.xl||0}${Object.entries(c?.items||{}).map(([id,n])=>` · 道具 #${id} ×${n}`).join('')}`;
+const resources=c=>`星尘 ${Number(c?.dust||0).toLocaleString()} · 糖果 ${c?.candy||0} · XL ${c?.xl||0}${Object.entries(c?.items||{}).map(([id,n])=>` · ${{1301:'普通彩糖',1302:'彩糖 XL'}[id]||'道具 #'+id} ×${n}`).join('')}`;
 export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettings,onRetry}){
   let job=null,identity=null,filter='all',query='',limit=50,hiddenKeys=new Set(),afterLog=null,expanded=new Set(),logOpen=true,accountsOpen=false,searchTimer=null;
   const reportHost=node('section','training-goal-reports'),reportView=createGoalReportView({host:reportHost,getCatalog,onRetry});
@@ -21,19 +21,19 @@ export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettin
     const cursor=focused?document.activeElement.selectionStart:null;
     const oldLog=host.querySelector('.training-event-list'),logScroll=oldLog?.scrollTop??0;
     host.replaceChildren();
-    const top=node('div','training-record-top');top.append(node('h3','','本次培养记录'),button('返回培养设置',onSettings));host.append(top);
+    const top=node('div','training-record-top');top.append(node('h3','',job?.smart?'本次糖果与培养记录':'本次培养记录'),button('返回培养设置',onSettings));host.append(top);
     if(!job){host.append(node('div','training-empty','暂无培养记录。开始新的培养后，这里会显示当前账号、每只精灵的结果和操作明细。'));return;}
     const cat=getCatalog(),rows=job.rows||[],active=['queued','running','waiting'].includes(job.state),counts={done:0,partial:0,failed:0,skipped:0};
     for(const r of rows)if(finished.has(r.state))counts[r.state]++;
     const total=Object.values(counts).reduce((a,b)=>a+b,0),running=rows.find(r=>r.state==='running')||rows[job.index];
     const overview=node('section','training-record-overview');
     const heading=node('div','training-record-top');heading.append(node('strong','',stateNames[job.state]||job.state),node('span','muted',`开始 ${time(job.createdAt)}${job.finishedAt&&['done','closed'].includes(job.state)?' · 结束 '+time(job.finishedAt):''}`));overview.append(heading);
-    if(job.selection){overview.append(node('p','muted',`账号 ${job.accountIndex||0} / ${job.selection.accountIds.length} 已处理 · 跳过账号 ${(job.accountResults||[]).filter(a=>a.outcome==='skipped').length} 个 · 每号 ${job.selection.policy==='all'?'全部匹配精灵':job.selection.perAccount+' 只'} · ${job.selection.nonShinyOnly?'仅非闪光 · ':''}${job.selection.maxOnly?'仅极巨化 / 超极巨化':''}`));}
+    if(job.selection){overview.append(node('p','muted',`账号 ${job.accountIndex||0} / ${job.selection.accountIds.length} 已处理 · 跳过账号 ${(job.accountResults||[]).filter(a=>a.outcome==='skipped').length} 个 · ${job.smart?'智能分配 · 规划每属性 '+job.smart.smart.quantity+' 只':'每号'} ${job.smart?'':job.selection.policy==='all'?'全部匹配精灵':job.selection.perAccount+' 只'} · ${job.selection.nonShinyOnly?'仅非闪光 · ':''}${job.selection.maxOnly?'仅极巨化 / 超极巨化':''}`));}
     overview.append(node('p','training-live-step',job.pending?`CID ${running?.credentialId||'?'} · ${running?.name||''} · 请求结果待核对`:active&&running?`正在处理 CID ${running.credentialId} · ${running.name||running.key} · ${running.phase||'读取与计划'}`:job.message||'等待处理'));
     const stats=node('div','training-result-stats');
     for(const [key,label]of [['done','成功'],['partial','部分完成'],['skipped','跳过'],['failed','失败']]){const s=node('div','training-stat');s.dataset.state=key;s.append(node('strong','',counts[key]),node('span','',label));stats.append(s);}overview.append(stats);
     const sum={dust:0,candy:0,xl:0,items:{}};for(const r of rows){const c=r.confirmedSpent;if(!c)continue;for(const k of ['dust','candy','xl'])sum[k]+=Number(c[k]||0);for(const [id,n]of Object.entries(c.items||{}))sum.items[id]=(sum.items[id]||0)+Number(n);}
-    overview.append(node('p','muted',`已处理 ${total} 只 · 已核对消耗：${resources(sum)}`));
+    overview.append(node('p','muted',`已处理 ${total} ${job.smart?'项':'只'} · 已核对消耗：${resources(sum)}`));
     if(job.pending)overview.append(node('p','error','有尚未核对的请求，不能清空或重发。请先核对结果。'));
     if(rows.some(r=>r.spent&&!r.confirmedSpent&&r.confirmedActions))overview.append(node('p','muted','旧版记录未保存逐步已核对消耗，明细保留原提交预算。'));
     host.append(overview);
@@ -73,7 +73,7 @@ export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettin
     }
     if(!matching.length)list.append(node('div','training-empty',rows.length?'当前筛选没有记录。':'本批尚未选择到需要培养的精灵。'));host.append(list);
     if(matching.length>limit)host.append(button(`再显示 50 条（共 ${matching.length} 条）`,()=>{limit+=50;draw();}));
-    if(job.accountResults?.length){const details=node('details','training-account-results');details.open=accountsOpen;details.ontoggle=()=>{if(details.isConnected)accountsOpen=details.open;};details.append(node('summary','',`账号处理结果 · ${job.accountResults.length} 个`));for(const a of job.accountResults.slice(-100).reverse())details.append(node('p','muted',`CID ${a.credentialId} · 已培养 ${a.completed} 只 · ${a.reason}`));host.append(details);}
+    if(job.accountResults?.length){const details=node('details','training-account-results');details.open=accountsOpen;details.ontoggle=()=>{if(details.isConnected)accountsOpen=details.open;};details.append(node('summary','',`账号处理结果 · ${job.accountResults.length} 个`));for(const a of job.accountResults.slice(-100).reverse())details.append(node('p','muted',`CID ${a.credentialId} · 已培养 ${a.completed} ${job.smart?'项':'只'} · ${a.reason}`));host.append(details);}
     if(focused){search.focus({preventScroll:true});try{search.setSelectionRange(cursor,cursor);}catch{}}
   }
   return {render};

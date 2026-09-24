@@ -1,3 +1,4 @@
+import {createMaxReference} from './lib/max_reference.js';
 import {createDisconnectAll,DISCONNECT_ALARM} from './lib/disconnect_all.js';
 import {createCollectionAuditor} from './lib/collection_audit.js';
 import {Reservations,RESERVATION_ALARM} from './lib/reservations.js';
@@ -46,7 +47,7 @@ import {
 
 const api = new LpmApi();
 let trainingHeartbeat=null, trainingTimer=null;
-const training=createTraining({api,storage:chrome.storage.local,lock:operationLock,getPokemon:getStoredPokemon,
+const training=createTraining({loadMaxReference:()=>maxReference.get(),api,storage:chrome.storage.local,lock:operationLock,getPokemon:getStoredPokemon,
   isProtected:async cid=>(await keep.protectedIds()).has(Number(cid)),
   saveSnapshot:async(snapshot,keys)=>{await applyTrainingSnapshot(snapshot,keys);emit({evt:'trainingInventoryUpdated',credentialId:String(snapshot.account.credentialId),capturedAt:snapshot.capturedAt});},interruptCapture:inventoryCapture.interruptInventoryCapture,emit,
   loadCatalog:async()=>{const r=await fetch(chrome.runtime.getURL('inventory/catalogs/training.json'));if(!r.ok)throw Error('培养资料读取失败');return r.json();},
@@ -56,7 +57,8 @@ const training=createTraining({api,storage:chrome.storage.local,lock:operationLo
 const saveFreshItems = async (...args) => { await updateAccountItems(...args); emit({ evt: 'inventoryCaptured', credentialId: Number(args[0]) }); };
 const inventoryActions = createInventoryActions({ api, storage: chrome.storage.local, saveItems: saveFreshItems,
   onSuccess: (id) => inventoryCapture.enqueueInventoryCapture([id], 'candy-used') });
-const batchCandy = createBatchCandy({ api, storage: chrome.storage.local, saveItems: saveFreshItems,
+const maxReference=createMaxReference({storage:chrome.storage.local,loadBase:async()=> (await fetch(chrome.runtime.getURL('inventory/catalogs/max-reference.json'))).json(),loadIdentity:async()=> (await fetch(chrome.runtime.getURL('inventory/catalogs/identity.json'))).json()});
+const batchCandy = createBatchCandy({ api, storage: chrome.storage.local, saveItems: saveFreshItems, loadSmartData:async()=>({catalog:await training.catalog(),reference:await maxReference.get()}),
   saveSnapshot: async snapshot => { await replaceAccountSnapshot(snapshot); emit({ evt: 'inventoryCaptured', credentialId: Number(snapshot.account.credentialId) }); },
   onSuccess: (id) => inventoryCapture.enqueueInventoryCapture([id], 'batch-candy-used') });
 
@@ -1625,6 +1627,7 @@ const handlers = {
   },
   async trainingQueue(args) { await restoreToken(); return training.queue(args); },
   async trainingCleanup(args) { await restoreToken(); return training.cleanup(args); },
+  async maxReferenceStatus(args) { const {mons,compatible,...info}=await maxReference.get(args?.refresh===true);return info; },
   async trainingCatalog() { return training.catalog(); },
   async trainingRefreshMetadata() { return training.refreshMetadata(); },
   async trainingPreview(args) { await restoreToken(); return training.preview(args); },
