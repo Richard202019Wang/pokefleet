@@ -13,7 +13,7 @@ try{
 
 
  await page.setViewportSize({width:1200,height:800});
- await page.locator('#skip-renamed').uncheck();await page.locator('#to').fill('2');await page.locator('#preview').click();await page.locator('#preview-box').waitFor({state:'visible'});await page.locator('#start').click();
+ await page.locator('#to').fill('2');await page.locator('#preview').click();await page.locator('#preview-box').waitFor({state:'visible'});await page.locator('#start').click();
  await page.waitForFunction(()=>document.querySelector('#progress').textContent.includes('成功 1'),{},{timeout:25000});
  await page.locator('#stop').click();await page.waitForFunction(()=>document.querySelector('#progress').textContent.includes('已暂停'));
  const paused=(await page.evaluate(()=>chrome.runtime.sendMessage({cmd:'renameStatus'}))).data;assert.equal(paused.state,'paused');assert.ok(paused.rows.some(r=>r.status==='success'));assert.match(await page.locator('#action-status').innerText(),/已暂停/);

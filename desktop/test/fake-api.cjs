@@ -40,7 +40,7 @@ module.exports.fetch=async(input,options={})=>{
  if(p.includes('/configs'))return json([{task_type:'raider'}]);
  if(process.env.POKEFLEET_RENAME_QA==='1'){
   const a=accounts.get(identity),cid=Number(new Headers(options.headers).get('X-Credential-ID'));a.renameNames??={};a.renameAttempts??={};
-  if(p==='/api/game/claim_codename'){a.renameAttempts[cid]=(a.renameAttempts[cid]||0)+1;if(a.renameAttempts[cid]===1)return json({success:true,data:{status:'CODENAME_NOT_AVAILABLE'}});a.renameNames[cid]=b.codename;return json({success:true,data:{status:'SUCCESS',codename:b.codename,is_assignable:true}});}
+  if(p==='/api/game/claim_codename'){a.renameAttempts[cid]=(a.renameAttempts[cid]||0)+1;if(process.env.POKEFLEET_RENAME_RETRY_QA==='1'&&cid===10&&a.renameAttempts[cid]===1)return json({success:true,data:{status:'NAME_CHANGE_LIMIT_REACHED'}});if(a.renameAttempts[cid]===1)return json({success:true,data:{status:'CODENAME_NOT_AVAILABLE'}});a.renameNames[cid]=b.codename;return json({success:true,data:{status:'SUCCESS',codename:b.codename,is_assignable:true}});}
   if(p==='/api/game/player')return json({name:a.renameNames[cid]||'OldTrainer'+(process.env.POKEFLEET_RENAME_RULE_QA==='1'?cid-1:cid),team:1});
  }
  if(p.includes('/player'))return json({name:'QA Player',team:1});

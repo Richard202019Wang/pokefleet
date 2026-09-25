@@ -11,7 +11,7 @@ try{
  await page.locator('.desktop-navigation [data-open="rename"]').click();await page.waitForURL('**/rename/index.html');
  await page.waitForFunction(()=>document.querySelector('#selection-info')?.textContent.includes('完整列表'));
  await page.locator('#search').fill('CID 1');await page.getByRole('button',{name:'只选此号',exact:true}).click();
- await page.locator('#skip-renamed').uncheck();await page.locator('#preview').click();await page.locator('#preview-box').waitFor({state:'visible'});
+ await page.locator('#preview').click();await page.locator('#preview-box').waitFor({state:'visible'});
  assert.match(await page.locator('#preview-rows').innerText(),/game-qa-0/);const target=await page.locator('#preview-rows tr td').nth(2).innerText();assert.ok(target.endsWith('0'));
  await page.setViewportSize({width:1440,height:1050});await page.screenshot({path:path.join(qa,'rename-preview.png'),fullPage:true});
  await page.locator('#start').click();await page.waitForFunction(()=>document.querySelector('#progress').textContent.includes('已结束'),{},{timeout:25000});
