@@ -29,10 +29,11 @@ export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettin
     if(!job){host.append(node('div','training-empty','暂无培养记录。开始新的培养后，这里会显示当前账号、每只精灵的结果和操作明细。'));return;}
     const cat=getCatalog(),rows=job.rows||[],active=['queued','running','waiting'].includes(job.state),counts={done:0,partial:0,failed:0,skipped:0};
     for(const r of rows)if(finished.has(r.state))counts[r.state]++;
-    const total=Object.values(counts).reduce((a,b)=>a+b,0),running=rows.find(r=>r.state==='running')||rows[job.index];
+    const total=Object.values(counts).reduce((a,b)=>a+b,0),running=rows.find(r=>job.pending&&r.key===job.pending.key)||rows.find(r=>r.state==='running')||rows[job.index];
     const overview=node('section','training-record-overview');
     const heading=node('div','training-record-top');heading.append(node('strong','',stateNames[job.state]||job.state),node('span','muted',`开始 ${time(job.createdAt)}${job.finishedAt&&['done','closed'].includes(job.state)?' · 结束 '+time(job.finishedAt):''}`));overview.append(heading);
     if(job.selection){overview.append(node('p','muted',`账号 ${job.accountIndex||0} / ${job.selection.accountIds.length} 已处理 · 跳过账号 ${(job.accountResults||[]).filter(a=>a.outcome==='skipped').length} 个 · ${job.smart?'智能分配 · 规划每属性 '+job.smart.smart.quantity+' 只':'每号'} ${job.smart?'':job.selection.policy==='all'?'全部匹配精灵':job.selection.perAccount+' 只'} · ${(job.smart?job.smart.smart.nonShiny:job.selection.nonShinyOnly)?'仅非闪光 · ':''}${job.smart?({either:'极巨化 / 超极巨化',dynamax:'仅极巨化',gigantamax:'仅超极巨化'}[job.smart.smart.maxType]||''):job.selection.maxOnly?'仅极巨化 / 超极巨化':''}`));}
+    if(job.concurrentAccounts>1)overview.append(node('p','muted',`并发 ${job.concurrentAccounts} 个账号 · 当前处理 CID ${(job.activeAccounts||[]).join('、')||'无'} · 待核对 ${(job.pendingRequests||[]).length} 个请求`));
     overview.append(node('p','training-live-step',job.pending?`CID ${running?.credentialId||'?'} · ${running?.name||''} · 请求结果待核对`:active&&running?`正在处理 CID ${running.credentialId} · ${running.name||running.key} · ${running.phase||'读取与计划'}`:job.message||'等待处理'));
     const stats=node('div','training-result-stats');
     for(const [key,label]of [['done','成功'],['partial','部分完成'],['skipped','跳过'],['failed','失败']]){const s=node('div','training-stat');s.dataset.state=key;s.append(node('strong','',counts[key]),node('span','',label));stats.append(s);}overview.append(stats);
@@ -41,7 +42,8 @@ export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettin
     if(job.pending)overview.append(node('p','error','有尚未核对的请求，不能清空或重发。请先核对结果。'));
     if(rows.some(r=>r.spent&&!r.confirmedSpent&&r.confirmedActions))overview.append(node('p','muted','旧版记录未保存逐步已核对消耗，明细保留原提交预算。'));
     host.append(overview);
-    if(job.recovery)overview.append(node('p','training-recovery',`值守恢复 · 第 ${job.recovery.attempt} 次 · 下次 ${time(job.recovery.nextAt)} · ${job.recovery.reason}${job.pending?' · 仅核对，不重发消耗请求':''}`));
+    if(job.concurrentAccounts>1)for(const r of job.recoveries||[])overview.append(node('p','training-recovery',`CID ${r.credentialId} · 值守恢复第 ${r.attempt} 次 · 下次 ${time(r.nextAt)} · ${r.reason}`));
+    if(job.recovery&&!(job.concurrentAccounts>1))overview.append(node('p','training-recovery',`值守恢复 · 第 ${job.recovery.attempt} 次 · 下次 ${time(job.recovery.nextAt)} · ${job.recovery.reason}${job.pending?' · 仅核对，不重发消耗请求':''}`));
     const actions=node('div','training-actions');
     if(active)actions.append(button('停止后续培养',()=>onAction('trainingStop')));
     if(job.id&&['paused','waiting'].includes(job.state)&&!job.pending)actions.append(button('继续剩余计划',()=>onAction('trainingResume')));
@@ -88,7 +90,7 @@ export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettin
       if(before)detail.append(node('p','',`培养前：${speciesLabel(cat,before.speciesId,before.form)} · Lv.${before.level??'?'} · CP ${before.cp??'?'}`));
       if(after){detail.append(node('p','',`当前：${speciesLabel(cat,after.speciesId,after.form)} · Lv.${after.level??'?'} · CP ${after.cp??'?'}`));detail.append(node('p','muted',`Fast：${moveLabel(cat,after.moveFast)}；Charge：${moveLabel(cat,after.moveCharged1)}${after.moveCharged2?' / '+moveLabel(cat,after.moveCharged2):''}`));}
       detail.append(node('p','muted',`${r.confirmedSpent?'已核对消耗':'提交预算（旧记录可能未区分结果）'}：${resources(r.confirmedSpent||r.spent)} · Fast 提交 ${r.used?.fast||0} 次 · Charge 提交 ${r.used?.charged||0} 次`));
-      if(job.pending?.key===r.key)detail.append(node('p','error','本只存在待核对请求，尚未计入已核对消耗。'));
+      if((job.pendingRequests||[job.pending]).some(p=>p?.key===r.key))detail.append(node('p','error','本只存在待核对请求，尚未计入已核对消耗。'));
       for(const e of r.events||[])detail.append(node('p','training-step-event',`${new Date(e.at).toLocaleTimeString()} · ${e.text}`));card.append(detail);list.append(card);
     }
     if(!matching.length)list.append(node('div','training-empty',rows.length?'当前筛选没有记录。':'本批尚未选择到需要培养的精灵。'));host.append(list);

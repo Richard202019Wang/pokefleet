@@ -1,3 +1,4 @@
+import {createAccountParallel} from '../extension/lib/account_parallel.js';
 import assert from 'node:assert/strict';import {test} from 'node:test';import fs from 'node:fs';
 import '../desktop/node_modules/fake-indexeddb/auto/index.mjs';
 import {createTraining} from '../extension/lib/training.js';import {normalizeInventorySnapshot} from '../extension/lib/inventory_normalize.js';
@@ -49,4 +50,12 @@ test('048 definitive fallback rejection advances 890 to 888; unknown response ne
 test('048 stronger candidate pinning prevents an old ready specimen satisfying the replacement goal',async()=>{
  const f=fixture({1:[mon(1,{dex:464,form:852,bread_mode:1,level:50,attack:10}),mon(2,{dex:112,form:849,bread_mode:1,attack:15})]});
  await f.runner.queue({selection:{...selection,accountIds:['1']},options:{execution:'rotation',power:'keep'},smart:smart({continueTraining:true,targetLevel:22})});await f.runner.tick();const j=await f.runner.status();assert.equal(j.state,'done',j.message);assert.ok(f.calls.some(c=>c[0]==='evolve'&&c[2]===mon(2).pokemon_id));assert.ok(f.calls.some(c=>c[0]==='power'));assert.equal(j.goalReports[0].attained,1);
+});
+
+test('055 parallel smart candy shares total budget, clears eligible inventory and merges reports',async()=>{
+ const f=prep();f.deps.api.sessionStatus=async()=>({max_sessions:2,sessions:[...f.online].map(credential_id=>({credential_id,status:'online'}))});
+ f.deps.storage.remove=async k=>{delete f.store[k];};
+ f.runner=createAccountParallel({kind:'training',makeWorker:createTraining,options:f.deps});
+ await f.runner.queue({selection:{...selection,accountIds:['1','2']},options:{execution:'rotation',concurrency:2},smart:{...smart(),regular:{enabled:true,mode:'all',budget:400}}});await f.runner.tick();
+ const j=await f.runner.status();assert.equal(j.state,'done',j.message);assert.equal(j.concurrentAccounts,2);assert.equal(f.calls.filter(c=>c[0]==='candy').reduce((n,c)=>n+c[3],0),400);assert.equal(j.accountResults.length,2);assert.equal(f.online.size,0);
 });

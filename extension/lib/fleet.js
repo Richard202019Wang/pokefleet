@@ -1,3 +1,4 @@
+import {runCoordinateStops} from './coordinate_parallel.js';
 import {bindPresetConfig} from './preset_binding.js';
 import {captureTiming,timingReport,timingHistoryRow,runtimeReason} from './run_timing.js';
 import {resolveAccountSelection} from './account_selection.js';
@@ -201,6 +202,7 @@ const CFG_DEFAULTS = {
    * 支持小数秒（popup 传的已经是毫秒整数），最小 100ms。
    */
   coordDwellMs: 10_000,
+  coordConcurrency: 1,
   /**
    * 巡游顺序（仅 tour 模式）：
    *   by_account = 号A走完全部坐标 → 号B走完全部坐标（默认，每个号的行程连续）
@@ -738,6 +740,7 @@ function normalizeCfg(raw) {
   cfg.coordEnabled = cfg.coordEnabled === true;
   cfg.coordScan = cfg.coordScan !== false;
   cfg.coordMode = ['tour', 'per_batch', 'per_loop', 'fixed'].includes(cfg.coordMode) ? cfg.coordMode : 'tour';
+  cfg.coordConcurrency = clampInt(cfg.coordConcurrency, 1, 20, CFG_DEFAULTS.coordConcurrency);
   cfg.coordOrder = ['by_account', 'by_point'].includes(cfg.coordOrder) ? cfg.coordOrder : 'by_account';
   cfg.coordDwellMs = clampInt(cfg.coordDwellMs, 100, 600_000, CFG_DEFAULTS.coordDwellMs);
   cfg.coordPoints = (Array.isArray(cfg.coordPoints) ? cfg.coordPoints : [])
@@ -3028,11 +3031,12 @@ async function phaseCandy(fleet) {
   const nextPhase = (effectiveCrewTaskTypes(cfg).length > 0 || cfg.anchorPlans.length > 0)
     && cfg.tether && fleet.batch.activated.length >= 2 ? 'tether' : 'dispatch';
   const done = new Set(fleet.batch.candyDone ?? []);
-  const cid = fleet.batch.activated.find(id => !done.has(id));
-  if (!cfg.candy.enabled || cid == null) {
-    await transition(fleet.id, { ...fleet, phase: nextPhase, state: 'running', message: `第 ${fleet.batchNo} 批 Candy 阶段完成` });
+  const ids = fleet.batch.activated.filter(id => !done.has(id)).slice(0, cfg.candy.concurrency);
+  if (!cfg.candy.enabled || !ids.length) {
+    await transition(fleet.id, {...fleet, phase:nextPhase, state:'running', message:`第 ${fleet.batchNo} 批 Candy 阶段完成`});
     return;
   }
+  const outcomes = await Promise.allSettled(ids.map(async cid => {
   abortIfStopping();
   const assertActive = async () => {
     abortIfStopping();
@@ -3067,17 +3071,26 @@ async function phaseCandy(fleet) {
     + (result.selected ? ` → ${result.selected.name}${result.selected.speciesId?' #'+result.selected.speciesId:''}；依据：${result.selected.reason}；` : '；')
     + (actions || result.reason || '无需使用'));
   if (result.reason && actions) await deps.log('warn', `🍬 ${formatAccount(fleet, cid)}：${result.reason}`);
-  done.add(cid);
-  const next = { ...fleet, batch: { ...fleet.batch, candyDone: [...done] }, state: 'running', message: `Candy ${cfg.candy.preview ? '预览' : '处理'} ${done.size}/${fleet.batch.activated.length}（${names[result.state] ?? result.state}）` };
+
+    return result;
+  }));
+  // Wait for every in-flight account, then commit the whole completed set.
+  // A failed reader cannot discard another account's completed debit.
+  for (let i=0; i<outcomes.length; i++) if (outcomes[i].status === 'fulfilled') done.add(ids[i]);
+  const next = {...fleet, batch:{...fleet.batch, candyDone:[...done]}, state:'running',
+    message:`Candy ${cfg.candy.preview ? '预览' : '处理'} ${done.size}/${fleet.batch.activated.length} · 并发 ${cfg.candy.concurrency}`};
   if (!await commitIfActive(fleet.id, next)) return;
-  if (result.servicePause) {
-    const error = new ApiError(result.servicePause.message, { status: result.servicePause.status });
-    if (!result.servicePause.status || result.servicePause.status === 408) error.transport = true;
-    throw error; // Existing maintenance backoff; the debit journal must not be replayed.
+  const failure = outcomes.find(r => r.status === 'rejected');
+  if (failure) throw failure.reason;
+  const pause = outcomes.find(r => r.value.servicePause)?.value.servicePause;
+  if (pause) {
+    const error = new ApiError(pause.message, {status:pause.status});
+    if (!pause.status || pause.status === 408) error.transport = true;
+    throw error;
   }
-  await chrome.alarms.create(FLEET_ALARM, { when: Date.now() + SAFETY_MS, persistAcrossSessions: true });
-  if (done.size < fleet.batch.activated.length) { await delay(cfg.candy.gapMs); abortIfStopping(); }
-  await transition(fleet.id, { ...next, phase: done.size >= fleet.batch.activated.length ? nextPhase : 'candy' });
+  await chrome.alarms.create(FLEET_ALARM, {when:Date.now()+SAFETY_MS, persistAcrossSessions:true});
+  if (done.size < fleet.batch.activated.length) {await delay(cfg.candy.gapMs); abortIfStopping();}
+  await transition(fleet.id, {...next, phase:done.size >= fleet.batch.activated.length ? nextPhase : 'candy'});
 }
 
 /** Use the frozen leader; independent solo accounts never become followers. */
@@ -3501,13 +3514,8 @@ async function phaseDispatch(fleet) {
     await deps.log('info', `互动模式：${summaries.join('；')}；小号跑 [${cfg.taskTypes.map((t) => TASK_LABELS[t] ?? t).join(' → ') || '不派任务'}]`);
   }
 
-  // ——— 坐标轮换 ———
-  // 站点不接受"整队一起瞬移"：必须一个号一个号飞，而且到点要停留够时间才生效。
-  // 所以这里是严格串行 + 每站等待 coordDwellMs，不是并发。
-  //
-  // 进度按"站"落盘（coordDone 记的是已完成的站数），SW 半路被杀重入时
-  // 从断点接着飞，不会把已经飞过的号再飞一遍 —— 18 个号 × 3 个点 × 10s
-  // 要跑 9 分钟，重跑一遍的代价太大。
+  // Account-specific teleport requests run concurrently across accounts.
+  // Exact completed indices survive out-of-order finishes and worker restarts.
   if (cfg.coordEnabled && cfg.coordPoints.length) {
     const pts = cfg.coordPoints;
     // 编排出完整行程：[{credId, pointIndex}]
@@ -3526,14 +3534,15 @@ async function phaseDispatch(fleet) {
       stops = order.map((id) => ({ id, pi }));
     }
 
-    const doneCount = Number(fleet.batch.coordDone) || 0;
+    const completed = fleet.batch.coordCompleted ?? Array.from({length:Number(fleet.batch.coordDone)||0}, (_,i)=>i);
+    const doneCount = completed.length;
     if (doneCount < stops.length) {
-      const totalMs = (stops.length - doneCount) * (cfg.coordDwellMs + 800);
-      await deps.log('info', `📍 坐标轮换开始：${stops.length} 站（${order.length} 个号 × ${cfg.coordMode === 'tour' ? pts.length + ' 个点' : '1 个点'}），每站停留 ${(cfg.coordDwellMs / 1000).toFixed(1)}s，预计 ${Math.ceil(totalMs / 60_000)} 分钟`);
+      const totalMs = (stops.length - doneCount) * (cfg.coordDwellMs + 800) / Math.min(cfg.coordConcurrency, order.length);
+      await deps.log('info', `📍 坐标轮换开始：${stops.length} 站（${order.length} 个号 × ${cfg.coordMode === 'tour' ? pts.length + ' 个点' : '1 个点'}），并发 ${cfg.coordConcurrency} 个账号，每站停留 ${(cfg.coordDwellMs / 1000).toFixed(1)}s，预计 ${Math.ceil(totalMs / 60_000)} 分钟`);
 
       let failed = 0;
-      for (let i = doneCount; i < stops.length; i += 1) {
-        const { id, pi } = stops[i];
+      await runCoordinateStops({stops, concurrency:cfg.coordConcurrency, byPoint:cfg.coordOrder==='by_point', completed,
+        check:abortIfStopping, run:async ({id,pi},i) => {
         const pt = pts[pi];
         const label = pt.name || `${pt.lat.toFixed(5)}, ${pt.lon.toFixed(5)}`;
         try {
@@ -3548,14 +3557,14 @@ async function phaseDispatch(fleet) {
         await delay(cfg.coordDwellMs);
         abortIfStopping(); // 9 分钟的巡游，必须每站都能被打断
 
-        // 每站落盘一次断点。同时把安全 alarm 往后推，别让长行程被当成"卡死"。
-        fleet = { ...fleet, batch: { ...fleet.batch, coordDone: i + 1 } };
-        if (!(await commitIfActive(fleet.id, fleet))) return;
-        await chrome.alarms.create(FLEET_ALARM, {
-          when: Date.now() + Math.max(SAFETY_MS, cfg.coordDwellMs + 30_000),
-          persistAcrossSessions: true,
-        });
-      }
+        }, checkpoint:async indices => {
+          fleet = {...fleet, batch:{...fleet.batch, coordCompleted:indices, coordDone:indices.length}};
+          if (!await commitIfActive(fleet.id, fleet)) throw new StopRequested();
+          await chrome.alarms.create(FLEET_ALARM, {
+            when:Date.now()+Math.max(SAFETY_MS,cfg.coordDwellMs+30_000), persistAcrossSessions:true,
+          });
+        }
+      });
 
       if (failed) {
         const reason = `坐标轮换有 ${failed}/${stops.length} 站失败`;

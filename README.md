@@ -1,17 +1,17 @@
-# PokeFleet Desktop 0.3.54
+# PokeFleet Desktop 0.3.55
 
-改名只跳过确认成功的账号，失败或没改过的继续改；删除旧名前缀判断，恢复误跳过账号，支持重试失败项。保留滚动修复、名字对照和暂停/继续。详见 [更新说明](RELEASE-NOTES-0.3.54.md)。
+增强随机取名与失败诊断；改名、精灵培养、智能用糖、轮换 Candy 和按账号飞坐标可选串行或最多 20 号并发。成功改名保护、进化门槛、资源预算和滚动修复继续保留。详见 [更新说明](RELEASE-NOTES-0.3.55.md)。
 
 # PokeFleet Desktop
 
 A local desktop application for LPM account rotation and Pokémon inventory management, with this release packaged for macOS Apple Silicon and Windows x64. Built with Electron, with a shared business core in `extension/`.
 
-**Current source version: Desktop 0.3.54 / Core 1.13.52.** See [0.3.54 release notes](RELEASE-NOTES-0.3.54.md) for success-only rename protection, failed-account retry and false-skip recovery. Prior disconnect, reservation and search improvements are retained.
+**Current source version: Desktop 0.3.55 / Core 1.13.53.** See [0.3.55 release notes](RELEASE-NOTES-0.3.55.md) for stronger name generation and selectable cross-account concurrency. Prior disconnect, reservation and search improvements are retained.
 
 ## Features
 
 - Independent batch Pokémon training: select accounts and species, rank live candidates by attack-IV/IV/CP, complete evolution stages, optional Rare Candy top-ups, shared-resource previews and bounded Fast/Charged TM plans.
-- Sequential account rotation for training, with live previews, shared-resource limits and owned-session cleanup.
+- Optional 1–20-account concurrency for rename, training, Candy allocation and per-account coordinate tours; same-account steps stay ordered, with persistent checkpoints and shared budget reservations.
 - Persistent training checkpoints, result readback, explicit uncertain-request review, and operation locks shared with rotations.
 
 - Independent LPM workspaces with separate logins, runtime state and data.

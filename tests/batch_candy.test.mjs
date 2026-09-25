@@ -141,3 +141,15 @@ for(const mode of ['raid','denied']) {
   await rejects(()=>manual.acknowledge({credentialId:1,token:intent.token}),/读取/);
 }
 console.log(`Batch Candy: ${checks} assertions passed`);
+// Parallel accounts reserve from one durable batch budget before any POST.
+{
+ const h=harness(), run=h.runner(), results=await Promise.all([1,2,3,4].map(id=>run.runAccount(h.args(id))));
+ eq(h.posts.reduce((n,p)=>n+p.count,0),15,'parallel batch never exceeds shared budget');
+ eq(Object.keys(h.data[BATCH_CANDY_KEY].entries).length,4,'parallel journals retain every account');
+ eq(results.filter(r=>r.state==='success').length,2,'only funded accounts post');
+}
+{
+ const h=harness(),run=h.runner();await Promise.all([run.runAccount(h.args(1)),run.runAccount(h.args(2,{runId:'other-run'}))]);
+ eq((await run.runAccount(h.args(1))).replaySkipped,true,'another run cannot erase debit journal');
+ eq((await run.runAccount(h.args(3))).actions[0].count,5,'another run cannot reset first run budget');
+}

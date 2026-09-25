@@ -12,6 +12,8 @@ export const CANDY_RULES = [
   ['favorite', '收藏标记', 10], ['any', '任意其他种类', 1],
 ];
 export const BATCH_CANDY_KEY = 'pokefleet_batch_candy_journal_v1';
+const journalWrites = new WeakMap();
+export const candyJournalFor = (value, runId) => value?.runId === runId ? value : value?.previousRuns?.[runId];
 const integer = (v, fallback, max = 1_000_000) => Number.isSafeInteger(Number(v)) && Number(v) >= 0 && Number(v) <= max ? Number(v) : fallback;
 export function parseCandySpecies(value) {
   const parts = Array.isArray(value) ? value : String(value ?? '').split(/[\s,，;；]+/).filter(Boolean);
@@ -37,6 +39,7 @@ export function normalizeCandyConfig(raw = {}) {
   });
   return {
     enabled: raw.enabled === true, preview: raw.preview !== false,
+    concurrency: Math.max(1, integer(raw.concurrency, 1, 20)),
     strategy: ['priority', 'priority_weighted', 'weighted', 'highest', 'smart'].includes(raw.strategy) ? raw.strategy : 'priority_weighted',
     smart:smartCandyOptions(raw.smart), preferred: parseCandySpecies(raw.preferred), excluded: parseCandySpecies(raw.excluded),
     weights: Object.fromEntries(CANDY_RULES.map(([id, , weight]) => [id, integer(raw.weights?.[id], raw.weights ? 0 : (id === 'any' ? 0 : weight), 10000)])),
@@ -119,17 +122,34 @@ export function createBatchCandy({ api, storage, saveItems = async () => {}, sav
     validateCandyConfig(cfg);
     await assertActive();
     const store = (await storage.get(BATCH_CANDY_KEY))[BATCH_CANDY_KEY];
-    const journal = store?.runId === runId ? store : { runId, entries: {} };
+    const journal = candyJournalFor(store, runId) || { runId, entries: {} };
     const entryKey = `${scope}:${cid}`;
     let entry = journal.entries[entryKey];
-    const persist = async () => {
-      journal.entries[entryKey] = entry;
-      try { await storage.set({ [BATCH_CANDY_KEY]: journal }); }
-      catch (error) {
-        if (entry?.actions?.some(a => ['submitting', 'success', 'unknown'].includes(a.state))) error.candyUncertain = true;
-        throw error;
-      }
+    // Reserve from the latest shared balance inside one storage transaction.
+    // The mutex ends before POST, so separate accounts still run concurrently.
+    const updateJournal = fn => {
+      const task = (journalWrites.get(storage) || Promise.resolve()).then(async () => {
+        const envelope = (await storage.get(BATCH_CANDY_KEY))[BATCH_CANDY_KEY];
+        const current = candyJournalFor(envelope, runId) || {runId, entries:{}};
+        const result = fn(current);
+        const previousRuns = {...envelope?.previousRuns};
+        if (envelope?.runId && envelope.runId !== runId) {
+          const {previousRuns: ignored, ...prior} = envelope;
+          previousRuns[envelope.runId] = prior;
+        }
+        delete previousRuns[runId];
+        if (journal.smartData) current.smartData = journal.smartData;
+        try { await storage.set({[BATCH_CANDY_KEY]: {...current, previousRuns}}); }
+        catch (error) {
+          if (entry?.actions?.some(a => ['submitting','success','unknown'].includes(a.state))) error.candyUncertain = true;
+          throw error;
+        }
+        return result;
+      });
+      journalWrites.set(storage, task.catch(() => {}));
+      return task;
     };
+    const persist = () => updateJournal(current => {current.entries[entryKey] = entry;});
     // Finished accounts remain finished on strict whole-batch retries.
     if (entry?.done) return { ...entry, replaySkipped: true, servicePause: null };
     const intentKey = CANDY_INTENT_PREFIX + cid;
@@ -187,9 +207,6 @@ export function createBatchCandy({ api, storage, saveItems = async () => {}, sav
       const {type,itemId}=operation;selected=operation;
       if(!cfg[type].enabled||entry.actions.some(a=>smart?a.operationIndex===operationIndex:a.itemId===itemId))continue;
       await assertActive();
-      const committed = Object.values(journal.entries).filter(e => e.batchKey === batchKey)
-        .flatMap(e => e.actions ?? []).filter(a => a.itemId === itemId && a.state !== 'rejected' && a.state !== 'skipped')
-        .reduce((sum, a) => sum + a.count, 0);
       if (!cfg.preview) {
         if (!await online()) { entry.reason = '提交前账号离线，剩余操作跳过'; break; }
         // A preview/cached item balance is never authority for a real debit.
@@ -197,15 +214,24 @@ export function createBatchCandy({ api, storage, saveItems = async () => {}, sav
         items = inventoryItemCounts(await api.syncInventory(Number(cid)));
       }
       const before = Number(items[String(itemId)] ?? 0);
-      const allowance=candyAmount(before,cfg[type],Math.max(0,cfg[type].budget-committed));
-      const already=smart?entry.actions.filter(a=>a.itemId===itemId&&a.state!=='rejected').reduce((n,a)=>n+a.count,0):0;
-      const limit=cfg[type].mode==='all'?Infinity:cfg[type].accountCap;
-      const count=smart?Math.min(operation.count,allowance,Math.max(0,limit-already)):allowance;
-      const action = { operationIndex,speciesId:selected.speciesId,name:selected.name,reason:selected.reason,itemId, count, before, state: count ? (cfg.preview ? 'preview' : 'submitting') : 'skipped' };
-      entry.actions.push(action);
-      if (!count) { action.reason = '余额/保留量/每号上限/整批预算限制，无可用数量'; await persist(); continue; }
       await assertActive();
-      await persist();
+      const action = await updateJournal(current => {
+        const committed = Object.values(current.entries).filter(e => e.batchKey === batchKey)
+          .flatMap(e => e.actions ?? []).filter(a => a.itemId === itemId && a.state !== 'rejected' && a.state !== 'skipped')
+          .reduce((sum, a) => sum + a.count, 0);
+        const allowance = candyAmount(before, cfg[type], Math.max(0, cfg[type].budget - committed));
+        const already = smart ? entry.actions.filter(a => a.itemId === itemId && a.state !== 'rejected').reduce((n,a) => n+a.count,0) : 0;
+        const limit = cfg[type].mode === 'all' ? Infinity : cfg[type].accountCap;
+        const count = smart ? Math.min(operation.count, allowance, Math.max(0,limit-already)) : allowance;
+        const action = {operationIndex, speciesId:selected.speciesId, name:selected.name, reason:selected.reason, itemId, count, before,
+          state: count ? (cfg.preview ? 'preview' : 'submitting') : 'skipped'};
+        if (!count) action.reason = '余额/保留量/每号上限/整批预算限制，无可用数量';
+        entry.actions.push(action);
+        current.entries[entryKey] = entry;
+        return action;
+      });
+      const {count} = action;
+      if (!count) continue;
       if(cfg.preview){items={...items,[itemId]:before-count};continue;}
       // Single atomic storage.set for the per-account unknown guard. The batch
       // journal is already submitting, so either write can independently block replay.

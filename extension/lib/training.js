@@ -26,6 +26,7 @@ export function trainingResources(inventory,player,row) {
     playerLevel:number(inv?.player_level??p?.level??p?.player_level),items};
 }
 export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()=>{},loadCatalog,loadMaxReference,
+  withSmartBudget=async(job,fn)=>fn(Object.fromEntries([['regular',1301],['xl',1302]].map(([type,id])=>[type,job.rows.filter(r=>r.smartAction?.itemId===id).reduce((n,r)=>n+r.smartAction.count,0)]))),
   isProtected=async()=>false,interruptCapture=()=>{},emit=()=>{},wake=async()=>{},heartbeat=()=>{},delay=ms=>new Promise(r=>setTimeout(r,ms)),now=()=>Date.now()}) {
   let preemptedJob=null;
   let active=false,previewing=false,stopRequested=false,catalogPromise=null,control=Promise.resolve();
@@ -210,9 +211,10 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
       if(!job.smartAccounts[cid]){
         if(job.options.execution==='rotation')await sessions.ensure(cid);
         const data=await withCandyAccount(cid,()=>fresh(cid,[]));
+        await withSmartBudget(job,async committed=>{
         const amounts=Object.fromEntries(['regular','xl'].map((type,i)=>[type,candyAmount(Number(data.snapshot.items[1301+i]||0),job.smart[type],job.smart[type].budget)]));
         // Budget is reserved by persisted rows, including uncertain submissions.
-        for(const [type,itemId]of [['regular',1301],['xl',1302]])amounts[type]=Math.min(amounts[type],Math.max(0,job.smart[type].budget-job.rows.filter(r=>r.smartAction?.itemId===itemId).reduce((n,r)=>n+r.smartAction.count,0)));
+        for(const [type,itemId]of [['regular',1301],['xl',1302]])amounts[type]=Math.min(amounts[type],Math.max(0,job.smart[type].budget-committed[type]));
         const plan=planSmartCandy({catalog:job.catalog,reference:job.maxReference,rows:data.snapshot.pokemon,inventory:data.inventory,config:{...job.smart.smart,clearTypes:['regular','xl'].filter(t=>job.smart[t].enabled&&job.smart[t].mode==='all')},amounts,limits:job.smart});
         const goals=plan.candidates.map(c=>({candidateKeys:[c.mon.key],selection:{...job.selection,speciesId:c.mon.speciesId,form:c.mon.form,policy:'attack',perAccount:1,nonShinyOnly:job.smart.smart.nonShiny,maxOnly:true,preferAdvanced:true},quantity:1,maxType:c.kind,options:{...job.options,evolve:'target',targetDex:c.target.dex,targetForm:c.target.form,power:'level',targetLevel:job.smart.smart.targetLevel,partial:true,useRareCandy:false,useRareXL:false,allowCandy:true,allowXL:true,fastTargets:c.fastTargets,chargedTargets:[],secondTargets:[],secondUnlockedOnly:true}}));
         const grouped=new Map();for(const g of goals){const k=JSON.stringify([g.selection.speciesId,g.selection.form,g.options.targetDex,g.options.targetForm,g.maxType,g.options.fastTargets]);if(grouped.has(k)){grouped.get(k).selection.perAccount++;grouped.get(k).candidateKeys.push(...g.candidateKeys);}else grouped.set(k,g);}
@@ -222,7 +224,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
         }
         log(job,`CID ${cid}：智能分配 ${plan.actions.reduce((n,a)=>n+a.count,0)} 个彩色糖果，共 ${plan.actions.length} 项；属性顺序 ${plan.priorityLabel}；资料 ${plan.referenceVersion}${plan.skipped.length?'；'+plan.skipped.join('；'):''}`);
         for(const t of ['regular','xl']){const ds=plan.diagnostics.allocations.filter(a=>a.type===t);log(job,`CID ${cid} · ${t==='xl'?'XL':'普通'}分配：`+(ds.map(a=>`${a.name}：已有 ${a.owned??'?'}，需 ${a.need}，缺 ${a.gap??'?'}，分配 ${a.count}（${a.reason}）`).join('；')||'无培养候选')+`；未分配 ${plan.diagnostics.remaining[t]}`);}
-        await save(job);if(job.index<job.rows.length)return true;
+        await save(job);});if(job.index<job.rows.length)return true;
       }
       if(job.smart.smart.continueTraining&&job.smartAccounts[cid].goals.length){
         job.goals=normalizeTrainingGoals(job.smartAccounts[cid].goals,job.selection,job.options,job.catalog,60);

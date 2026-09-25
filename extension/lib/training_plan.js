@@ -1,6 +1,6 @@
 import {hasCostume} from './inventory_normalize.js';
 // Pure planning: never sends a game request or changes an inventory.
-export const TRAINING_DEFAULTS = Object.freeze({execution:'online',unattended:false,evolve:'keep', targetDex:0, targetForm:0,
+export const TRAINING_DEFAULTS = Object.freeze({execution:'online',concurrency:1,unattended:false,evolve:'keep', targetDex:0, targetForm:0,
   power:'keep', targetLevel:40, partial:false, allowCandy:true, allowXL:false, useRareCandy:false, useRareXL:false, rareBudget:null, rareXLBudget:null, rareReserve:0, rareXLReserve:0, dustBudget:null, candyBudget:null, xlBudget:null,
   dustReserve:0, candyReserve:0, xlReserve:0, fastTargets:[], chargedTargets:[], secondTargets:[],
   maxFast:20, maxCharged:20, fastReserve:0, chargedReserve:0, elite:false,secondUnlockedOnly:false});
@@ -13,6 +13,7 @@ export const speciesLabel = (catalog,id,form=0) => {
 };
 export function trainingOptions(input={}) {
   const o={...TRAINING_DEFAULTS,...input};
+  o.concurrency=Number(o.concurrency);if(!Number.isInteger(o.concurrency)||o.concurrency<1||o.concurrency>20)throw Error('并发账号数必须为 1–20');
   if(!['online','rotation'].includes(o.execution))throw Error('请选择在线培养或账号轮换');
   if (!['keep','target','highest'].includes(o.evolve) || !['keep','level','max'].includes(o.power)) throw Error('培养方式无效');
   for (const k of ['rareBudget','rareXLBudget','rareReserve','rareXLReserve','dustBudget','candyBudget','xlBudget','dustReserve','candyReserve','xlReserve','maxFast','maxCharged','fastReserve','chargedReserve','targetDex','targetForm']) {

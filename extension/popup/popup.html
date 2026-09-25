@@ -255,8 +255,8 @@
 
       <div class="toolbar ops">
         <button id="btn-activate" class="btn primary" disabled>批量上号</button>
-        <label class="inline-num" title="同时上号的并发数">并发
-          <input id="concurrency" type="number" value="4" min="1" max="16">
+        <label class="inline-num" title="批量上号、下号、派发和名字读取；1 为串行">批量并发（1=串行）
+          <input id="concurrency" type="number" value="4" min="1" max="20">
         </label>
         <button id="btn-disconnect-all" class="btn danger" type="button">全部断开（含 tether）</button>
         <button id="btn-release-disconnect" class="btn" type="button" hidden>解除断开保护</button>
@@ -888,7 +888,7 @@
             </div>
             <div class="candy-topline">
               <label>触发条件：道具背包达到此比例（0 = 每批使用）<input id="fleet-candy-bag-threshold" type="number" min="0" max="100" value="0">%</label>
-              <label>账号处理间隔（秒）<input id="fleet-candy-gap-sec" type="number" max="60" value="1.5" min="0.1" step="0.1" inputmode="decimal"></label>
+              <label>Candy 执行方式<select id="fleet-candy-concurrency"><option value="1">串行（逐个账号）</option><option value="2">并发 2 个账号</option><option value="3">并发 3 个账号</option><option value="4">并发 4 个账号</option><option value="5">并发 5 个账号</option><option value="6">并发 6 个账号</option><option value="7">并发 7 个账号</option><option value="8">并发 8 个账号</option><option value="9">并发 9 个账号</option><option value="10">并发 10 个账号</option><option value="11">并发 11 个账号</option><option value="12">并发 12 个账号</option><option value="13">并发 13 个账号</option><option value="14">并发 14 个账号</option><option value="15">并发 15 个账号</option><option value="16">并发 16 个账号</option><option value="17">并发 17 个账号</option><option value="18">并发 18 个账号</option><option value="19">并发 19 个账号</option><option value="20">并发 20 个账号</option></select></label><label>账号处理间隔（秒）<input id="fleet-candy-gap-sec" type="number" max="60" value="1.5" min="0.1" step="0.1" inputmode="decimal"></label>
             </div>
             <p id="fleet-candy-warning" class="candy-warning">预览只写日志，不提交兑换。确认规则后再切换到实际使用。</p>
             <p class="muted">提交前重新读取在线状态和余额；团战拒绝不会重试或停止任务；超时/结果未知不会自动重扣。每批按冻结账号顺序分配预算，用完后余下账号跳过。新一轮、新共生页按该页设置重新计算；同批整体重试不重复使用。</p>
@@ -1058,11 +1058,11 @@
         </div>
 
         <div class="dp-row">
-          <label class="cb-label" title="每批派任务前，把本批全员（含车头与大号）一起送到指定坐标">
-            <input type="checkbox" id="fleet-coord-on"> 坐标轮换（整队一起飞）
+          <label class="cb-label" title="每批派任务前，为各个账号分别设置指定坐标">
+            <input type="checkbox" id="fleet-coord-on"> 坐标轮换（按账号执行）
           </label>
         </div>
-        <div id="fleet-coord-box" hidden>
+        <div id="fleet-coord-box" hidden><label>飞坐标执行方式<select id="fleet-coord-concurrency"><option value="1">串行（逐个账号）</option><option value="2">并发 2 个账号</option><option value="3">并发 3 个账号</option><option value="4">并发 4 个账号</option><option value="5">并发 5 个账号</option><option value="6">并发 6 个账号</option><option value="7">并发 7 个账号</option><option value="8">并发 8 个账号</option><option value="9">并发 9 个账号</option><option value="10">并发 10 个账号</option><option value="11">并发 11 个账号</option><option value="12">并发 12 个账号</option><option value="13">并发 13 个账号</option><option value="14">并发 14 个账号</option><option value="15">并发 15 个账号</option><option value="16">并发 16 个账号</option><option value="17">并发 17 个账号</option><option value="18">并发 18 个账号</option><option value="19">并发 19 个账号</option><option value="20">并发 20 个账号</option></select></label>
           <div class="dp-row dp-src">
             <span class="muted">模式</span>
             <label class="radio" title="每个号依次走完全部坐标，每站停留设定时间"><input type="radio" name="fleet-coord-mode" value="tour" checked>每号巡游全部坐标</label>

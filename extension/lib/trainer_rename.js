@@ -1,6 +1,7 @@
 import {ONLINE_STATUSES,TASK_TERMINAL_STATUSES} from './api.js';
 import {selectRotationAccounts} from './account_selection.js';
 import {createTrainingSessions} from './training_sessions.js';
+import {randomRenamePrefix,createRenameNames} from './rename_names.js';
 export const RENAME_KEY='pokefleet_trainer_rename_v1',RENAME_DRAFT='pokefleet_trainer_rename_draft_v1',RENAME_ALARM='pokefleet_trainer_rename';
 export const RENAME_HISTORY='pokefleet_trainer_rename_history_v1';
 const OWNER='trainer-rename',SESSION_KEY='pokefleet_rename_session_v1';
@@ -11,15 +12,12 @@ export function renameOutcome(value){
  const code=String(value?.status??value?.code??'').toUpperCase();
  if(code==='SUCCESS')return 'success';
  // Narrow explicit codes only. Unknown upstream errors must not consume another name.
- if(['CODENAME_NOT_AVAILABLE','CODENAME_UNAVAILABLE','NAME_NOT_AVAILABLE','NAME_UNAVAILABLE','NAME_TAKEN','CODENAME_TAKEN','INVALID_CODENAME','INVALID_NAME','CODENAME_INVALID','CODENAME_NOT_VALID'].includes(code))return 'unavailable';
+ if(['CODENAME_NOT_AVAILABLE','CODENAME_UNAVAILABLE','NAME_NOT_AVAILABLE','NAME_UNAVAILABLE','NAME_TAKEN','CODENAME_TAKEN'].includes(code))return 'unavailable';
+ if(['INVALID_CODENAME','INVALID_NAME','CODENAME_INVALID','CODENAME_NOT_VALID'].includes(code))return 'invalid';
  if(['NO_REMAINING_CHANGES','CODENAME_CHANGE_LIMIT_REACHED','NAME_CHANGE_LIMIT_REACHED','CHANGE_NOT_ALLOWED','CODENAME_CHANGE_NOT_ALLOWED'].includes(code))return 'denied';
  return 'unknown';
 }
-function randomPrefix(length){
- const consonants='bcdfghjklmnprstvz',vowels='aeiou',bytes=new Uint8Array(length);crypto.getRandomValues(bytes);
- return Array.from(bytes,(b,i)=>(i%2?vowels:consonants)[b%(i%2?vowels.length:consonants.length)]).join('').replace(/^./,c=>c.toUpperCase());
-}
-export function buildRenameRows(credentials,{attempts=10,prefixes=''}={},knownNames=[],generate=randomPrefix){
+export function buildRenameRows(credentials,{attempts=10,prefixes=''}={},knownNames=[],generate=randomRenamePrefix){
  attempts=Number(attempts);if(!Number.isInteger(attempts)||attempts<1||attempts>20)throw Error('每个账号候选名字数请输入 1–20');
  const supplied=String(prefixes).split(/[\s,，]+/).filter(Boolean);
  if(supplied.some(p=>!/^[A-Za-z]{3,12}$/.test(p)))throw Error('自定义前缀请用 3–12 位英文字母，每行一个');
@@ -31,14 +29,14 @@ export function buildRenameRows(credentials,{attempts=10,prefixes=''}={},knownNa
   for(let n=0;n<attempts;n++){
    let prefix;
    if(supplied.length){while(pos<supplied.length&&!prefix){const p=supplied[pos++];if(p.length+suffix.length<=15&&!used.has(p.toLowerCase()))prefix=p;}if(!prefix)break;}
-   else {for(let trial=0;trial<1000&&!prefix;trial++){const p=generate(Math.min(15-suffix.length,5+(trial+n+row.cid)%4));if(!used.has(p.toLowerCase()))prefix=p;}}
+   else {for(let trial=0;trial<1000&&!prefix;trial++){const p=generate(Math.min(15-suffix.length,8+(trial+n+row.cid)%3),n+trial);if(!used.has(p.toLowerCase()))prefix=p;}}
    if(!prefix)break;used.add(prefix.toLowerCase());row.candidates.push(prefix+suffix);
   }
   if(!row.candidates.length){row.status='skipped';row.message='没有足够的可用前缀，请补充前缀后重新预览';}
   return row;
  });
 }
-export function createTrainerRename({api,storage,lock,isProtected=async()=>false,saveName=async()=>{},interruptCapture=async()=>{},wake=async()=>{},notify=()=>{},now=Date.now,sessionIO={}}){
+export function createTrainerRename({api,storage,lock,isProtected=async()=>false,saveName=async()=>{},interruptCapture=async()=>{},wake=async()=>{},notify=()=>{},now=Date.now,sessionIO={},nameRegistry=createRenameNames(storage),historySerial=fn=>fn()}){
  let chain=Promise.resolve(),running=false,stopRequested=false;
  const serial=fn=>{const r=chain.then(fn);chain=r.catch(()=>{});return r;};
  const read=async key=>(await storage.get(key))[key]??null;
@@ -57,23 +55,25 @@ export function createTrainerRename({api,storage,lock,isProtected=async()=>false
   if(!s||!ONLINE_STATUSES.has(String(s.status).toLowerCase()))throw Error('账号尚未确认在线');
   if(s.tethered_to||s.leader_credential_id||tasks.some(t=>Number(t.credential_id)===Number(cid)&&!TASK_TERMINAL_STATUSES.has(String(t.status).toLowerCase())))throw Error('账号正在编队或执行任务，未改名');
  }
- async function renamedHistory(){
+ async function renamedHistory(addition){return historySerial(async()=>{
   const history=(await read(RENAME_HISTORY))||{};const previous=await status();
   // Only verified successes may create durable success evidence. Old skip rows
   // must never recreate a false protection entry after it has been removed.
   for(const row of previous?.rows||[])if(row.status==='success')history[String(row.cid)]={username:row.username,beforeName:row.beforeName||null,currentName:row.currentName||null,source:'success',at:row.renamedAt||previous.updatedAt||now()};
   for(const [cid,entry] of Object.entries(history))if(entry.source!=='success')delete history[cid];
+  if(addition)history[String(addition.cid)]=addition.entry;
   await storage.set({[RENAME_HISTORY]:history});return history;
- }
+ });}
  async function repairSkipped(q,{retryFailed=false}={}){
   const history=await renamedHistory();
   const migrate=q.renamePolicyVersion!==54;
   const repaired=q.rows.filter(row=>q.pending?.cid!==row.cid&&!(history[String(row.cid)]?.source==='success'&&history[String(row.cid)]?.username===row.username)&&((row.status==='skipped'&&row.previouslyRenamed&&['name-different','name-rule'].includes(row.renameEvidence))||(row.status==='failed'&&(retryFailed||migrate))));
   q.renamePolicyVersion=54;
   if(!repaired.length){if(migrate)await save(q);return false;}
-  const names=Object.values((await storage.get('pokefleet_profile_rows')).pokefleet_profile_rows||{});
+  const historyNames=await renamedHistory();const names=[...Object.values((await storage.get('pokefleet_profile_rows')).pokefleet_profile_rows||{}),...Object.values(historyNames).map(h=>h.currentName),...await nameRegistry.known()];
   const reserved=q.rows.flatMap(r=>[...(r.candidates||[]),r.currentName||'']);
   const generated=new Map(buildRenameRows(repaired.filter(r=>r.status==='failed'||!r.candidates?.length).map(r=>({id:r.cid,auth_username:r.username,label:r.label,ordinal:r.ordinal})),q.options,[...names,...reserved]).map(r=>[r.cid,r]));
+  await nameRegistry.reserve([...generated.values()].flatMap(r=>r.candidates));
   for(const row of repaired){
    const fresh=generated.get(row.cid);if(fresh){row.candidates=fresh.candidates;row.attempt=0;}
    delete row.previouslyRenamed;delete row.renameEvidence;
@@ -83,7 +83,7 @@ export function createTrainerRename({api,storage,lock,isProtected=async()=>false
   q.state=q.pending?'review':'paused';q.message=`已恢复 ${repaired.length} 个未成功账号；点击继续改名。已成功账号不会重复修改`;await save(q);return true;
  }
  async function complete(q,row,current){
-  row.beforeName??=q.pending?.before??null;await saveName(row.cid,current);const history=await renamedHistory();row.renamedAt=now();history[String(row.cid)]={username:row.username,beforeName:row.beforeName,currentName:current,source:'success',at:row.renamedAt};await storage.set({[RENAME_HISTORY]:history});row.currentName=current;row.status='success';q.pending=null;event(q,row,`改名成功：${current}`);await save(q);
+  row.beforeName??=q.pending?.before??null;await saveName(row.cid,current);row.renamedAt=now();await renamedHistory({cid:row.cid,entry:{username:row.username,beforeName:row.beforeName,currentName:current,source:'success',at:row.renamedAt}});await nameRegistry.reserve([current]);row.currentName=current;row.status='success';q.pending=null;event(q,row,`改名成功：${current}`);await save(q);
  }
  async function settle(q){
   try{await sessions.release();}catch(e){q.state='review';q.message='改名会话清理待核对：'+e.message;await save(q);return false;}
@@ -94,11 +94,12 @@ export function createTrainerRename({api,storage,lock,isProtected=async()=>false
   const credentials=loadedCredentials??await api.listCredentials({timeoutMs:20000}),protectedIds=loadedProtectedIds?[...loadedProtectedIds]:[];
   if(!loadedProtectedIds)for(const c of credentials)if(await isProtected(c.id))protectedIds.push(Number(c.id));
   const selected=selectRotationAccounts(selection,credentials,protectedIds);
-  const names=Object.values((await storage.get('pokefleet_profile_rows')).pokefleet_profile_rows||{});
+  const historyNames=await renamedHistory();const names=[...Object.values((await storage.get('pokefleet_profile_rows')).pokefleet_profile_rows||{}),...Object.values(historyNames).map(h=>h.currentName),...await nameRegistry.known()];
   const history=await renamedHistory();
   const protectedEntry=c=>history[String(c.id)]?.source==='success'&&history[String(c.id)]?.username===c.auth_username?history[String(c.id)]:null;
   const fresh=new Map(buildRenameRows(selected.filter(c=>!protectedEntry(c)),options,names).map(r=>[r.cid,r]));
   const rows=selected.map(c=>{const old=protectedEntry(c);if(!old)return fresh.get(Number(c.id));return {cid:Number(c.id),username:c.auth_username,label:String(c.label||''),ordinal:c.ordinal,suffix:accountSuffix(c.auth_username),candidates:[],attempt:0,status:'skipped',previouslyRenamed:true,renameEvidence:'success',beforeName:old.beforeName,currentName:old.currentName,message:'已有成功改名记录，跳过，不再次修改'};});
+  await nameRegistry.reserve(rows.flatMap(r=>r.candidates));
   const draft={renamePolicyVersion:54,id:crypto.randomUUID(),createdAt:now(),selection,options,rows};
   await storage.set({[RENAME_HISTORY]:history,[RENAME_DRAFT]:draft});return draft;
  });}
@@ -128,6 +129,7 @@ export function createTrainerRename({api,storage,lock,isProtected=async()=>false
     row.status='skipped';row.previouslyRenamed=true;row.renameEvidence='success';row.beforeName??=old.beforeName;row.currentName=old.currentName;event(q,row,'已有成功改名记录，跳过，不再次修改');await save(q);await wake(1000);return;
    }
    try{await ready(row.cid);}catch(e){
+    if(e.code==='TRAINING_BUSY'){q.state='paused';q.message=e.message;await save(q);return;}
     if(await sessions.status()){q.state='review';q.message=e.message;await save(q);return;}
     row.status='skipped';event(q,row,e.message);await save(q);await wake(1000);return;
    }
@@ -140,14 +142,17 @@ export function createTrainerRename({api,storage,lock,isProtected=async()=>false
    if(!candidate){row.status='failed';event(q,row,'候选名字均不可用，已跳过');await save(q);await sessions.release();await wake(1000);return;}
    q.pending={cid:row.cid,candidate,before,at:now()};row.status='checking';event(q,row,`尝试 ${row.attempt+1}/${row.candidates.length}：${candidate}`);await save(q);
    let outcome,result;
-   try{result=await api.claimCodename(row.cid,candidate);outcome=renameOutcome(result);}catch(e){result={code:e.code,message:e.message};outcome=renameOutcome(result);}
-   if(outcome==='unavailable'||outcome==='denied'){
+   try{result=await api.claimCodename(row.cid,candidate);outcome=renameOutcome(result);}catch(e){result={code:e.code,httpStatus:e.status,message:e.message};outcome=renameOutcome(result);}
+   row.lastResponse={at:now(),candidate,outcome,status:String(result?.status??'').slice(0,100),code:String(result?.code??'').slice(0,100),httpStatus:result?.httpStatus??null,message:String(result?.message??'').slice(0,600)};
+   const detail=[row.lastResponse.status,row.lastResponse.code,row.lastResponse.httpStatus?'HTTP '+row.lastResponse.httpStatus:'',row.lastResponse.message].filter(Boolean).join(' · ')||'无明确返回码';
+   if(outcome==='unavailable'||outcome==='invalid'||outcome==='denied'){
+    if(outcome!=='denied')await nameRegistry.reject(candidate,{at:now(),kind:outcome,code:row.lastResponse.status||row.lastResponse.code});
     q.pending=null;row.attempt++;row.status=outcome==='denied'||row.attempt>=row.candidates.length?'failed':'queued';
-    event(q,row,outcome==='denied'?'账号不能继续改名：'+(result.message||result.status||result.code):`名字 ${candidate} 不可用${row.status==='queued'?'，继续下一个候选':'，候选已用完'}`);await save(q);
+    event(q,row,outcome==='denied'?'账号不能继续改名：'+detail:`名字 ${candidate} ${outcome==='invalid'?'被判定无效':'被拒绝使用'} · ${detail}${row.status==='queued'?'；换另一组结构的候选':'；候选已用完'}`);await save(q);
    }else{
     let current='';try{current=nameOf(await api.getPlayer(row.cid,{noAuthRetry:true,timeoutMs:15000}));}catch{}
     if(current===candidate)await complete(q,row,current);
-    else {q.state='review';event(q,row,`改名结果待核对：${result?.message||result?.status||result?.code||'返回不明确'}；不会自动换名重发`);await save(q);return;}
+    else {q.state='review';event(q,row,`改名结果待核对：${detail}；不会自动换名重发`);await save(q);return;}
    }
    if(terminal.has(row.status))await sessions.release();
    await wake(1500);

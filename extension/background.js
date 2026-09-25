@@ -1,3 +1,5 @@
+import {parallelCount,createAccountParallel} from './lib/account_parallel.js';
+import {createRenameNames} from './lib/rename_names.js';
 import {createTrainerRename,RENAME_ALARM} from './lib/trainer_rename.js';
 import {bindPresetConfig} from './lib/preset_binding.js';
 import {createMaxReference} from './lib/max_reference.js';
@@ -49,20 +51,22 @@ import {
 
 const api = new LpmApi();
 let trainingHeartbeat=null, trainingTimer=null;
-const training=createTraining({loadMaxReference:()=>maxReference.get(),api,storage:chrome.storage.local,lock:operationLock,getPokemon:getStoredPokemon,
+const training=createAccountParallel({kind:'training',makeWorker:createTraining,options:{loadMaxReference:()=>maxReference.get(),api,storage:chrome.storage.local,lock:operationLock,getPokemon:getStoredPokemon,
   isProtected:async cid=>(await keep.protectedIds()).has(Number(cid)),
   saveSnapshot:async(snapshot,keys)=>{await applyTrainingSnapshot(snapshot,keys);emit({evt:'trainingInventoryUpdated',credentialId:String(snapshot.account.credentialId),capturedAt:snapshot.capturedAt});},interruptCapture:inventoryCapture.interruptInventoryCapture,emit,
   loadCatalog:async()=>{const r=await fetch(chrome.runtime.getURL('inventory/catalogs/training.json'));if(!r.ok)throw Error('培养资料读取失败');return r.json();},
   wake:async ms=>{clearTimeout(trainingTimer);trainingTimer=setTimeout(()=>{void training.tick();},ms);await chrome.alarms.create(TRAINING_ALARM,{when:Date.now()+ms});},
   heartbeat:active=>{if(active&&!trainingHeartbeat)trainingHeartbeat=startHeartbeat();if(!active){stopHeartbeat(trainingHeartbeat);trainingHeartbeat=null;}},
-});
+}});
 let renameTimer;
 let renameAccountSnapshot=null;
-const trainerRename=createTrainerRename({api,storage:chrome.storage.local,lock:operationLock,
+let renameHistoryChain=Promise.resolve();
+const renameShared={nameRegistry:createRenameNames(chrome.storage.local),historySerial:fn=>{const p=renameHistoryChain.then(fn);renameHistoryChain=p.catch(()=>{});return p;}};
+const trainerRename=createAccountParallel({kind:'rename',makeWorker:opts=>createTrainerRename({...opts,...renameShared}),options:{api,storage:chrome.storage.local,lock:operationLock,
  isProtected:async cid=>(await keep.protectedIds()).has(Number(cid)),saveName:appendProfileRow,
  interruptCapture:inventoryCapture.interruptInventoryCapture,notify:emit,
  wake:async ms=>{clearTimeout(renameTimer);renameTimer=setTimeout(()=>void trainerRename.tick(),ms);await chrome.alarms.create(RENAME_ALARM,{when:Date.now()+ms});},
-});
+}});
 const saveFreshItems = async (...args) => { await updateAccountItems(...args); emit({ evt: 'inventoryCaptured', credentialId: Number(args[0]) }); };
 const inventoryActions = createInventoryActions({ api, storage: chrome.storage.local, saveItems: saveFreshItems,
   onSuccess: (id) => inventoryCapture.enqueueInventoryCapture([id], 'candy-used') });
@@ -766,6 +770,7 @@ const WORKERS = {
 async function startJob(worker, items, { gapMs, concurrency, chunkSize, meta = {} } = {}) {
   const spec = WORKERS[worker];
   if (!spec) throw new Error(`未知的作业类型：${worker}`);
+  if (concurrency != null) concurrency = parallelCount({concurrency});
   const pendingOwner = `job:pending:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 8)}`;
   const label = meta.label ?? spec.label;
   // 按资源分锁：加号（import）只创建凭据，一个 session 接口都不碰，
@@ -786,7 +791,7 @@ async function startJob(worker, items, { gapMs, concurrency, chunkSize, meta = {
         done: 0,
         gapMs: gapMs ?? spec.defaultGapMs ?? 0,
         concurrency: Math.max(1, concurrency ?? spec.concurrency),
-        chunkSize: Math.max(1, chunkSize ?? spec.chunkSize),
+        chunkSize: Math.max(1, chunkSize ?? concurrency ?? spec.chunkSize),
         label,
         lastStepAt: Date.now(),
         attemptedAt: null,
@@ -1416,11 +1421,16 @@ async function readProfileRows() {
   return got[PROFILE_KEY] ?? {};
 }
 
-async function appendProfileRow(credentialId, gameName) {
-  const got = await chrome.storage.local.get(PROFILE_KEY);
-  const rows = got[PROFILE_KEY] ?? {};
-  rows[String(credentialId)] = gameName;
-  await chrome.storage.local.set({ [PROFILE_KEY]: rows });
+let profileRowWrites = Promise.resolve();
+function appendProfileRow(credentialId, gameName) {
+  const task = profileRowWrites.then(async () => {
+    const got = await chrome.storage.local.get(PROFILE_KEY);
+    const rows = got[PROFILE_KEY] ?? {};
+    rows[String(credentialId)] = gameName;
+    await chrome.storage.local.set({[PROFILE_KEY]: rows});
+  });
+  profileRowWrites = task.catch(() => {});
+  return task;
 }
 
 async function startImportJob(rows, gapMs, itemAttempts) {
@@ -1842,21 +1852,21 @@ const handlers = {
     return { jobId: job.id };
   },
 
-  async batchDeactivate({ credentialIds }) {
+  async batchDeactivate({ credentialIds, concurrency }) {
     if (!Array.isArray(credentialIds) || !credentialIds.length) throw new Error('没有选中任何账号');
     const ids = await stripKeepIds(credentialIds);
-    const job = await startJob('deactivate', ids, { meta: { message: '批量下号' } });
+    const job = await startJob('deactivate', ids, { concurrency, meta: { message: '批量下号' } });
     return { jobId: job.id };
   },
 
-  async dispatchTask({ credentialIds, taskType, config, configByCredential }) {
+  async dispatchTask({ credentialIds, taskType, config, configByCredential, concurrency }) {
     if (!TASK_TYPES.includes(taskType)) throw new Error(`未知任务类型：${taskType}`);
     if (!Array.isArray(credentialIds) || !credentialIds.length) throw new Error('没有选中任何账号');
     await restoreToken();
     const ids = await stripKeepIds(credentialIds);
     const items = await presets.resolveDispatchItems(ids, taskType, { config, configByCredential });
     const job = await startJob('dispatch', items, {
-      meta: { taskType, label: `派发任务 ${taskType}`, message: `派发任务 ${taskType}` },
+      concurrency, meta: { taskType, label: `派发任务 ${taskType}`, message: `派发任务 ${taskType}` },
     });
     return { jobId: job.id };
   },
@@ -1865,7 +1875,7 @@ const handlers = {
    * 停止指定号身上正在跑的任务，但**不踢号下线**。
    * 先拉全量任务列表按 credential_id 过滤出未结束的，再逐个 tasks/{id}/stop。
    */
-  async stopTasks({ credentialIds }) {
+  async stopTasks({ credentialIds, concurrency }) {
     if (!Array.isArray(credentialIds) || !credentialIds.length) throw new Error('没有选中任何账号');
     await restoreToken();
     const ids = await stripKeepIds(credentialIds);
@@ -1888,15 +1898,15 @@ const handlers = {
       return { jobId: empty.id };
     }
 
-    const job = await startJob('stopTasks', targets, { meta: { message: '停止任务' } });
+    const job = await startJob('stopTasks', targets, { concurrency, meta: { message: '停止任务' } });
     return { jobId: job.id };
   },
 
   /** 下线整个号（比停任务更彻底，会释放 session 槽位）。 */
-  async killSessions({ credentialIds }) {
+  async killSessions({ credentialIds, concurrency }) {
     if (!Array.isArray(credentialIds) || !credentialIds.length) throw new Error('没有选中任何账号');
     const ids = await stripKeepIds(credentialIds);
-    const job = await startJob('kill', ids, { meta: { message: '踢号下线' } });
+    const job = await startJob('kill', ids, { concurrency, meta: { message: '踢号下线' } });
     return { jobId: job.id };
   },
 
@@ -1956,7 +1966,7 @@ const handlers = {
     const online = (status?.sessions ?? []).map((s) => s.credential_id).filter((v) => v != null);
     if (!online.length) return { jobId: null, total: 0 };
     const ids = await stripKeepIds(online);
-    const job = await startJob('kill', ids, { meta: { message: '全部下线' } });
+    const job = await startJob('kill', ids, { concurrency, meta: { message: '全部下线' } });
     await log('warn', `全部下线：${ids.length} 个号（保留账号与大号已排除）`);
     return { jobId: job.id, total: ids.length };
   },
@@ -2029,7 +2039,7 @@ const handlers = {
   /**
    * @param {boolean} restart  true = 丢掉已有结果重头扫；false（默认）= 只扫还没查到名字的
    */
-  async startProfileScan({ credentialIds, restart = false } = {}) {
+  async startProfileScan({ credentialIds, restart = false, concurrency } = {}) {
     await restoreToken();
     const creds = (await api.listCredentials()) ?? [];
     await keep.refreshFromCredentials(creds);
@@ -2063,8 +2073,14 @@ const handlers = {
       return { jobId: null, total: 0, alreadyDone: Object.keys(done).length, nothingToDo: true };
     }
 
+    const sessionState = await api.sessionStatus();
+    if (!Array.isArray(sessionState?.sessions) || !Number.isInteger(Number(sessionState.max_sessions))) throw Error('读不到登录名额，未开始名字读取');
+    const onlineIds = new Set(sessionState.sessions.map(s=>Number(s.credential_id)));
+    const free = Math.max(0, Number(sessionState.max_sessions)-sessionState.sessions.length);
+    if (ids.some(id=>!onlineIds.has(id)) && !free) throw Error('没有空闲登录名额，请释放名额后再读取名字');
+    concurrency = Math.min(parallelCount({concurrency:concurrency??3}), free || ids.length);
     const job = await startJob('profile', ids, {
-      meta: { message: `导出账号名对照：${ids.length} 个账号` },
+      concurrency, meta: { message: `导出账号名对照：${ids.length} 个账号` },
     });
     await log('info',
       `开始导出账号名对照：${ids.length} 个账号${Object.keys(done).length ? `（已完成 ${Object.keys(done).length} 个，本次只补剩下的）` : ''}`);

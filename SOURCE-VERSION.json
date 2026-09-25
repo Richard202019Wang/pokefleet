@@ -1,7 +1,7 @@
 {
-  "desktop": "0.3.54",
-  "core": "1.13.52",
-  "baseline": "Desktop 0.3.53 / 78ddadc57c64c6741979271dfd96112b878976ec",
+  "desktop": "0.3.55",
+  "core": "1.13.53",
+  "baseline": "Desktop 0.3.54 / ca335dbd3a74566ea947ade2f48ef515608810c7",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
@@ -9,10 +9,11 @@
   ],
   "tests": {
     "focused_cases": 61,
-    "core_regression": "65 files passed",
-    "electron_ui": "no prefix rules; false history released; arbitrary names accepted; failed-only retry; success protection across reload and new preview",
+    "core_regression": "66 files passed",
+    "electron_ui": "parallel rename; success-only protection and failed-only retry; diagnostic JSON; manual and smart 1–20 controls; saved training concurrency",
     "native_installation": "not performed",
-    "real_account_renaming": "not performed"
+    "real_account_renaming": "not performed",
+    "parallel_cases": 16
   },
   "signing": {
     "mac": "Ad-hoc; not Apple notarized",
@@ -27,9 +28,10 @@
     "reviewed_image_pairs": 146
   },
   "packaging": {
-    "source_core_files_verified": 223,
-    "asar_sha256": "2796a47fed2910e5022a2c931045edeb033e24279af3ef7d4a967515731fc764",
-    "asar_header_sha256": "dab9d3173c3d5ac5ba51f7d0ff2367d87aa5ee92a1ab9839eb44cfd5ddfc2946",
-    "mac_bundle_entries_verified": 279
+    "source_core_files_verified": 226,
+    "asar_sha256": "dd7ddc83678c628d664aef34943d48522b1bf112babef36e58c3140ab54f158b",
+    "asar_header_sha256": "327c9ea90067b813f5f77b4903e212762049cdfadac4cdce3fad57a8091c2ce7",
+    "mac_bundle_entries_verified": 279,
+    "windows_installer_payload_files_verified": 75
   }
 }

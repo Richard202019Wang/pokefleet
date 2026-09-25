@@ -34,7 +34,7 @@ function setup() {
     classifyFailure:e=>({kind:[401,403].includes(e.status)?'auth':'unknown',infra:e.status===0||e.status>=500,temporary:e.status===0||e.status>=500,message:String(e.message)}),
     startHeartbeat:()=>null,stopHeartbeat:()=>{},runBatchCandy:a=>runner.runAccount(a),
     acquireOperation:async()=>{},renewOperation:async()=>{},releaseOperation:async()=>{},onSettled:()=>{}});
-  return {events,logs,tasks,sessions,failNext:()=>{fail=true;}};
+  return {api,events,logs,tasks,sessions,failNext:()=>{fail=true;}};
 }
 const candy={enabled:true,preview:false,strategy:'priority',preferred:[150],gapMs:250,regular:{enabled:true,amount:10,reserve:100,accountCap:20,budget:20}};
 const config=(more={})=>({poolIds:[1,2],loops:1,autoBatchSize:false,batchSize:2,tether:false,onboardEnabled:false,taskTypes:[],candy,taskGapMs:0,soakMs:30000,...more});
@@ -81,6 +81,21 @@ try {
     eq(h.events.filter(e=>e.startsWith('candy:1:')).length,1,'uncertain account never re-posted after maintenance');
     eq(h.events.filter(e=>e.startsWith('candy:2:')).length,1,'next account continues once');
     eq(h.logs.some(t=>t.includes('冻结')),true,'service interruption freezes progress');
+  }
+  {
+    const h=setup();let active=0,peak=0;const post=h.api.useRareCandy;
+    h.api.useRareCandy=async(...a)=>{active++;peak=Math.max(peak,active);await new Promise(r=>nativeSetTimeout(r,15));const out=await post(...a);active--;return out;};
+    await fleet.startFleet(config({candy:{...candy,concurrency:2,regular:{...candy.regular,budget:15}}}));const f=await finish(h);
+    eq(f.state,'done','parallel Candy-only finishes');eq(peak,2,'different account debits overlap');
+    eq(h.events.filter(e=>e.startsWith('candy:')).reduce((n,e)=>n+Number(e.split(':')[3]),0),15,'parallel fleet respects shared budget');
+  }
+  {
+    const h=setup();let active=0,peak=0;const stops=[];
+    h.api.teleport=async(id,lat)=>{active++;peak=Math.max(peak,active);stops.push([id,lat]);await new Promise(r=>nativeSetTimeout(r,10));active--;};
+    await fleet.startFleet(config({candy:{enabled:false},coordEnabled:true,coordConcurrency:2,coordMode:'tour',coordOrder:'by_account',coordDwellMs:100,coordPoints:[{lat:1,lon:2},{lat:3,lon:4}]}));const f=await finish(h);
+    eq(f.state,'done','parallel coordinates finish without tether');eq(peak,2,'individual teleport requests overlap');
+    eq(stops.filter(s=>s[0]===1),[[1,1],[1,3]],'first account keeps point order');eq(stops.filter(s=>s[0]===2),[[2,1],[2,3]],'second account keeps point order');
+    eq(h.events.some(e=>e.startsWith('tether:')),false,'coordinate mode never requires a leader');
   }
   console.log(`Batch Candy fleet integration: ${checks} assertions passed`);
 } finally {Date.now=nativeNow;globalThis.setTimeout=nativeSetTimeout;}

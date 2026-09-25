@@ -198,6 +198,7 @@ const STATEFUL_COMMANDS = new Set([
  * 直接当失败报给用户，最糟的后果是你以为没启动、又点一次。
  */
 async function send(msg) {
+  if(['batchActivate','batchDeactivate','killSessions','stopTasks','dispatchTask','startProfileScan'].includes(msg.cmd))msg={...msg,concurrency:Number($('concurrency')?.value||1),...('concurrency' in msg?{concurrency:msg.concurrency}:{})};
   const first = await sendOnce(msg);
   if (first.ok || !first.portClosed) return first;
 
@@ -952,7 +953,7 @@ function bindBatchOps() {
       toast('选中的账号均为保留账号，已跳过', 'warn');
       return;
     }
-    const concurrency = Math.min(16, Math.max(1, +$('concurrency').value || 4));
+    const concurrency = Math.min(20, Math.max(1, +$('concurrency').value || 4));
     const max = S.user?.max_sessions;
     const newOnes = t.ids.filter((id) => !isOnline(S.sessions.get(id))).length;
     const projected = S.onlineCount + newOnes;
@@ -2913,6 +2914,7 @@ function collectCoordCfg() {
     coordPoints: points,
     coordMode: document.querySelector('input[name="fleet-coord-mode"]:checked')?.value ?? 'tour',
     coordOrder: document.querySelector('input[name="fleet-coord-order"]:checked')?.value ?? 'by_account',
+    coordConcurrency:Number($('fleet-coord-concurrency').value||1),
     coordDwellMs: dwell,
     coordScan: $('fleet-coord-scan').checked,
   };
@@ -2942,7 +2944,8 @@ function renderCoordHint() {
     ? Math.max(0, Number.isFinite(shownBatch) ? shownBatch : 0)
     : Math.max(1, Number.isFinite(shownBatch) ? shownBatch : 1);
   const stops = mode === 'tour' ? nAcc * points.length : nAcc;
-  const totalSec = stops * (dwellSec + 0.8);
+  const concurrent=Math.max(1,Math.min(nAcc,Number($('fleet-coord-concurrency').value)||1));
+  const totalSec = stops * (dwellSec + 0.8) / concurrent;
   const eta = $('fleet-coord-eta');
   if (!points.length) { eta.textContent = ''; return; }
   const mm = Math.floor(totalSec / 60);
@@ -4053,6 +4056,7 @@ function bindV13() {
   $('fleet-coord-on').addEventListener('change', () => { renderCoordHint(); saveFleetForm(); });
   $('fleet-coord-points').addEventListener('input', () => { renderCoordHint(); saveFleetForm(); });
   $('fleet-coord-dwell').addEventListener('input', () => { renderCoordHint(); saveFleetForm(); });
+  $('fleet-coord-concurrency').addEventListener('change', () => { renderCoordHint(); saveFleetForm(); });
   for (const r of document.querySelectorAll('input[name="fleet-coord-mode"], input[name="fleet-coord-order"]')) {
     r.addEventListener('change', () => { renderCoordHint(); saveFleetForm(); });
   }
@@ -4617,6 +4621,7 @@ function collectCandyCfg() {
     weights: Object.fromEntries(CANDY_RULES.map(([id]) => [id, Number($(`fleet-candy-weight-${id}`).value)])),
     minIv: Number($('fleet-candy-min-iv').value), glRank: Number($('fleet-candy-gl-rank').value), ulRank: Number($('fleet-candy-ul-rank').value),
     excludeCapped: $('fleet-candy-exclude-capped').checked, bagThreshold: Number($('fleet-candy-bag-threshold').value),
+    concurrency:Number($('fleet-candy-concurrency').value||1),
     gapMs: Number($('fleet-candy-gap-sec').value) * 1000, regular: type('regular'), xl: type('xl') });
   validateCandyConfig(cfg); return cfg;
 }
@@ -4982,7 +4987,7 @@ function applyFleetSnapshot(snapshot) {
   // Old pages lack Candy fields: restore safe defaults instead of inheriting the
   // previous page's enabled/execute state. Only the new add-on is reset here.
   if(snapshot['fleet-refill-retry-startup']==null&&snapshot['fleet-refill-retries']!=null)snapshot={...snapshot,'fleet-refill-retry-startup':snapshot['fleet-refill-retries']};
-  snapshot = { ...Object.fromEntries(Object.entries(defaultFleetSnapshot ?? {}).filter(([k]) => k.startsWith('fleet-refill-') || k.startsWith('fleet-recovery-') || k.startsWith('fleet-candy-') || k.startsWith('fleet-smart-') || k.startsWith('fleet-battle-') || ['fleet-window-prelogin', 'fleet-stamp-end', 'fleet-stamp-poll', 'fleet-stamp-concurrency', 'fleet-account-order'].includes(k))), ...snapshot };
+  snapshot = { ...Object.fromEntries(Object.entries(defaultFleetSnapshot ?? {}).filter(([k]) => k.startsWith('fleet-refill-') || k.startsWith('fleet-recovery-') || k.startsWith('fleet-candy-') || k.startsWith('fleet-smart-') || k.startsWith('fleet-battle-') || ['fleet-window-prelogin', 'fleet-stamp-end', 'fleet-stamp-poll', 'fleet-stamp-concurrency', 'fleet-account-order', 'fleet-coord-concurrency'].includes(k))), ...snapshot };
   for (const slot of Object.keys(ANCHOR_SLOTS)) {
     const sourceName = anchorDef(slot).sourceName;
     for (const value of ['bundle', 'inherit', 'server', 'preset', 'assigned']) {

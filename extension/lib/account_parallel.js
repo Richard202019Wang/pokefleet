@@ -1,0 +1,155 @@
+// Reuse the proven single-account engines in independent persisted lanes.
+// All read/modify/write operations on the envelope are serialized; account IDs
+// belong to exactly one lane, and the outer operation lock is released last.
+export function parallelCount(options={}){
+ const n=Number(options.concurrency??1);if(!Number.isInteger(n)||n<1||n>20)throw Error('并发账号数必须为 1–20');return n;
+}
+export function createAccountParallel({kind,makeWorker,options}){
+ const {storage,api,lock}=options,rename=kind==='rename',key=rename?'pokefleet_trainer_rename_v1':'pokefleet_training_v1',sessionKey=rename?'pokefleet_rename_session_v1':'pokefleet_training_session_v1',previewKey=rename?'pokefleet_trainer_rename_draft_v1':'pokefleet_training_preview_v1',stopKey='pokefleet_training_stop_v1',owner=rename?'trainer-rename':'training';
+ const localKeys=new Set([key,sessionKey,previewKey,...(rename?[]:[stopKey])]);
+ let writes=Promise.resolve(),smartPlans=Promise.resolve(),working=false,starting=false,cancelled=false,workers=new Map(),identity=null;
+ const clone=structuredClone,read=async()=>(await storage.get(key))[key];
+ const transact=fn=>{const task=writes.then(async()=>{const p=await read();if(!p?.parallel)throw Error('并发批次已变化');const result=await fn(p);project(p);await storage.set({[key]:p,[sessionKey]:p.parallel.lanes.some(l=>l.values[sessionKey])?{parallel:true,owned:p.parallel.lanes.map(l=>l.values[sessionKey]).filter(Boolean)}:null});return result;});writes=task.catch(()=>{});return task;};
+ function project(p){
+  const jobs=p.parallel.lanes.map(l=>l.values[key]).filter(Boolean),states=jobs.map(j=>j.state),active=states.some(s=>['running','queued','waiting','stopping'].includes(s));
+  p.pending=jobs.find(j=>j.pending)?.pending||null;
+  p.state=p.parallel.initializing?(rename?'running':'queued'):active?'running':states.includes('review')?'review':states.includes('paused')?'paused':p.parallel.lanes.some(l=>l.error)?'paused':'done';
+  p.updatedAt=Date.now();p.message=p.parallel.message||`并发上限 ${p.parallel.limit} · ${states.filter(s=>['running','queued','waiting'].includes(s)).length} 个账号处理中 · ${jobs.filter(j=>j.pending).length} 个请求待核对`;
+  const owned=new Set(p.parallel.lanes.map(l=>l.values[sessionKey]?.cid).filter(Boolean).map(String));
+  for(const cid of Object.keys(p.parallel.activations||{}))if(!owned.has(cid))delete p.parallel.activations[cid];
+ }
+ function aggregate(p){
+  if(!p?.parallel)return p;const jobs=p.parallel.lanes.map(l=>l.values[key]).filter(Boolean),first=jobs[0]||{},result={...first,...p};delete result.parallel;delete result.catalog;delete result.maxReference;
+  const order=new Map((p.parallel.accountIds||[]).map((id,i)=>[String(id),i]));
+  result.rows=jobs.flatMap(j=>j.rows||[]).sort((a,b)=>(order.get(String(a.credentialId??a.cid))??0)-(order.get(String(b.credentialId??b.cid))??0));
+  result.pendingRequests=jobs.filter(j=>j.pending).map(j=>j.pending);
+  result.recoveries=jobs.filter(j=>j.recovery).map(j=>({...j.recovery,credentialId:j.rows[j.index]?.credentialId||j.selection?.accountIds[j.accountIndex]}));
+  result.concurrentAccounts=p.parallel.limit;result.activeAccounts=jobs.filter(j=>['running','queued','waiting'].includes(j.state)).map(j=>rename?j.rows.find(r=>!['success','failed','skipped'].includes(r.status))?.cid:j.rows[j.index]?.credentialId||j.selection?.accountIds[j.accountIndex]).filter(Boolean);
+  result.session=p.parallel.lanes.some(l=>l.values[sessionKey])?{parallel:true,phase:p.parallel.lanes.some(l=>l.values[sessionKey]?.phase==='activating')?'activating':'online',owned:p.parallel.lanes.map(l=>l.values[sessionKey]).filter(Boolean)}:null;
+  if(rename)result.events=jobs.flatMap(j=>j.events||[]).sort((a,b)=>b.at-a.at).slice(0,200);
+  else {result.log=p.log||[];result.logSequence=p.logSequence||0;result.accountIndex=jobs.reduce((n,j)=>n+(j.accountIndex||0),0);result.index=result.rows.findIndex(r=>!['done','partial','failed','skipped'].includes(r.state));if(result.index<0)result.index=result.rows.length;for(const field of ['accountResults','goalReports','smartDiagnostics'])result[field]=jobs.flatMap(j=>j[field]||[]);for(const field of ['completed','attempted'])result[field]=Object.assign({},...jobs.map(j=>j[field]||{}));if(first.selection)result.selection={...first.selection,accountIds:p.parallel.accountIds};result.smart=first.smart;result.goals=first.goals;}
+  return result;
+ }
+ const base=makeWorker(options);
+ function instances(p){
+  if(identity!==p.id){workers=new Map();identity=p.id;}
+  return p.parallel.lanes.map((lane,i)=>{
+   if(!workers.has(i)){
+    const virtual={get:async k=>{if(!localKeys.has(k))return storage.get(k);const current=await read(),l=current?.id===p.id?current.parallel?.lanes[i]:null;let value=l?.values[k]??null;if(k===key&&value)value={...value,...(current.parallel.catalog?{catalog:current.parallel.catalog}:{}),...(current.parallel.maxReference?{maxReference:current.parallel.maxReference}:{})};return {[k]:clone(value)};},set:async values=>{
+     const shared=Object.fromEntries(Object.entries(values).filter(([k])=>!localKeys.has(k)));if(Object.keys(shared).length)await storage.set(shared);
+     if(Object.keys(values).some(k=>localKeys.has(k)))await transact(current=>{
+      if(current.id!==p.id)throw Error('并发批次已变化');const l=current.parallel.lanes[i];
+      for(const [k,input]of Object.entries(values))if(localKeys.has(k)){
+       const value=clone(input);if(k===key&&value){
+        if(value.catalog){current.parallel.catalog=value.catalog;delete value.catalog;}if(value.maxReference){current.parallel.maxReference=value.maxReference;delete value.maxReference;}
+        if(!rename){for(const entry of value.log||[])if((entry.sequence||0)>(l.logged||0)){current.log??=[];current.log.push({...entry,sequence:current.logSequence=(current.logSequence||0)+1});}l.logged=value.logSequence||l.logged;current.log=current.log?.slice(-300);}
+       }
+       l.values[k]=value;
+      }
+     });
+    },remove:async k=>{if(localKeys.has(k))return virtual.set({[k]:null});return storage.remove(k);}};
+    const workerApi=new Proxy(api,{get(target,property){
+     if(property!=='activate'){const v=target[property];return typeof v==='function'?v.bind(target):v;}
+     return async(cid,...args)=>{
+      await transact(async current=>{
+       const status=await api.sessionStatus({noAuthRetry:true,timeoutMs:15000});
+       if(!Array.isArray(status?.sessions)||!Number.isInteger(Number(status.max_sessions)))throw Object.assign(Error('读不到登录名额，未发送上线请求'),{status:429,code:'TRAINING_BUSY'});
+       const occupied=new Set([...status.sessions.map(s=>String(s.credential_id)),...Object.keys(current.parallel.activations||{})]);
+       if(!occupied.has(String(cid))&&occupied.size>=Number(status.max_sessions))throw Object.assign(Error('没有空闲的账号登录名额，等待当前账号结束'),{status:429,code:'TRAINING_BUSY'});
+       current.parallel.activations??={};current.parallel.activations[String(cid)]=Date.now();
+      });
+      return api.activate(cid,...args);
+     };
+    }});
+    workers.set(i,makeWorker({...options,api:workerApi,storage:virtual,
+     withSmartBudget:async(job,fn)=>{
+      const task=smartPlans.then(async()=>{
+       const current=await read();if(current?.id!==p.id)throw Error('培养批次已变化');
+       const rows=current.parallel.lanes.flatMap(l=>l.values[key]?.rows||[]);
+       const committed=Object.fromEntries([['regular',1301],['xl',1302]].map(([type,id])=>[type,rows.filter(r=>r.smartAction?.itemId===id).reduce((n,r)=>n+r.smartAction.count,0)]));
+       return fn(committed);
+      });smartPlans=task.catch(()=>{});return task;
+     },lock:{...lock,acquireOperation:()=>lock.acquireOperation({owner,kind,label:'并发'+(rename?'改名':'培养')}),releaseOperation:async()=>{}},wake:async ms=>{if(!starting)await options.wake?.(ms);},emit:()=>{},notify:()=>{},heartbeat:()=>{}}));
+   }
+   return workers.get(i);
+  });
+ }
+ async function publish(){const p=await read();if(!p?.parallel)return p;const view=aggregate(p);if(rename)options.notify?.({evt:'renameUpdated'});else options.emit?.({evt:'trainingProgress',job:view});return view;}
+ async function releaseIfIdle(){const p=await read();if(!p?.parallel)return;if(!working&&!starting&&!p.pending&&!p.parallel.lanes.some(l=>l.values[sessionKey])&&!['running','queued','waiting'].includes(p.state))await lock.releaseOperation(owner);}
+ async function launch(args,draft=null){
+  if(starting||working)throw Error('已有运行中或待核对批次');starting=true;cancelled=false;let acquired=false,created=false;
+  try{
+   if(await base.busy())throw Error('已有运行中或待核对批次');
+   let ids,groups;const requested=parallelCount(args.options||draft?.options);
+   if(rename){ids=draft.rows.filter(r=>r.status==='queued').map(r=>String(r.cid));}
+   else if(args.selection){ids=[...new Set(args.selection.accountIds.map(String))];}
+   else {const rows=await Promise.all(args.keys.map(options.getPokemon));ids=[...new Set(rows.filter(Boolean).map(r=>String(r.credentialId)))];groups=new Map(ids.map(id=>[id,rows.filter(r=>String(r?.credentialId)===id).map(r=>r.key)]));}
+   if(!ids.length)throw Error('没有可执行账号');
+   let capacity=requested,freeSlots=null,onlineIds=new Set();
+   if(rename||args.options?.execution==='rotation'){
+    const s=await api.sessionStatus({noAuthRetry:true,timeoutMs:15000});if(!Array.isArray(s?.sessions)||!Number.isInteger(Number(s.max_sessions)))throw Error('读不到完整会话名额，未启动并发');
+    const online=new Set(s.sessions.map(s=>String(s.credential_id)));onlineIds=online;freeSlots=Math.max(0,Number(s.max_sessions)-s.sessions.length);capacity=freeSlots+ids.filter(id=>online.has(id)).length;
+    if(capacity<1)throw Error('没有可用登录名额，请先结束占用会话');
+    ids.sort((a,b)=>Number(online.has(b))-Number(online.has(a)));
+   }
+   const count=Math.min(requested,capacity,ids.length),buckets=Array.from({length:count},()=>[]);
+   if(freeSlots===null)ids.forEach((id,i)=>buckets[i%count].push(id));
+   else{
+    const offline=ids.filter(id=>!onlineIds.has(id)),borrowed=ids.filter(id=>onlineIds.has(id));
+    const offlineLanes=Math.min(count,freeSlots,offline.length);
+    offline.forEach((id,i)=>buckets[i%Math.max(1,offlineLanes)].push(id));
+    // Borrowed sessions stay online, so they cannot promise spare slots to a
+    // later offline account. Only lanes backed by free slots take that work.
+    borrowed.forEach((id,i)=>buckets[(offlineLanes+i)%count].unshift(id));
+   }
+   await lock.acquireOperation({owner,kind,label:'并发'+(rename?'改名':'培养')});acquired=true;await options.interruptCapture?.();
+   const p={id:crypto.randomUUID(),state:rename?'running':'queued',createdAt:Date.now(),options:args.options||draft.options,pending:null,selection:args.selection||draft?.selection,log:[],parallel:{limit:count,accountIds:rename?draft.rows.map(r=>String(r.cid)):ids,initializing:true,lanes:buckets.map(()=>({values:{}}))}};
+   await storage.set({[key]:p,[sessionKey]:null});created=true;const children=instances(p);
+   try{
+    for(let i=0;i<count;i++){
+     if(cancelled)throw Error('已停止启动后续账号');
+     if(rename){const rows=draft.rows.filter(r=>buckets[i].includes(String(r.cid))||i===0&&r.status!=='queued'),d={...draft,id:crypto.randomUUID(),rows,options:{...draft.options,concurrency:1}};await transact(v=>{v.parallel.lanes[i].values[previewKey]=d;});await children[i].start({draftId:d.id});}
+     else await children[i].queue({...args,options:{...args.options,concurrency:1},...(args.selection?{selection:{...args.selection,accountIds:buckets[i]}}:{keys:buckets[i].flatMap(id=>groups.get(id))})});
+    }
+    await transact(v=>{v.parallel.initializing=false;});await storage.remove(previewKey);await options.wake?.(1);return publish();
+   }catch(e){await Promise.allSettled(children.map(c=>c.stop()));await transact(v=>{v.parallel.initializing=false;v.parallel.message='并发启动未完成：'+e.message;v.parallel.lanes.forEach(l=>{if(!l.values[key])l.error=e.message;});});throw e;}
+  }finally{starting=false;if(acquired&&!created)await lock.releaseOperation(owner);await releaseIfIdle();}
+ }
+ async function control(method,args){
+  if(method==='stop')cancelled=true;
+  const p=await read();if(!p?.parallel)return base[method](args);
+  if(['resume','reconcile','closeReviewed','cleanup'].includes(method)&&(working||starting))throw Error('仍在处理当前请求，请等待');
+  if(method==='resume'&&p.parallel.lanes.some(l=>!l.values[key]))throw Error('批次启动未完成，请重新生成预览后开始，已确认成功的账号仍会跳过');
+  if(method==='resume'&&p.pending)throw Error('请先核对未完成请求');
+  const children=instances(p),outcomes=await Promise.allSettled(children.map(async(c,i)=>{
+   const job=p.parallel.lanes[i].values[key];if(!job)return;
+   if(method==='resume'&&!(rename?job.state==='paused'||job.state==='done'&&job.rows.some(r=>r.status==='failed'):['paused','waiting'].includes(job.state)))return;
+   if(method==='reconcile'&&!job.pending&&!(rename&&(p.parallel.lanes[i].values[sessionKey]||job.state==='review')))return;
+   if(method==='closeReviewed'&&!job.pending)return;
+   if(method==='resume'&&rename&&job.rows.every(r=>['success','skipped'].includes(r.status))){await transact(v=>{v.parallel.lanes[i].values[key].state='done';});return;}
+   return c[method](args);
+  }));
+  await publish();await releaseIfIdle();const errors=outcomes.filter(r=>r.status==='rejected');if(errors.length)throw Error(errors.map(r=>r.reason.message).join('；'));return publish();
+ }
+ const result={...base,
+  status:async()=>{const p=await read();return p?.parallel?aggregate(p):base.status();},
+  inFlight:()=>working||starting||base.inFlight()||[...workers.values()].some(c=>c.inFlight()),
+  busy:async()=>{const p=await read();return p?.parallel?working||starting||!!p.pending||p.parallel.lanes.some(l=>l.values[sessionKey])||['running','queued','waiting'].includes(p.state):base.busy();},
+  start:async args=>{const d=(await storage.get(previewKey))[previewKey];if(!d)return base.start(args);if(parallelCount(d.options)===1)return base.start(args);if((rename?d.id!==args.draftId:d.token!==args.token)||d.consumed||Date.now()-d.createdAt>300000)throw Error('预览已失效，请重新预览');return launch({selection:d.selection,options:d.options,goals:d.goals,keys:d.rows.filter(r=>!r.error).map(r=>r.key)},d);},
+  tick:async()=>{const p=await read();if(!p?.parallel)return base.tick();if(working||starting||!['running','queued','waiting'].includes(p.state))return;working=true;options.heartbeat?.(true);try{await lock.acquireOperation({owner,kind,label:'并发'+(rename?'改名':'培养')});await Promise.all(instances(p).map(async(c,i)=>{try{await c.tick();}catch(e){await transact(v=>{v.parallel.lanes[i].error=e.message;const j=v.parallel.lanes[i].values[key];if(j){j.state=j.pending?'review':'paused';j.message=e.message;}});}}));}finally{working=false;options.heartbeat?.(false);await publish();await releaseIfIdle();const next=await read();if(['running','queued','waiting'].includes(next?.state))await options.wake?.(1000);}},
+  recover:async()=>{const p=await read();if(!p?.parallel)return base.recover();
+   if(p.parallel.initializing){
+    await Promise.allSettled(instances(p).map(c=>c.stop()));
+    await transact(v=>{v.parallel.initializing=false;v.parallel.message='批次启动被中断，已暂停；请重新生成预览后开始';v.parallel.lanes.forEach(l=>{if(!l.values[key])l.error='启动中断，请重新预览';});});
+   }else await Promise.all(instances(p).map(c=>c.recover()));
+   await publish();await releaseIfIdle();
+  },
+ };
+ for(const method of ['stop','resume','reconcile',...(rename?[]:['cleanup','closeReviewed'])])result[method]=args=>control(method,args);
+ if(!rename){result.queue=async args=>parallelCount(args.options)>1?launch(args):base.queue(args);result.preempt=async name=>{const p=await read();if(!p?.parallel)return base.preempt(name);const results=await Promise.all(instances(p).map(c=>c.preempt(name)));await publish();await releaseIfIdle();return working||results.some(Boolean);};result.clearRecords=async args=>{const p=await read();if(!p?.parallel)return base.clearRecords(args);if(working||starting||p.pending||p.parallel.lanes.some(l=>l.values[sessionKey])||args.jobId!==p.id||!(['done','closed'].includes(p.state)||p.state==='paused'&&args.endPaused))throw Error('请先停止并核对所有账号、清理会话后再清空');await storage.set({[key]:null,[previewKey]:null,[sessionKey]:null});await lock.releaseOperation(owner);options.emit?.({evt:'trainingProgress',job:null});return null;};}
+ for(const method of ['preview','readAccounts','refreshMetadata','previewGoals','previewRules','estimate'])if(base[method])result[method]=async args=>{
+  const p=await read();if(starting||working||p?.parallel&&(await result.busy()))throw Error('请先暂停并核对请求、清理并发会话');
+  return base[method](args);
+ };
+ return result;
+}

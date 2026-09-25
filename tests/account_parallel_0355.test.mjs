@@ -1,0 +1,98 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {createAccountParallel,parallelCount} from '../extension/lib/account_parallel.js';
+import {createTrainerRename,RENAME_KEY,RENAME_HISTORY,renameOutcome,buildRenameRows} from '../extension/lib/trainer_rename.js';
+import {createRenameNames,RENAME_NAMES} from '../extension/lib/rename_names.js';
+import {createTraining} from '../extension/lib/training.js';
+import {runCoordinateStops} from '../extension/lib/coordinate_parallel.js';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const until=async fn=>{for(let i=0;i<300&&!fn();i++)await sleep(10);assert.ok(fn(),'condition reached');};
+const gate=()=>{let release;return {promise:new Promise(r=>release=r),release:()=>release()};};
+function common(n=6,max=3){
+ const data={},calls=[],online=new Map(),names=new Map(),creds=Array.from({length:n},(_,i)=>({id:i+1,auth_username:'u00'+(i+1),label:'account '+(i+1)}));let owner=null,maxOnline=0;
+ const storage={get:async k=>({[k]:structuredClone(data[k])}),set:async v=>{Object.assign(data,structuredClone(v));},remove:async k=>{delete data[k];}};
+ const api={listCredentials:async()=>structuredClone(creds),sessionStatus:async()=>({max_sessions:max,sessions:[...online.values()]}),listTasks:async()=>[],getPlayer:async cid=>({name:names.get(cid)||'Old'+cid}),
+  activate:async cid=>{assert.ok(online.size<max,'never exceed session capacity');calls.push(['activate',cid]);online.set(cid,{credential_id:cid,status:'online'});maxOnline=Math.max(maxOnline,online.size);},
+  deactivate:async cid=>{calls.push(['deactivate',cid]);online.delete(cid);}};
+ const lock={acquireOperation:async v=>{if(owner&&v.owner!==owner)throw Error('busy');owner=v.owner;},releaseOperation:async v=>{if(owner===v)owner=null;},renewOperation:async v=>owner===v};
+ const options={api,storage,lock,sessionIO:{delay:async()=>{}},delay:async()=>{}};
+ return {data,calls,online,names,creds,storage,api,lock,options,get owner(){return owner;},get maxOnline(){return maxOnline;}};
+}
+function renamer(n=6,max=3){
+ const h=common(n,max);let history=Promise.resolve(),active=0,peak=0;
+ const registry=createRenameNames(h.storage),makeWorker=options=>createTrainerRename({...options,nameRegistry:registry,historySerial:fn=>{const p=history.then(fn);history=p.catch(()=>{});return p;}});
+ h.api.claimCodename=async(cid,name)=>{active++;peak=Math.max(peak,active);h.calls.push(['rename',cid,name]);await sleep(15);h.names.set(cid,name);active--;return {status:'SUCCESS'};};
+ h.create=()=>createAccountParallel({kind:'rename',makeWorker,options:h.options});h.worker=h.create();h.peak=()=>peak;
+ h.start=async concurrency=>{const draft=await h.worker.preview({selection:{mode:'all'},options:{attempts:3,concurrency}});return h.worker.start({draftId:draft.id});};
+ h.finish=async()=>{for(let i=0;i<30;i++){const q=await h.worker.status();if(!['running','queued','waiting'].includes(q.state))return q;await h.worker.tick();}throw Error('never finished');};return h;
+}
+test('parallel count validates explicit 1–20; default remains serial',()=>{assert.equal(parallelCount(),1);assert.equal(parallelCount({concurrency:'20'}),20);for(const n of [0,21,1.5,'oops'])assert.throws(()=>parallelCount({concurrency:n}));});
+test('rename crosses accounts concurrently, respects capacity and saves every success',async()=>{
+ const h=renamer(7,3);await h.start(20);assert.equal((await h.worker.status()).concurrentAccounts,3);const q=await h.finish();
+ assert.equal(q.state,'done');assert.equal(h.peak(),3);assert.equal(h.maxOnline,3);assert.equal(q.rows.filter(r=>r.status==='success').length,7);assert.equal(Object.keys(h.data[RENAME_HISTORY]).length,7);assert.equal(h.owner,null);assert.equal(h.online.size,0);
+ const next=await h.worker.preview({selection:{mode:'all'},options:{attempts:3,concurrency:20}});assert.equal(next.rows.filter(r=>r.status==='queued').length,0);
+});
+test('borrowed online account is preserved and cannot race activation capacity',async()=>{
+ const h=renamer(6,2);h.online.set(1,{credential_id:1,status:'online'});await h.start(20);assert.equal((await h.finish()).state,'done');assert.ok(h.online.has(1));assert.ok(!h.calls.some(c=>c[0]==='deactivate'&&c[1]===1));assert.ok(h.maxOnline<=2);
+});
+test('all unresolved rename requests survive restart and reconcile without replay',async()=>{
+ const h=renamer(2,2);h.api.claimCodename=async(cid,name)=>{h.calls.push(['rename',cid,name]);throw Error('lost response');};await h.start(2);await h.worker.tick();let q=await h.worker.status();assert.equal(q.pendingRequests.length,2);assert.equal(q.state,'review');
+ h.worker=h.create();await h.worker.recover();await h.worker.tick();assert.equal(h.calls.filter(c=>c[0]==='rename').length,2);await assert.rejects(h.worker.resume(),/核对/);
+ for(const p of q.pendingRequests)h.names.set(p.cid,p.candidate);await h.worker.reconcile();q=await h.worker.status();assert.equal(q.pendingRequests.length,0);assert.equal(q.rows.filter(r=>r.status==='success').length,2);assert.equal(Object.keys(h.data[RENAME_HISTORY]).length,2);assert.equal(h.online.size,0);
+});
+test('pause waits for all in-flight renames and starts no later accounts',async()=>{
+ const h=renamer(6,2),g=gate();h.api.claimCodename=async(cid,name)=>{h.calls.push(['rename',cid,name]);await g.promise;h.names.set(cid,name);return {status:'SUCCESS'};};await h.start(2);const t=h.worker.tick();await until(()=>h.calls.filter(c=>c[0]==='rename').length===2);const stop=h.worker.stop();g.release();await Promise.all([t,stop]);const q=await h.worker.status();assert.equal(q.state,'paused');assert.equal(h.calls.filter(c=>c[0]==='rename').length,2);assert.equal(h.online.size,0);assert.equal(h.owner,null);
+});
+test('refusal and invalid-name responses remain diagnostic and candidates persist across batches',async()=>{
+ assert.equal(renameOutcome({status:'INVALID_CODENAME'}),'invalid');assert.equal(renameOutcome({status:'CODENAME_NOT_AVAILABLE'}),'unavailable');assert.equal(renameOutcome({status:'ERROR'}),'unknown');
+ const h=renamer(1,1);h.api.claimCodename=async()=>({status:'INVALID_CODENAME',message:'invalid syntax'});await h.start(1);const before=(await h.worker.status()).rows[0].candidates;await h.finish();const q=await h.worker.status();assert.equal(q.rows[0].lastResponse.status,'INVALID_CODENAME');assert.match(q.events[0].message,/invalid syntax/);
+ const draft=await h.worker.preview({selection:{mode:'all'},options:{attempts:3}});assert.ok(draft.rows[0].candidates.every(n=>!before.includes(n)));assert.equal(Object.keys(h.data[RENAME_NAMES].rejected).length,3);
+});
+test('3430 accounts preserve numeric suffix and use distinct prefixes across 34300 candidates',()=>{
+ const rows=buildRenameRows(Array.from({length:3430},(_,i)=>({id:i+1,auth_username:'yaJW'+(40400+i)})),{attempts:10});const prefixes=[];
+ for(const r of rows){assert.equal(r.candidates.length,10);for(const n of r.candidates){assert.ok(n.endsWith(r.suffix));assert.match(n,/^[A-Za-z]+\d+$/);assert.ok(n.length<=15);prefixes.push(n.replace(/\d+$/,'').toLowerCase());}}
+ assert.equal(new Set(prefixes).size,34300);
+});
+const catalog=JSON.parse(fs.readFileSync(new URL('../extension/inventory/catalogs/training.json',import.meta.url))),pid='2422050721214595924';
+function trainer(n=4,max=2){
+ const h=common(n,max);h.online.set(99,{credential_id:99,status:'online'});
+ h.mons=new Map(h.creds.map(c=>[c.id,[0,1].map(i=>({pokemon_id:String(BigInt(pid)+BigInt(i)),pokedex_id:111,form:846,pokemon_name:'Rhyhorn',family_id:111,level:20,cp:1000,move_fast:233,move_charged_1:95}))]));
+ h.api.syncInventory=async()=>({stardust:1000000,player_level:70,candy:[{family_id:111,candy:1000,xl_candy:100}],items:[{item_id:1201,count:100}]});
+ h.api.syncPokemon=async cid=>{assert.ok(h.online.has(cid));return {pokemon:structuredClone(h.mons.get(cid))};};
+ let active=new Set(),peak=0;h.api.useTrainingTM=async(cid,id)=>{assert.ok(!active.has(cid),'same-account debits must be serial');active.add(cid);peak=Math.max(peak,active.size);h.calls.push(['tm',cid,id]);await sleep(20);h.mons.get(cid).find(p=>p.pokemon_id===id).move_fast=241;active.delete(cid);return {status:'SUCCESS'};};
+ h.options={...h.options,loadCatalog:async()=>catalog,getPokemon:async key=>({key,credentialId:key.split(':')[0],instanceId:key.split(':')[1],name:'Rhyhorn'})};
+ h.create=()=>createAccountParallel({kind:'training',makeWorker:createTraining,options:h.options});h.worker=h.create();h.peak=()=>peak;
+ h.start=async()=>h.worker.queue({keys:h.creds.flatMap(c=>[`${c.id}:${pid}`,`${c.id}:${BigInt(pid)+1n}`]),options:{concurrency:20,execution:'rotation',fastTargets:[241]}});return h;
+}
+test('training overlaps different accounts, serializes each account and keeps reports/logs',async()=>{
+ const h=trainer(4,3);await h.start();await h.worker.tick();const q=await h.worker.status();assert.equal(q.state,'done',q.message);assert.equal(h.peak(),2);assert.equal(q.rows.filter(r=>r.state==='done').length,8);assert.equal(h.calls.filter(c=>c[0]==='tm').length,8);assert.equal(new Set(q.log.map(e=>e.sequence)).size,q.log.length);assert.equal(h.owner,null);assert.deepEqual([...h.online.keys()],[99]);
+ await h.worker.clearRecords({jobId:q.id});assert.equal(await h.worker.status(),null);
+});
+test('unknown training writes remain separate and block replay after restart',async()=>{
+ const h=trainer(2,3);h.api.useTrainingTM=async(cid,id)=>{h.calls.push(['tm',cid,id]);throw Error('lost response');};await h.start();await h.worker.tick();let q=await h.worker.status();assert.equal(q.pendingRequests.length,2);await assert.rejects(h.worker.clearRecords({jobId:q.id}),/核对/);h.worker=h.create();await h.worker.recover();await h.worker.tick();assert.equal(h.calls.filter(c=>c[0]==='tm').length,2);assert.equal((await h.worker.status()).pendingRequests.length,2);
+});
+test('reservation preemption stops all training lanes after current verified debit',async()=>{
+ const h=trainer(4,3),g=gate();h.api.useTrainingTM=async(cid,id)=>{h.calls.push(['tm',cid,id]);await g.promise;h.mons.get(cid).find(p=>p.pokemon_id===id).move_fast=241;return {status:'SUCCESS'};};await h.start();const tick=h.worker.tick();await until(()=>h.calls.filter(c=>c[0]==='tm').length===2);const paused=h.worker.preempt('appointment');g.release();await Promise.all([tick,paused]);assert.equal(h.calls.filter(c=>c[0]==='tm').length,2);assert.equal((await h.worker.status()).state,'paused');assert.equal(await h.worker.preempt('appointment'),false);assert.equal(h.owner,null);assert.deepEqual([...h.online.keys()],[99]);
+});
+test('coordinate account order and exact out-of-order recovery checkpoints',async()=>{
+ const stops=[{id:1,pi:0},{id:1,pi:1},{id:2,pi:0},{id:2,pi:1}],events=[],saved=[];let active=0,peak=0;
+ const completed=await runCoordinateStops({stops,concurrency:2,run:async(s,i)=>{active++;peak=Math.max(peak,active);events.push(['start',i]);await sleep(s.id===1?12:1);events.push(['end',i]);active--;},checkpoint:async a=>saved.push([...a])});
+ assert.equal(peak,2);assert.ok(events.findIndex(e=>e[0]==='end'&&e[1]===0)<events.findIndex(e=>e[0]==='start'&&e[1]===1));assert.deepEqual(saved[0],[2]);assert.equal(completed.length,4);
+ const resumed=[];await runCoordinateStops({stops,concurrency:2,completed:[2,3],run:async(s,i)=>resumed.push(i)});assert.deepEqual(resumed,[0,1]);
+});
+test('coordinate by-point barrier, serial fallback and pause',async()=>{
+ const stops=[{id:1,pi:0},{id:2,pi:0},{id:1,pi:1},{id:2,pi:1}],done=[];
+ await runCoordinateStops({stops,concurrency:2,byPoint:true,run:async(s,i)=>{if(s.pi===1)assert.equal(done.filter(n=>n<2).length,2);await sleep(1);done.push(i);}});
+ const ordered=[];await runCoordinateStops({stops,concurrency:1,run:async(s,i)=>ordered.push(i)});assert.deepEqual(ordered,[0,1,2,3]);
+ let stop=false;const starts=[];await assert.rejects(runCoordinateStops({stops,concurrency:2,check:()=>{if(stop)throw Error('stop');},run:async(s,i)=>{starts.push(i);stop=true;}}),/stop/);assert.ok(starts.every(i=>i<2));
+});
+
+test('twenty concurrent rename slots are real and never exceeded',async()=>{const h=renamer(41,22);await h.start(20);const q=await h.finish();assert.equal(q.state,'done');assert.equal(h.peak(),20);assert.ok(h.maxOnline<=20);assert.equal(Object.keys(h.data[RENAME_HISTORY]).length,41);});
+
+test('read failure with owned rename sessions can be cleaned through reconcile',async()=>{const h=renamer(2,2);h.api.getPlayer=async()=>{throw Error('read unavailable');};await h.start(2);await h.worker.tick();assert.equal((await h.worker.status()).state,'review');assert.equal((await h.worker.status()).pendingRequests.length,0);h.api.getPlayer=async cid=>({name:h.names.get(cid)||'Old'+cid});await h.worker.reconcile();assert.equal(h.online.size,0);await h.worker.resume();assert.equal((await h.finish()).state,'done');});
+
+test('interrupted initialization pauses all lanes and refuses an incomplete resume',async()=>{
+ const h=renamer(3,3);await h.start(3);h.data[RENAME_KEY].parallel.initializing=true;h.data[RENAME_KEY].parallel.lanes[2].values={};h.worker=h.create();await h.worker.recover();await h.worker.tick();assert.equal(h.calls.length,0);assert.equal((await h.worker.status()).state,'paused');await assert.rejects(h.worker.resume(),/启动未完成/);assert.equal(h.owner,null);const d=await h.worker.preview({selection:{mode:'all'},options:{attempts:3,concurrency:3}});assert.equal(d.rows.length,3);
+});
+test('simultaneous parallel starts cannot replace each other',async()=>{const h=renamer(2,2),d=await h.worker.preview({selection:{mode:'all'},options:{attempts:2,concurrency:2}});const results=await Promise.allSettled([h.worker.start({draftId:d.id}),h.worker.start({draftId:d.id})]);assert.equal(results.filter(r=>r.status==='fulfilled').length,1);assert.equal((await h.finish()).rows.filter(r=>r.status==='success').length,2);});

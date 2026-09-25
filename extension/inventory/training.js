@@ -68,7 +68,8 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
     const summary=el('div','training-picked');summary.append(el('strong','',`${selectionRule?.accountIds.length||0} 个账号 · 每号 ${selectionRule?.policy==='all'?'全部匹配精灵':(selectionRule?.perAccount||1)+' 只'} · 当前优先候选 ${rows.length} 只`),el('p','muted',rows.slice(0,5).map(r=>`${r.name} · CID ${r.credentialId} · Lv.${r.level??'?'}`).join('；')+(rows.length>5?'…':'')));
     if(selectionRule)summary.append(el('p','muted','执行时读取最新背包并自动补选，已达标精灵不重复培养。预算按每只精灵设置，同账号资源共享。'));
     form.append(summary);
-    const mode=section('执行模式');mode.append(field('账号处理方式',select('execution',[['online','仅培养已在线账号'],['rotation','账号轮换培养（逐个上线、完成后下线）']],'rotation')),el('p','muted','轮换按账号分组，同账号精灵连续培养。直接开始时只轮换一遍；每个账号上线后核对资源，能培养就立即执行，资源不足则跳过。可选费用预览会额外轮换读取一遍。保留原本在线的账号，不挤占已有会话。'));
+    const mode=section('执行模式');mode.append(field('账号处理方式',select('execution',[['online','仅培养已在线账号'],['rotation','账号轮换培养（上线、完成后下线）']],'rotation')),el('p','muted','轮换按账号分组，同账号精灵连续培养。直接开始时只轮换一遍；每个账号上线后核对资源，能培养就立即执行，资源不足则跳过。可选费用预览会额外轮换读取一遍。保留原本在线的账号，不挤占已有会话。'));
+    mode.append(field('账号执行方式',select('concurrency',Array.from({length:20},(_,i)=>[i+1,i?'并发 '+(i+1)+' 个账号':'串行（逐个账号）']),1)),el('p','muted','不同账号并发，同账号仍按进化 → 强化 → 技能顺序执行；并发数受可用登录名额限制。'));
     mode.append(toggle('unattended','值守模式：状态读取失败后自动恢复',true),el('p','muted','读取失败会从 5 秒起逐步延长重试间隔，最长 60 秒。恢复后继续断点；请求结果不确定时只核对，不重复消耗。手动停止后不会自动重启。'));
 
     const evo=section('2. 统一进化与强化目标'),grid=el('div','training-grid');
@@ -121,7 +122,7 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
     const options=controls(),maxType=options.goalMaxType||(selectionRule.maxOnly?'either':'any');
     return {selection:{...structuredClone(selectionRule),maxOnly:maxType!=='any',policy:selectionRule.policy==='all'?'attack':selectionRule.policy},options:{...options,partial:true},maxType,quantity:Number(selectionRule.perAccount)};
   }
-  function requestPlan(){if(smartMode)return {selection:{...selectionRule,nonShinyOnly:smartUI.read().nonShiny,maxOnly:true},options:{...TRAINING_DEFAULTS,execution:smartUI.read().execution,unattended:smartUI.read().unattended,partial:true},smart:smartUI.config()};return {selection:selectionRule,options:controls(),...(quotaMode?{goals:goalDrafts.length?structuredClone(goalDrafts):[currentGoal()]}:{})};}
+  function requestPlan(){if(smartMode)return {selection:{...selectionRule,nonShinyOnly:smartUI.read().nonShiny,maxOnly:true},options:{...TRAINING_DEFAULTS,execution:smartUI.read().execution,concurrency:Number(smartUI.read().concurrency||1),unattended:smartUI.read().unattended,partial:true},smart:smartUI.config()};return {selection:selectionRule,options:controls(),...(quotaMode?{goals:goalDrafts.length?structuredClone(goalDrafts):[currentGoal()]}:{})};}
   function drawGoalEditor(){
     const box=section('5. 每账号目标清单'),enable=toggle('quotaMode','按持有数量补足目标（已有达标精灵计入数量）',quotaMode);
     enable.firstChild.onchange=()=>{quotaMode=enable.firstChild.checked;dirty();draft=controls();drawForm(draft);};box.append(enable);

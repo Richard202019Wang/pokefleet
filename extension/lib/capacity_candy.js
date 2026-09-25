@@ -1,5 +1,5 @@
 import { capacityCandidates } from './inventory_capacity.js';
-import { normalizeCandyConfig, validateCandyConfig, BATCH_CANDY_KEY } from './fleet_candy.js';
+import { normalizeCandyConfig, validateCandyConfig, BATCH_CANDY_KEY, candyJournalFor } from './fleet_candy.js';
 const PREVIEW_KEY = 'pokefleet_capacity_candy_preview_v1';
 const CONFIG_KEY = 'pokefleet_capacity_candy_config_v1';
 const BATCH_KEY = 'pokefleet_capacity_candy_batch_v1';
@@ -51,7 +51,7 @@ export function createCapacityCandy({ storage, getAccounts, api, keep, fleet, lo
     async status() {
       const current = await fleet.getRawFleet();
       if (!current?.cfg.capacityCandy) return { active:false, results:[] };
-      const journal = (await storage.get(BATCH_CANDY_KEY))[BATCH_CANDY_KEY];
+      const journal = candyJournalFor((await storage.get(BATCH_CANDY_KEY))[BATCH_CANDY_KEY], current.id);
       const results = journal?.runId === current.id ? Object.entries(journal.entries ?? {}).map(([key,value]) => ({ id:Number(key.split(':').at(-1)), ...value })) : [];
       return { active:!['done','error'].includes(current.state) && !(current.state==='stopped' && current.teardownDone===true), state:current.state, message:current.message,
         total:current.cfg.poolIds.length, results };
