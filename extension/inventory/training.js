@@ -138,7 +138,7 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
     }
   }
   async function retryGoals(accountIds){
-    if(busy||!job?.goals||!['done','closed'].includes(job.state)||job.pending)return;
+    if(busy||(!job?.goals&&!job?.smart)||!['done','closed'].includes(job.state)||job.pending)return;
     busy=true;
     try{receiveJob(await call('trainingQueue',{selection:{...job.selection,accountIds},options:job.options,...job.smart?{smart:job.smart}:{goals:job.goals}}));setPage('records');}
     catch(e){toast?.(e.message);setMessage(e.message,true);}finally{busy=false;}

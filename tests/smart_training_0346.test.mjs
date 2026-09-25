@@ -59,3 +59,9 @@ test('055 parallel smart candy shares total budget, clears eligible inventory an
  await f.runner.queue({selection:{...selection,accountIds:['1','2']},options:{execution:'rotation',concurrency:2},smart:{...smart(),regular:{enabled:true,mode:'all',budget:400}}});await f.runner.tick();
  const j=await f.runner.status();assert.equal(j.state,'done',j.message);assert.equal(j.concurrentAccounts,2);assert.equal(f.calls.filter(c=>c[0]==='candy').reduce((n,c)=>n+c[3],0),400);assert.equal(j.accountResults.length,2);assert.equal(f.online.size,0);
 });
+
+test('055 first account without candidates does not hide another lane target reports or retry context',async()=>{
+ const f=prep();f.mons.set(1,[]);f.deps.api.sessionStatus=async()=>({max_sessions:2,sessions:[...f.online].map(credential_id=>({credential_id,status:'online'}))});f.deps.storage.remove=async k=>{delete f.store[k];};
+ f.runner=createAccountParallel({kind:'training',makeWorker:createTraining,options:f.deps});
+ await f.runner.queue({selection:{...selection,accountIds:['1','2']},options:{execution:'rotation',concurrency:2},smart:smart({continueTraining:true,targetLevel:22})});await f.runner.tick();const j=await f.runner.status();assert.equal(j.state,'done',j.message);assert.ok(j.goals?.length);assert.ok(j.goalReports.some(r=>r.credentialId==='2'));assert.deepEqual(Object.keys(j.smartAccounts).sort(),['1','2']);
+});

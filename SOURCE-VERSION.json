@@ -29,8 +29,8 @@
   },
   "packaging": {
     "source_core_files_verified": 226,
-    "asar_sha256": "dd7ddc83678c628d664aef34943d48522b1bf112babef36e58c3140ab54f158b",
-    "asar_header_sha256": "327c9ea90067b813f5f77b4903e212762049cdfadac4cdce3fad57a8091c2ce7",
+    "asar_sha256": "1844b22efe20820158835004e0df3ecdea95a6654df545e31976d8b89e167353",
+    "asar_header_sha256": "875636680fbc6f39b806f83ba71664677306ed70b62d8934b5a13de9710432b7",
     "mac_bundle_entries_verified": 279,
     "windows_installer_payload_files_verified": 75
   }
