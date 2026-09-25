@@ -3,9 +3,9 @@ const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 await fs.rm(path.join(root,'core'),{recursive:true,force:true});
 await fs.cp(path.join(root,'../extension'),path.join(root,'core'),{recursive:true});
 await fs.writeFile(path.join(root,'core/package.json'),JSON.stringify({type:'module'}));
-for(const file of ['popup/popup.html','inventory/dashboard.html']) {
+for(const file of ['popup/popup.html','inventory/dashboard.html','rename/index.html']) {
  const p=path.join(root,'core',file);let html=await fs.readFile(p,'utf8');
- const page=file.startsWith('popup/')?'console':'inventory';
+ const page=file.startsWith('popup/')?'console':file.startsWith('rename/')?'rename':'inventory';
  html=html.replace('<head>','<head>\n<script type="module" src="/renderer-adapter.js"></script>');
  // Both html and body inherit the popup size. Load desktop overrides last.
  html=html.replace('</head>','<link rel="stylesheet" href="/desktop.css"><link rel="stylesheet" href="/polish.css"><link rel="stylesheet" href="/refinement.css"><link rel="stylesheet" href="/workspace.css"><link rel="stylesheet" href="/reference-design.css"><link rel="stylesheet" href="/feature-ui.css">\n<script type="module" src="/navigation.js"></script>\n</head>');

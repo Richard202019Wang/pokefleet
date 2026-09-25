@@ -1,19 +1,19 @@
 {
-  "desktop": "0.3.48",
-  "core": "1.13.46",
-  "baseline": "Desktop 0.3.47",
+  "desktop": "0.3.49",
+  "core": "1.13.47",
+  "baseline": "Desktop 0.3.48 / 5db7d9ad4daf658c30a183446659ef4a363d1b7f",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
     "macOS Apple Silicon DMG"
   ],
   "tests": {
-    "core_regression": "63 files passed via desktop/scripts/test-core.mjs",
-    "new_candy_cases": 12,
-    "focused_regression_cases": 69,
-    "electron_smart_candy_ui": "Ordered attributes and presets; stronger candidate setting; 500 ordinary + 11 XL fully converted; default fallback and detailed diagnostics; simulated LPM",
+    "core_regression": "65 files passed",
+    "focused_cases": 45,
+    "electron_ui": "rename preview, search, conflict retry, mapping export, result filtering and reload passed with simulated LPM",
+    "user_scheme_reproduction": "临时 stale raider ID repaired within selected page",
     "native_installation": "not performed",
-    "real_account_debits": "not performed"
+    "real_account_renaming": "not performed"
   },
   "signing": {
     "mac": "Ad-hoc; not Apple notarized",
@@ -28,10 +28,10 @@
     "reviewed_image_pairs": 146
   },
   "packaging": {
-    "source_core_files_verified": 217,
-    "asar_sha256": "e6b21335a04e0ed259a0a164f2e1bb339e9e534a8b4a6913393ed24af7219746",
-    "asar_header_sha256": "2942fcb7853676294b05a53da4f6038ab286586f6d0fbb2c0147df198b12a861",
-    "windows_payload_files_verified": 72,
-    "mac_bundle_entries_verified": 279
+    "source_core_files_verified": 222,
+    "asar_sha256": "32ac1c48a1f436b3e222fa1c4734d40a8e56358603f5ef561ac8b3218becf65c",
+    "asar_header_sha256": "f3ce026690e6c03968633760dba3cb6c34c5177c4449cef52a0c477dd29dc481",
+    "mac_bundle_entries_verified": 279,
+    "windows_payload_files_verified": 72
   }
 }

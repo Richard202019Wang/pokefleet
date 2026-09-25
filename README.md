@@ -1,8 +1,12 @@
+# PokeFleet Desktop 0.3.49
+
+新增保留数字尾号的批量改名，以及预约预设引用修复。详见 [更新说明](RELEASE-NOTES-0.3.49.md)。
+
 # PokeFleet Desktop
 
 A local desktop application for LPM account rotation and Pokémon inventory management, with this release packaged for macOS Apple Silicon and Windows x64. Built with Electron, with a shared business core in `extension/`.
 
-**Current source version: Desktop 0.3.48 / Core 1.13.46.** See [0.3.48 release notes](RELEASE-NOTES-0.3.48.md) for independent candy allocation, stronger replacement candidates, explicit all-candy fallback destinations and per-account diagnostics. Prior disconnect, reservation and search improvements are retained.
+**Current source version: Desktop 0.3.49 / Core 1.13.47.** See [0.3.49 release notes](RELEASE-NOTES-0.3.49.md) for independent candy allocation, stronger replacement candidates, explicit all-candy fallback destinations and per-account diagnostics. Prior disconnect, reservation and search improvements are retained.
 
 ## Features
 

@@ -4,6 +4,8 @@ async function stopAndWait(send,{allGroups=false,timeoutMs=300000,clock=Date.now
  const state=await send({cmd:'getState'});
  if(!state.ok)throw new Error(state.error||'无法确认当前作业');
  if(state.data.jobs?.some(j=>['running','waiting'].includes(j.state)))throw new Error('还有独立作业运行，请先在任务页停止作业，再退出');
+ const rename=await send({cmd:'renameStop'});if(!rename.ok)throw new Error(rename.error);
+ if(rename.data?.pending||rename.data?.state==='review')throw new Error('改名结果或会话待核对，请在批量改名页处理后退出');
  const stop=await send({cmd:'stopInventoryCapture'});if(!stop.ok)throw new Error(stop.error);
  const result=await send({cmd:allGroups?'stopAllFleets':'stopFleet'});if(!result.ok)throw new Error(result.error);
  const deadline=clock()+timeoutMs;

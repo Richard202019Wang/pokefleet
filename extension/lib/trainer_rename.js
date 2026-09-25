@@ -1,0 +1,150 @@
+import {ONLINE_STATUSES,TASK_TERMINAL_STATUSES} from './api.js';
+import {selectRotationAccounts} from './account_selection.js';
+import {createTrainingSessions} from './training_sessions.js';
+export const RENAME_KEY='pokefleet_trainer_rename_v1',RENAME_DRAFT='pokefleet_trainer_rename_draft_v1',RENAME_ALARM='pokefleet_trainer_rename';
+const OWNER='trainer-rename',SESSION_KEY='pokefleet_rename_session_v1';
+const terminal=new Set(['success','skipped','failed']);
+const nameOf=p=>String(p?.name??p?.codename??'').trim();
+export const accountSuffix=username=>String(username||'').match(/(\d+)$/)?.[1]||'';
+export function renameOutcome(value){
+ const code=String(value?.status??value?.code??'').toUpperCase();
+ if(code==='SUCCESS')return 'success';
+ // Narrow explicit codes only. Unknown upstream errors must not consume another name.
+ if(['CODENAME_NOT_AVAILABLE','CODENAME_UNAVAILABLE','NAME_NOT_AVAILABLE','NAME_UNAVAILABLE','NAME_TAKEN','CODENAME_TAKEN','INVALID_CODENAME','INVALID_NAME','CODENAME_INVALID','CODENAME_NOT_VALID'].includes(code))return 'unavailable';
+ if(['NO_REMAINING_CHANGES','CODENAME_CHANGE_LIMIT_REACHED','NAME_CHANGE_LIMIT_REACHED','CHANGE_NOT_ALLOWED','CODENAME_CHANGE_NOT_ALLOWED'].includes(code))return 'denied';
+ return 'unknown';
+}
+function randomPrefix(length){
+ const consonants='bcdfghjklmnprstvz',vowels='aeiou',bytes=new Uint8Array(length);crypto.getRandomValues(bytes);
+ return Array.from(bytes,(b,i)=>(i%2?vowels:consonants)[b%(i%2?vowels.length:consonants.length)]).join('').replace(/^./,c=>c.toUpperCase());
+}
+export function buildRenameRows(credentials,{attempts=10,prefixes=''}={},knownNames=[],generate=randomPrefix){
+ attempts=Number(attempts);if(!Number.isInteger(attempts)||attempts<1||attempts>20)throw Error('每个账号候选名字数请输入 1–20');
+ const supplied=String(prefixes).split(/[\s,，]+/).filter(Boolean);
+ if(supplied.some(p=>!/^[A-Za-z]{3,12}$/.test(p)))throw Error('自定义前缀请用 3–12 位英文字母，每行一个');
+ if(new Set(supplied.map(p=>p.toLowerCase())).size!==supplied.length)throw Error('自定义前缀有重复，请换成不同前缀');
+ const used=new Set(knownNames.map(n=>String(n).replace(/\d+$/,'').toLowerCase()));let pos=0;
+ return credentials.map(c=>{
+  const username=String(c.auth_username||''),suffix=accountSuffix(username),row={cid:Number(c.id),username,label:String(c.label||''),suffix,ordinal:c.ordinal,candidates:[],attempt:0,status:'queued',message:''};
+  if(!suffix||suffix.length>12)return {...row,status:'skipped',message:!suffix?'登录账号没有末尾数字，未自动改名':'数字尾号太长，无法保留尾号并生成有效前缀'};
+  for(let n=0;n<attempts;n++){
+   let prefix;
+   if(supplied.length){while(pos<supplied.length&&!prefix){const p=supplied[pos++];if(p.length+suffix.length<=15&&!used.has(p.toLowerCase()))prefix=p;}if(!prefix)break;}
+   else {for(let trial=0;trial<1000&&!prefix;trial++){const p=generate(Math.min(15-suffix.length,5+(trial+n+row.cid)%4));if(!used.has(p.toLowerCase()))prefix=p;}}
+   if(!prefix)break;used.add(prefix.toLowerCase());row.candidates.push(prefix+suffix);
+  }
+  if(!row.candidates.length){row.status='skipped';row.message='没有足够的可用前缀，请补充前缀后重新预览';}
+  return row;
+ });
+}
+export function createTrainerRename({api,storage,lock,isProtected=async()=>false,saveName=async()=>{},interruptCapture=async()=>{},wake=async()=>{},notify=()=>{},now=Date.now,sessionIO={}}){
+ let chain=Promise.resolve(),running=false,stopRequested=false;
+ const serial=fn=>{const r=chain.then(fn);chain=r.catch(()=>{});return r;};
+ const read=async key=>(await storage.get(key))[key]??null;
+ const status=()=>read(RENAME_KEY);
+ const save=async q=>{q.updatedAt=now();await storage.set({[RENAME_KEY]:q});notify({evt:'renameUpdated'});};
+ const sessions=createTrainingSessions({api,storage,isProtected,sessionKey:SESSION_KEY,activityLabel:'改名',...sessionIO});
+ const busy=async()=>{const q=await status();return running||!!q?.pending||!!await sessions.status()||['running','stopping','review'].includes(q?.state);};
+ const acquire=()=>lock.acquireOperation({owner:OWNER,kind:'rename',label:'批量改名'});
+ function event(q,row,message){row.message=message;q.message=`CID ${row.cid}：${message}`;q.events.unshift({at:now(),cid:row.cid,message});q.events=q.events.slice(0,200);}
+ async function ready(cid){
+  if(await isProtected(cid))throw Error('保留账号已跳过');
+  await sessions.ensure(cid);
+  const [state,tasks]=await Promise.all([api.sessionStatus({noAuthRetry:true,timeoutMs:15000}),api.listTasks({noAuthRetry:true,timeoutMs:15000})]);
+  if(!Array.isArray(state?.sessions)||!Array.isArray(tasks))throw Error('会话或任务状态读取不完整');
+  const s=state.sessions.find(s=>Number(s.credential_id)===Number(cid));
+  if(!s||!ONLINE_STATUSES.has(String(s.status).toLowerCase()))throw Error('账号尚未确认在线');
+  if(s.tethered_to||s.leader_credential_id||tasks.some(t=>Number(t.credential_id)===Number(cid)&&!TASK_TERMINAL_STATUSES.has(String(t.status).toLowerCase())))throw Error('账号正在编队或执行任务，未改名');
+ }
+ async function complete(q,row,current){
+  await saveName(row.cid,current);row.currentName=current;row.status='success';q.pending=null;event(q,row,`改名成功：${current}`);await save(q);
+ }
+ async function settle(q){
+  try{await sessions.release();}catch(e){q.state='review';q.message='改名会话清理待核对：'+e.message;await save(q);return false;}
+  if(!q.pending)await lock.releaseOperation(OWNER);return true;
+ }
+ async function preview({selection,options}){return serial(async()=>{
+  if(await busy())throw Error('已有改名批次运行或待核对，请先处理当前批次');
+  const credentials=await api.listCredentials(),protectedIds=[];
+  for(const c of credentials)if(await isProtected(c.id))protectedIds.push(Number(c.id));
+  const selected=selectRotationAccounts(selection,credentials,protectedIds);
+  const names=Object.values((await storage.get('pokefleet_profile_rows')).pokefleet_profile_rows||{});
+  const draft={id:crypto.randomUUID(),createdAt:now(),selection,options,rows:buildRenameRows(selected,options,names)};
+  await storage.set({[RENAME_DRAFT]:draft});return draft;
+ });}
+ async function start({draftId}){return serial(async()=>{
+  if(await busy())throw Error('已有改名批次运行或待核对');
+  const draft=await read(RENAME_DRAFT);if(!draft||draft.id!==draftId)throw Error('预览已失效，请重新预览');
+  const latest=await api.listCredentials(),map=new Map(latest.map(c=>[Number(c.id),c]));
+  if(draft.rows.some(r=>map.get(r.cid)?.auth_username!==r.username))throw Error('账号列表或登录名已变化，请重新预览');
+  if(!draft.rows.some(r=>r.status==='queued'))throw Error('没有可改名账号');
+  await acquire();try{
+   await interruptCapture();stopRequested=false;
+   const q={...draft,state:'running',startedAt:now(),pending:null,events:[],message:'改名批次已开始'};await save(q);await storage.remove(RENAME_DRAFT);await wake(1);return q;
+  }catch(e){await lock.releaseOperation(OWNER);throw e;}
+ });}
+ async function tick(){return serial(async()=>{
+  const q=await status();if(!q||q.state!=='running')return;running=true;
+  // A safety wake survives worker termination while a request is in flight.
+  await wake(60000);
+  try{
+   await acquire();
+   if(q.pending){q.state='review';q.message='上次改名结果待核对，不会再次提交';await save(q);return;}
+   if(stopRequested){q.state='paused';q.message='已停止后续改名';await save(q);await settle(q);return;}
+   const row=q.rows.find(r=>!terminal.has(r.status));
+   if(!row){q.state='done';q.message='本批次改名已结束';await save(q);await settle(q);return;}
+   try{await ready(row.cid);}catch(e){
+    if(await sessions.status()){q.state='review';q.message=e.message;await save(q);return;}
+    row.status='skipped';event(q,row,e.message);await save(q);await wake(1000);return;
+   }
+   const player=await api.getPlayer(row.cid,{noAuthRetry:true,timeoutMs:15000});
+   const before=nameOf(player);if(!before)throw Error('读不到当前游戏名字，未提交改名');row.currentName=before;
+   if(row.candidates.includes(before)){await complete(q,row,before);await sessions.release();await wake(1000);return;}
+   if(stopRequested){q.state='paused';q.message='已停止后续改名';await save(q);await settle(q);return;}
+   const candidate=row.candidates[row.attempt];
+   if(!candidate){row.status='failed';event(q,row,'候选名字均不可用，已跳过');await save(q);await sessions.release();await wake(1000);return;}
+   q.pending={cid:row.cid,candidate,before,at:now()};row.status='checking';event(q,row,`尝试 ${row.attempt+1}/${row.candidates.length}：${candidate}`);await save(q);
+   let outcome,result;
+   try{result=await api.claimCodename(row.cid,candidate);outcome=renameOutcome(result);}catch(e){result={code:e.code,message:e.message};outcome=renameOutcome(result);}
+   if(outcome==='unavailable'||outcome==='denied'){
+    q.pending=null;row.attempt++;row.status=outcome==='denied'||row.attempt>=row.candidates.length?'failed':'queued';
+    event(q,row,outcome==='denied'?'账号不能继续改名：'+(result.message||result.status||result.code):`名字 ${candidate} 不可用${row.status==='queued'?'，继续下一个候选':'，候选已用完'}`);await save(q);
+   }else{
+    let current='';try{current=nameOf(await api.getPlayer(row.cid,{noAuthRetry:true,timeoutMs:15000}));}catch{}
+    if(current===candidate)await complete(q,row,current);
+    else {q.state='review';event(q,row,`改名结果待核对：${result?.message||result?.status||result?.code||'返回不明确'}；不会自动换名重发`);await save(q);return;}
+   }
+   if(terminal.has(row.status))await sessions.release();
+   await wake(1500);
+  }catch(e){q.state='review';q.message=e.message;await save(q);}
+  finally{running=false;}
+ });}
+ async function stop(){stopRequested=true;return serial(async()=>{
+  const q=await status();if(!q)return null;
+  if(q.pending){q.state='review';q.message='已停止后续改名，当前请求仍需核对';await save(q);return q;}
+  q.state=q.state==='done'?'done':'paused';q.message='已停止后续改名';await save(q);await settle(q);return q;
+ });}
+ async function reconcile({acknowledgeUnchanged=false}={}){return serial(async()=>{
+  const q=await status();if(!q)return null;await acquire();
+  if(q.pending){
+   const p=q.pending,row=q.rows.find(r=>r.cid===p.cid);
+   await sessions.ensure(p.cid);
+   const current=nameOf(await api.getPlayer(p.cid,{noAuthRetry:true,timeoutMs:15000}));
+   if(current===p.candidate)await complete(q,row,current);
+   else if(acknowledgeUnchanged&&current===p.before&&now()-p.at>=60000){row.currentName=current;row.status='skipped';q.pending=null;event(q,row,'已手动确认未改名，跳过此号');await saveName(row.cid,current);await save(q);}
+   else {q.message=`CID ${p.cid} 当前名字：${current||'未知'}；目标 ${p.candidate} 尚未核实，继续保留待核对`;await save(q);return q;}
+  }
+  q.state='paused';q.message='核对完成，可继续剩余账号';await save(q);await settle(q);return q;
+ });}
+ async function resume(){return serial(async()=>{
+  const q=await status();if(!q||q.state==='done')throw Error('没有可继续的批次');
+  if(q.pending||await sessions.status())throw Error('请先核对请求并清理改名会话');
+  await acquire();await interruptCapture();stopRequested=false;q.state='running';q.message='继续剩余账号';await save(q);await wake(1);return q;
+ });}
+ async function recover(){return serial(async()=>{
+  const q=await status();if(!q)return;
+  if(q.pending||await sessions.status()){await acquire();q.state='review';q.message='恢复改名批次，请先核对上次结果';await save(q);}
+  else if(q.state==='running'){await acquire();await wake(1000);}
+ });}
+ return {preview,start,tick,stop,reconcile,resume,recover,status,busy,inFlight:()=>running};
+}

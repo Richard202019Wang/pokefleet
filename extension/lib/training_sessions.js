@@ -5,9 +5,9 @@ import {ONLINE_STATUSES,TASK_TERMINAL_STATUSES} from './api.js';
 export const TRAINING_SESSION_KEY='pokefleet_training_session_v1';
 export const TRAINING_OWNER='training';
 export function createTrainingSessions({api,storage,isProtected=async()=>false,
-  delay=ms=>new Promise(r=>setTimeout(r,ms)),now=()=>Date.now(),notify=()=>{}}){
-  const read=async()=>(await storage.get(TRAINING_SESSION_KEY))[TRAINING_SESSION_KEY];
-  const save=async value=>storage.set({[TRAINING_SESSION_KEY]:value});
+  sessionKey=TRAINING_SESSION_KEY,activityLabel='培养',delay=ms=>new Promise(r=>setTimeout(r,ms)),now=()=>Date.now(),notify=()=>{}}){
+  const read=async()=>(await storage.get(sessionKey))[sessionKey];
+  const save=async value=>storage.set({[sessionKey]:value});
   const issue=(message,code='TRAINING_SESSION_REVIEW')=>Object.assign(Error(message),{code});
   async function status(){
     const s=await api.sessionStatus({noAuthRetry:true,timeoutMs:15000});
@@ -41,7 +41,7 @@ export function createTrainingSessions({api,storage,isProtected=async()=>false,
     if(!current){await save(null);return;}
     if(current.tethered_to||current.leader_credential_id)throw issue(`CID ${owned.cid} 已加入编队，未自动下线；请先在 LPM 处理`);
     await idle(owned.cid);
-    owned={...owned,phase:'closing'};await save(owned);notify(`正在下线培养账号 CID ${owned.cid}`);
+    owned={...owned,phase:'closing'};await save(owned);notify(`正在下线${activityLabel}账号 CID ${owned.cid}`);
     let error;try{await api.deactivate(Number(owned.cid),{noAuthRetry:true,timeoutMs:25000});}catch(e){error=e;}
     try{await waitFor(owned.cid,s=>!s);}catch(e){if([401,403].includes(Number(error?.status)))throw error;if(e.code||e.status||e.transport||e.name==='TimeoutError')throw e;throw issue(error?.message||e.message);}
     await save(null);
@@ -67,7 +67,7 @@ export function createTrainingSessions({api,storage,isProtected=async()=>false,
     const max=Number(s.max_sessions);
     if(!Number.isSafeInteger(max)||max<1||s.sessions.length>=max)throw issue('没有空闲的账号登录名额；保留现有在线账号，等待名额释放','TRAINING_BUSY');
     await idle(cid);
-    owned={cid,phase:'activating',at:now()};await save(owned);notify(`正在上线培养账号 CID ${cid}`);
+    owned={cid,phase:'activating',at:now()};await save(owned);notify(`正在上线${activityLabel}账号 CID ${cid}`);
     try{await api.activate(Number(cid),{noAuthRetry:true,timeoutMs:25000});}
     catch(e){
       // A definite rejection is safe to discard only after confirming absence.

@@ -8,7 +8,8 @@ function updateSupport({packaged,platform,config={}}){
  if(!['win32','darwin'].includes(platform))return '此系统暂不支持软件内安装更新。';
  return '';
 }
-function idleForUpdate({fleet,jobs,capture,requests,training,trainingSession}){
+function idleForUpdate({fleet,jobs,capture,requests,training,trainingSession,rename,renameSession}){
+ if(renameSession||rename?.pending||['running','review'].includes(rename?.state))throw new Error('请先停止批量改名并核对结果、清理会话，再重启安装。');
  if(trainingSession)throw new Error('请先清理培养轮换的会话，再重启安装。');
  if(training&&(['running','waiting','queued'].includes(training.state)||training.pending))throw new Error('请先停止精灵培养并核对已提交的请求，再重启安装。');
  // Persisted Fleet stores teardownDone; stopCleanup is its public UI projection.

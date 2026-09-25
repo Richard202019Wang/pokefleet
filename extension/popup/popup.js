@@ -3319,7 +3319,9 @@ function importAttempts() {
 }
 
 function collectPresetPageCfg() {
-  return { presetPageId: $('fleet-preset-page').value || '' };
+  const id=$('fleet-preset-page').value||pendingFleetPresetPageId||'';
+  if(id&&!(S.presetPages||[]).some(p=>p.id===id))throw Error('所选预设库已不存在，请重新选择后保存方案');
+  return { presetPageId:id };
 }
 
 /**
@@ -3780,6 +3782,7 @@ async function doSaveScheme(saveAs) {
     toast(`保存失败（存储层）：${resp.error}`, 'err');
     return;
   }
+  cfgError=resp.data.cfgError||cfgError;
   await refreshSchemeSelect(resp.data.id);
   $('scheme-select').value = resp.data.id;
   renderSchemeStatus();
@@ -4739,6 +4742,8 @@ function collectFleetConfig(snapshot = null) {
     for (const taskType of taskTypes) {
       const sel = document.querySelector(`#fleet-preset-rows select[data-task="${taskType}"]`);
       if (!sel || !sel.value) throw new Error(`任务「${taskLabel(taskType)}」未选择预设`);
+      const preset=fleetPresetCatalog().find(p=>String(p.id)===sel.value&&p.taskType===taskType);
+      if(!preset)throw new Error(`任务「${taskLabel(taskType)}」的预设不属于所选预设库，请重新选择`);
       presetIds[taskType] = sel.value;
     }
   }
@@ -5075,6 +5080,13 @@ function applyFleetSnapshot(snapshot) {
         el.checked = !!snapshot[key];
       } else if (el.tagName === 'SELECT') {
         if ([...el.options].some((o) => o.value === String(snapshot[key]))) el.value = String(snapshot[key]);
+        else if(el.dataset.task||el.dataset.solotask||el.dataset.ltask||el.dataset.atask){
+          const wanted=String(snapshot[key]||''),task=el.dataset.task||el.dataset.solotask||el.dataset.ltask||el.dataset.atask;
+          const known=[...(S.presets||[]),...(S.presetPages||[]).flatMap(p=>p.presets||[])].filter(p=>String(p.id)===wanted&&p.taskType===task);
+          const matches=known.length&&known.every(p=>p.name===known[0].name)?fleetPresetCatalog().filter(p=>p.taskType===task&&p.name===known[0].name):[];
+          if(matches.length===1)el.value=String(matches[0].id);
+          else {const missing=document.createElement('option');missing.value=wanted;missing.textContent='原预设已失效，请重新选择';el.prepend(missing);el.value=wanted;}
+        }
       } else {
         el.value = snapshot[key];
       }
@@ -5794,3 +5806,5 @@ init();
 
 
 const planDiagnostics=installPlanDiagnostics({capture:captureFleetSnapshot,getPages:()=>symState,getContext:()=>({credentials:S.credentials?.length?S.credentials:undefined,protectedIds:[...S.keepProtected],presets:fleetPresetCatalog(),slots:globalThis.pfDesktopGroupBudget?.slots??S.user?.max_sessions,taskLabels:Object.fromEntries(TASK_TYPES)}),collectors:[{collect:collectAnchorCfg,field:'fleet-anchor-1'},collectCoordCfg,collectOnFailCfg,collectPresetPageCfg,{collect:collectSoloCfg,field:'fleet-role-solo-preset'},collectWindowCfg,collectCandyCfg,{collect:()=>collectLeaderCfg($('fleet-tether').checked),field:'fleet-leader-tasks'},collectBattleFinish,collectRefill,collectFleetConfig],selectPage:async id=>switchSymPage(id),selectTab:switchTab,isReady:()=>fleetFormRestored&&$('view-main')?.hidden===false});
+
+$('btn-rename').addEventListener('click',()=>chrome.tabs.create({url:chrome.runtime.getURL('rename/index.html')}));

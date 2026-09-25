@@ -1,3 +1,5 @@
+import {createTrainerRename,RENAME_ALARM} from './lib/trainer_rename.js';
+import {bindPresetConfig} from './lib/preset_binding.js';
 import {createMaxReference} from './lib/max_reference.js';
 import {createDisconnectAll,DISCONNECT_ALARM} from './lib/disconnect_all.js';
 import {createCollectionAuditor} from './lib/collection_audit.js';
@@ -53,6 +55,12 @@ const training=createTraining({loadMaxReference:()=>maxReference.get(),api,stora
   loadCatalog:async()=>{const r=await fetch(chrome.runtime.getURL('inventory/catalogs/training.json'));if(!r.ok)throw Error('培养资料读取失败');return r.json();},
   wake:async ms=>{clearTimeout(trainingTimer);trainingTimer=setTimeout(()=>{void training.tick();},ms);await chrome.alarms.create(TRAINING_ALARM,{when:Date.now()+ms});},
   heartbeat:active=>{if(active&&!trainingHeartbeat)trainingHeartbeat=startHeartbeat();if(!active){stopHeartbeat(trainingHeartbeat);trainingHeartbeat=null;}},
+});
+let renameTimer;
+const trainerRename=createTrainerRename({api,storage:chrome.storage.local,lock:operationLock,
+ isProtected:async cid=>(await keep.protectedIds()).has(Number(cid)),saveName:appendProfileRow,
+ interruptCapture:inventoryCapture.interruptInventoryCapture,notify:emit,
+ wake:async ms=>{clearTimeout(renameTimer);renameTimer=setTimeout(()=>void trainerRename.tick(),ms);await chrome.alarms.create(RENAME_ALARM,{when:Date.now()+ms});},
 });
 const saveFreshItems = async (...args) => { await updateAccountItems(...args); emit({ evt: 'inventoryCaptured', credentialId: Number(args[0]) }); };
 const inventoryActions = createInventoryActions({ api, storage: chrome.storage.local, saveItems: saveFreshItems,
@@ -592,8 +600,9 @@ const groups = new FleetGroups({
 });
 
 const reservations=new Reservations({storage:chrome.storage.local,scheme:schemes.getScheme,
+ validateConfig:cfg=>bindPresetConfig(cfg,presets,{onRepair:message=>log('warn',message)}),
  trainingBusy:()=>training.busy(),preemptTraining:name=>training.preempt(name),
- fleets:()=>groups.raw(),jobsBusy:async()=>{const jobs=await listJobs();const c=await inventoryCapture.captureStatus();return await training.busy()||jobs.some(j=>['running','waiting','paused'].includes(j.state))||!!c.currentId||c.pending>0&&!c.paused;},
+ fleets:()=>groups.raw(),jobsBusy:async()=>{const jobs=await listJobs();const c=await inventoryCapture.captureStatus();return await trainerRename.busy()||await training.busy()||jobs.some(j=>['running','waiting','paused'].includes(j.state))||!!c.currentId||c.pending>0&&!c.paused;},
  start:cfg=>groups.start('default',cfg),stop:async name=>{for(const row of await groups.raw())if(row.fleet&&row.fleet.state!=='done'&&!(row.fleet.state==='stopped'&&row.fleet.teardownDone))await groups.instance(row.id).stopFleet({waitForCleanup:false,preemptName:name});},
  log,wake:async()=>{const alarm=await chrome.alarms.get(RESERVATION_ALARM);if(!alarm)await chrome.alarms.create(RESERVATION_ALARM,{delayInMinutes:0.1,periodInMinutes:0.1});}
 });
@@ -605,10 +614,11 @@ const disconnectAll=createDisconnectAll({storage:chrome.storage.local,api,restor
   await saveManualRestart(null);
   await inventoryCapture.stopInventoryCapture();
   await training.stop();
+  await trainerRename.stop();
   for(const job of await listJobs())if(['running','waiting','paused'].includes(job.state))await handlers.stopJob({jobId:job.id});
   for(const row of await groups.raw())if(row.fleet&&row.fleet.state!=='done'&&row.fleet.state!=='stopped')await groups.stop(row.id,{waitForCleanup:false});
  },
- inFlight:async()=>api.activeWrites>0||activeJobs.size>0||training.inFlight(),
+ inFlight:async()=>api.activeWrites>0||activeJobs.size>0||training.inFlight()||trainerRename.inFlight(),
  unsettled:async()=> (await groups.raw()).some(row=>needsCleanup(row.fleet)),
 });
 api.setRequestGuard((path,method)=>disconnectAll.guard(path,method));
@@ -1176,6 +1186,7 @@ async function authWatchdog() {
 }
 
 chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === RENAME_ALARM) { void trainerRename.tick(); return; }
   if (alarm.name === TRAINING_ALARM) { void training.tick(); return; }
   if (alarm.name.startsWith('pokefleet_fleet')) {
     void groups.alarm(alarm.name).catch(e => log('error', `分组唤醒失败：${e?.message ?? e}`)); return;
@@ -1239,6 +1250,7 @@ async function reconcileOperationLock() {
 
 async function reconcileOne(resource, lock) {
   const drop = () => operationLock.clearOperationLock(resource);
+  if(lock.kind==='rename'){if(await trainerRename.busy())return;return drop();}
   if(lock.kind==='training'){
     const job=await training.status();
     if(await training.busy())return;
@@ -1618,6 +1630,13 @@ const handlers = {
     return inventoryCapture.captureStatus();
   },
 
+  async renameAccounts(){return handlers.trainingAccounts();},
+  async renamePreview(args){await restoreToken();return trainerRename.preview(args);},
+  async renameStart(args){await restoreToken();return trainerRename.start(args);},
+  async renameStatus(){return trainerRename.status();},
+  async renameStop(){return trainerRename.stop();},
+  async renameResume(){await restoreToken();return trainerRename.resume();},
+  async renameReconcile(args){await restoreToken();return trainerRename.reconcile(args);},
   async trainingReadAccounts(args) { await restoreToken();return training.readAccounts(args); },
   async trainingAccounts() {
     await restoreToken();const credentials=await api.listCredentials();await keep.refreshFromCredentials(credentials);
@@ -1943,7 +1962,9 @@ const handlers = {
   async listSchemes() { return schemes.listSchemes(); },
   async getScheme({ id }) { return schemes.getScheme(id); },
   async saveScheme({ name, id, snapshot, symbiosis, note, cfgError }) {
+    if(snapshot?._resolvedCfg){try{snapshot={...snapshot,_resolvedCfg:await bindPresetConfig(snapshot._resolvedCfg,presets,{onRepair:message=>log('warn',message)})};cfgError=null;}catch(e){cfgError=e.message;}}
     const r = await schemes.saveScheme({ id, name, snapshot, symbiosis, note, cfgError });
+    r.cfgError=cfgError;
     await log('info', `方案「${r.name}」已${r.replaced ? '更新' : '保存'}`);
     return r;
   },
@@ -2387,6 +2408,7 @@ function keepAlive() {
 
 /** 这些指令可能跑很久，需要保活。其余都是毫秒级，不必加这个开销。 */
 const LONG_COMMANDS = new Set([
+  'renameAccounts','renamePreview','renameStart','renameStop','renameResume','renameReconcile',
   'trainingReadAccounts', 'trainingAccounts', 'trainingQueue', 'trainingPreview','trainingReconcile','trainingRefreshMetadata','trainingCleanup',
   'startFleet', 'stopFleet', 'resumeFleet', 'controlRefill', 'controlRun', 'killAll',
   'refresh', 'getState', 'diagnose', 'batchActivate', 'batchDeactivate',
@@ -2401,13 +2423,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   // F18：只认自有 handler，杜绝 cmd:'toString' 之类取到原型方法。
   const cmd = msg?.cmd;
   if (!cmd || !Object.hasOwn(handlers, cmd)) return false;
+  if(!['renameStop','renameStatus'].includes(cmd)&&cmd.startsWith('rename') && _sender.url?.split(/[?#]/)[0]!==chrome.runtime.getURL('rename/index.html')){sendResponse({ok:false,error:'请从批量改名页面操作'});return false;}
   if ((cmd.startsWith('inventoryCandy') || cmd.startsWith('inventoryCleanup') || cmd.startsWith('training')) && _sender.url?.split(/[?#]/)[0] !== chrome.runtime.getURL('inventory/dashboard.html')) {
     sendResponse({ ok: false, error: '请从仓库中心执行容量整理' }); return false;
   }
 
   if (msg.groupId && msg.groupId !== 'default' && ['saveSchedule','toggleSchedule'].includes(cmd)) { sendResponse({ ok: false, error: '预约属于默认组，请切换默认组管理；本组使用独立启动和停止' }); return false; }
   const stop = LONG_COMMANDS.has(cmd) ? keepAlive() : null;
-  Promise.resolve().then(async()=>{if(await disconnectAll.isHeld() && /^(start|resume|batch|dispatch|restart|training(Start|Queue|Resume)|inventoryCandy(Use|CapacityStart)|inventoryCleanupStart)/.test(cmd))throw Error('全部断开保护中，请先到账号页解除断开保护');return handlers[cmd](msg);})
+  Promise.resolve().then(async()=>{if(await disconnectAll.isHeld() && /^(start|resume|batch|dispatch|restart|rename(Start|Resume)|training(Start|Queue|Resume)|inventoryCandy(Use|CapacityStart)|inventoryCleanupStart)/.test(cmd))throw Error('全部断开保护中，请先到账号页解除断开保护');return handlers[cmd](msg);})
     .then((data) => { stop?.(); sendResponse({ ok: true, data }); })
     .catch((err) => { stop?.(); sendResponse({ ok: false, error: String(err?.message ?? err) }); });
 
@@ -2420,6 +2443,7 @@ async function bootstrap() {
   await disconnectAll.recover();
   await restoreToken().catch(() => {});
   await training.recover().catch(() => {});
+  await trainerRename.recover().catch(() => {});
   await pruneJobs().catch(() => {});
   await reconcileOperationLock().catch((e) => appendLog('warn', `互斥锁复核失败：${e?.message ?? e}`).catch(() => {}));
   await rehydrate().catch((e) => appendLog('error', `rehydrate 失败：${e?.message ?? e}`).catch(() => {}));

@@ -1,3 +1,4 @@
+import {bindPresetConfig} from './preset_binding.js';
 import {captureTiming,timingReport,timingHistoryRow,runtimeReason} from './run_timing.js';
 import {resolveAccountSelection} from './account_selection.js';
 import {captureRunInsights,runReport,accountDiagnostic,accountDiagnosticFromReport} from './run_insights.js';
@@ -853,7 +854,7 @@ function normalizeCfg(raw) {
  * popup 收到「message port closed」。这份数据全页共用，缓存一次就够。
  */
 async function prepareCfg(rawCfg, creds, protectedSet, pageName = '', configCache = null) {
-  const cfg = normalizeCfg(await resolveRolePresets(rawCfg, configCache?.rolePresets));
+  const cfg = await bindPresetConfig(normalizeCfg(await resolveRolePresets(rawCfg, configCache?.rolePresets)), presets, {onRepair: message=>deps.log('warn', message)});
   const prefix = pageName ? `共生任务页「${pageName}」：` : '';
   if (cfg.configSource === 'bundle' && cfg.taskTypes.some(t => !cfg.bundleConfigs[t])) throw new Error(`${prefix}任务 Bundle 缺少配置`);
   if (cfg.capacityCleanup && (cfg.taskTypes.length !== 1 || cfg.taskTypes[0] !== cleanupTask(cfg.capacityCleanup.filters?.kind)

@@ -350,6 +350,12 @@ export class LpmApi {
     return this.request('/api/game/player', { ...options, credentialId });
   }
 
+  // Observed LPM claim_codename request, 2026-09-25. Never replay writes on auth recovery.
+  claimCodename(credentialId, codename) {
+    if(!/^[A-Za-z][A-Za-z0-9]{3,14}$/.test(codename))throw Error('新名字需为 4–15 位英文字母或数字，且以字母开头');
+    return this.request('/api/game/claim_codename',{method:'POST',credentialId,body:{codename},noAuthRetry:true,timeoutMs:25000});
+  }
+
   // Confirmed LPM payload: pokemon_id is a Pokédex species, not the 64-bit instance ID.
   useRareCandy(credentialId, speciesId, count, itemId = 1301) {
     if (![1301, 1302].includes(itemId)) throw new Error('不支持的 Candy 道具');

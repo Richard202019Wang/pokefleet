@@ -17,7 +17,8 @@ const icons = {
 };
 icons.plans='<path d="M6 3h12v18H6zM9 7h6M9 11h6M9 15h4"/>';icons.accounts='<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/>';
 icons.training='<path d="M12 3v18M3 12h18M6 6l12 12M18 6 6 18"/>';
-const labels = { console: '运行', plans:'方案', accounts:'账号', inventory: '仓库', training:'精灵培养', settings: '桌面设置' };
+icons.rename=icons.accounts;
+const labels = { console: '运行', plans:'方案', accounts:'账号', rename:'批量改名', inventory: '仓库', training:'精灵培养', settings: '桌面设置' };
 const consoleTabs={console:'run',plans:'fleet',accounts:'accounts'};
 const sidebar = document.createElement('aside');
 sidebar.className = 'desktop-sidebar';
@@ -28,6 +29,7 @@ sidebar.innerHTML = `<div class="desktop-brand"><span class="desktop-brand-mark"
 document.body.prepend(sidebar);
 sidebar.querySelector('.desktop-brand-mark').innerHTML=icon('ball');
 document.querySelectorAll('[data-open]').forEach(button => button.addEventListener('click', () => {
+  if(button.dataset.open==='rename'){pfDesktop.call('open',{url:new URL('/core/rename/index.html',location.href).href}).catch(error=>{document.querySelector('#desktop-engine-state').textContent=error.message;});return;}
   if(button.dataset.open==='training'){
     if(page==='inventory'){document.querySelector('[data-view=training]')?.click();location.hash='training';}
     else pfDesktop.call('open',{url:new URL('/core/inventory/dashboard.html#training',location.href).href}).catch(error=>{document.querySelector('#desktop-engine-state').textContent=error.message;});

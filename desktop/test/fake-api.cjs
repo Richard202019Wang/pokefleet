@@ -38,6 +38,11 @@ module.exports.fetch=async(input,options={})=>{
  if(p==='/api/automation/tasks'&&method==='POST'){const t={id:n++,credential_id:Number(new Headers(options.headers).get('X-Credential-ID')),type:b.type??b.task_type,status:'running',started_at:new Date().toISOString(),progress:{message:'No raid pass available — paused'}};tasks.push(t);return json(t);}
  if(p.startsWith('/api/automation/tasks/')){const t=tasks.find(t=>String(t.id)===p.split('/')[4]);if(method!=='GET'&&t)t.status='stopped';return json(t??{ok:true});}
  if(p.includes('/configs'))return json([{task_type:'raider'}]);
+ if(process.env.POKEFLEET_RENAME_QA==='1'){
+  const a=accounts.get(identity),cid=Number(new Headers(options.headers).get('X-Credential-ID'));a.renameNames??={};a.renameAttempts??={};
+  if(p==='/api/game/claim_codename'){a.renameAttempts[cid]=(a.renameAttempts[cid]||0)+1;if(a.renameAttempts[cid]===1)return json({success:true,data:{status:'CODENAME_NOT_AVAILABLE'}});a.renameNames[cid]=b.codename;return json({success:true,data:{status:'SUCCESS',codename:b.codename,is_assignable:true}});}
+  if(p==='/api/game/player')return json({name:a.renameNames[cid]||'OldTrainer'+cid,team:1});
+ }
  if(p.includes('/player'))return json({name:'QA Player',team:1});
  if(p.endsWith('/untether')){const s=sessions.get(b.follower_credential_id);if(s)s.tethered_to=null;return json({ok:true});}
  if(p.endsWith('/tether')){const s=sessions.get(b.follower_credential_id);if(s)s.tethered_to=b.leader_credential_id;return json({ok:true});}

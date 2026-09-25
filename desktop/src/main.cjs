@@ -47,7 +47,7 @@ function secureWindow(role,page,show=true,profile=profiles.active) {
 }
 function openURL(url,profile=profiles.active) {
  const u=new URL(url);
- if(u.protocol==='app:'&&u.host===profiles.get(profile).host){if(u.pathname==='/core/inventory/dashboard.html'||u.pathname==='/desktop.html')return showWorkspace(u.pathname.slice(1)+u.search+u.hash,profile);return;}
+ if(u.protocol==='app:'&&u.host===profiles.get(profile).host){if(u.pathname==='/core/inventory/dashboard.html'||u.pathname==='/core/rename/index.html'||u.pathname==='/desktop.html')return showWorkspace(u.pathname.slice(1)+u.search+u.hash,profile);return;}
  if(u.protocol==='https:')shell.openExternal(url);
 }
 function showWorkspace(page='core/popup/popup.html',profile=profiles.active,group=selectedGroups.get(profile)??'default'){
@@ -160,7 +160,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
    for(const profile of engines.keys()){
     const data=store.get(profile,'local');
     const fleets=Object.entries(data).filter(([key])=>key==='pokefleet_fleet'||key.startsWith('pokefleet_fleet_group_')).map(([,value])=>value);
-    for(const fleet of fleets.length?fleets:[null])idleForUpdate({fleet,jobs:data.pokefleet_jobs,training:data.pokefleet_training_v1,trainingSession:data.pokefleet_training_session_v1});
+    for(const fleet of fleets.length?fleets:[null])idleForUpdate({fleet,jobs:data.pokefleet_jobs,training:data.pokefleet_training_v1,trainingSession:data.pokefleet_training_session_v1,rename:data.pokefleet_trainer_rename_v1,renameSession:data.pokefleet_rename_session_v1});
    }
    for(const profile of engines.keys()){
     const capture=await sendEngine({cmd:'getInventoryOverview'},undefined,profile);if(!capture.ok)throw new Error(capture.error||'无法确认库存采集状态');
@@ -340,7 +340,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
      const r=await dialog.showSaveDialog({title:'导出桌面配置',defaultPath:'PokeFleetSettings.json',filters:[{name:'PokeFleet 配置',extensions:['json']}]});
      if(r.canceled)return false;await atomicJSON(r.filePath,value);return true;}
     const data=store.get(p,'local'),fleets=Object.entries(data).filter(([key])=>key==='pokefleet_fleet'||key.startsWith('pokefleet_fleet_group_')).map(([,value])=>value),jobs=data.pokefleet_jobs??[];
-    if(fleets.some(f=>f&&f.state!=='done'&&!(f.state==='stopped'&&f.teardownDone))||Object.values(jobs).some(j=>['running','waiting'].includes(j.state))||['running','waiting','queued'].includes(data.pokefleet_training_v1?.state)||data.pokefleet_training_v1?.pending||data.pokefleet_training_session_v1)throw new Error('请先停止所有轮换、培养和作业后导入配置');
+    if(fleets.some(f=>f&&f.state!=='done'&&!(f.state==='stopped'&&f.teardownDone))||Object.values(jobs).some(j=>['running','waiting'].includes(j.state))||['running','waiting','queued'].includes(data.pokefleet_training_v1?.state)||data.pokefleet_training_v1?.pending||data.pokefleet_training_session_v1||['running','review'].includes(data.pokefleet_trainer_rename_v1?.state)||data.pokefleet_trainer_rename_v1?.pending||data.pokefleet_rename_session_v1)throw new Error('请先停止所有轮换、培养和作业后导入配置');
     const r=await dialog.showOpenDialog({title:'导入插件/桌面配置',properties:['openFile'],filters:[{name:'PokeFleet 配置',extensions:['json']}]});if(r.canceled)return false;
     const st=await fs.promises.stat(r.filePaths[0]);if(st.size>32*1024*1024)throw new Error('配置文件超过 32MB；库存请从仓库恢复 ZIP');
     const values=portable.importPortableSettings(JSON.parse(await fs.promises.readFile(r.filePaths[0],'utf8')));
