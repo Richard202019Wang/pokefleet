@@ -1,3 +1,4 @@
+import {preserveView} from './preserve-view.js';
 import {createGoalReportView} from './training-goal-report.js';
 import {moveLabel,speciesLabel} from '../lib/training_plan.js';
 const node=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n;};
@@ -11,12 +12,15 @@ export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettin
   let job=null,identity=null,filter='all',query='',limit=50,hiddenKeys=new Set(),afterLog=null,expanded=new Set(),logOpen=true,accountsOpen=false,searchTimer=null,diagnosticLimit=50,smartExpanded=new Set();
   const reportHost=node('section','training-goal-reports'),reportView=createGoalReportView({host:reportHost,getCatalog,onRetry});
   const isLater=e=>!afterLog||(afterLog.sequence==null&&e.sequence!=null)||(afterLog.sequence!=null&&e.sequence!=null?e.sequence>afterLog.sequence:e.at>afterLog.at);
+  let lastRender=null;
   function render(next){
+    const signature=JSON.stringify(next);if(signature===lastRender)return;lastRender=signature;
     const nextId=next?.id??null;
     if(nextId!==identity){identity=nextId;filter='all';query='';limit=50;hiddenKeys.clear();afterLog=null;expanded.clear();smartExpanded.clear();diagnosticLimit=50;}
     job=next;draw();
   }
-  function draw(){
+  function draw(){return preserveView(host,drawContent);}
+  function drawContent(){
     const focused=host.contains(document.activeElement)&&document.activeElement?.name==='trainingRecordSearch';
     const cursor=focused?document.activeElement.selectionStart:null;
     const oldLog=host.querySelector('.training-event-list'),logScroll=oldLog?.scrollTop??0;
@@ -52,8 +56,8 @@ export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettin
     if(job.goalReports?.length){host.append(reportHost);reportView.render(job.goalReports,{canRetry:!active&&!job.pending&&!job.session&&['done','closed'].includes(job.state)});}
     const journal=node('details','training-journal');journal.open=logOpen;journal.ontoggle=()=>{if(journal.isConnected)logOpen=journal.open;};
     const entries=(job.log||[]).filter(isLater).slice().reverse();journal.append(node('summary','',`操作记录 · 最近 ${entries.length} 条（最新在前）`));
-    const events=node('div','training-event-list');events.setAttribute('aria-label','本次培养操作记录');
-    for(const entry of entries){const line=node('div','training-event');line.dataset.kind=entry.kind||'info';line.append(node('time','',new Date(entry.at).toLocaleTimeString()),node('span','',entry.text));events.append(line);}
+    const events=node('div','training-event-list');events.dataset.scrollKey='training-log';events.setAttribute('aria-label','本次培养操作记录');
+    for(const entry of entries){const line=node('div','training-event');line.dataset.kind=entry.kind||'info';line.dataset.viewKey='event-'+(entry.sequence??entry.at+'-'+entry.text);line.append(node('time','',new Date(entry.at).toLocaleTimeString()),node('span','',entry.text));events.append(line);}
     if(!entries.length)events.append(node('p','muted','等待新的操作记录…'));journal.append(events);host.append(journal);events.scrollTop=logScroll;
 
     const tools=node('div','training-record-tools'),filters=node('div','training-record-filters');
@@ -64,7 +68,7 @@ export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettin
       const report=node('section','training-smart-diagnostics');report.append(node('h3','','每账号糖果分配明细'));
       const accounts=Object.entries(job.smartAccounts).filter(([cid,a])=>a.diagnostics&&(!q||[cid,...a.diagnostics.allocations.map(d=>d.name)].join(' ').toLowerCase().includes(q))).reverse();
       for(const[cid,a]of accounts.slice(0,diagnosticLimit)){
-        const d=a.diagnostics,card=node('details','training-account-results'),summary=node('summary','',`CID ${cid} · 普通计划 ${a.actions.filter(x=>x.itemId===1301).reduce((n,x)=>n+x.count,0)} / XL 计划 ${a.actions.filter(x=>x.itemId===1302).reduce((n,x)=>n+x.count,0)} · 预计背包剩余 普通 ${d.stockAfterPlan?.regular??d.remaining.regular} / XL ${d.stockAfterPlan?.xl??d.remaining.xl}`),body=node('div');card.dataset.smartAccount=cid;card.append(summary,body);
+        const d=a.diagnostics,card=node('details','training-account-results'),summary=node('summary','',`CID ${cid} · 普通计划 ${a.actions.filter(x=>x.itemId===1301).reduce((n,x)=>n+x.count,0)} / XL 计划 ${a.actions.filter(x=>x.itemId===1302).reduce((n,x)=>n+x.count,0)} · 预计背包剩余 普通 ${d.stockAfterPlan?.regular??d.remaining.regular} / XL ${d.stockAfterPlan?.xl??d.remaining.xl}`),body=node('div');card.dataset.smartAccount=cid;card.dataset.viewKey='smart-'+cid;card.append(summary,body);
         const fill=()=>{body.replaceChildren();body.append(node('p','muted',`这是读取时的分配计划；实际扣除以成功记录为准。背包彩糖：普通 ${d.stock?.regular??'?'} / XL ${d.stock?.xl??'?'}`));
           body.append(node('p','',`候选过滤：${Object.entries(d.filtered).map(([k,v])=>k+' '+v+' 只').join('；')||'无'}`));
           for(const t of d.attributes)body.append(node('p','muted',`${({normal:'一般',fire:'火',water:'水',electric:'电',grass:'草',ice:'冰',fighting:'格斗',poison:'毒',ground:'地面',flying:'飞行',psychic:'超能力',bug:'虫',rock:'岩石',ghost:'幽灵',dragon:'龙',dark:'恶',steel:'钢',fairy:'妖精'})[t.type]}系：${t.reason}`));
@@ -76,8 +80,9 @@ export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettin
       if(accounts.length>diagnosticLimit)report.append(button(`再显示 50 个账号明细（共 ${accounts.length} 个）`,()=>{diagnosticLimit+=50;draw();}));host.append(report);
     }
     const list=node('div','training-record-list');
-    for(const r of matching.slice(0,limit)){
-      const card=node('details','training-record-row');card.dataset.state=r.state;card.dataset.recordKey=r.key;card.open=expanded.has(r.key);card.ontoggle=()=>{if(card.isConnected){if(card.open)expanded.add(r.key);else expanded.delete(r.key);}};
+    const visibleRows=matching.slice(0,limit);for(const r of matching.slice(limit))if(expanded.has(r.key))visibleRows.push(r);
+    for(const r of visibleRows){
+      const card=node('details','training-record-row');card.dataset.state=r.state;card.dataset.recordKey=r.key;card.dataset.viewKey='record-'+r.key;card.open=expanded.has(r.key);card.ontoggle=()=>{if(card.isConnected){if(card.open)expanded.add(r.key);else expanded.delete(r.key);}};
       const summary=node('summary'),line=node('div','training-record-row-title');line.append(node('strong','',`CID ${r.credentialId} · ${r.name||r.original?.name||r.key}`),node('span','training-result-badge',rowNames[r.state]||r.state));summary.append(line,node('span','training-record-reason',r.message||r.error||r.phase||'等待执行'),node('small','muted',`ID …${String(r.original?.instanceId||r.instanceId||'').slice(-8)} · ${time(r.finishedAt||r.startedAt)}`));card.append(summary);
       const detail=node('div','training-record-detail'),before=r.original,after=r.current;
       if(before)detail.append(node('p','',`培养前：${speciesLabel(cat,before.speciesId,before.form)} · Lv.${before.level??'?'} · CP ${before.cp??'?'}`));

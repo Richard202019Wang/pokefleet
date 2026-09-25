@@ -57,7 +57,7 @@ export function createTrainerRename({api,storage,lock,isProtected=async()=>false
   if(s.tethered_to||s.leader_credential_id||tasks.some(t=>Number(t.credential_id)===Number(cid)&&!TASK_TERMINAL_STATUSES.has(String(t.status).toLowerCase())))throw Error('账号正在编队或执行任务，未改名');
  }
  async function complete(q,row,current){
-  await saveName(row.cid,current);row.currentName=current;row.status='success';q.pending=null;event(q,row,`改名成功：${current}`);await save(q);
+  row.beforeName??=q.pending?.before??null;await saveName(row.cid,current);row.currentName=current;row.status='success';q.pending=null;event(q,row,`改名成功：${current}`);await save(q);
  }
  async function settle(q){
   try{await sessions.release();}catch(e){q.state='review';q.message='改名会话清理待核对：'+e.message;await save(q);return false;}
@@ -90,7 +90,7 @@ export function createTrainerRename({api,storage,lock,isProtected=async()=>false
   try{
    await acquire();
    if(q.pending){q.state='review';q.message='上次改名结果待核对，不会再次提交';await save(q);return;}
-   if(stopRequested){q.state='paused';q.message='已停止后续改名';await save(q);await settle(q);return;}
+   if(stopRequested){q.state='paused';q.message='已暂停改名，可继续剩余账号';await save(q);await settle(q);return;}
    const row=q.rows.find(r=>!terminal.has(r.status));
    if(!row){q.state='done';q.message='本批次改名已结束';await save(q);await settle(q);return;}
    try{await ready(row.cid);}catch(e){
@@ -99,8 +99,9 @@ export function createTrainerRename({api,storage,lock,isProtected=async()=>false
    }
    const player=await api.getPlayer(row.cid,{noAuthRetry:true,timeoutMs:15000});
    const before=nameOf(player);if(!before)throw Error('读不到当前游戏名字，未提交改名');row.currentName=before;
+   if(!row.candidates.includes(before))row.beforeName??=before;
    if(row.candidates.includes(before)){await complete(q,row,before);await sessions.release();await wake(1000);return;}
-   if(stopRequested){q.state='paused';q.message='已停止后续改名';await save(q);await settle(q);return;}
+   if(stopRequested){q.state='paused';q.message='已暂停改名，可继续剩余账号';await save(q);await settle(q);return;}
    const candidate=row.candidates[row.attempt];
    if(!candidate){row.status='failed';event(q,row,'候选名字均不可用，已跳过');await save(q);await sessions.release();await wake(1000);return;}
    q.pending={cid:row.cid,candidate,before,at:now()};row.status='checking';event(q,row,`尝试 ${row.attempt+1}/${row.candidates.length}：${candidate}`);await save(q);
@@ -121,8 +122,8 @@ export function createTrainerRename({api,storage,lock,isProtected=async()=>false
  });}
  async function stop(){stopRequested=true;return serial(async()=>{
   const q=await status();if(!q)return null;
-  if(q.pending){q.state='review';q.message='已停止后续改名，当前请求仍需核对';await save(q);return q;}
-  q.state=q.state==='done'?'done':'paused';q.message='已停止后续改名';await save(q);await settle(q);return q;
+  if(q.pending){q.state='review';q.message='已暂停后续改名，当前请求仍需核对';await save(q);return q;}
+  q.state=q.state==='done'?'done':'paused';q.message='已暂停改名，可继续剩余账号';await save(q);await settle(q);return q;
  });}
  async function reconcile({acknowledgeUnchanged=false}={}){return serial(async()=>{
   const q=await status();if(!q)return null;await acquire();

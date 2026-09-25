@@ -22,3 +22,5 @@
 
 .training-field input[type=checkbox]{width:18px;height:18px}.training-actions [data-goal-filter][aria-pressed=true]{background:var(--blue,#316db3);color:#fff}.training-account-hits{max-height:300px;overflow:auto}.training-account-hits .training-actions{padding:8px 0;border-bottom:1px solid var(--line)}
 .training-smart-diagnostics{margin:20px 0}.training-smart-diagnostics h3{font-family:inherit;font-weight:600;font-size:16px;line-height:1.6}.training-progress .training-smart-diagnostics .training-account-results{max-height:none;overflow:visible;font-family:inherit;line-height:1.7;overflow-wrap:anywhere}.training-smart-diagnostics summary{line-height:1.7}.training-smart-diagnostics h4{margin:18px 0 8px}
+
+.training-progress,.training-event-list{overflow-anchor:none}

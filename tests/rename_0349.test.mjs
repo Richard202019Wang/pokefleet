@@ -32,3 +32,10 @@ test('large preview uses loaded catalog without another API read, protects accou
  const prefixes=draft.rows.flatMap(r=>r.candidates.map(n=>n.replace(/\d+$/,'').toLowerCase()));assert.equal(new Set(prefixes).size,prefixes.length);
  await assert.rejects(h.worker.start({draftId:draft.id}),/network unavailable/);assert.equal(h.calls.length,0);
 });
+
+test('old name survives unavailable candidates, pause, resume and late reconciliation',async()=>{
+ const h=harness({claim:async(cid,name,names,n)=>{if(n===1)return {status:'CODENAME_NOT_AVAILABLE'};names.set(cid,name);return {status:'SUCCESS'};}});
+ await start(h);await h.worker.tick();await h.worker.stop();assert.equal((await h.worker.status()).rows[0].beforeName,'Old1');
+ await h.worker.resume();await h.worker.tick();const row=(await h.worker.status()).rows[0];assert.equal(row.beforeName,'Old1');assert.equal(row.currentName,h.calls[1].name);assert.equal(row.username,'yaJW00718');
+ const late=harness({claim:async()=>{throw Error('timeout');}});await start(late);await late.worker.tick();const q=await late.worker.status();late.names.set(1,q.pending.candidate);await late.worker.reconcile();assert.equal((await late.worker.status()).rows[0].beforeName,'Old1');
+});

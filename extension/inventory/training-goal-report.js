@@ -1,3 +1,4 @@
+import {preserveView} from './preserve-view.js';
 import {speciesLabel} from '../lib/training_plan.js';
 const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n;};
 const btn=(label,fn)=>{const b=el('button','ghost',label);b.type='button';b.onclick=fn;return b;};
@@ -13,7 +14,8 @@ export function goalReportCSV(reports){
 export function createGoalReportView({host,getCatalog,onRetry}){
   let canRetry=false,last='',reports=[],filter='all',query='',expanded=new Set(),limit=30;
   function render(next,options={}){const value=JSON.stringify([next,options.canRetry]);if(value===last)return;last=value;reports=next||[];canRetry=options.canRetry===true;draw();}
-  function draw(){
+  function draw(){return preserveView(host,drawContent);}
+  function drawContent(){
     host.replaceChildren();if(!reports.length)return;
     const cat=getCatalog(),missing=reports.filter(r=>r.unknown||r.missing>0),bar=el('div','training-actions');
     bar.append(el('h3','','每账号目标与缺口'),el('span','muted',`已核对 ${reports.filter(r=>!r.unknown).length} 个 · 未达标 / 待核对 ${missing.length} 个`));
@@ -25,7 +27,7 @@ export function createGoalReportView({host,getCatalog,onRetry}){
     host.append(el('p','muted','按最后一次成功读取的背包核对；等级按至少达到目标计算，同一精灵只占一个目标名额。材料缺口按每只列出，同账号余额共享；普通学习器命中所需次数无法保证。'));
     const filtered=reports.filter(filters.find(f=>f[0]===filter)[2]).filter(r=>!query||r.credentialId.includes(query));
     for(const r of filtered.slice(0,limit)){
-      const card=el('details','training-goal-account');card.open=expanded.has(r.credentialId);card.ontoggle=()=>{if(card.isConnected){if(card.open)expanded.add(r.credentialId);else expanded.delete(r.credentialId);}};
+      const card=el('details','training-goal-account');card.dataset.viewKey='goal-'+r.credentialId;card.open=expanded.has(r.credentialId);card.ontoggle=()=>{if(card.isConnected){if(card.open)expanded.add(r.credentialId);else expanded.delete(r.credentialId);}};
       const summary=el('summary');summary.append(el('strong','',`CID ${r.credentialId} · ${r.unknown?'无法核对':`达标 ${r.attained} / ${r.target} · 未达标 ${r.missing} 只`}`),el('small','muted',r.unknown?r.error:`${r.complete?'本账号已结束':'当前核对结果'} · ${new Date(r.capturedAt).toLocaleString()}`));card.append(summary);
       if(!r.unknown)card.append(el('p','muted training-goal-materials',`数量不足 ${r.slots.filter(s=>!s.current).length} 只 · 未到进化阶段 ${r.slots.filter(s=>s.current&&!s.evolutionReached).length} 只 · 等级不足 ${r.slots.filter(s=>s.evolutionReached&&s.targetLevel!=null&&s.current.level<s.targetLevel).length} 只 · 技能未达标 ${r.slots.filter(s=>s.reasons.some(x=>x.kind==='skill')).length} 只`));
       if(r.materialSummary?.length){const summary=el('p','muted training-goal-materials','剩余候选进化合计：'+r.materialSummary.map(m=>`道具 #${m.itemId} 还需 ${m.required}，现有 ${m.available}，缺 ${m.missing}`).join('；'));card.append(summary);}
