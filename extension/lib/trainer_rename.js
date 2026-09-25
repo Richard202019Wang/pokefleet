@@ -63,10 +63,10 @@ export function createTrainerRename({api,storage,lock,isProtected=async()=>false
   try{await sessions.release();}catch(e){q.state='review';q.message='改名会话清理待核对：'+e.message;await save(q);return false;}
   if(!q.pending)await lock.releaseOperation(OWNER);return true;
  }
- async function preview({selection,options}){return serial(async()=>{
+ async function preview({selection,options,credentials:loadedCredentials,protectedIds:loadedProtectedIds}){return serial(async()=>{
   if(await busy())throw Error('已有改名批次运行或待核对，请先处理当前批次');
-  const credentials=await api.listCredentials(),protectedIds=[];
-  for(const c of credentials)if(await isProtected(c.id))protectedIds.push(Number(c.id));
+  const credentials=loadedCredentials??await api.listCredentials({timeoutMs:20000}),protectedIds=loadedProtectedIds?[...loadedProtectedIds]:[];
+  if(!loadedProtectedIds)for(const c of credentials)if(await isProtected(c.id))protectedIds.push(Number(c.id));
   const selected=selectRotationAccounts(selection,credentials,protectedIds);
   const names=Object.values((await storage.get('pokefleet_profile_rows')).pokefleet_profile_rows||{});
   const draft={id:crypto.randomUUID(),createdAt:now(),selection,options,rows:buildRenameRows(selected,options,names)};

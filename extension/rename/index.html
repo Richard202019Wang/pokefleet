@@ -11,10 +11,12 @@
 <h2>新名字规则</h2><div class="rename-grid"><label>每号最多候选数<input id="attempts" type="number" min="1" max="20" value="10"></label><label>前缀来源<select id="prefix-mode"><option value="generated">自动生成不同前缀</option><option value="custom">使用我的前缀列表</option></select></label></div>
 <label id="prefix-box" hidden>前缀列表（每行一个，仅英文字母；依次分配给账号及其备用候选）<textarea id="prefixes" rows="5" placeholder="Maple&#10;River&#10;Cloud"></textarea></label>
 <p>例如 yaJW42502 → 新前缀42502；yaJW00718 → 新前缀00718。没有数字尾号的账号会跳过。</p>
-<p>仅名字明确不可用时尝试下一个；改名次数用尽则跳过。LPM 的前缀相似判断未公开，本页不保证名字通过该判断。</p>
-<div class="rename-actions"><button id="preview" class="primary">生成改名预览</button></div></section>
-<section id="preview-box" hidden><h2>确认本次改名</h2><p id="preview-summary"></p><div class="table-scroll"><table><thead><tr><th>序号 / CID</th><th>登录账号</th><th>拟用游戏名字</th><th>候选数 / 说明</th></tr></thead><tbody id="preview-rows"></tbody></table></div><button id="start" class="primary">按预览开始改名</button></section>
+<p>仅名字明确不可用时尝试下一个；改名次数用尽则跳过。按已确认规则，去掉末尾数字后的完整前缀在本批次内不重复（包括备用名字）；服务器仍会检查名字是否可用。</p>
+<div class="rename-actions"><button id="preview" class="primary">生成改名预览</button></div>
+<p id="action-status" role="status" aria-live="polite">准备就绪后可生成预览；预览不会修改游戏名字。</p>
 <p id="error" role="alert"></p>
+<details id="preview-log-box"><summary>页面操作记录</summary><div id="preview-log"></div></details></section>
+<section id="preview-box" tabindex="-1" hidden><h2>确认本次改名</h2><p id="preview-summary"></p><div class="rename-actions"><button id="preview-prev">上一页</button><span id="preview-page"></span><button id="preview-next">下一页</button></div><div class="table-scroll"><table><thead><tr><th>序号 / CID</th><th>登录账号</th><th>拟用游戏名字</th><th>候选数 / 说明</th></tr></thead><tbody id="preview-rows"></tbody></table></div><button id="start" class="primary">按预览开始改名</button></section>
 <section><h2>本次改名记录</h2><p id="progress">尚未开始</p><div class="rename-actions"><button id="stop">停止后续改名</button><button id="reconcile">核对结果 / 清理会话</button><button id="resume">继续剩余账号</button><button id="export">导出当前名字与登录账号</button><button id="report">导出本批次结果</button></div>
 <button id="ack" hidden>我已在 LPM 确认未改名，跳过此号</button>
 <div class="rename-actions"><label>结果<select id="filter"><option value="all">全部</option><option value="success">成功</option><option value="failed">失败</option><option value="skipped">跳过</option><option value="queued">待处理</option><option value="checking">待核对</option></select></label><label>账号搜索<input id="result-search" type="search" placeholder="CID / 登录名 / 当前名字"></label></div>

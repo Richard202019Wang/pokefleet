@@ -23,3 +23,12 @@ test('changed account identity blocks stale preview',async()=>{const creds=[{id:
 test('pause and resume preserve completed rows',async()=>{const h=harness({creds:[{id:1,auth_username:'u1'},{id:2,auth_username:'u2'}]});await start(h);await h.worker.tick();await h.worker.stop();await h.worker.resume();await h.worker.tick();assert.deepEqual(h.calls.map(c=>c.cid),[1,2]);});
 test('stop during read prevents a new rename write',async()=>{let release;const gate=new Promise(r=>release=r);const h=harness({players:async(cid,names)=>{await gate;return {name:names.get(cid)};}});await start(h);const tick=h.worker.tick();await new Promise(r=>setTimeout(r,5));const stopped=h.worker.stop();release();await tick;await stopped;assert.equal(h.calls.length,0);assert.equal((await h.worker.status()).state,'paused');});
 test('stop during submitted write retains pending state without retry',async()=>{let release;const gate=new Promise(r=>release=r);const h=harness({claim:async()=>{await gate;throw Error('timeout');}});await start(h);const tick=h.worker.tick();while(!h.calls.length)await new Promise(r=>setTimeout(r,1));const stopped=h.worker.stop();release();await tick;await stopped;assert.ok((await h.worker.status()).pending);assert.equal(h.calls.length,1);});
+
+test('large preview uses loaded catalog without another API read, protects accounts and still checks identity on start',async()=>{
+ const creds=Array.from({length:3430},(_,i)=>({id:i+1,auth_username:'yaJW'+String(40400+i)})),h=harness({creds});
+ h.io.api.listCredentials=async()=>{throw Error('network unavailable');};
+ const draft=await h.worker.preview({...args,options:{attempts:10},credentials:creds,protectedIds:[3430]});
+ assert.equal(draft.rows.length,3429);assert.equal(draft.rows.flatMap(r=>r.candidates).length,34290);
+ const prefixes=draft.rows.flatMap(r=>r.candidates.map(n=>n.replace(/\d+$/,'').toLowerCase()));assert.equal(new Set(prefixes).size,prefixes.length);
+ await assert.rejects(h.worker.start({draftId:draft.id}),/network unavailable/);assert.equal(h.calls.length,0);
+});

@@ -57,6 +57,7 @@ const training=createTraining({loadMaxReference:()=>maxReference.get(),api,stora
   heartbeat:active=>{if(active&&!trainingHeartbeat)trainingHeartbeat=startHeartbeat();if(!active){stopHeartbeat(trainingHeartbeat);trainingHeartbeat=null;}},
 });
 let renameTimer;
+let renameAccountSnapshot=null;
 const trainerRename=createTrainerRename({api,storage:chrome.storage.local,lock:operationLock,
  isProtected:async cid=>(await keep.protectedIds()).has(Number(cid)),saveName:appendProfileRow,
  interruptCapture:inventoryCapture.interruptInventoryCapture,notify:emit,
@@ -1630,8 +1631,12 @@ const handlers = {
     return inventoryCapture.captureStatus();
   },
 
-  async renameAccounts(){return handlers.trainingAccounts();},
-  async renamePreview(args){await restoreToken();return trainerRename.preview(args);},
+  async renameAccounts(){const data=await handlers.trainingAccounts();const snapshotId=crypto.randomUUID();renameAccountSnapshot={snapshotId,credentials:data.credentials,protectedIds:data.protectedIds};return {...data,snapshotId};},
+  async renamePreview(args){
+    if(!renameAccountSnapshot||args.snapshotId!==renameAccountSnapshot.snapshotId)throw Error('账号列表预览已过期，请刷新账号列表后再生成');
+    await log('info','批量改名：开始生成预览（使用已加载账号列表）');
+    try{const draft=await trainerRename.preview({...args,credentials:renameAccountSnapshot.credentials,protectedIds:renameAccountSnapshot.protectedIds});await log('info',`批量改名：预览已生成，共 ${draft.rows.length} 个账号`);return draft;}catch(e){await log('error','批量改名：预览失败：'+e.message);throw e;}
+  },
   async renameStart(args){await restoreToken();return trainerRename.start(args);},
   async renameStatus(){return trainerRename.status();},
   async renameStop(){return trainerRename.stop();},

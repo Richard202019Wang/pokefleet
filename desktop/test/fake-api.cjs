@@ -29,7 +29,7 @@ module.exports.fetch=async(input,options={})=>{
   if(p==='/api/game/use_tm'){a.items[b.item_id]--;if([1201,1203].includes(b.item_id))mon.move_fast=b.target_move||(mon.pokedex_id===464?297:241);else mon[b.reroll_unlocked_move?'move_charged_2':'move_charged_1']=b.target_move||32;return json({status:'SUCCESS',fast_move:mon.move_fast,charged_move:mon.move_charged_1,charged_move_2:mon.move_charged_2});}
  }
  if(p==='/api/settings/credentials/ptc-auth/auto'&&method==='POST')return json({id:10000+n++,auth_username:b.username,label:b.label});
- if(p==='/api/settings/credentials')return json(Array.from({length:process.env.POKEFLEET_UI_QA==='1'?3500:process.env.POKEFLEET_MULTI_QA==='1'?20:1},(_,i)=>({id:i+1,label:process.env.POKEFLEET_UI_QA==='1'?'000shadowk'+(42500+i):i?'QA '+(i+1):'Desktop QA',auth_username:process.env.POKEFLEET_UI_QA==='1'?'qaTrainer'+String(i+1).padStart(4,'0'):'game-qa-'+i})));
+ if(p==='/api/settings/credentials')return json(Array.from({length:process.env.POKEFLEET_RENAME_LARGE_QA==='1'?3430:process.env.POKEFLEET_UI_QA==='1'?3500:process.env.POKEFLEET_MULTI_QA==='1'?20:1},(_,i)=>({id:i+1,label:process.env.POKEFLEET_UI_QA==='1'?'000shadowk'+(42500+i):i?'QA '+(i+1):'Desktop QA',auth_username:process.env.POKEFLEET_UI_QA==='1'?'qaTrainer'+String(i+1).padStart(4,'0'):'game-qa-'+i})));
  if(p==='/api/sessions/status'||p==='/api/session/status')return json({max_sessions:20,sessions:[...sessions.values()]});
  if(p.includes('activate')&&!p.includes('deactivate')){sessions.set(b.credential_id,{credential_id:b.credential_id,status:'online'});return json({ok:true});}
  if(p.includes('deactivate')){sessions.delete(b.credential_id);return json({ok:true});}
