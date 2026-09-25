@@ -1,3 +1,4 @@
+import {RENAME_GENERATOR_VERSION} from './rename_names.js';
 // Reuse the proven single-account engines in independent persisted lanes.
 // All read/modify/write operations on the envelope are serialized; account IDs
 // belong to exactly one lane, and the outer operation lock is released last.
@@ -135,7 +136,7 @@ export function createAccountParallel({kind,makeWorker,options}){
   status:async()=>{const p=await read();return p?.parallel?aggregate(p):base.status();},
   inFlight:()=>working||starting||base.inFlight()||[...workers.values()].some(c=>c.inFlight()),
   busy:async()=>{const p=await read();return p?.parallel?working||starting||!!p.pending||p.parallel.lanes.some(l=>l.values[sessionKey])||['running','queued','waiting'].includes(p.state):base.busy();},
-  start:async args=>{const d=(await storage.get(previewKey))[previewKey];if(!d)return base.start(args);if(parallelCount(d.options)===1)return base.start(args);if((rename?d.id!==args.draftId:d.token!==args.token)||d.consumed||Date.now()-d.createdAt>300000)throw Error('预览已失效，请重新预览');return launch({selection:d.selection,options:d.options,goals:d.goals,keys:d.rows.filter(r=>!r.error).map(r=>r.key)},d);},
+  start:async args=>{const d=(await storage.get(previewKey))[previewKey];if(!d)return base.start(args);if(rename&&d.nameGeneratorVersion!==RENAME_GENERATOR_VERSION)throw Error('取名规则已更新，请重新生成预览');if(parallelCount(d.options)===1)return base.start(args);if((rename?d.id!==args.draftId:d.token!==args.token)||d.consumed||Date.now()-d.createdAt>300000)throw Error('预览已失效，请重新预览');return launch({selection:d.selection,options:d.options,goals:d.goals,keys:d.rows.filter(r=>!r.error).map(r=>r.key)},d);},
   tick:async()=>{const p=await read();if(!p?.parallel)return base.tick();if(working||starting||!['running','queued','waiting'].includes(p.state))return;working=true;options.heartbeat?.(true);try{await lock.acquireOperation({owner,kind,label:'并发'+(rename?'改名':'培养')});await Promise.all(instances(p).map(async(c,i)=>{try{await c.tick();}catch(e){await transact(v=>{v.parallel.lanes[i].error=e.message;const j=v.parallel.lanes[i].values[key];if(j){j.state=j.pending?'review':'paused';j.message=e.message;}});}}));}finally{working=false;options.heartbeat?.(false);await publish();await releaseIfIdle();const next=await read();if(['running','queued','waiting'].includes(next?.state))await options.wake?.(1000);}},
   recover:async()=>{const p=await read();if(!p?.parallel)return base.recover();
    if(p.parallel.initializing){

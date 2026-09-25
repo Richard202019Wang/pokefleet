@@ -1,15 +1,15 @@
-// More entropy and multiple structures; numeric suffix is appended by the caller.
-const roots=['alder','brin','cedar','dray','elric','fenn','glen','harp','iven','jorin','kelp','lark','maren','norr','orlin','perrin','quill','riven','sable','thorne','ulric','vale','wren','xen','yarrow','zenn','briar','corin','dusk','ember','flint','grove'];
+// Independent cryptographic letters; no word list or shared deterministic seed.
 function integer(max){const bytes=new Uint32Array(1),limit=Math.floor(4294967296/max)*max;do{crypto.getRandomValues(bytes);}while(bytes[0]>=limit);return bytes[0]%max;}
-function letters(length){let result='';for(let i=0;i<length;i++)result+='abcdefghijklmnopqrstuvwxyz'[integer(26)];return result;}
-export function randomRenamePrefix(length,variant=0){
- let value;
- if(length<8||variant%3===2)value=letters(length);
- else{
-  const available=roots.filter(r=>r.length<=length-4),root=available[integer(available.length)];
-  if(variant%3===0)value=root+letters(length-root.length);
-  else {const leading=2+integer(2);value=letters(leading)+root+letters(length-leading-root.length);}
- }
+export const RENAME_GENERATOR_VERSION=56;
+export const RENAME_MAX_LENGTH=12;
+export function randomRenameLength(suffixLength,previous=null){
+ const max=Math.min(7,RENAME_MAX_LENGTH-suffixLength),min=Math.min(5,max);
+ if(max<3)throw Error('数字尾号太长，无法在 12 位内保留尾号和至少 3 位前缀');
+ const lengths=Array.from({length:max-min+1},(_,i)=>min+i).filter(n=>n!==previous||min===max);
+ return lengths[integer(lengths.length)];
+}
+export function randomRenamePrefix(length){
+ let value='';for(let i=0;i<length;i++)value+='abcdefghijklmnopqrstuvwxyz'[integer(26)];
  return value[0].toUpperCase()+value.slice(1);
 }
 export const RENAME_NAMES='pokefleet_rename_names_v1';

@@ -93,3 +93,26 @@ test('stale queued row is stopped by successful history even if old opt-out is f
 test('exhausted custom prefix list is explicit and does not restore false protection',async()=>{
  const h=harness();legacySkip(h,{empty:true});h.values[RENAME_KEY].options.prefixes='Maple';h.values[RENAME_KEY].rows.push({cid:2,username:'u2',status:'success',candidates:['Maple2'],currentName:'Maple2'});await h.worker.recover();const q=await h.worker.status();assert.equal(q.rows[0].status,'skipped');assert.equal(q.rows[0].previouslyRenamed,undefined);assert.match(q.rows[0].message,/前缀不足/);assert.equal(h.calls.length,0);
 });
+
+test('short names vary length, preserve zeros, enforce total cap and exclude known prefixes',()=>{
+ const rows=buildRenameRows(Array.from({length:3430},(_,i)=>({id:i+1,auth_username:'u'+String(i).padStart(5,'0')})),{attempts:10});
+ const all=new Set(),lengths=new Set();
+ for(const r of rows){assert.equal(r.candidates.length,10);let previous=null;for(const n of r.candidates){assert.match(n,/^[A-Z][a-z]{4,6}\d{5}$/);assert.ok(n.endsWith(r.suffix));assert.ok(n.length>=10&&n.length<=12);assert.notEqual(n.length,previous);previous=n.length;lengths.add(n.length);const p=n.slice(0,-5).toLowerCase();assert.ok(!all.has(p));all.add(p);}}
+ assert.deepEqual([...lengths].sort(),[10,11,12]);
+ const edge=buildRenameRows([{id:1,auth_username:'u000000001'},{id:2,auth_username:'u0000000001'}]);assert.ok(edge[0].candidates.every(n=>n.length===12&&n.endsWith('000000001')));assert.equal(edge[1].status,'skipped');
+ const custom=buildRenameRows([{id:1,auth_username:'u00718'}],{prefixes:'Longprefix Short',attempts:1});assert.deepEqual(custom[0].candidates,['Short00718']);
+});
+test('old paused batch refreshes untouched and failed automatic candidates but preserves success',async()=>{
+ const h=harness({creds:[{id:1,auth_username:'u00718'},{id:2,auth_username:'u00719'},{id:3,auth_username:'u00720'}]});await start(h);await h.worker.tick();await h.worker.stop();
+ const q=h.values[RENAME_KEY],success=structuredClone(q.rows[0]);delete q.nameGeneratorVersion;
+ q.rows[1].candidates=['Oldlongword00719'];q.rows[1].attempt=1;q.rows[1].status='failed';q.rows[2].candidates=['Otherlongone00720'];
+ await h.worker.resume();const next=await h.worker.status();assert.deepEqual(next.rows[0],success);assert.equal(next.nameGeneratorVersion,56);for(const r of next.rows.slice(1)){assert.equal(r.attempt,0);assert.equal(r.status,'queued');assert.ok(r.candidates.every(n=>n.length<=12&&!n.startsWith('Oldlong')&&!n.startsWith('Otherlong')));}
+ assert.equal(h.calls.length,1);
+});
+test('old running batch pauses on recovery; pending request is never regenerated or replayed',async()=>{
+ const h=harness();await start(h);delete h.values[RENAME_KEY].nameGeneratorVersion;await h.worker.recover();assert.equal((await h.worker.status()).state,'paused');assert.equal(h.calls.length,0);
+ const q=h.values[RENAME_KEY];q.state='running';q.pending={cid:1,candidate:'Existinglong00718',before:'Old1'};const candidates=structuredClone(q.rows[0].candidates);await h.worker.recover();assert.equal((await h.worker.status()).state,'review');await assert.rejects(h.worker.resume(),/核对/);assert.deepEqual((await h.worker.status()).rows[0].candidates,candidates);assert.equal(h.calls.length,0);
+});
+test('old preview requires regeneration before writes',async()=>{
+ const h=harness(),d=await h.worker.preview(args);delete h.values.pokefleet_trainer_rename_draft_v1.nameGeneratorVersion;await assert.rejects(h.worker.start({draftId:d.id}),/重新预览/);assert.equal(h.calls.length,0);
+});

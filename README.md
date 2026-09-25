@@ -1,12 +1,12 @@
-# PokeFleet Desktop 0.3.55
+# PokeFleet Desktop 0.3.56
 
-增强随机取名与失败诊断；改名、精灵培养、智能用糖、轮换 Candy 和按账号飞坐标可选串行或最多 20 号并发。成功改名保护、进化门槛、资源预算和滚动修复继续保留。详见 [更新说明](RELEASE-NOTES-0.3.55.md)。
+短随机取名：5 位尾号对应 10–12 位全名，相邻候选长度变化，不再使用常见词库；改名、精灵培养、智能用糖、轮换 Candy 和按账号飞坐标可选串行或最多 20 号并发。成功改名保护、进化门槛、资源预算和滚动修复继续保留。详见 [更新说明](RELEASE-NOTES-0.3.56.md)。
 
 # PokeFleet Desktop
 
 A local desktop application for LPM account rotation and Pokémon inventory management, with this release packaged for macOS Apple Silicon and Windows x64. Built with Electron, with a shared business core in `extension/`.
 
-**Current source version: Desktop 0.3.55 / Core 1.13.53.** See [0.3.55 release notes](RELEASE-NOTES-0.3.55.md) for stronger name generation and selectable cross-account concurrency. Prior disconnect, reservation and search improvements are retained.
+**Current source version: Desktop 0.3.56 / Core 1.13.54.** See [0.3.56 release notes](RELEASE-NOTES-0.3.56.md) for shorter variable-length random names; existing selectable cross-account concurrency is retained. Prior disconnect, reservation and search improvements are retained.
 
 ## Features
 

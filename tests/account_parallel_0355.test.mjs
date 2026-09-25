@@ -96,3 +96,9 @@ test('interrupted initialization pauses all lanes and refuses an incomplete resu
  const h=renamer(3,3);await h.start(3);h.data[RENAME_KEY].parallel.initializing=true;h.data[RENAME_KEY].parallel.lanes[2].values={};h.worker=h.create();await h.worker.recover();await h.worker.tick();assert.equal(h.calls.length,0);assert.equal((await h.worker.status()).state,'paused');await assert.rejects(h.worker.resume(),/启动未完成/);assert.equal(h.owner,null);const d=await h.worker.preview({selection:{mode:'all'},options:{attempts:3,concurrency:3}});assert.equal(d.rows.length,3);
 });
 test('simultaneous parallel starts cannot replace each other',async()=>{const h=renamer(2,2),d=await h.worker.preview({selection:{mode:'all'},options:{attempts:2,concurrency:2}});const results=await Promise.allSettled([h.worker.start({draftId:d.id}),h.worker.start({draftId:d.id})]);assert.equal(results.filter(r=>r.status==='fulfilled').length,1);assert.equal((await h.finish()).rows.filter(r=>r.status==='success').length,2);});
+
+test('upgrade paused parallel rename regenerates all unfinished lanes with short globally unique prefixes',async()=>{
+ const h=renamer(100,20);for(const c of h.creds)c.auth_username='u'+String(c.id).padStart(5,'0');await h.start(20);await h.worker.stop();
+ for(const lane of h.data[RENAME_KEY].parallel.lanes){const q=lane.values[RENAME_KEY];delete q.nameGeneratorVersion;for(const r of q.rows){r.candidates=['Oldlongword'+r.suffix];r.status=r.cid%2?'queued':'failed';}}
+ await h.worker.resume();const q=await h.worker.status(),prefixes=q.rows.flatMap(r=>r.candidates.map(n=>n.slice(0,-r.suffix.length).toLowerCase()));assert.equal(prefixes.length,300);assert.equal(new Set(prefixes).size,300);assert.ok(q.rows.every(r=>r.candidates.every(n=>n.length>=10&&n.length<=12)));assert.equal(h.calls.filter(c=>c[0]==='rename').length,0);
+});
