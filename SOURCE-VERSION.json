@@ -1,16 +1,16 @@
 {
-  "desktop": "0.3.52",
-  "core": "1.13.50",
-  "baseline": "Desktop 0.3.51 / ad98ba4def52c9ba45c7483cc41dc42ac2a05e9e",
+  "desktop": "0.3.53",
+  "core": "1.13.51",
+  "baseline": "Desktop 0.3.52 / 071a240d498248b179179dd5933ed4c42c8465e7",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
     "macOS Apple Silicon DMG"
   ],
   "tests": {
-    "focused_cases": 51,
+    "focused_cases": 60,
     "core_regression": "65 files passed",
-    "electron_ui": "default protection, live changed-name skip, persisted protection, explicit override, successful rename and new batch after reload",
+    "electron_ui": "default protection; unknown-name skip; custom original prefix releases false protection without opt-out; successful mapping and protection persist after reload",
     "native_installation": "not performed",
     "real_account_renaming": "not performed"
   },
@@ -28,8 +28,8 @@
   },
   "packaging": {
     "source_core_files_verified": 223,
-    "asar_sha256": "070ea7f4bd4796c4d803d7d1ae06552be7ee5e8d1e73c3f9a19da8c710c79612",
-    "asar_header_sha256": "d4054bbfcabbf6d5121c003b79ea887d0cd1c22c657a9f03c0cb5d99c49f6172",
+    "asar_sha256": "c7ae4632662c277e310ae783595f5c23ec06b2e882063cd5141e106dd8464b7f",
+    "asar_header_sha256": "2aafb79137fe3a55e0a0f912c56aba13fb56b94cbdb76d16b2a4edc6711b63f3",
     "mac_bundle_entries_verified": 279
   }
 }

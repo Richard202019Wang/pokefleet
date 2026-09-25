@@ -59,3 +59,48 @@ test('history is identity-bound and does not consume custom prefixes for skipped
  const d=await h.worker.preview({selection:{mode:'all'},options:{attempts:1,prefixes:'Maple'}});assert.equal(d.rows[0].status,'skipped');assert.deepEqual(d.rows[1].candidates,['Maple2']);
  creds[0].auth_username='replacement1';const fresh=await h.worker.preview({selection:{mode:'all'},options:{attempts:1}});assert.equal(fresh.rows[0].status,'queued');
 });
+
+test('screenshot old game name differs from login and label but is eligible',async()=>{
+ const h=harness({creds:[{id:24902,label:'000shadowk42600',auth_username:'yaJW42600'}]});h.names.set(24902,'000shadow42600');
+ const d=await h.worker.preview({selection:{mode:'all'},options:{attempts:2}});await h.worker.start({draftId:d.id});await h.worker.tick();
+ assert.equal(h.calls.length,1);const r=(await h.worker.status()).rows[0];assert.equal(r.status,'success');assert.equal(r.beforeName,'000shadow42600');assert.ok(r.currentName.endsWith('42600'));
+});
+test('old prefix match requires exact full suffix and never derives prefix from label',async()=>{
+ for(const name of ['000shadow718','000shadow00719','000shadowk00718','New000shadow00718']){
+  const h=harness();h.names.set(1,name);const d=await h.worker.preview({selection:{mode:'all'},options:{attempts:2}});await h.worker.start({draftId:d.id});await h.worker.tick();assert.equal(h.calls.length,0,name);assert.equal((await h.worker.status()).rows[0].renameEvidence,'name-rule');
+ }
+ const h=harness();h.names.set(1,'Other00718');const d=await h.worker.preview({selection:{mode:'all'},options:{attempts:2,originalPrefixes:'000shadow, Other'}});await h.worker.start({draftId:d.id});await h.worker.tick();assert.equal(h.calls.length,1);
+});
+function legacySkip(h,{empty=false,state='done',source='name-different',cid=1,username='yaJW00718',name='000shadow00718'}={}){
+ const row={cid,username,label:'old',suffix:accountSuffix(username),candidates:empty?[]:['Maple'+accountSuffix(username)],attempt:0,status:'skipped',previouslyRenamed:true,renameEvidence:source,beforeName:name,currentName:name};
+ h.values[RENAME_KEY]={id:'old-batch',state,options:{attempts:2},rows:[row],events:[],pending:null};
+ h.values.pokefleet_trainer_rename_history_v1={[cid]:{username,currentName:name,source}};return row;
+}
+test('upgrade repairs completed false skip, clears history and waits for explicit continue',async()=>{
+ const h=harness();legacySkip(h);h.names.set(1,'000shadow00718');await h.worker.recover();await h.worker.tick();
+ let q=await h.worker.status();assert.equal(q.state,'paused');assert.equal(q.rows[0].status,'queued');assert.equal(h.calls.length,0);assert.equal(h.values.pokefleet_trainer_rename_history_v1['1'],undefined);
+ await h.worker.resume();await h.worker.tick();assert.equal(h.calls.length,1);assert.equal((await h.worker.status()).rows[0].status,'success');
+});
+test('empty candidates from protected previews are regenerated without prefix collisions',async()=>{
+ const h=harness();legacySkip(h,{empty:true,state:'paused'});h.values[RENAME_KEY].rows.push({cid:2,username:'u2',status:'success',candidates:['Maple2'],currentName:'River2'});
+ await h.worker.recover();const q=await h.worker.status();assert.equal(q.rows[0].candidates.length,2);assert.ok(q.rows[0].candidates.every(n=>!['Maple','River'].includes(n.replace(/\d+$/,''))));assert.equal(q.rows[1].status,'success');
+});
+test('real success evidence overrides old-name match during migration and preview',async()=>{
+ const h=harness();legacySkip(h);h.values.pokefleet_trainer_rename_history_v1['1'].source='success';await h.worker.recover();assert.equal((await h.worker.status()).rows[0].status,'skipped');
+ const d=await h.worker.preview({selection:{mode:'all'},options:{}});assert.equal(d.rows[0].status,'skipped');assert.equal(d.rows[0].renameEvidence,'success');assert.equal(h.calls.length,0);
+});
+test('false legacy history never reimports on preview; new rules can release unknown-name protection',async()=>{
+ const h=harness();legacySkip(h,{name:'Other00718'});let d=await h.worker.preview({selection:{mode:'all'},options:{}});assert.equal(d.rows[0].status,'skipped');
+ d=await h.worker.preview({selection:{mode:'all'},options:{originalPrefixes:'Other'}});assert.equal(d.rows[0].status,'queued');assert.equal(h.values.pokefleet_trainer_rename_history_v1['1'],undefined);
+ d=await h.worker.preview({selection:{mode:'all'},options:{originalPrefixes:'Other'}});assert.equal(d.rows[0].status,'queued');
+});
+test('migration retains unresolved pending request and never queues or resends it',async()=>{
+ const h=harness();legacySkip(h);h.values[RENAME_KEY].pending={cid:1,candidate:'Maple00718',before:'000shadow00718',at:Date.now()};await h.worker.recover();await h.worker.tick();assert.equal((await h.worker.status()).state,'review');assert.ok((await h.worker.status()).pending);assert.equal(h.calls.length,0);await assert.rejects(h.worker.resume(),/先核对/);
+});
+test('repaired row uses fresh game name before write and changed identity blocks resume',async()=>{
+ const h=harness();legacySkip(h);await h.worker.recover();h.names.set(1,'ActuallyChanged00718');await h.worker.resume();await h.worker.tick();assert.equal(h.calls.length,0);assert.equal((await h.worker.status()).rows[0].status,'skipped');
+ const creds=[{id:1,auth_username:'yaJW00718'}],h2=harness({creds});legacySkip(h2);await h2.worker.recover();creds[0].auth_username='replacement00718';await assert.rejects(h2.worker.resume(),/变化/);assert.equal(h2.calls.length,0);
+});
+test('no custom prefixes left clears false protection and asks for fresh preview',async()=>{
+ const h=harness();legacySkip(h,{empty:true});h.values[RENAME_KEY].options.prefixes='Maple';h.values[RENAME_KEY].rows.push({cid:2,username:'u2',status:'success',candidates:['Maple2'],currentName:'Maple2'});await h.worker.recover();const q=await h.worker.status();assert.equal(q.rows[0].status,'skipped');assert.equal(q.rows[0].previouslyRenamed,undefined);assert.match(q.rows[0].message,/前缀不足/);assert.equal(h.calls.length,0);
+});

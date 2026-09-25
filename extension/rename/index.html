@@ -10,7 +10,8 @@
 <label>查找账号<input id="search" type="search" placeholder="名称 / #序号 / CID 13025"></label><div id="hits"></div><p id="selection-info" role="status">正在读取账号…</p>
 <h2>新名字规则</h2><div class="rename-grid"><label>每号最多候选数<input id="attempts" type="number" min="1" max="20" value="10"></label><label>前缀来源<select id="prefix-mode"><option value="generated">自动生成不同前缀</option><option value="custom">使用我的前缀列表</option></select></label></div>
 <label id="prefix-box" hidden>前缀列表（每行一个，仅英文字母；依次分配给账号及其备用候选）<textarea id="prefixes" rows="5" placeholder="Maple&#10;River&#10;Cloud"></textarea></label>
-<label><input id="skip-renamed" type="checkbox" checked>跳过已改名账号，只改仍使用登录账号原名的账号</label><p>先跳过已有成功改名记录的账号；其他账号上线后核对当前游戏名字，与登录账号不同则保护跳过。无法读取名字时暂停核对。</p>
+<label><input id="skip-renamed" type="checkbox" checked>跳过已改名账号，只改匹配原游戏名规则的账号</label><p>成功改名记录优先保护。其他账号上线核对：游戏名等于登录名，或等于下面的旧名前缀＋登录账号完整数字尾号，才允许改名。未知名字保护跳过，读不到名字时暂停核对。</p>
+<label>原游戏名字前缀（多个用逗号或换行分隔）<textarea id="original-prefixes" rows="2">000shadow</textarea></label><p>例如登录 yaJW42600、旧游戏名 000shadow42600：填写 000shadow。尾号必须完全相同，包括前导零；此处填写旧名前缀，不是新名字。修改后重新生成预览；继续旧批次沿用该批次规则。</p>
 <p>例如 yaJW42502 → 新前缀42502；yaJW00718 → 新前缀00718。没有数字尾号的账号会跳过。</p>
 <p>仅名字明确不可用时尝试下一个；改名次数用尽则跳过。按已确认规则，去掉末尾数字后的完整前缀在本批次内不重复（包括备用名字）；服务器仍会检查名字是否可用。</p>
 <div class="rename-actions"><button id="preview" class="primary">生成改名预览</button></div>

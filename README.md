@@ -1,12 +1,12 @@
-# PokeFleet Desktop 0.3.52
+# PokeFleet Desktop 0.3.53
 
-新增默认跳过已改名账号，保留滚动修复、前后名字对照和暂停/继续。详见 [更新说明](RELEASE-NOTES-0.3.52.md)。
+修复旧游戏名不同于登录名时误跳过，新增原游戏名前缀设置并恢复误跳过队列；保留滚动修复、名字对照和暂停/继续。详见 [更新说明](RELEASE-NOTES-0.3.53.md)。
 
 # PokeFleet Desktop
 
 A local desktop application for LPM account rotation and Pokémon inventory management, with this release packaged for macOS Apple Silicon and Windows x64. Built with Electron, with a shared business core in `extension/`.
 
-**Current source version: Desktop 0.3.52 / Core 1.13.50.** See [0.3.52 release notes](RELEASE-NOTES-0.3.52.md) for persistent renamed-account protection and live name verification before writes. Prior disconnect, reservation and search improvements are retained.
+**Current source version: Desktop 0.3.53 / Core 1.13.51.** See [0.3.53 release notes](RELEASE-NOTES-0.3.53.md) for original-name rules, false-skip recovery and live name verification before writes. Prior disconnect, reservation and search improvements are retained.
 
 ## Features
 
