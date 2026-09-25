@@ -51,7 +51,7 @@ test('refusal and invalid-name responses remain diagnostic and candidates persis
 });
 test('3430 accounts preserve numeric suffix and use distinct prefixes across 34300 candidates',()=>{
  const rows=buildRenameRows(Array.from({length:3430},(_,i)=>({id:i+1,auth_username:'yaJW'+(40400+i)})),{attempts:10});const prefixes=[];
- for(const r of rows){assert.equal(r.candidates.length,10);for(const n of r.candidates){assert.ok(n.endsWith(r.suffix));assert.match(n,/^[A-Za-z]+\d+$/);assert.ok(n.length<=15);prefixes.push(n.replace(/\d+$/,'').toLowerCase());}}
+ for(const r of rows){assert.equal(r.candidates.length,10);for(const n of r.candidates){assert.ok(n.replace(/\D/g,'')===r.suffix);assert.match(n,/^[A-Za-z][A-Za-z0-9]+$/);assert.ok(n.length<=15);prefixes.push(n.replace(/\d/g,'').toLowerCase());}}
  assert.equal(new Set(prefixes).size,34300);
 });
 const catalog=JSON.parse(fs.readFileSync(new URL('../extension/inventory/catalogs/training.json',import.meta.url))),pid='2422050721214595924';
@@ -100,5 +100,11 @@ test('simultaneous parallel starts cannot replace each other',async()=>{const h=
 test('upgrade paused parallel rename regenerates all unfinished lanes with short globally unique prefixes',async()=>{
  const h=renamer(100,20);for(const c of h.creds)c.auth_username='u'+String(c.id).padStart(5,'0');await h.start(20);await h.worker.stop();
  for(const lane of h.data[RENAME_KEY].parallel.lanes){const q=lane.values[RENAME_KEY];delete q.nameGeneratorVersion;for(const r of q.rows){r.candidates=['Oldlongword'+r.suffix];r.status=r.cid%2?'queued':'failed';}}
- await h.worker.resume();const q=await h.worker.status(),prefixes=q.rows.flatMap(r=>r.candidates.map(n=>n.slice(0,-r.suffix.length).toLowerCase()));assert.equal(prefixes.length,300);assert.equal(new Set(prefixes).size,300);assert.ok(q.rows.every(r=>r.candidates.every(n=>n.length>=10&&n.length<=12)));assert.equal(h.calls.filter(c=>c[0]==='rename').length,0);
+ await h.worker.resume();const q=await h.worker.status(),prefixes=q.rows.flatMap(r=>r.candidates.map(n=>n.replace(/\d/g,'').toLowerCase()));assert.equal(prefixes.length,300);assert.equal(new Set(prefixes).size,300);assert.ok(q.rows.every(r=>r.candidates.every(n=>n.length>=10&&n.length<=12)));assert.equal(h.calls.filter(c=>c[0]==='rename').length,0);
+});
+
+test('parallel rename excludes user-confirmed account from login and writes, including old failed rows',async()=>{
+ const h=renamer(4,2);Object.assign(h.creds[0],{id:24902,auth_username:'yaJW42600'});await h.start(2);await h.worker.stop();
+ for(const lane of h.data[RENAME_KEY].parallel.lanes){const q=lane.values[RENAME_KEY];delete q.nameGeneratorVersion;const r=q.rows.find(r=>r.cid===24902);if(r){r.status='failed';r.renameEvidence=null;r.candidates=['Old42600'];}}
+ await h.worker.resume();await h.finish();const r=(await h.worker.status()).rows.find(r=>r.cid===24902);assert.equal(r.status,'skipped');assert.equal(r.currentName,'M4a2c600');assert.equal(h.calls.filter(c=>c[1]===24902).length,0);assert.equal(h.calls.filter(c=>c[0]==='rename').length,3);
 });

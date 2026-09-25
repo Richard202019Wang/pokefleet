@@ -16,7 +16,7 @@ function reportError(error,{scroll=true}={}){const message=error?.message||Strin
 window.addEventListener('error',e=>reportError(e.error||e.message));
 window.addEventListener('unhandledrejection',e=>reportError(e.reason));
 function settings(){return {mode:$('pool').value,from:Number($('from').value),to:Number($('to').value),order:$('order').value,text:$('names').value,field:'auto',skipMissing:$('skip').checked,selectedIds};}
-function options(){return {concurrency:Number($('rename-concurrency').value),attempts:Number($('attempts').value),prefixes:$('prefix-mode').value==='custom'?$('prefixes').value:''};}
+function options(){return {concurrency:Number($('rename-concurrency').value),attempts:Number($('attempts').value),nameLayout:$('name-layout').value,letterStyle:$('letter-style').value,featureSource:$('feature-source').value.trim(),prefixes:$('prefix-mode').value==='custom'?$('prefixes').value:''};}
 function invalidate(){draft=null;$('preview-box').hidden=true;renderSelection();}
 function renderSelection(){
  $('names-box').hidden=$('pool').value!=='names';$('prefix-box').hidden=$('prefix-mode').value!=='custom';
@@ -35,7 +35,7 @@ async function action(fn,label='正在处理操作'){
 async function refreshAccounts(){data=await send('renameAccounts',{},45000);selectedIds=rotationSelectionFromSaved(data.saved).selectedIds;renderSelection();}
 function renderPreview(){const rows=draft.rows;$('preview-box').hidden=false;$('preview-summary').textContent=`${rows.length} 个账号，${rows.filter(r=>r.status==='queued').length} 个可执行。确认后会修改游戏内名字；已有改名记录将在下方替换为新批次。`;$('preview-rows').replaceChildren();
  $('preview-page').textContent=`第 ${previewPage+1} / ${Math.max(1,Math.ceil(rows.length/100))} 页 · 每页最多 100 个`;$('preview-prev').disabled=previewPage===0;$('preview-next').disabled=(previewPage+1)*100>=rows.length;
- for(const r of rows.slice(previewPage*100,(previewPage+1)*100)){const tr=node('tr');for(const v of [`#${r.ordinal} / ${r.cid}`,r.username,r.candidates[0]||'—',r.message||`${r.candidates.length} 个`])tr.append(node('td',v));$('preview-rows').append(tr);}
+ for(const r of rows.slice(previewPage*100,(previewPage+1)*100)){const tr=node('tr');for(const v of [`#${r.ordinal} / ${r.cid}`,r.username,r.candidates[0]||r.currentName||'—',r.message||`${r.candidates.length} 个`])tr.append(node('td',v));$('preview-rows').append(tr);}
  $('start').disabled=!rows.some(r=>r.status==='queued');$('preview-box').scrollIntoView({block:'start'});$('preview-box').focus({preventScroll:true});
 }
 function renderResults(){return preserveView($('rename-records'),renderResultsContent);}
@@ -59,7 +59,7 @@ function renderResultsContent(){
 
 }
 async function refreshStatus(){current=await send('renameStatus',{},15000);renderResults();}
-for(const id of ['pool','from','to','order','names','skip','attempts','prefix-mode','prefixes','rename-concurrency'])$(id).addEventListener('input',invalidate);
+for(const id of ['pool','from','to','order','names','skip','attempts','prefix-mode','prefixes','rename-concurrency','name-layout','letter-style','feature-source'])$(id).addEventListener('input',invalidate);
 $('refresh').onclick=()=>action(async()=>{invalidate();await refreshAccounts();});
 $('reuse').onclick=()=>{if(!data)return;const s=rotationSelectionFromSaved(data.saved);for(const [id,key]of [['pool','mode'],['from','from'],['to','to'],['names','text'],['order','order']])$(id).value=s[key];$('skip').checked=s.skipMissing;selectedIds=s.selectedIds;invalidate();};
 $('search').oninput=()=>{$('hits').replaceChildren();if(!data)return;for(const c of lookupRotationAccounts(data.credentials,$('search').value).slice(0,30)){const line=node('div',`#${c.ordinal} · CID ${c.id} · ${c.label||c.auth_username} `);for(const [label,which] of [['设为起始','from'],['设为结束','to'],['只选此号','both']]){const b=node('button',label);b.onclick=()=>{$('pool').value='range';if(which==='both')$('from').value=$('to').value=c.ordinal;else $(which).value=c.ordinal;invalidate();};line.append(b);}$('hits').append(line);}};

@@ -1,16 +1,16 @@
 {
-  "desktop": "0.3.56",
-  "core": "1.13.54",
-  "baseline": "Desktop 0.3.55 / 09773626fda9bd955f68258dcad44803760e25f3",
+  "desktop": "0.3.57",
+  "core": "1.13.55",
+  "baseline": "Desktop 0.3.56 / 9e589d393d88df0eb313c59ad4cfb0698db9224e",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
     "macOS Apple Silicon DMG"
   ],
   "tests": {
-    "focused_cases": 49,
-    "core_regression": "66 files passed; final shared-prefix reservation change rechecked by focused tests",
-    "electron_ui": "parallel rename; success history; failed-only retry; diagnostic export; training settings",
+    "focused_cases": 54,
+    "core_regression": "66 files passed; final added manual-exclusion parallel case also passed",
+    "electron_ui": "interleaved/feature defaults, feature-source field, manual exclusion notice, parallel rename, success protection, failure retry, diagnostics, saved training concurrency",
     "native_installation": "not performed",
     "real_account_renaming": "not performed"
   },
@@ -28,8 +28,8 @@
   },
   "packaging": {
     "source_core_files_verified": 226,
-    "asar_sha256": "518f66999a3b3b02aeee94054a584be5dc2b1bc2e6f23991160ba3387dea382c",
-    "asar_header_sha256": "cfdf8c279edf4194eb0a720a58fe328a37d744acc6710ec89079af51fc1b8831",
+    "asar_sha256": "c0688db307e19221afc27235698ca5b17ac7f936f5979338e437225f03d80c5f",
+    "asar_header_sha256": "1b48f7beb1c47d3bc6a931136fc13c1c9c132dad19d22592dc2dabfe232d73d4",
     "mac_bundle_entries_verified": 279,
     "windows_installer_payload_files_verified": 75
   }

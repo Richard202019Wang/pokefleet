@@ -11,8 +11,8 @@ function harness({claim,players,creds=[{id:1,label:'One',auth_username:'yaJW0071
 }
 const args={selection:{mode:'all'},options:{attempts:3,skipRenamed:false}};
 async function start(h){const d=await h.worker.preview(args);await h.worker.start({draftId:d.id});return d;}
-test('preserve full numeric suffix including zeros; never derive from label',()=>{assert.equal(accountSuffix('yaJW00718'),'00718');assert.equal(accountSuffix('ya12ABC'),'');const rows=buildRenameRows([{id:1,auth_username:'yaJW00718',label:'fake99'},{id:2,auth_username:'noSuffix'}],{attempts:10});assert.ok(rows[0].candidates.every(n=>n.endsWith('00718')&&n.length<=15));assert.equal(rows[1].status,'skipped');assert.equal(new Set(rows[0].candidates).size,10);});
-test('prefixes unique across all accounts and retries; no stored known prefix reuse',()=>{const rows=buildRenameRows(Array.from({length:600},(_,i)=>({id:i,auth_username:'Account'+i})),{attempts:10},['Maple12']);const names=rows.flatMap(r=>r.candidates.map(n=>n.replace(/\d+$/,'')));assert.equal(names.length,6000);assert.equal(new Set(names.map(n=>n.toLowerCase())).size,6000);});
+test('preserve full numeric suffix including zeros; never derive from label',()=>{assert.equal(accountSuffix('yaJW00718'),'00718');assert.equal(accountSuffix('ya12ABC'),'');const rows=buildRenameRows([{id:1,auth_username:'yaJW00718',label:'fake99'},{id:2,auth_username:'noSuffix'}],{attempts:10});assert.ok(rows[0].candidates.every(n=>n.replace(/\D/g,'')==='00718'&&n.length<=15));assert.equal(rows[1].status,'skipped');assert.equal(new Set(rows[0].candidates).size,10);});
+test('prefixes unique across all accounts and retries; no stored known prefix reuse',()=>{const rows=buildRenameRows(Array.from({length:600},(_,i)=>({id:i,auth_username:'Account'+i})),{attempts:10},['Maple12']);const names=rows.flatMap(r=>r.candidates.map(n=>n.replace(/\d/g,'')));assert.equal(names.length,6000);assert.equal(new Set(names.map(n=>n.toLowerCase())).size,6000);});
 test('explicit unavailable only; timeout and generic error never mean taken',()=>{assert.equal(renameOutcome({status:'CODENAME_NOT_AVAILABLE'}),'unavailable');assert.equal(renameOutcome({code:'INVALID_TOKEN'}),'unknown');assert.equal(renameOutcome({status:'ERROR'}),'unknown');});
 test('taken name retries, success updates mapping, done releases own session/lock',async()=>{const h=harness({claim:async(cid,name,names,n)=>{if(n===1)return {status:'CODENAME_NOT_AVAILABLE'};names.set(cid,name);return {status:'SUCCESS'};}});const d=await start(h);await h.worker.tick();assert.equal(h.calls.length,1);await h.worker.tick();await h.worker.tick();assert.equal(h.calls.length,2);assert.equal(h.saved[0].name,d.rows[0].candidates[1]);assert.equal((await h.worker.status()).state,'done');assert.equal(h.held,false);});
 test('timeout after successful write reconciles without a second write',async()=>{const h=harness({claim:async(cid,name,names)=>{names.set(cid,name);throw Error('timeout');}});await start(h);await h.worker.tick();assert.equal((await h.worker.status()).rows[0].status,'success');assert.equal(h.calls.length,1);});
@@ -29,7 +29,7 @@ test('large preview uses loaded catalog without another API read, protects accou
  h.io.api.listCredentials=async()=>{throw Error('network unavailable');};
  const draft=await h.worker.preview({...args,options:{attempts:10},credentials:creds,protectedIds:[3430]});
  assert.equal(draft.rows.length,3429);assert.equal(draft.rows.flatMap(r=>r.candidates).length,34290);
- const prefixes=draft.rows.flatMap(r=>r.candidates.map(n=>n.replace(/\d+$/,'').toLowerCase()));assert.equal(new Set(prefixes).size,prefixes.length);
+ const prefixes=draft.rows.flatMap(r=>r.candidates.map(n=>n.replace(/\d/g,'').toLowerCase()));assert.equal(new Set(prefixes).size,prefixes.length);
  await assert.rejects(h.worker.start({draftId:draft.id}),/network unavailable/);assert.equal(h.calls.length,0);
 });
 
@@ -50,7 +50,7 @@ test('success always protected across batches even when old options disabled pro
 });
 test('history is identity-bound and successful accounts do not consume custom prefixes',async()=>{
  const creds=[{id:1,auth_username:'u1'},{id:2,auth_username:'u2'}],h=harness({creds});h.values.pokefleet_trainer_rename_history_v1={'1':{username:'u1',currentName:'Changed1',source:'success'}};
- const d=await h.worker.preview({selection:{mode:'all'},options:{attempts:1,prefixes:'Maple',skipRenamed:false}});assert.equal(d.rows[0].status,'skipped');assert.deepEqual(d.rows[1].candidates,['Maple2']);creds[0].auth_username='replacement1';const fresh=await h.worker.preview(args);assert.equal(fresh.rows[0].status,'queued');
+ const d=await h.worker.preview({selection:{mode:'all'},options:{attempts:1,prefixes:'Maple',nameLayout:'suffix',skipRenamed:false}});assert.equal(d.rows[0].status,'skipped');assert.deepEqual(d.rows[1].candidates,['Maple2']);creds[0].auth_username='replacement1';const fresh=await h.worker.preview(args);assert.equal(fresh.rows[0].status,'queued');
 });
 function legacySkip(h,{empty=false,state='done',source='name-different',cid=1,username='yaJW00718',name='AnyOriginalName'}={}){
  const row={cid,username,label:'old',suffix:accountSuffix(username),candidates:empty?[]:['Maple'+accountSuffix(username)],attempt:0,status:'skipped',previouslyRenamed:true,renameEvidence:source,beforeName:name,currentName:name};
@@ -62,7 +62,7 @@ test('all false name-based protection clears and completed batch waits for expli
  }
 });
 test('empty candidates regenerated without collisions and success rows preserved',async()=>{
- const h=harness();legacySkip(h,{empty:true,state:'paused'});h.values[RENAME_KEY].rows.push({cid:2,username:'u2',status:'success',candidates:['Maple2'],currentName:'River2'});await h.worker.recover();const q=await h.worker.status();assert.equal(q.rows[0].candidates.length,2);assert.ok(q.rows[0].candidates.every(n=>!['Maple','River'].includes(n.replace(/\d+$/,''))));assert.equal(q.rows[1].status,'success');
+ const h=harness();legacySkip(h,{empty:true,state:'paused'});h.values[RENAME_KEY].rows.push({cid:2,username:'u2',status:'success',candidates:['Maple2'],currentName:'River2'});await h.worker.recover();const q=await h.worker.status();assert.equal(q.rows[0].candidates.length,2);assert.ok(q.rows[0].candidates.every(n=>!['Maple','River'].includes(n.replace(/\d/g,''))));assert.equal(q.rows[1].status,'success');
 });
 test('real success history overrides contradictory old skipped or failed row',async()=>{
  for(const status of ['skipped','failed']){const h=harness();legacySkip(h);h.values[RENAME_KEY].rows[0].status=status;h.values.pokefleet_trainer_rename_history_v1['1'].source='success';await h.worker.recover();assert.notEqual((await h.worker.status()).rows[0].status,'queued');const d=await h.worker.preview(args);assert.equal(d.rows[0].status,'skipped');assert.equal(h.calls.length,0);}
@@ -97,16 +97,16 @@ test('exhausted custom prefix list is explicit and does not restore false protec
 test('short names vary length, preserve zeros, enforce total cap and exclude known prefixes',()=>{
  const rows=buildRenameRows(Array.from({length:3430},(_,i)=>({id:i+1,auth_username:'u'+String(i).padStart(5,'0')})),{attempts:10});
  const all=new Set(),lengths=new Set();
- for(const r of rows){assert.equal(r.candidates.length,10);let previous=null;for(const n of r.candidates){assert.match(n,/^[A-Z][a-z]{4,6}\d{5}$/);assert.ok(n.endsWith(r.suffix));assert.ok(n.length>=10&&n.length<=12);assert.notEqual(n.length,previous);previous=n.length;lengths.add(n.length);const p=n.slice(0,-5).toLowerCase();assert.ok(!all.has(p));all.add(p);}}
+ for(const r of rows){assert.equal(r.candidates.length,10);let previous=null;for(const n of r.candidates){assert.match(n,/^[A-Z][a-z0-9]+$/);assert.ok(n.replace(/\D/g,'')===r.suffix);assert.ok(n.length>=10&&n.length<=12);assert.notEqual(n.length,previous);previous=n.length;lengths.add(n.length);const p=n.replace(/\d/g,'').toLowerCase();assert.ok(!all.has(p));all.add(p);}}
  assert.deepEqual([...lengths].sort(),[10,11,12]);
- const edge=buildRenameRows([{id:1,auth_username:'u000000001'},{id:2,auth_username:'u0000000001'}]);assert.ok(edge[0].candidates.every(n=>n.length===12&&n.endsWith('000000001')));assert.equal(edge[1].status,'skipped');
- const custom=buildRenameRows([{id:1,auth_username:'u00718'}],{prefixes:'Longprefix Short',attempts:1});assert.deepEqual(custom[0].candidates,['Short00718']);
+ const edge=buildRenameRows([{id:1,auth_username:'u000000001'},{id:2,auth_username:'u0000000001'}]);assert.ok(edge[0].candidates.every(n=>n.length===12&&n.replace(/\D/g,'')==='000000001'));assert.equal(edge[1].status,'skipped');
+ const custom=buildRenameRows([{id:1,auth_username:'u00718'}],{prefixes:'Longprefix Short',nameLayout:'suffix',attempts:1});assert.deepEqual(custom[0].candidates,['Short00718']);
 });
 test('old paused batch refreshes untouched and failed automatic candidates but preserves success',async()=>{
  const h=harness({creds:[{id:1,auth_username:'u00718'},{id:2,auth_username:'u00719'},{id:3,auth_username:'u00720'}]});await start(h);await h.worker.tick();await h.worker.stop();
  const q=h.values[RENAME_KEY],success=structuredClone(q.rows[0]);delete q.nameGeneratorVersion;
  q.rows[1].candidates=['Oldlongword00719'];q.rows[1].attempt=1;q.rows[1].status='failed';q.rows[2].candidates=['Otherlongone00720'];
- await h.worker.resume();const next=await h.worker.status();assert.deepEqual(next.rows[0],success);assert.equal(next.nameGeneratorVersion,56);for(const r of next.rows.slice(1)){assert.equal(r.attempt,0);assert.equal(r.status,'queued');assert.ok(r.candidates.every(n=>n.length<=12&&!n.startsWith('Oldlong')&&!n.startsWith('Otherlong')));}
+ await h.worker.resume();const next=await h.worker.status();assert.deepEqual(next.rows[0],success);assert.equal(next.nameGeneratorVersion,57);for(const r of next.rows.slice(1)){assert.equal(r.attempt,0);assert.equal(r.status,'queued');assert.ok(r.candidates.every(n=>n.length<=12&&!n.startsWith('Oldlong')&&!n.startsWith('Otherlong')));}
  assert.equal(h.calls.length,1);
 });
 test('old running batch pauses on recovery; pending request is never regenerated or replayed',async()=>{
@@ -115,4 +115,25 @@ test('old running batch pauses on recovery; pending request is never regenerated
 });
 test('old preview requires regeneration before writes',async()=>{
  const h=harness(),d=await h.worker.preview(args);delete h.values.pokefleet_trainer_rename_draft_v1.nameGeneratorVersion;await assert.rejects(h.worker.start({draftId:d.id}),/重新预览/);assert.equal(h.calls.length,0);
+});
+
+test('interleaved feature names retain digits in order, split five-digit runs, and preserve letter identity',()=>{
+ const rows=buildRenameRows(Array.from({length:300},(_,i)=>({id:i+1,auth_username:'yaJW'+String(i).padStart(5,'0'),label:'000shadowk'+i})),{attempts:10});
+ const letters=[];for(const r of rows)for(const n of r.candidates){assert.equal(n.replace(/\D/g,''),r.suffix);assert.ok(!/\d{3}/.test(n));assert.ok(n.length>=10&&n.length<=12);const key=n.replace(/\d/g,'').toLowerCase();assert.ok([...key].filter(c=>'shadowk'.includes(c)).length>=2);letters.push(key);}
+ assert.equal(new Set(letters).size,letters.length);
+ const customized=buildRenameRows([{id:1,auth_username:'u00718',label:'other'}],{featureSource:'shadowk',attempts:20});assert.ok(customized[0].candidates.every(n=>[...n.toLowerCase()].filter(c=>'shadowk'.includes(c)).length>=2));
+});
+test('user-confirmed manual rename is excluded with mapping, exact CID and login binding',async()=>{
+ const creds=[{id:24902,auth_username:'yaJW42600',label:'000shadowk42600'},{id:24903,auth_username:'yaJW42601'}],h=harness({creds});
+ const d=await h.worker.preview(args),r=d.rows.find(r=>r.cid===24902);assert.equal(r.status,'skipped');assert.deepEqual(r.candidates,[]);assert.equal(r.beforeName,'000shadow42600');assert.equal(r.currentName,'M4a2c600');assert.match(r.message,/用户已确认/);assert.equal(h.values.pokefleet_trainer_rename_history_v1['24902'].source,'user-confirmed');
+ await h.worker.start({draftId:d.id});await h.worker.tick();assert.deepEqual(h.calls.map(c=>c.cid),[24903]);await h.worker.stop();
+ creds[0].auth_username='different42600';const again=await h.worker.preview(args);assert.equal(again.rows.find(r=>r.cid===24902).status,'queued');
+});
+test('manual exclusion migrates failed old row; never blocks remaining accounts or replays pending write',async()=>{
+ const creds=[{id:24902,auth_username:'yaJW42600'},{id:24903,auth_username:'yaJW42601'}],h=harness({creds});await start(h);await h.worker.stop();const q=h.values[RENAME_KEY];delete q.nameGeneratorVersion;q.rows[0].status='failed';q.rows[0].renameEvidence=null;q.rows[0].candidates=['Old42600'];
+ await h.worker.resume();assert.equal((await h.worker.status()).rows[0].status,'skipped');await h.worker.tick();assert.deepEqual(h.calls.map(c=>c.cid),[24903]);await h.worker.stop();
+});
+test('pending request on manually confirmed account is retained for reconciliation',async()=>{
+ const h=harness({creds:[{id:24902,auth_username:'yaJW42600'},{id:24903,auth_username:'yaJW42601'}]});await start(h);const q=h.values[RENAME_KEY];q.pending={cid:24902,candidate:'Old42600',before:'000shadow42600',at:Date.now()};q.rows[0].status='checking';delete q.nameGeneratorVersion;
+ await h.worker.recover();const next=await h.worker.status();assert.equal(next.state,'review');assert.equal(next.pending.candidate,'Old42600');assert.equal(next.rows[0].status,'checking');await assert.rejects(h.worker.resume(),/核对/);assert.equal(h.calls.length,0);
 });

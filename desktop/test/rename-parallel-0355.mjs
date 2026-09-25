@@ -10,7 +10,7 @@ try{
  await page.reload();await page.waitForFunction(()=>document.querySelector('#view-main')?.hidden===false);
  await page.locator('.desktop-navigation [data-open="rename"]').click();await page.waitForURL('**/rename/index.html');
  await page.waitForFunction(()=>document.querySelector('#selection-info')?.textContent.includes('完整列表'));
- assert.equal(await page.locator('#skip-renamed').count(),0);assert.equal(await page.locator('#original-prefixes').count(),0);assert.match(await page.locator('#rename-policy').innerText(),/成功的不再改/);
+ assert.equal(await page.locator('#name-layout').inputValue(),'interleaved');assert.equal(await page.locator('#letter-style').inputValue(),'feature');assert.match(await page.locator('#manual-rename-note').innerText(),/M4a2c600/);await page.locator('#feature-source').fill('shadowk');assert.equal(await page.locator('#skip-renamed').count(),0);assert.equal(await page.locator('#original-prefixes').count(),0);assert.match(await page.locator('#rename-policy').innerText(),/成功的不再改/);
  await page.evaluate(()=>chrome.storage.local.set({pokefleet_trainer_rename_history_v1:{'1':{username:'game-qa-0',currentName:'OldTrainer1',source:'name-rule'}}}));
  await page.locator('#to').fill('2');await page.locator('#rename-concurrency').selectOption('2');await page.locator('#preview').click();await page.locator('#preview-box').waitFor({state:'visible'});assert.match(await page.locator('#preview-summary').innerText(),/2 个可执行/);await page.locator('#start').click();
  await page.waitForFunction(()=>{const t=document.querySelector('#progress').textContent;return t.includes('已结束')&&t.includes('成功 1')&&t.includes('失败 1');},{},{timeout:30000});
