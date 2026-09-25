@@ -1,16 +1,16 @@
 {
-  "desktop": "0.3.51",
-  "core": "1.13.49",
-  "baseline": "Desktop 0.3.50 / 74f44879fa20ff4d836147f7e572e25adbffedf7",
+  "desktop": "0.3.52",
+  "core": "1.13.50",
+  "baseline": "Desktop 0.3.51 / ad98ba4def52c9ba45c7483cc41dc42ac2a05e9e",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
     "macOS Apple Silicon DMG"
   ],
   "tests": {
-    "focused_cases": 47,
+    "focused_cases": 51,
     "core_regression": "65 files passed",
-    "electron_ui": "real wheel scrolling, 3430-account result paging, before/after CSV, pause/resume, training row/log scroll anchoring, expanded detail and search focus",
+    "electron_ui": "default protection, live changed-name skip, persisted protection, explicit override, successful rename and new batch after reload",
     "native_installation": "not performed",
     "real_account_renaming": "not performed"
   },
@@ -28,8 +28,8 @@
   },
   "packaging": {
     "source_core_files_verified": 223,
-    "asar_sha256": "ef1ba2b71f720632877a231d48a92c7243baeebc14f3fd67ca5e64fa8ea1532c",
-    "asar_header_sha256": "5d2d34c601995fc62be8d0494539c09b8726391393aa101c52afc402b981036c",
+    "asar_sha256": "070ea7f4bd4796c4d803d7d1ae06552be7ee5e8d1e73c3f9a19da8c710c79612",
+    "asar_header_sha256": "d4054bbfcabbf6d5121c003b79ea887d0cd1c22c657a9f03c0cb5d99c49f6172",
     "mac_bundle_entries_verified": 279
   }
 }

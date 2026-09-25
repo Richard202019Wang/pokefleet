@@ -16,7 +16,7 @@ function reportError(error,{scroll=true}={}){const message=error?.message||Strin
 window.addEventListener('error',e=>reportError(e.error||e.message));
 window.addEventListener('unhandledrejection',e=>reportError(e.reason));
 function settings(){return {mode:$('pool').value,from:Number($('from').value),to:Number($('to').value),order:$('order').value,text:$('names').value,field:'auto',skipMissing:$('skip').checked,selectedIds};}
-function options(){return {attempts:Number($('attempts').value),prefixes:$('prefix-mode').value==='custom'?$('prefixes').value:''};}
+function options(){return {skipRenamed:$('skip-renamed').checked,attempts:Number($('attempts').value),prefixes:$('prefix-mode').value==='custom'?$('prefixes').value:''};}
 function invalidate(){draft=null;$('preview-box').hidden=true;renderSelection();}
 function renderSelection(){
  $('names-box').hidden=$('pool').value!=='names';$('prefix-box').hidden=$('prefix-mode').value!=='custom';
@@ -53,13 +53,13 @@ function renderResultsContent(){
  $('result-prev').disabled=resultPage===0;$('result-next').disabled=(resultPage+1)*100>=rows.length;
  const visible=rows.slice(resultPage*100,(resultPage+1)*100),signature=JSON.stringify(visible);
  if(signature!==lastRows){lastRows=signature;const fragment=document.createDocumentFragment();
-  for(const r of visible){const tr=node('tr');tr.dataset.viewKey='rename-'+r.cid;for(const v of [r.cid+(r.label?' · '+r.label:''),r.username,r.beforeName||(r.status==='success'?'旧版本未记录':'尚未读取'),r.status==='success'?r.currentName:'尚未确认',labels[r.status]||r.status,r.message])tr.append(node('td',v));fragment.append(tr);}$('result-rows').replaceChildren(fragment);
+  for(const r of visible){const tr=node('tr');tr.dataset.viewKey='rename-'+r.cid;for(const v of [r.cid+(r.label?' · '+r.label:''),r.username,r.beforeName||(r.status==='success'?'旧版本未记录':'尚未读取'),r.status==='success'||r.previouslyRenamed?r.currentName:'尚未确认',labels[r.status]||r.status,r.message])tr.append(node('td',v));fragment.append(tr);}$('result-rows').replaceChildren(fragment);
  }
  const eventsKey=JSON.stringify(q.events);if(eventsKey!==lastEvents){lastEvents=eventsKey;$('events').replaceChildren(...q.events.map(e=>{const p=node('p',`${new Date(e.at).toLocaleTimeString()} · CID ${e.cid} · ${e.message}`);p.dataset.viewKey='rename-event-'+e.at+'-'+e.cid+'-'+e.message;return p;}));}
 
 }
 async function refreshStatus(){current=await send('renameStatus',{},15000);renderResults();}
-for(const id of ['pool','from','to','order','names','skip','attempts','prefix-mode','prefixes'])$(id).addEventListener('input',invalidate);
+for(const id of ['pool','from','to','order','names','skip','attempts','prefix-mode','prefixes','skip-renamed'])$(id).addEventListener('input',invalidate);
 $('refresh').onclick=()=>action(async()=>{invalidate();await refreshAccounts();});
 $('reuse').onclick=()=>{if(!data)return;const s=rotationSelectionFromSaved(data.saved);for(const [id,key]of [['pool','mode'],['from','from'],['to','to'],['names','text'],['order','order']])$(id).value=s[key];$('skip').checked=s.skipMissing;selectedIds=s.selectedIds;invalidate();};
 $('search').oninput=()=>{$('hits').replaceChildren();if(!data)return;for(const c of lookupRotationAccounts(data.credentials,$('search').value).slice(0,30)){const line=node('div',`#${c.ordinal} · CID ${c.id} · ${c.label||c.auth_username} `);for(const [label,which] of [['设为起始','from'],['设为结束','to'],['只选此号','both']]){const b=node('button',label);b.onclick=()=>{$('pool').value='range';if(which==='both')$('from').value=$('to').value=c.ordinal;else $(which).value=c.ordinal;invalidate();};line.append(b);}$('hits').append(line);}};
@@ -73,6 +73,6 @@ $('filter').onchange=$('result-search').oninput=()=>{resultPage=0;renderResults(
 $('result-prev').onclick=()=>{resultPage=Math.max(0,resultPage-1);renderResults();};$('result-next').onclick=()=>{resultPage++;renderResults();};
 const csv=v=>'"'+String(v??'').replace(/^[=+@-]/,"'$&").replaceAll('"','""')+'"';
 $('export').onclick=()=>action(async()=>{const r=await send('exportProfileCsv');await downloadText(r.filename,r.content,'text/csv;charset=utf-8');});
-$('report').onclick=()=>action(async()=>{if(!current)return;const rows=[['CID','LPM 标签','登录账号','改名前','改名后','结果','原因'],...current.rows.map(r=>[r.cid,r.label||'',r.username,r.beforeName||(r.status==='success'?'旧版本未记录':''),r.status==='success'?r.currentName:'',labels[r.status],r.message])];await downloadText('pokefleet-rename-results.csv','\uFEFF'+rows.map(r=>r.map(csv).join(',')).join('\r\n'),'text/csv;charset=utf-8');});
+$('report').onclick=()=>action(async()=>{if(!current)return;const rows=[['CID','LPM 标签','登录账号','改名前','改名后 / 保留名字','结果','原因'],...current.rows.map(r=>[r.cid,r.label||'',r.username,r.beforeName||(r.status==='success'?'旧版本未记录':''),r.status==='success'||r.previouslyRenamed?r.currentName:'',labels[r.status],r.message])];await downloadText('pokefleet-rename-results.csv','\uFEFF'+rows.map(r=>r.map(csv).join(',')).join('\r\n'),'text/csv;charset=utf-8');});
 await action(async()=>{await refreshAccounts();await refreshStatus();},'正在读取账号与改名状态');
 let polling=false;setInterval(async()=>{if(working||polling)return;polling=true;try{await refreshStatus();}catch(e){reportError(e,{scroll:false});}finally{polling=false;}},2500);
