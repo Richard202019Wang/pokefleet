@@ -571,8 +571,8 @@ function serializeReplacement(fn) {
 }
 async function replacementState() {
   await loadPresets(); // finish legacy migration before reading storage
-  const raw = await chrome.storage.local.get([PRESETS_KEY, PRESET_PAGES_KEY, ROLE_KEY, REPLACE_BACKUP_KEY]);
-  return { current:clone(raw[PRESETS_KEY] ?? {}), pages:clone(raw[PRESET_PAGES_KEY] ?? {}), roles:clone(raw[ROLE_KEY] ?? {}), backup:raw[REPLACE_BACKUP_KEY] };
+  const raw = await chrome.storage.local.get([PRESETS_KEY, PRESET_PAGES_KEY, ROLE_KEY, REPLACE_BACKUP_KEY, ASSIGN_KEY]);
+  return { assignments:clone(raw[ASSIGN_KEY] ?? {}), current:clone(raw[PRESETS_KEY] ?? {}), pages:clone(raw[PRESET_PAGES_KEY] ?? {}), roles:clone(raw[ROLE_KEY] ?? {}), backup:raw[REPLACE_BACKUP_KEY] };
 }
 function replacementEntries(state) {
   const out=[];
@@ -626,6 +626,7 @@ export function applyPresetReplacement({preview,patch}) {
 export function undoPresetReplacement() {
   return serializeReplacement(async()=>{
     const state=await replacementState(),backup=state.backup;
+    if (backup?.version === 2) return undoGroupedReplacement(state);
     if(!backup?.entries?.length) throw Error('没有可撤销的批量替换');
     const all=new Map(replacementEntries(state).map(e=>[e.key,e]));
     for(const row of backup.entries) {
@@ -638,4 +639,90 @@ export function undoPresetReplacement() {
     await chrome.storage.local.set({[PRESETS_KEY]:state.current,[PRESET_PAGES_KEY]:state.pages,[ROLE_KEY]:state.roles,[REPLACE_BACKUP_KEY]:null});
     presetCache=state.current;return {restored:backup.entries.length};
   });
+}
+
+function replacementGroups(state) {
+  const groups=[];
+  if(Object.keys(state.current).length) groups.push({key:'current',scope:'current',id:'',name:'当前预设库',record:{name:'当前预设库',presets:state.current,assignments:state.assignments}});
+  for(const [id,record] of Object.entries(state.pages)) groups.push({key:`page:${id}`,scope:'page',id,name:record.name||id,record});
+  for(const [id,record] of Object.entries(state.roles)) groups.push({key:`role:${id}`,scope:'role',id,name:record.name||id,record});
+  return groups;
+}
+export async function listPresetReplacementGroups() {
+  const state=await replacementState();
+  return {groups:replacementGroups(state).map(({record,...g})=>({...g,tasks:[...new Set(g.scope==='role'?Object.keys(record.bundleConfigs||{}):Object.values(record.presets||{}).map(p=>p.taskType))]})),canUndo:!!state.backup};
+}
+async function groupedReplacementPlan(state, options) {
+  const {editPresetGroup,suggestPresetName,uniquePresetName}=await import('./preset_replace_plan.js');
+  const {groupKeys,taskTypes,patch,mode,names={},location='',oldPlace=''}=options||{};
+  if(!Array.isArray(groupKeys)||!groupKeys.length) throw Error('请先选择要处理的预设方案');
+  if(!Array.isArray(taskTypes)||!taskTypes.length||taskTypes.some(t=>!TASK_TYPES.includes(t))) throw Error('请选择对应任务');
+  if(!['replace','copy'].includes(mode)) throw Error('请选择替换原预设或另存为新方案');
+  const all=replacementGroups(state),lookup=new Map(all.map(g=>[g.key,g]));
+  const used={page:new Set(Object.values(state.pages).map(p=>String(p.name).toLocaleLowerCase())),role:new Set(Object.values(state.roles).map(p=>String(p.name).toLocaleLowerCase()))};
+  const rows=[];
+  for(const key of [...new Set(groupKeys)]) {
+    const g=lookup.get(key);if(!g)throw Error('选择的预设已删除，请重新载入');
+    const {after,tasks,missing}=editPresetGroup(g.record,g.scope,[...new Set(taskTypes)],patch);
+    let name=names[key] == null ? suggestPresetName(g.name,location,oldPlace,mode==='copy') : String(names[key]).trim();
+    if(mode==='replace' && g.scope==='current') name=g.name;
+    if(!name||name.length>80)throw Error('新方案名称需为 1–80 个字符');
+    if(mode==='copy') {
+      const set=used[g.scope==='role'?'role':'page'];
+      if(names[key]!=null && set.has(name.toLocaleLowerCase()))throw Error(`名称「${name}」已存在，请修改名称`);
+      name=uniquePresetName(name,set);
+    } else if(name!==g.name) {
+      const siblings=all.filter(x=>x.scope===g.scope&&x.key!==key);
+      if(siblings.some(x=>x.name.toLocaleLowerCase()===name.toLocaleLowerCase()) || rows.some(x=>x.scope===g.scope&&x.name.toLocaleLowerCase()===name.toLocaleLowerCase())) throw Error(`名称「${name}」已存在，请修改名称`);
+    }
+    after.name=name;
+    const changedFields=tasks.reduce((n,t)=>n+t.changes.length,0);
+    // A missing selected task never produces or renames an unrelated plan.
+    const actionable=tasks.length>0&&(mode==='copy'||changedFields>0||name!==g.name);
+    rows.push({key,scope:g.scope,id:g.id,oldName:g.name,name,before:clone(g.record),after,tasks,missing,changedFields,actionable});
+  }
+  const newPages=mode==='copy'?rows.filter(r=>r.actionable&&r.scope!=='role').length:0;
+  if(Object.keys(state.pages).length+newPages>MAX_PRESET_PAGES) throw Error(`另存后超过 ${MAX_PRESET_PAGES} 个预设配置页，请减少选择或清理旧配置页`);
+  return {mode,rows};
+}
+export async function previewGroupedPresetReplacement(options) {
+  return groupedReplacementPlan(await replacementState(),options);
+}
+export function applyGroupedPresetReplacement({options,preview}) {
+  return serializeReplacement(async()=>{
+    const state=await replacementState(),plan=await groupedReplacementPlan(state,options);
+    if(!preview || JSON.stringify(preview)!==JSON.stringify(plan)) throw Error('预设或输入在预览后发生变化；未保存任何修改，请重新预览');
+    const saved=[],now=Date.now();
+    for(const row of plan.rows) {
+      if(!row.actionable)continue;
+      const after=clone(row.after);after.updatedAt=now;
+      const scope=plan.mode==='copy'&&row.scope==='current'?'page':row.scope;
+      const id=plan.mode==='copy'?(scope==='role'?crypto.randomUUID():newPageId()):row.id;
+      if(scope!=='current')after.id=id;
+      if(plan.mode==='copy' && (scope==='role'?state.roles[id]:state.pages[id]))throw Error('生成的方案标识冲突，请重试');
+      saved.push({scope,id,before:plan.mode==='copy'?null:clone(row.before),after:clone(after)});
+      if(scope==='current')state.current=after.presets;
+      else if(scope==='role')state.roles[id]=after;else state.pages[id]=after;
+    }
+    if(!saved.length)return {changed:0,created:0,skipped:plan.rows.length};
+    await chrome.storage.local.set({[PRESETS_KEY]:state.current,[PRESET_PAGES_KEY]:state.pages,[ROLE_KEY]:state.roles,[REPLACE_BACKUP_KEY]:{version:2,at:now,entries:saved}});
+    presetCache=state.current;
+    return {changed:plan.mode==='replace'?saved.length:0,created:plan.mode==='copy'?saved.length:0,skipped:plan.rows.length-saved.length,names:plan.rows.filter(r=>r.actionable).map(r=>r.name)};
+  });
+}
+async function undoGroupedReplacement(state) {
+  const entries=state.backup.entries;
+  for(const row of entries) {
+    const current=row.scope==='current'?{name:'当前预设库',presets:state.current,assignments:state.assignments,updatedAt:row.after.updatedAt}:row.scope==='role'?state.roles[row.id]:state.pages[row.id];
+    if(JSON.stringify(current)!==JSON.stringify(row.after))throw Error('保存后有方案被修改或删除，不能覆盖新修改；未撤销任何条目');
+  }
+  for(const row of entries) {
+    if(row.scope==='current')state.current=clone(row.before.presets);
+    else {
+      const map=row.scope==='role'?state.roles:state.pages;
+      if(row.before===null)delete map[row.id];else map[row.id]=clone(row.before);
+    }
+  }
+  await chrome.storage.local.set({[PRESETS_KEY]:state.current,[PRESET_PAGES_KEY]:state.pages,[ROLE_KEY]:state.roles,[REPLACE_BACKUP_KEY]:null});
+  presetCache=state.current;return {restored:entries.length};
 }

@@ -1,12 +1,12 @@
-# PokeFleet Desktop 0.3.58
+# PokeFleet Desktop 0.3.59
 
-预设跨配置页批量快速替换目标及坐标，预览差异、保存及撤销；保留闪光/IV条件和此前改名、并发、培养功能。详见 [更新说明](RELEASE-NOTES-0.3.58.md)。
+批量修改改为先选整套预设，再选对应任务；支持替换原预设或另存完整新方案，并按地点简称批量命名，例如互动 日本 → 互动 ny。详见 [更新说明](RELEASE-NOTES-0.3.59.md)。
 
 # PokeFleet Desktop
 
 A local desktop application for LPM account rotation and Pokémon inventory management, with this release packaged for macOS Apple Silicon and Windows x64. Built with Electron, with a shared business core in `extension/`.
 
-**Current source version: Desktop 0.3.58 / Core 1.13.56.** See [0.3.57 release notes](RELEASE-NOTES-0.3.57.md) for interleaved account digits and recognizable randomized letter fragments; existing selectable cross-account concurrency is retained. Prior disconnect, reservation and search improvements are retained.
+**Current source version: Desktop 0.3.59 / Core 1.13.57.** See [0.3.57 release notes](RELEASE-NOTES-0.3.57.md) for interleaved account digits and recognizable randomized letter fragments; existing selectable cross-account concurrency is retained. Prior disconnect, reservation and search improvements are retained.
 
 ## Features
 

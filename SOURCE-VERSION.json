@@ -1,16 +1,15 @@
 {
-  "desktop": "0.3.58",
-  "core": "1.13.56",
-  "baseline": "Desktop 0.3.57 / a72a9cad4e47b2a399e5b7ba0cbed9cd94748ba8",
+  "desktop": "0.3.59",
+  "core": "1.13.57",
+  "baseline": "Desktop 0.3.58 / 37d934a4380c2730100c5546059cda3b518ca3f5",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
     "macOS Apple Silicon DMG"
   ],
   "tests": {
-    "focused_cases": 22,
-    "core_regression": "67 files passed",
-    "electron_ui": "cross-page preset replacement, coordinates, save, undo, validation, light/dark modal",
+    "focused_cases": 32,
+    "electron_ui": "preset-first wizard, separate tasks, copy/overwrite, location names, originals and unselected tasks preserved, undo, dark/light",
     "native_installation": "not performed",
     "real_account_operations": "not performed"
   },
@@ -27,9 +26,9 @@
     "reviewed_image_pairs": 146
   },
   "packaging": {
-    "source_core_files_verified": 228,
-    "asar_sha256": "c0697842bcff28a60e6ceb310800c755530faf24fe0c01ca8f854b22a5b241af",
-    "asar_header_sha256": "9dc3dd866a1bd03b5f5de1346529e1401165ab5c65f3e81145286ff85872de17",
+    "source_core_files_verified": 229,
+    "asar_sha256": "64f9691ca88cd5b92c2f240fcc2b9fb47008dbe3300139352559ce3b97b639ab",
+    "asar_header_sha256": "f67b72649b8efc3ad1cdb2c70cdbfe3cfc05bdc20705dd32514a40cbb5824db7",
     "mac_bundle_entries_verified": 279,
     "windows_installer_payload_files_verified": 72
   }

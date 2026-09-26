@@ -1362,3 +1362,10 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
 #preset-replace-dialog .btn { background:var(--panel2,var(--card,#f0f3f8)); color:var(--text,var(--fg,#182033)); border:1px solid var(--line,var(--border,#869bb4)); }
 #preset-replace-dialog .btn.primary { background:#2964be; border-color:#2964be; color:#fff; }
 #preset-replace-dialog .btn:disabled { opacity:.45; cursor:not-allowed; }
+#preset-replace-dialog [data-step][hidden],#preset-replace-dialog footer button[hidden] { display:none !important; }
+#preset-replace-dialog .replace-steps { display:flex; gap:8px; flex-wrap:wrap; padding:0 18px 12px; flex-shrink:0; }
+#preset-replace-dialog .replace-steps span { padding:5px 9px; border-radius:6px; color:var(--muted); }
+#preset-replace-dialog .replace-steps [data-current] { color:var(--text,var(--fg)); background:var(--panel2,var(--card)); font-weight:600; }
+#replace-groups label,#replace-tasks label { display:flex; gap:8px; align-items:center; padding:10px 0; }
+#replace-names label { display:grid; grid-template-columns:minmax(100px,1fr) minmax(150px,2fr); gap:12px; align-items:center; margin:8px 0; }
+#preset-replace-dialog fieldset>label { display:block; margin:8px 0; }

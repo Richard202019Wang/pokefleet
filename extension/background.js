@@ -2281,6 +2281,13 @@ const handlers = {
 
   // ——— 预设库 / bundle（§3） ———
 
+  async listPresetReplacementGroups() { return presets.listPresetReplacementGroups(); },
+  async previewGroupedPresetReplacement(args) { return presets.previewGroupedPresetReplacement(args); },
+  async applyGroupedPresetReplacement(args) {
+    const r = await presets.applyGroupedPresetReplacement(args);
+    await log('info', `预设批量保存：替换 ${r.changed} 个，另存 ${r.created} 个，未处理 ${r.skipped} 个`);
+    return r;
+  },
   async listPresetReplacementEntries() { return presets.listPresetReplacementEntries(); },
   async previewPresetReplacement(args) { return presets.previewPresetReplacement(args); },
   async applyPresetReplacement(args) {
