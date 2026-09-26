@@ -1,18 +1,18 @@
 {
-  "desktop": "0.3.57",
-  "core": "1.13.55",
-  "baseline": "Desktop 0.3.56 / 9e589d393d88df0eb313c59ad4cfb0698db9224e",
+  "desktop": "0.3.58",
+  "core": "1.13.56",
+  "baseline": "Desktop 0.3.57 / a72a9cad4e47b2a399e5b7ba0cbed9cd94748ba8",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
     "macOS Apple Silicon DMG"
   ],
   "tests": {
-    "focused_cases": 54,
-    "core_regression": "66 files passed; final added manual-exclusion parallel case also passed",
-    "electron_ui": "interleaved/feature defaults, feature-source field, manual exclusion notice, parallel rename, success protection, failure retry, diagnostics, saved training concurrency",
+    "focused_cases": 22,
+    "core_regression": "67 files passed",
+    "electron_ui": "cross-page preset replacement, coordinates, save, undo, validation, light/dark modal",
     "native_installation": "not performed",
-    "real_account_renaming": "not performed"
+    "real_account_operations": "not performed"
   },
   "signing": {
     "mac": "Ad-hoc; not Apple notarized",
@@ -27,10 +27,10 @@
     "reviewed_image_pairs": 146
   },
   "packaging": {
-    "source_core_files_verified": 226,
-    "asar_sha256": "c0688db307e19221afc27235698ca5b17ac7f936f5979338e437225f03d80c5f",
-    "asar_header_sha256": "1b48f7beb1c47d3bc6a931136fc13c1c9c132dad19d22592dc2dabfe232d73d4",
+    "source_core_files_verified": 228,
+    "asar_sha256": "c0697842bcff28a60e6ceb310800c755530faf24fe0c01ca8f854b22a5b241af",
+    "asar_header_sha256": "9dc3dd866a1bd03b5f5de1346529e1401165ab5c65f3e81145286ff85872de17",
     "mac_bundle_entries_verified": 279,
-    "windows_installer_payload_files_verified": 75
+    "windows_installer_payload_files_verified": 72
   }
 }

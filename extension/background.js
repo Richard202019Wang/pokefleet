@@ -2281,6 +2281,18 @@ const handlers = {
 
   // ——— 预设库 / bundle（§3） ———
 
+  async listPresetReplacementEntries() { return presets.listPresetReplacementEntries(); },
+  async previewPresetReplacement(args) { return presets.previewPresetReplacement(args); },
+  async applyPresetReplacement(args) {
+    const r = await presets.applyPresetReplacement(args);
+    await log('info', `预设批量替换：已修改 ${r.changed} 项，无需修改 ${r.unchanged} 项`);
+    return r;
+  },
+  async undoPresetReplacement() {
+    const r = await presets.undoPresetReplacement();
+    await log('info', `已撤销预设批量替换：恢复 ${r.restored} 项`);
+    return r;
+  },
   async listPresets() {
     return presets.listPresets();
   },
@@ -2440,6 +2452,14 @@ const LONG_COMMANDS = new Set([
   'inventoryCleanupStart', 'inventoryCleanupStop',
 ]);
 
+// Serialize preset storage commands so concurrent editors cannot overwrite a batch.
+let presetCommandQueue = Promise.resolve();
+function invokeCommand(cmd, msg) {
+  if (!/Preset|^importBundle$|^listAssignments$/.test(cmd)) return handlers[cmd](msg);
+  const next = presetCommandQueue.then(() => handlers[cmd](msg));
+  presetCommandQueue = next.catch(() => {});
+  return next;
+}
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   // F18：只认自有 handler，杜绝 cmd:'toString' 之类取到原型方法。
   const cmd = msg?.cmd;
@@ -2451,7 +2471,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
   if (msg.groupId && msg.groupId !== 'default' && ['saveSchedule','toggleSchedule'].includes(cmd)) { sendResponse({ ok: false, error: '预约属于默认组，请切换默认组管理；本组使用独立启动和停止' }); return false; }
   const stop = LONG_COMMANDS.has(cmd) ? keepAlive() : null;
-  Promise.resolve().then(async()=>{if(await disconnectAll.isHeld() && /^(start|resume|batch|dispatch|restart|rename(Start|Resume)|training(Start|Queue|Resume)|inventoryCandy(Use|CapacityStart)|inventoryCleanupStart)/.test(cmd))throw Error('全部断开保护中，请先到账号页解除断开保护');return handlers[cmd](msg);})
+  Promise.resolve().then(async()=>{if(await disconnectAll.isHeld() && /^(start|resume|batch|dispatch|restart|rename(Start|Resume)|training(Start|Queue|Resume)|inventoryCandy(Use|CapacityStart)|inventoryCleanupStart)/.test(cmd))throw Error('全部断开保护中，请先到账号页解除断开保护');return invokeCommand(cmd,msg);})
     .then((data) => { stop?.(); sendResponse({ ok: true, data }); })
     .catch((err) => { stop?.(); sendResponse({ ok: false, error: String(err?.message ?? err) }); });
 

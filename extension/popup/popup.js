@@ -1,3 +1,4 @@
+import { installPresetReplacement } from './preset_replace.js';
 import {smartCandyControls} from '../inventory/smart-candy-controls.js';
 import {installPlanDiagnostics} from './plan_diagnostics_ui.js';
 import {installBulkTimes} from './bulk_times.js';
@@ -2210,6 +2211,7 @@ async function clearSelectedAssignments() {
 }
 
 function bindPresets() {
+  installPresetReplacement({send,refresh:hydratePresets,taskLabel});
   bindPresetPages();
   bindBundle();
   $('btn-preset-new').addEventListener('click', () => openPresetEditor(null));

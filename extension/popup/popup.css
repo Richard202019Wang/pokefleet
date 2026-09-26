@@ -1343,3 +1343,22 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
 .raid-count-controls h3{margin:0 0 12px;font-size:15px}.raid-count-controls p{line-height:1.6}
 #fleet-checkpoint{border:1px solid #88ace4;border-radius:14px;padding:18px;margin:0 0 18px;background:rgba(70,130,220,.07)}
 #fleet-checkpoint h3{margin:0 0 10px}#fleet-checkpoint p{line-height:1.6;overflow-wrap:anywhere}#fleet-checkpoint .dp-row{gap:10px;flex-wrap:wrap}
+
+/* Native modal keeps focus inside while content and footer remain independently scrollable. */
+#preset-replace-dialog { margin:auto; width:min(960px,94vw); max-width:94vw; max-height:90vh; padding:0; border:1px solid #869bb455; border-radius:14px; background:var(--panel,var(--card,#fff)); color:var(--text,var(--fg,#182033)); }
+#preset-replace-dialog::backdrop { background:#17223599; }
+#preset-replace-dialog[open] { display:flex; flex-direction:column; }
+#preset-replace-dialog header,#preset-replace-dialog footer { display:flex; align-items:center; gap:10px; padding:14px 18px; flex-shrink:0; flex-wrap:wrap; }
+#preset-replace-dialog header h2 { flex:1; margin:0; }
+#preset-replace-dialog .replace-body { overflow:auto; padding:0 18px 16px; min-height:0; }
+#preset-replace-dialog .replace-entries { max-height:240px; overflow:auto; padding:12px; border:1px solid #869bb455; border-radius:8px; }
+#preset-replace-dialog .replace-entries strong,#preset-replace-dialog .replace-entries label { display:flex; align-items:center; gap:8px; padding:6px 0; }
+#preset-replace-dialog input[type=checkbox] { width:auto; flex-shrink:0; }
+#preset-replace-dialog fieldset { margin:14px 0; padding:12px; border:1px solid #869bb455; border-radius:8px; }
+#preset-replace-dialog textarea { width:100%; box-sizing:border-box; min-height:110px; }
+#replace-status { flex:1 1 250px; overflow-wrap:anywhere; }
+#replace-preview details { padding:8px 0; border-bottom:1px solid #869bb455; overflow-wrap:anywhere; }
+#replace-preview p { font-family:monospace; font-size:12px; }
+#preset-replace-dialog .btn { background:var(--panel2,var(--card,#f0f3f8)); color:var(--text,var(--fg,#182033)); border:1px solid var(--line,var(--border,#869bb4)); }
+#preset-replace-dialog .btn.primary { background:#2964be; border-color:#2964be; color:#fff; }
+#preset-replace-dialog .btn:disabled { opacity:.45; cursor:not-allowed; }

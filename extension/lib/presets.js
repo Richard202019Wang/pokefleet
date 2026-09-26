@@ -560,3 +560,82 @@ export async function assignPreset(credentialId, taskType, presetId) {
   await persistAssignments();
   return { ok: true };
 }
+
+// Bulk edits share the preset cache and persist saved pages and shared roles too.
+// Selection identity includes the page, since snapshots reuse preset IDs.
+const REPLACE_BACKUP_KEY = 'pokefleet_preset_replace_backup_v1';
+const ROLE_KEY = 'pokefleet_role_presets_v1';
+let replacementSerial = Promise.resolve();
+function serializeReplacement(fn) {
+  const next = replacementSerial.then(fn); replacementSerial = next.catch(() => {}); return next;
+}
+async function replacementState() {
+  await loadPresets(); // finish legacy migration before reading storage
+  const raw = await chrome.storage.local.get([PRESETS_KEY, PRESET_PAGES_KEY, ROLE_KEY, REPLACE_BACKUP_KEY]);
+  return { current:clone(raw[PRESETS_KEY] ?? {}), pages:clone(raw[PRESET_PAGES_KEY] ?? {}), roles:clone(raw[ROLE_KEY] ?? {}), backup:raw[REPLACE_BACKUP_KEY] };
+}
+function replacementEntries(state) {
+  const out=[];
+  const add = (scope, pageId, pageName, map) => {
+    for(const [id,p] of Object.entries(map ?? {})) if(p && typeof p === 'object') out.push({key:JSON.stringify([scope,pageId,id]),scope,pageId,id,pageName,name:p.name||id,taskType:p.taskType,config:clone(p.config),record:p});
+  };
+  add('current','','当前预设库',state.current);
+  for(const [id,page] of Object.entries(state.pages)) add('page',id,`配置页 · ${page.name||id}`,page.presets);
+  for(const [id,role] of Object.entries(state.roles)) for(const [taskType,config] of Object.entries(role.bundleConfigs ?? {})) out.push({key:JSON.stringify(['role',id,taskType]),scope:'role',pageId:id,id:taskType,pageName:`角色预设 · ${role.name||id}`,name:taskType,taskType,config:clone(config),record:role});
+  return out;
+}
+export async function listPresetReplacementEntries() {
+  const state=await replacementState();
+  return {entries:replacementEntries(state).map(({record,config,...e})=>({...e,hasTargets:!!config && typeof config === 'object' && ('target_boss_keys' in config || 'target_boss_dex_ids' in config || Array.isArray(config.filters)),hasCoordinates:!!config && typeof config === 'object' && (Array.isArray(config.areas) || 'center_lat' in config)})),canUndo:!!state.backup};
+}
+export async function previewPresetReplacement({keys,patch}) {
+  const {replacePresetConfig}=await import('./preset_replace.js');
+  const all=new Map(replacementEntries(await replacementState()).map(e=>[e.key,e]));
+  if(!Array.isArray(keys)||!keys.length) throw Error('请勾选要替换的预设');
+  return [...new Set(keys)].map(key=>{
+    const e=all.get(key); if(!e) throw Error('选中的预设已删除，请重新打开快速替换');
+    const {config,changes}=replacePresetConfig(e.config,patch);
+    return {key:e.key,pageName:e.pageName,name:e.name,taskType:e.taskType,before:e.config,after:config,changes};
+  });
+}
+export function applyPresetReplacement({preview,patch}) {
+  return serializeReplacement(async()=>{
+    const {replacePresetConfig}=await import('./preset_replace.js');
+    if(!Array.isArray(preview)||!preview.length) throw Error('请先预览修改');
+    const state=await replacementState(),all=new Map(replacementEntries(state).map(e=>[e.key,e]));
+    const saved=[],seen=new Set(),now=Date.now();
+    for(const row of preview) {
+      if(seen.has(row.key)) throw Error('预览含重复条目'); seen.add(row.key);
+      const e=all.get(row.key);
+      if(!e||JSON.stringify(e.config)!==JSON.stringify(row.before)) throw Error('预设在预览后发生变化；未保存任何修改，请重新预览');
+      const result=replacePresetConfig(e.config,patch);
+      if(JSON.stringify(result.config)!==JSON.stringify(row.after)) throw Error('输入已变化，请重新预览');
+      if(!result.changes.length) continue;
+      saved.push({key:e.key,before:clone(e.config),after:clone(result.config)});
+      if(e.scope==='role') e.record.bundleConfigs[e.id]=result.config; else e.record.config=result.config;
+      e.record.updatedAt=now;
+      if(e.scope==='page') state.pages[e.pageId].updatedAt=now;
+    }
+    if(!saved.length) return {changed:0,unchanged:preview.length};
+    // One storage write: error leaves the in-memory cache unchanged.
+    await chrome.storage.local.set({[PRESETS_KEY]:state.current,[PRESET_PAGES_KEY]:state.pages,[ROLE_KEY]:state.roles,[REPLACE_BACKUP_KEY]:{at:now,entries:saved}});
+    presetCache=state.current;
+    return {changed:saved.length,unchanged:preview.length-saved.length};
+  });
+}
+export function undoPresetReplacement() {
+  return serializeReplacement(async()=>{
+    const state=await replacementState(),backup=state.backup;
+    if(!backup?.entries?.length) throw Error('没有可撤销的批量替换');
+    const all=new Map(replacementEntries(state).map(e=>[e.key,e]));
+    for(const row of backup.entries) {
+      const e=all.get(row.key);
+      if(!e||JSON.stringify(e.config)!==JSON.stringify(row.after)) throw Error('替换后有预设被修改或删除，不能覆盖这些新修改；未撤销任何条目');
+      if(e.scope==='role') e.record.bundleConfigs[e.id]=clone(row.before); else e.record.config=clone(row.before);
+      e.record.updatedAt=Date.now();
+      if(e.scope==='page') state.pages[e.pageId].updatedAt=Date.now();
+    }
+    await chrome.storage.local.set({[PRESETS_KEY]:state.current,[PRESET_PAGES_KEY]:state.pages,[ROLE_KEY]:state.roles,[REPLACE_BACKUP_KEY]:null});
+    presetCache=state.current;return {restored:backup.entries.length};
+  });
+}
