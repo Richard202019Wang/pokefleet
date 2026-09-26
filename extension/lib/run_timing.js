@@ -22,6 +22,7 @@ export function timingReport(f,history=[],now=Date.now()){
  if(!f)return null;const t=f.timing,total=planned(f),completed=t?.completed??Object.keys(f.insights?.results??{}).length,remaining=Math.max(0,total-completed);const end=t?.endedAt??(done(f)?f.insights?.endedAt??now:now);
  const report={elapsedMs:Math.max(0,end-(f.startedAt??t?.startedAt??end)),observedMs:t?.observedMs??0,pausedMs:t?.pausedMs??0,unobservedMs:t?.unobservedMs??0,phaseMs:Object.entries(t?.phases??{}).map(([phase,ms])=>({phase,label:phases[phase]??phase,ms})),total,completed,remaining,samples:0,basis:'暂无样本',estimate:null,reason:'样本不足；完成至少两个批次后估算'};
  if(done(f)){report.reason='本次运行已结束';return report;}
+ if(f.state==='stopped'){report.reason='已请求停止，正在等待收队确认';return report;}
  if(!t){report.reason='旧运行未记录耗时；从新一轮开始累计';return report;}
  if(paused(f)||f.phase==='await_window'){report.reason=f.phase==='await_window'?'等待执行时段，暂不估算结束时间':'已暂停或等待处理，恢复后重新估算';return report;}
  if(f.insights?.resultsTruncated||total>20000){report.reason='账号明细超过统计范围，暂不提供完整结束估算';return report;}
@@ -38,7 +39,8 @@ export function timingReport(f,history=[],now=Date.now()){
 export function runtimeReason(f,now=Date.now()){
  if(!f)return {kind:'idle',title:'尚未启动',reason:'等待选择方案并启动',since:null,nextAt:null,lastReadAt:null};
  const b=f.batch??{},monitor=b.battleMonitor??{},summary=monitor.summary??{},active=Object.values(f.refill?.active??{}),knownTimes=[summary.lastSuccessAt,b.sessionSnapshot?.at,b.cleanupSnapshot?.at,f.sessionCheckedAt,...active.map(r=>r.checkedAt),...Object.values(b.stampRows??{}).map(r=>r.checkedAt)].filter(x=>Number.isFinite(x)&&x>0&&x<=now);
- const next=[monitor.nextCheckAt,b.stampLiveRound?.backoffUntil,b.stampLiveRound?.nextAt,f.nextWakeAt].filter(x=>Number.isFinite(x)&&x>now);let kind='running',title=phases[f.phase]??'运行中',reason=safeText(f.message||'正在处理当前任务');
+ const wakes=f.state==='stopped'?[f.stopRetryAt]:f.maintenanceHalt?[f.serviceRetryAt]:[monitor.nextCheckAt,b.stampLiveRound?.backoffUntil,b.stampLiveRound?.nextAt,f.nextWakeAt];
+ const next=wakes.filter(x=>Number.isFinite(x)&&x>now);let kind='running',title=phases[f.phase]??'运行中',reason=safeText(f.message||'正在处理当前任务');
  if(done(f)){kind='ended';title=f.state==='done'?'本次已结束':'任务已停止';}
  else if(f.state==='error'){kind='blocked';title='运行异常，等待处理';}
  else if(f.authHalt){kind='blocked';title='等待恢复登录';}

@@ -2406,7 +2406,15 @@ const handlers = {
 
   async controlRefill({groupId='default',key,action,cid}={}) { await groups.ready;return groups.instance(groupId).controlRefill({key,action,cid}); },
 
+  async confirmFleetOffline({groupId='default',id,confirmed}={}) {
+    if(groupId==='default')await saveManualRestart(null);
+    await reservations.control({action:'pause',value:true,reason:'手动确认离线后暂停预约，避免重新拉起任务'});
+    await groups.ready;
+    return groups.instance(groupId).confirmOfflineStop({id,confirmed});
+  },
+
   async stopFleet({ groupId = 'default' } = {}) {
+    if(groupId==='default')await saveManualRestart(null);
     const pause=reservations.control({action:'pause',value:true,reason:'手动停止任务后暂停，避免旧预约立即重启任务'});
     const result=await groups.stop(groupId);await pause;return result;
   },
@@ -2450,7 +2458,7 @@ function keepAlive() {
 const LONG_COMMANDS = new Set([
   'renameAccounts','renamePreview','renameStart','renameStop','renameResume','renameReconcile',
   'trainingReadAccounts', 'trainingAccounts', 'trainingQueue', 'trainingPreview','trainingReconcile','trainingRefreshMetadata','trainingCleanup',
-  'startFleet', 'stopFleet', 'resumeFleet', 'controlRefill', 'controlRun', 'killAll',
+  'startFleet', 'stopFleet', 'confirmFleetOffline', 'resumeFleet', 'controlRefill', 'controlRun', 'killAll',
   'refresh', 'getState', 'diagnose', 'batchActivate', 'batchDeactivate',
   'dispatchTask', 'stopTasks', 'importAccounts', 'retryFailed',
   'inventoryDriveAuthorize', 'inventoryDriveStart', 'inventoryDriveResume',

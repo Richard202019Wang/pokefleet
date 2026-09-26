@@ -509,6 +509,7 @@ function publicFleet(fleet) {
       attempt: fleet.stopCleanupAttempt ?? 0,
       retryAt: fleet.stopRetryAt ?? null,
       lastError: fleet.stopLastError ?? '',
+      manuallyConfirmed: !!fleet.manualOfflineConfirmedAt,
     } : null,
     symbiosis: fleet.symbiosis?.enabled ? {
       enabled: true,
@@ -535,6 +536,7 @@ function resetFleetCacheForTests() {
   advanceProgressAt = 0;
   lastBusyWarningAt = 0;
   finalizingStop = null;
+  stopIntake = null;
   stopRequested = false;
 }
 
@@ -1218,82 +1220,93 @@ async function getRawFleet() {
   return loadFleet();
 }
 
+// Stop intent is persisted before waiting for any remote operation. Cleanup waits
+// for the original chain; never drop the stop flag after an arbitrary timeout.
+let stopIntake = null;
 async function stopFleet({ waitForCleanup = true, preemptName=null } = {}) {
   stopEpoch++;
-  // ① 第一时间举旗。在飞的 phase 会在下一个 await 边界看到它并立刻退出，
-  //    而不是把 206 秒的收队退避或 9 分钟的坐标巡游跑完。
   stopRequested = true;
   deps.interruptInventoryCapture?.();
-  try {
-    // ② 再等在飞的 phase 收尾（现在它会很快结束）。这一步不能省：
-    //    否则 runTeardown 会与正在跑的 activate 并发抢同一批号，
-    //    赶在收队复查之后才上线的号就被留在线上了。
-    if (advancing) {
-      await Promise.race([
-        advancing.catch(() => {}),
-        // 兜底：万一某个 await 边界漏了检查，最多等 20 秒就往下走，
-        // 绝不让"停止"按钮变成永远转圈。
-        new Promise((r) => setTimeout(r, 20_000)),
-      ]);
-    }
-  } finally {
-    // 旗子的使命到此为止，**必须在收队之前放下**。
-    // 否则 runTeardown 里的 abortIfStopping() 会看到旗子还举着，
-    // 把 stopFleet 自己发起的收队一起打断 ——
-    // 日志表现为「轮换停止时清理失败：已请求停止轮换」，号一个都退不掉，
-    // 再被下一轮的严格清场捡回来（用户实测已复现）。
-    stopRequested = false;
+  if (!stopIntake) {
+    stopIntake = acceptStop(preemptName).finally(() => { stopIntake = null; });
   }
-  if(preemptName){const current=await loadFleet();if(current){current.preempted={by:preemptName,at:Date.now()};await saveFleet(current);await deps.log('warn',`被预约「${preemptName}」抢断：原任务未完成部分仅记录，不自动恢复`);deps.pushSummary?.('warn','预约抢断，原任务未完成',`新预约：${preemptName}；原任务进度 ${current.cursor??0}/${current.cfg.poolIds.length}，共生页 ${(current.symbiosis?.pageIndex??0)+1}；当前批和剩余账号不自动补跑。`);}}
-  return doStopFleet({ waitForCleanup });
+  await stopIntake;
+  const cur = await loadFleet();
+  if (!cur || cur.state !== 'stopped' || cur.teardownDone) {
+    stopRequested = false;
+    return { ok: true, accepted: true, pending: false };
+  }
+  const pending = finalizeStop(cur, { waitForAdvance: advancing });
+  if (waitForCleanup) return pending;
+  void pending.catch(error => deps.log('error', '停止收队异常：'+String(error.message??error)));
+  return { ok: true, accepted: true, pending: true };
 }
 
-async function doStopFleet({ waitForCleanup = true } = {}) {
+async function acceptStop(preemptName) {
   const fleet = await loadFleet();
-  const stoppable = fleet && (
-    !TERMINAL.has(fleet.state)
-    || fleet.state === 'error' // 出错停摆的也允许"停止"，用 teardown 把可能残留在线的号收干净
-    || (fleet.state === 'stopped' && !fleet.teardownDone)
-  );
-  if (!stoppable) return { ok: true };
-
-  await deps.restoreToken();
-  // 先落 stopped：在飞的 phase 在 commitIfActive 时会发现被接管而放弃写入。
-  let cur = {
-    ...fleet,
-    state: 'stopped',
-    teardownDone: false,
+  if (!fleet || fleet.state === 'done' || fleet.state === 'stopped' && fleet.teardownDone) return;
+  if (fleet.state === 'stopped' && !preemptName) return;
+  const cur = {
+    ...fleet, state: 'stopped', teardownDone: false,
     stoppedAt: fleet.stoppedAt ?? Date.now(),
-    message: '停止请求已接收：后台正在清理任务与会话…',
+    maintenanceHalt: false, serviceRetryAt: null, authHalt: false,
+    message: '停止请求已接收：不再上新号，等待当前请求返回后收队…',
     stopCleanupAttempt: fleet.stopCleanupAttempt ?? 0,
-    stopLastError: '',
-    stopRetryAt: Date.now() + 1_000,
+    stopLastError: '', stopRetryAt: Date.now() + 1000,
+    ...(preemptName ? {preempted:{by:preemptName,at:Date.now()}} : {}),
   };
   await saveFleet(cur);
-  // 先排一个立即复核 alarm。popup 的停止按钮只负责"接受请求"，不再被最长数分钟的
-  // 服务端结算拖到超时；预约抢占可显式 waitForCleanup=true 等首轮清理。
-  await chrome.alarms.create(FLEET_ALARM, { when: Date.now() + 1_000, persistAcrossSessions: true });
-  await deps.log('warn', '轮换停止：开始收队（停任务 → 解编队 → 下号）');
-  if (!waitForCleanup) {
-    // 当前 SW 还活着时立刻开始，不让用户平白等 alarm 的最小调度粒度；
-    // 若 SW 随即被回收，前面持久化的 alarm 会无缝接管。
-    void finalizeStop(cur);
-    return { ok: true, accepted: true, pending: true };
-  }
-  return finalizeStop(cur);
+  await chrome.alarms.create(FLEET_ALARM, { when: Date.now()+1000, persistAcrossSessions:true });
+  await deps.log('warn', preemptName ? `被预约「${preemptName}」抢断：未完成部分保留记录，不自动补跑` : '轮换停止请求已保存，后台收队中');
+}
+
+/** Only for an operator who has already disconnected the accounts in LPM.
+ * No remote calls; refuse while the old chain can still mutate remote state. */
+async function confirmOfflineStop({id,confirmed=false}={}) {
+  if (confirmed !== true) throw Error('请先在 LPM 确认本组相关账号和任务均已停止');
+  if (advancing || finalizingStop || stopIntake) throw Error('当前请求尚未返回，请先停止并等待收队请求结束后再解除；未清除运行状态');
+  const fleet = await loadFleet();
+  if (advancing || finalizingStop || stopIntake) throw Error('当前请求尚未返回，请稍后重试');
+  if (!fleet || fleet.id !== id) throw Error('运行已变化，请刷新后重新确认');
+  if (!['error','stopped'].includes(fleet.state)) throw Error('请先点击停止并收队');
+  if (fleet.state === 'stopped' && fleet.teardownDone) return {ok:true,pending:false};
+  stopEpoch++;
+  stopRequested = true;
+  try {
+    const next = structuredClone(fleet);
+    next.batch = {...next.batch,cleanupSnapshot:{at:Date.now(),ids:[],source:'user-confirmed'}};
+    Object.assign(next,{state:'stopped',teardownDone:true,stoppedAt:next.stoppedAt??Date.now(),
+      manualOfflineConfirmedAt:Date.now(),maintenanceHalt:false,authHalt:false,serviceRetryAt:null,
+      stopRetryAt:null,nextWakeAt:null,stopLastError:'',
+      message:'已结束本次轮换：用户已在 LPM 确认相关账号和任务全部停止；未作接口离线复核，已保留运行结果'});
+    await saveFleet(settleRefillAfterStop(next));
+    await chrome.alarms.clear(FLEET_ALARM);
+    await chrome.alarms.clear(FLEET_WATCHDOG_ALARM);
+    await deps.releaseOperation?.(fleetOperationOwner(next));
+    await deps.log('warn',next.message);
+    try { deps.onSettled?.('stopped'); } catch {}
+    return {ok:true,pending:false,manualConfirmation:true};
+  } finally { stopRequested = false; }
 }
 
 /** 停止收尾：跑一次 teardown 后定格 stopped。stopFleet 与 SW 重启后的 advanceFleet 共用。 */
 let finalizingStop = null;
 
-async function finalizeStop(fleet) {
+async function finalizeStop(fleet, {waitForAdvance=null} = {}) {
   if (finalizingStop) return finalizingStop;
-  finalizingStop = runFinalizeStop(fleet).finally(() => { finalizingStop = null; });
+  finalizingStop = (async () => {
+    if (waitForAdvance) await waitForAdvance.catch(() => {});
+    stopRequested = false;
+    const current = await loadFleet();
+    if (!current || current.id !== fleet.id || current.state !== 'stopped' || current.teardownDone) return {ok:true,pending:false};
+    return runFinalizeStop(current);
+  })().finally(() => { finalizingStop = null; stopRequested = false; });
   return finalizingStop;
 }
 
 async function runFinalizeStop(fleet) {
   try {
+    await deps.restoreToken();
     await deps.renewOperation?.(fleetOperationOwner(fleet));
     const result = await runTeardown(fleet, { dedicatedStop: true });
     if (!result.verified) throw new Error('无法复核本批账号是否已全部下线');
@@ -1301,7 +1314,9 @@ async function runFinalizeStop(fleet) {
       throw new Error(`仍有 ${result.leaked} 个账号未能下线：${formatAccounts(fleet, result.leakedIds)}`);
     }
     const message = '已停止：本批账号已全部下线（保留账号与互动大号除外）';
+    fleet = {...fleet,batch:{...fleet.batch,cleanupSnapshot:{at:Date.now(),ids:[],source:'api-verified'}}};
     await chrome.alarms.clear(FLEET_ALARM);
+    await chrome.alarms.clear(FLEET_WATCHDOG_ALARM);
     await saveFleet({
       ...settleRefillAfterStop(fleet),
       state: 'stopped',
@@ -1403,12 +1418,16 @@ async function stopAnchorUntilSettled(
     if (stopRequested && !dedicatedStop) abortIfStopping();
     let tasks;
     try {
-      tasks = (await deps.api.listTasks()) ?? [];
+      tasks = await readCleanupTasks();
     } catch (err) {
       const info = deps.classifyFailure(err);
       if (info.kind === 'auth') throw new AuthHalt(info.message);
-      throw new Error(`${context}无法读取${role}任务列表：${info.message}`);
+      const wrapped = new Error(`${context}无法读取${role}任务列表：${info.message}`, {cause:err});
+      Object.assign(wrapped, {status:err?.status,code:err?.code,transport:err?.transport,
+        recoveryTemporary:info.temporary === true || err?.recoveryTemporary === true});
+      throw wrapped;
     }
+    if (stopRequested && !dedicatedStop) abortIfStopping();
     const active = tasks.filter(
       (t) => Number(t.credential_id) === Number(credentialId)
         && !TASK_TERMINAL_STATUSES.has(String(t.status).toLowerCase()),
@@ -1506,6 +1525,7 @@ async function runAdvance() {
         await chrome.alarms.clear(FLEET_WATCHDOG_ALARM);
         return;
       }
+      if (stopRequested) return;
       if (fleet.state === 'stopped' && !fleet.teardownDone) {
         // stopFleet 进行到一半 SW 被杀，安全 alarm 把收尾补完
         await finalizeStop(fleet);
@@ -4542,6 +4562,16 @@ async function phaseBattleSoak(fleet, stampsDone = true) {
  *   回到停任务再来一轮（最多 3 轮）→ 复查仍在线的重试一次。
  * phase 路径与 stopFleet 共用这一份。全程幂等，SW 中途被杀重入无害。
  */
+async function readCleanupTasks() {
+  const tasks = await deps.api.listTasks({timeoutMs:10000});
+  if (!Array.isArray(tasks)) throw Object.assign(Error('收队任务列表无效，等待重新读取'),{recoveryTemporary:true});
+  return tasks;
+}
+async function readCleanupSessions() {
+  const status = await deps.api.sessionStatus({timeoutMs:10000});
+  if (!Array.isArray(status?.sessions)) throw Object.assign(Error('收队会话列表无效，不能确认下线'),{recoveryTemporary:true});
+  return status;
+}
 async function runTeardown(fleet, { dedicatedStop = false } = {}) {
   const protectedSet = await keep.protectedIds();
   const anchorIds = fleet.cfg?.anchorIds ?? [];
@@ -4569,7 +4599,7 @@ async function runTeardown(fleet, { dedicatedStop = false } = {}) {
   const stopBatchTasks = async () => {
     let tasks = [];
     try {
-      tasks = (await deps.api.listTasks()) ?? [];
+      tasks = await readCleanupTasks();
     } catch (err) {
       if (deps.classifyFailure(err).kind === 'auth') throw new AuthHalt(err?.message ?? String(err));
       await deps.log('warn', `收队：拉任务列表失败，退回按本批 taskIds 停：${err?.message ?? err}`);
@@ -4612,7 +4642,7 @@ async function runTeardown(fleet, { dedicatedStop = false } = {}) {
     for (;;) {
       let tasks;
       try {
-        tasks = (await deps.api.listTasks()) ?? [];
+        tasks = await readCleanupTasks();
       } catch {
         return -1; // 拉不到列表就别死等，交给下一轮 deactivate 去试
       }
@@ -4633,7 +4663,7 @@ async function runTeardown(fleet, { dedicatedStop = false } = {}) {
   const untetherAll = async () => {
     let followers = null;
     try {
-      const status = await deps.api.sessionStatus();
+      const status = await readCleanupSessions();
       // 状态接口读成功时只相信“现在仍然 tether”的账号。b.tethered 是本批历史账本，
       // 上一轮已经解编队后不会自动变空；继续用它会在每次严格清场时重复 untether。
       followers = new Set();
@@ -4716,8 +4746,8 @@ async function runTeardown(fleet, { dedicatedStop = false } = {}) {
   let leakedIds = [];
   let verified = false;
   try {
-    const after = await deps.api.sessionStatus();
-    const online = new Set((after?.sessions ?? []).map((s) => s.credential_id));
+    const after = await readCleanupSessions();
+    const online = new Set((after?.sessions ?? []).map((s) => Number(s.credential_id)));
     let leftovers = [...batchCreds].filter((id) => online.has(id));
     if (leftovers.length) {
       // 最后一次机会：再等一段完整的结算时间，然后停任务 + 下号一起来一遍。
@@ -4730,8 +4760,8 @@ async function runTeardown(fleet, { dedicatedStop = false } = {}) {
     let stableLeft = leftovers;
     for (let check = 0; check < 2; check += 1) {
       if (check) await delay(1_500);
-      const verifyStatus = await deps.api.sessionStatus();
-      const verifyOnline = new Set((verifyStatus?.sessions ?? []).map((s) => s.credential_id));
+      const verifyStatus = await readCleanupSessions();
+      const verifyOnline = new Set((verifyStatus?.sessions ?? []).map((s) => Number(s.credential_id)));
       stableLeft = [...batchCreds].filter((id) => verifyOnline.has(id));
       if (stableLeft.length) break;
     }
@@ -5151,8 +5181,8 @@ async function phaseGap(fleet) {
   await transition(fleet.id, next, Date.now() + Math.max(NEXT_PHASE_MS, cfg.batchGapMs));
 }
 
-return { FLEET_ALARM, FLEET_WATCHDOG_ALARM, initFleet, publicFleet, getPublicFleet, controlRun, getAccountDiagnostic, getRunReports, controlRefill, resetFleetCacheForTests, listKeepIds, setKeepIds, listAnchorIds, startFleet, resumeFleet, getRawFleet, stopFleet, advanceFleet, handleFleetError, rehydrateFleet };
+return { FLEET_ALARM, FLEET_WATCHDOG_ALARM, initFleet, publicFleet, getPublicFleet, controlRun, getAccountDiagnostic, getRunReports, controlRefill, resetFleetCacheForTests, listKeepIds, setKeepIds, listAnchorIds, startFleet, resumeFleet, getRawFleet, stopFleet, confirmOfflineStop, advanceFleet, handleFleetError, rehydrateFleet };
 }
 
 const singleton = createFleet();
-export const { FLEET_ALARM, FLEET_WATCHDOG_ALARM, initFleet, publicFleet, getPublicFleet, controlRun, getAccountDiagnostic, getRunReports, controlRefill, resetFleetCacheForTests, listKeepIds, setKeepIds, listAnchorIds, startFleet, resumeFleet, getRawFleet, stopFleet, advanceFleet, handleFleetError, rehydrateFleet } = singleton;
+export const { FLEET_ALARM, FLEET_WATCHDOG_ALARM, initFleet, publicFleet, getPublicFleet, controlRun, getAccountDiagnostic, getRunReports, controlRefill, resetFleetCacheForTests, listKeepIds, setKeepIds, listAnchorIds, startFleet, resumeFleet, getRawFleet, stopFleet, confirmOfflineStop, advanceFleet, handleFleetError, rehydrateFleet } = singleton;

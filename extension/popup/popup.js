@@ -235,7 +235,7 @@ async function verifyAfterPortClose(msg) {
     const r = await sendOnce({ cmd: 'getFleet' });
     if (!r.ok) return null;
     const st = r.data?.state;
-    if (st === 'stopped' || st === 'done' || !st) return { ok: true, data: {}, recovered: true };
+    if (st === 'stopped' || st === 'done' || !st) return { ok: true, data: {accepted:true,pending:st==='stopped'&&!r.data?.stopCleanup?.done}, recovered: true };
     return null;
   }
   if (['killAll', 'batchActivate', 'batchDeactivate', 'dispatchTask',
@@ -4332,7 +4332,7 @@ function renderFleet() {
   const active = !!f && FLEET_ACTIVE_STATES.has(f.state);
   $('btn-fleet-start').disabled = active;
   $('btn-fleet-start').textContent = f?.canResume ? '登录后继续断点' : '检查并启动';
-  $('btn-fleet-stop').disabled = !active;
+  $('btn-fleet-stop').disabled = !f || f.state === 'done' || (f.state === 'stopped' && f.stopCleanup?.done);
   $('fleet-dot').hidden = !active;
   $('fleet-status').hidden = !f;
   $('fleet-battle-progress').hidden = !f?.battleProgress;
@@ -4899,7 +4899,7 @@ function fleetStop() {
       toast(`停止轮换失败：${resp.error}`);
       return;
     }
-    toast('轮换已停止，账号已收队', 'ok');
+    toast(resp.data?.pending ? '停止请求已接收，后台正在收队；请查看运行状态' : '轮换已停止，账号已收队', 'ok');
   });
 }
 

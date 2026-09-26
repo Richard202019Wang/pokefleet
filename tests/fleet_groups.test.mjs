@@ -134,8 +134,12 @@ await test('a stopped group cannot activate later when its queued connection gat
   try {
     const aAdvance = groups.instance().advanceFleet(); await gate;
     const bAdvance = groups.instance(b).advanceFleet();
-    await new Promise(setImmediate); await groups.stop(b, { waitForCleanup: true });
+    await new Promise(setImmediate);
+    const accepted = await groups.stop(b, { waitForCleanup: false });
+    assert.equal(accepted.pending, true); // Stop intent persists while A owns the session gate.
+    assert.equal((await groups.instance(b).getRawFleet()).state, 'stopped');
     release(); await Promise.all([aAdvance, bAdvance]);
+    await groups.stop(b, { waitForCleanup: true });
     assert.ok(!api.calls.some(([op, cid]) => op === 'activate' && [3, 4].includes(cid)));
     assert.equal((await groups.instance(b).getRawFleet()).teardownDone, true);
     await groups.stop('default', { waitForCleanup: true });
