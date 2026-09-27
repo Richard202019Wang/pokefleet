@@ -1,4 +1,6 @@
-# PokeFleet Desktop 0.3.60
+# PokeFleet Desktop 0.3.61
+
+新增仓库属性战力动态名单、异常账号提取补跑、补跑确认完成后自动移出待办。详情见 [更新说明](RELEASE-NOTES-0.3.61.md)。
 
 本次修复 LPM 更新／HTTP 502 后收队停摆与停止按钮失效，加入已在 LPM 下线后的手动确认入口。详情见 [更新说明](RELEASE-NOTES-0.3.60.md)。
 

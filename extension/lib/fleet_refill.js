@@ -152,7 +152,7 @@ export async function tickRefill(fleet,io) {
       job.stage='stopping';job.nextAt=now;job.reason='继续强制收队，等待下线确认';
     }
     if(job.stage==='stopping'&&!readError&&!job.online&&!liveFor(tasks,job.cid).length&&(job.cleanupSent||!job.loginSent&&!job.intent)){
-      const result={cid:job.cid,outcome:job.outcome||'failed',retryKind:retryKind(job),reason:job.outcomeReason??job.reason,at:now,attempt:job.attempt,countProgress:job.row?.countProgress??job.displayCounts??null,offlineConfirmed:true};
+      const result={cid:job.cid,outcome:job.outcome||'failed',retryKind:retryKind(job),reason:job.outcomeReason??job.reason,at:now,attempt:job.attempt,countProgress:job.row?.countProgress??job.displayCounts??null,lastStage:job.stage,lastActivity:job.activity??job.row?.activity,lastProgressAt:job.progressAt,lastReadAt:job.checkedAt,offlineConfirmed:true};
       r.results[job.cid]=result;delete r.active[job.cid];
       const kind=retryKind(result);r.retryCounts??={};const used=r.retryCounts[job.cid]??={};
       if(result.outcome!=='done'&&!(r.cancelledRetries??[]).includes(job.cid)&&(used[kind]??0)<retryLimit(cfg.refill,kind)){used[kind]=(used[kind]??0)+1;r.retry.push(job.cid);}

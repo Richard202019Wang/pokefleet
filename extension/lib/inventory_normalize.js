@@ -291,6 +291,7 @@ export function inventoryTraits(mon) {
   const breadMode = numberOr(first(mon, ['bread_mode', 'breadMode']), null);
   return {
     size, breadMode,
+    maxTraitsKnown: breadMode != null || ['dynamax','is_dynamax','isDynamax','gigantamax','gmax','is_gigantamax','isGigantamax','is_gmax'].some(k=>Object.hasOwn(mon,k)),
     dynamax: breadMode != null ? Number(breadMode === 1) : Number(bool(first(mon, ['dynamax', 'is_dynamax', 'isDynamax'], false))),
     gigantamax: breadMode != null ? Number(breadMode === 2 || breadMode === 3) : Number(bool(first(mon, ['gigantamax', 'gmax', 'is_gigantamax', 'isGigantamax', 'is_gmax'], false))),
     eternamax: Number(breadMode === 4),

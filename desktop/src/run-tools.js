@@ -1,3 +1,4 @@
+import {openRosterDialog} from '/core/ui/roster_center.js';
 import { createPagination } from "/core/ui/pagination.js";
 import {outcomeLabels} from '/core/lib/run_insights.js';
 const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e;};
@@ -24,7 +25,7 @@ export function installRunTools(){
  const pager=createPagination({label:'运行结果分页',buttonClass:'btn',onPage:next=>{page=next-1;draw();}});dialog.append(el('h2','运行结果总结'),close,select,filter,totals,note,list,pager,copy,download,feedback);
  const selected=()=>reports[Number(select.value)||0];const filtered=()=>selected().rows.filter(r=>!filter.value||r.outcome===filter.value);
  const draw=()=>{const r=selected(),rows=filtered();totals.textContent=Object.entries(r.counts).map(([k,n])=>`${outcomeLabels[k]??k} ${n}`).join(' · ')+` · 待执行 ${r.pending}`;note.textContent=r.note+(r.truncated?' 部分较早明细已超过保留上限。':'');page=Math.max(0,Math.min(page,Math.ceil(rows.length/40)-1));list.replaceChildren(...rows.slice(page*40,page*40+40).map(x=>{const line=el('p',`共生第 ${x.outerLoop??1} 轮 · 第 ${x.page} 页（${x.pageName??''}）／页内第 ${x.loop} 轮 · ${x.label}（CID ${x.cid}）· ${outcomeLabels[x.outcome]??x.outcome} · ${x.reason??''}`);line.append(diagnosticButton({...current,id:r.runId},x.cid));return line;}));pager.update({page:page+1,pages:Math.max(1,Math.ceil(rows.length/40)),total:rows.length});};
- select.onchange=filter.onchange=()=>{page=0;draw();};copy.onclick=async()=>{try{await navigator.clipboard.writeText([...new Set(filtered().map(r=>r.label))].join('\n'));feedback.textContent='已复制';}catch(e){feedback.textContent='复制失败：'+e.message;}};download.onclick=()=>downloadJSON(`PokeFleet-run-${Date.now()}.json`,selected());dialog.onclose=()=>dialog.remove();document.body.append(dialog);draw();dialog.showModal();
+ select.onchange=filter.onchange=()=>{page=0;draw();};copy.onclick=async()=>{try{await navigator.clipboard.writeText([...new Set(filtered().map(r=>r.label))].join('\n'));feedback.textContent='已复制';}catch(e){feedback.textContent='复制失败：'+e.message;}};download.onclick=()=>downloadJSON(`PokeFleet-run-${Date.now()}.json`,selected());const extract=el('button','提取未完成账号／补跑名单','btn');extract.onclick=()=>{const r=selected();dialog.close();openRosterDialog({initialTab:'followup',groupId:current.group?.id||'default',runId:r.runId,onSelect:ids=>document.dispatchEvent(new CustomEvent('pokefleet:roster-select',{detail:ids}))});};dialog.append(extract);dialog.onclose=()=>dialog.remove();document.body.append(dialog);draw();dialog.showModal();
  }
  summary.onclick=detail.onclick=async()=>{try{await showReport();}catch(e){status.textContent=e.message;}};
  document.addEventListener('pokefleet:fleet',e=>{current=e.detail;render();});render();

@@ -1,4 +1,5 @@
 import {runCoordinateStops} from './coordinate_parallel.js';
+import {syncFollowupReport} from './followup_lists.js';
 import {bindPresetConfig} from './preset_binding.js';
 import {captureTiming,timingReport,timingHistoryRow,runtimeReason} from './run_timing.js';
 import {resolveAccountSelection} from './account_selection.js';
@@ -364,6 +365,10 @@ async function saveFleet(fleet) {
   await chrome.storage.local.set({ [FLEET_KEY]: fleet });
   if(ended){try{
     const report=runReport(fleet),key=FLEET_KEY+'_reports';
+    const planKey=FLEET_KEY+'_replay_plans',plans=(await chrome.storage.local.get(planKey))[planKey]??[];
+    const plan={runId:fleet.id,pages:structuredClone(fleet.symbiosis?.enabled?fleet.symbiosis.pages:[{name:'当前配置',cfg:fleet.cfg}])};
+    await chrome.storage.local.set({[planKey]:[plan,...plans.filter(p=>p.runId!==fleet.id)].slice(0,3)});
+    await syncFollowupReport(chrome.storage.local,report,fleet.followup);
     const stored=await chrome.storage.local.get(key);const history=Array.isArray(stored[key])?stored[key]:[];
     await chrome.storage.local.set({[key]:[report,...history.filter(r=>r.runId!==fleet.id)].slice(0,3)});
     const sample=timingHistoryRow(fleet);if(sample){const timingKey=FLEET_KEY+'_timing_history',saved=(await chrome.storage.local.get(timingKey))[timingKey]??[];await chrome.storage.local.set({[timingKey]:[sample,...saved.filter(r=>r.runId!==fleet.id)].slice(0,30)});}
@@ -961,6 +966,7 @@ async function prepareCfg(rawCfg, creds, protectedSet, pageName = '', configCach
   }
 
   if(cfg.accountSelection){const matched=resolveAccountSelection(cfg.accountSelection,creds,[...protectedSet]);cfg.poolIds=matched.ids;cfg.accountSelection={...cfg.accountSelection,expected:matched.rows.filter(r=>['matched','duplicate'].includes(r.status)).map(({name,id})=>({name,id}))};}
+  if(cfg.strictPoolIds){if(!cfg.poolIds.length)throw Error('所选名单为空，未启动');const known=new Set(creds.map(c=>Number(c.id)));const missing=cfg.poolIds.filter(id=>!known.has(id));if(missing.length)throw Error('以下账号已不在当前空间，请重新核对：'+missing.join('、'));}
   let poolIds = cfg.poolIds.length ? cfg.poolIds.slice() : creds.map((c) => c.id);
   poolIds = poolIds.filter((id) => !protectedSet.has(id) && !cfg.anchorIds.includes(id));
   if (!poolIds.length) throw new Error(`${prefix}账号池为空（保留账号与打团大号已剔除）`);
@@ -1093,6 +1099,7 @@ async function beginFleet(rawCfg, epoch) {
   const fleet = {
     id: fleetId,
     reservationId:String(rawCfg?._reservationId??'')||null,
+    followup:rawCfg?._followup?structuredClone(rawCfg._followup):null,
     group: group ?? null,
     state: 'running',
     phase: 'connect',
@@ -2011,6 +2018,7 @@ async function controlRun({id,action,cid}={}) {
   await transition(f.id,{...f,state:'waiting'},Date.now()+1000);return {ok:true};
 }
 async function getAccountDiagnostic({id,cid}={}){const f=await loadFleet();if(f?.id===id)return accountDiagnostic(f,cid);const key=FLEET_KEY+'_reports';const data=await chrome.storage.local.get(key);const report=(data[key]??[]).find(r=>r.runId===id);if(!report)throw Error('该次运行已超过历史保留范围');return accountDiagnosticFromReport(report,cid);}
+async function getReplayPlan(id){const f=await loadFleet();if(f?.id===id)return {runId:id,pages:structuredClone(f.symbiosis?.enabled?f.symbiosis.pages:[{name:'当前配置',cfg:f.cfg}])};return ((await chrome.storage.local.get(FLEET_KEY+'_replay_plans'))[FLEET_KEY+'_replay_plans']??[]).find(p=>p.runId===id)??null;}
 async function getRunReports(){const f=await loadFleet();const key=FLEET_KEY+'_reports';const stored=await chrome.storage.local.get(key);return {current:runReport(f),history:stored[key]??[]};}
 
 async function phaseConnect(fleet) {
@@ -5181,8 +5189,8 @@ async function phaseGap(fleet) {
   await transition(fleet.id, next, Date.now() + Math.max(NEXT_PHASE_MS, cfg.batchGapMs));
 }
 
-return { FLEET_ALARM, FLEET_WATCHDOG_ALARM, initFleet, publicFleet, getPublicFleet, controlRun, getAccountDiagnostic, getRunReports, controlRefill, resetFleetCacheForTests, listKeepIds, setKeepIds, listAnchorIds, startFleet, resumeFleet, getRawFleet, stopFleet, confirmOfflineStop, advanceFleet, handleFleetError, rehydrateFleet };
+return { FLEET_ALARM, FLEET_WATCHDOG_ALARM, initFleet, publicFleet, getPublicFleet, controlRun, getAccountDiagnostic, getRunReports, getReplayPlan, controlRefill, resetFleetCacheForTests, listKeepIds, setKeepIds, listAnchorIds, startFleet, resumeFleet, getRawFleet, stopFleet, confirmOfflineStop, advanceFleet, handleFleetError, rehydrateFleet };
 }
 
 const singleton = createFleet();
-export const { FLEET_ALARM, FLEET_WATCHDOG_ALARM, initFleet, publicFleet, getPublicFleet, controlRun, getAccountDiagnostic, getRunReports, controlRefill, resetFleetCacheForTests, listKeepIds, setKeepIds, listAnchorIds, startFleet, resumeFleet, getRawFleet, stopFleet, confirmOfflineStop, advanceFleet, handleFleetError, rehydrateFleet } = singleton;
+export const { FLEET_ALARM, FLEET_WATCHDOG_ALARM, initFleet, publicFleet, getPublicFleet, controlRun, getAccountDiagnostic, getRunReports, getReplayPlan, controlRefill, resetFleetCacheForTests, listKeepIds, setKeepIds, listAnchorIds, startFleet, resumeFleet, getRawFleet, stopFleet, confirmOfflineStop, advanceFleet, handleFleetError, rehydrateFleet } = singleton;

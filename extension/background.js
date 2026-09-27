@@ -1,3 +1,5 @@
+import {createRosterService} from './lib/roster_service.js';
+import {getAccountSnapshot} from './lib/inventory_db.js';
 import {parallelCount,createAccountParallel} from './lib/account_parallel.js';
 import {createRenameNames} from './lib/rename_names.js';
 import {createTrainerRename,RENAME_ALARM} from './lib/trainer_rename.js';
@@ -1606,6 +1608,8 @@ async function launchScheduledScheme(item, { queued = false, prevState = null } 
 
 async function runDueSchedules(){await reservations.initialize();await reservations.tick();}
 
+const rosterService=createRosterService({storage:chrome.storage.local,getAccounts,getSnapshot:getAccountSnapshot,protectedIds:()=>keep.protectedIds(),loadCatalog:()=>training.catalog(),loadReference:async()=>((await chrome.storage.local.get('pokefleet_max_reference_v1')).pokefleet_max_reference_v1?.data||(await fetch(chrome.runtime.getURL('inventory/catalogs/max-reference.json'))).json()),groups,start:args=>handlers.startFleet(args)});
+async function resolveTrainingRoster(args){if(!args.selection?.dynamicPowerListId)return args;const result=await rosterService.resolve({id:args.selection.dynamicPowerListId});if(!result.ids.length)throw Error('动态名单当前没有符合条件的账号');return {...args,selection:{...args.selection,accountIds:result.ids}};}
 const handlers = {
   async syncToken({ token, user }) {
     // 站点页被手机挤掉后 localStorage 会变空。空值只代表“网页会话没了”，
@@ -1659,12 +1663,12 @@ const handlers = {
     const fields=['_selectedIds','fleet-pool','fleet-pool=all','fleet-pool=range','fleet-pool=names','fleet-pool=selected','fleet-range-from','fleet-range-to','fleet-name-text','fleet-name-field','fleet-name-skip','fleet-account-order'];
     return {credentials:credentials.map(c=>({id:c.id,label:c.label,auth_username:c.auth_username,locked:c.locked,is_locked:c.is_locked})),protectedIds:[...await keep.protectedIds()],saved:Object.fromEntries(fields.filter(k=>k in saved).map(k=>[k,saved[k]]))};
   },
-  async trainingQueue(args) { await restoreToken(); return training.queue(args); },
+  async trainingQueue(args) { await restoreToken(); return training.queue(await resolveTrainingRoster(args)); },
   async trainingCleanup(args) { await restoreToken(); return training.cleanup(args); },
   async maxReferenceStatus(args) { const {mons,compatible,...info}=await maxReference.get(args?.refresh===true);return info; },
   async trainingCatalog() { return training.catalog(); },
   async trainingRefreshMetadata() { return training.refreshMetadata(); },
-  async trainingPreview(args) { await restoreToken(); return training.preview(args); },
+  async trainingPreview(args) { await restoreToken(); return training.preview(await resolveTrainingRoster(args)); },
   async trainingStart(args) { await restoreToken(); return training.start(args); },
   async trainingStatus() { return training.status(); },
   async trainingClearRecords(args) { return training.clearRecords(args); },
@@ -2402,6 +2406,14 @@ const handlers = {
 
   async controlRun({groupId='default',id,action,cid}={}) { await groups.ready;return groups.instance(groupId).controlRun({id,action,cid}); },
   async getAccountDiagnostic({groupId='default',id,cid}={}) { await groups.ready;return groups.instance(groupId).getAccountDiagnostic({id,cid}); },
+  async rosterLists(){return rosterService.list();},
+  async rosterAnalyze(args){return rosterService.resolve(args);},
+  async rosterSavePower(args){return rosterService.savePower(args);},
+  async rosterRemove(args){return rosterService.remove(args);},
+  async rosterCreateFollowup(args){return rosterService.create(args);},
+  async rosterFollowupDetail(args){return rosterService.detail(args);},
+  async rosterFollowupPreview(args){return rosterService.preview(args);},
+  async rosterFollowupStart(args){return rosterService.start(args);},
   async getRunReports({groupId='default'}={}) { await groups.ready;return groups.instance(groupId).getRunReports(); },
 
   async controlRefill({groupId='default',key,action,cid}={}) { await groups.ready;return groups.instance(groupId).controlRefill({key,action,cid}); },
@@ -2458,7 +2470,7 @@ function keepAlive() {
 const LONG_COMMANDS = new Set([
   'renameAccounts','renamePreview','renameStart','renameStop','renameResume','renameReconcile',
   'trainingReadAccounts', 'trainingAccounts', 'trainingQueue', 'trainingPreview','trainingReconcile','trainingRefreshMetadata','trainingCleanup',
-  'startFleet', 'stopFleet', 'confirmFleetOffline', 'resumeFleet', 'controlRefill', 'controlRun', 'killAll',
+  'rosterAnalyze', 'rosterFollowupStart', 'startFleet', 'stopFleet', 'confirmFleetOffline', 'resumeFleet', 'controlRefill', 'controlRun', 'killAll',
   'refresh', 'getState', 'diagnose', 'batchActivate', 'batchDeactivate',
   'dispatchTask', 'stopTasks', 'importAccounts', 'retryFailed',
   'inventoryDriveAuthorize', 'inventoryDriveStart', 'inventoryDriveResume',

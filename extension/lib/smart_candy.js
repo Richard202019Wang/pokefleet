@@ -13,6 +13,7 @@ export function smartCandyOptions(raw={}){
  return {type,types:[...new Set(types)],nonShiny:raw.nonShiny===true,maxType:['either','dynamax','gigantamax'].includes(raw.maxType)?raw.maxType:'either',targetLevel:n('targetLevel',40,1,50),quantity:n('quantity',1,1,3),minPercent:n('minPercent',75,0,100),preferStronger:raw.preferStronger!==false,overflow:raw.overflow!==false,fallbackSpecies:[...new Set(fallback.map(Number))],clearTypes:['regular','xl'].filter(t=>raw.clearTypes?.includes(t)),continueTraining:raw.continueTraining===true,excluded:Array.isArray(raw.excluded)?raw.excluded.map(Number):[]};
 }
 const byIndividual=(a,b)=>(Number(b.mon.attackIv)||0)-(Number(a.mon.attackIv)||0)||(b.mon.cp||0)-(a.mon.cp||0)||a.mon.key.localeCompare(b.mon.key);
+const bestReferenceCache=new WeakMap();
 export function smartCandidates(catalog,reference,rows,raw,diagnostics={}){
  const cfg=smartCandyOptions(raw),all=[];diagnostics.filtered??={};
  const reject=reason=>diagnostics.filtered[reason]=(diagnostics.filtered[reason]||0)+1;
@@ -33,7 +34,7 @@ export function smartCandidates(catalog,reference,rows,raw,diagnostics={}){
   }
   if(!count)reject('所选输出属性无可用招式 / 形态资料');
  }
- const best={};for(const m of Object.values(reference.mons)){if(!reference.compatible.includes(m.dex))continue;for(const g of [false,true])for(const a of maxAttacks(reference,m.dex,m.form,g,catalog))best[a.type]=Math.max(best[a.type]||0,a.score);}
+ let refs=bestReferenceCache.get(reference);if(!refs){refs=new WeakMap();bestReferenceCache.set(reference,refs);}let best=refs.get(catalog);if(!best){best={};for(const m of Object.values(reference.mons)){if(!reference.compatible.includes(m.dex))continue;for(const g of [false,true])for(const a of maxAttacks(reference,m.dex,m.form,g,catalog))best[a.type]=Math.max(best[a.type]||0,a.score);}refs.set(catalog,best);}
  for(const c of all)c.percent=Math.min(100,c.score/(best[c.type]||c.score)*100);
  diagnostics.belowThreshold=Object.fromEntries(Object.keys(MAX_TYPES).map(t=>[t,all.filter(c=>c.type===t&&c.percent<cfg.minPercent).length]));
  return all.filter(c=>c.percent>=cfg.minPercent).sort((a,b)=>b.score-a.score||byIndividual(a,b));

@@ -3,6 +3,7 @@ import {smartCandyControls} from '../inventory/smart-candy-controls.js';
 import {installPlanDiagnostics} from './plan_diagnostics_ui.js';
 import {installBulkTimes} from './bulk_times.js';
 import {installReservationsUI} from './reservations_ui.js';
+import {openRosterDialog} from '../ui/roster_center.js';
 import {installAccountListUI} from './account_lists.js';
 import {resolveAccountSelection,matchAccountNames,sortAccountCredentials} from '../lib/account_selection.js';
 import { refillRuleText } from '../lib/run_insights.js';
@@ -5815,3 +5816,14 @@ init();
 const planDiagnostics=installPlanDiagnostics({capture:captureFleetSnapshot,getPages:()=>symState,getContext:()=>({credentials:S.credentials?.length?S.credentials:undefined,protectedIds:[...S.keepProtected],presets:fleetPresetCatalog(),slots:globalThis.pfDesktopGroupBudget?.slots??S.user?.max_sessions,taskLabels:Object.fromEntries(TASK_TYPES)}),collectors:[{collect:collectAnchorCfg,field:'fleet-anchor-1'},collectCoordCfg,collectOnFailCfg,collectPresetPageCfg,{collect:collectSoloCfg,field:'fleet-role-solo-preset'},collectWindowCfg,collectCandyCfg,{collect:()=>collectLeaderCfg($('fleet-tether').checked),field:'fleet-leader-tasks'},collectBattleFinish,collectRefill,collectFleetConfig],selectPage:async id=>switchSymPage(id),selectTab:switchTab,isReady:()=>fleetFormRestored&&$('view-main')?.hidden===false});
 
 $('btn-rename').addEventListener('click',()=>chrome.tabs.create({url:chrome.runtime.getURL('rename/index.html')}));
+
+const rosterButton=document.createElement('button');rosterButton.id='btn-roster-center';rosterButton.className='btn ghost';rosterButton.textContent='动态与补跑名单';rosterButton.type='button';$('btn-inventory-open').after(rosterButton);
+async function applyRosterSelection(ids){const known=new Set(S.credentials.map(c=>Number(c.id)));const valid=ids.map(Number).filter(id=>known.has(id)&&!S.keepProtected.has(id));if(!valid.length)throw Error('所选账号不在当前空间或均为保留号，请刷新账号列表');S.selected=new Set(valid);const mode=document.querySelector('input[name="fleet-pool"][value="selected"]');mode.checked=true;mode.dispatchEvent(new Event('change',{bubbles:true}));renderList();saveFleetForm();toast('已选中 '+valid.length+' 个账号，请检查任务设置后启动','ok');}
+rosterButton.onclick=()=>openRosterDialog({groupId:S.fleet?.group?.id||'default',onSelect:applyRosterSelection});
+document.addEventListener('pokefleet:roster-select',async e=>{try{await applyRosterSelection(e.detail);}catch(err){toast(err.message);}});
+
+async function consumeRosterSelection(){if(!S.credentials.length)return;const pending=(await chrome.storage.local.get('pokefleet_roster_selection')).pokefleet_roster_selection;if(!Array.isArray(pending)||!pending.length)return;await applyRosterSelection(pending);await chrome.storage.local.remove('pokefleet_roster_selection');}
+window.addEventListener('focus',()=>void consumeRosterSelection().catch(e=>toast(e.message)));
+chrome.storage.onChanged?.addListener(changes=>{if(changes.pokefleet_roster_selection?.newValue)void consumeRosterSelection().catch(e=>toast(e.message));});
+
+document.addEventListener('pokefleet:tab',()=>void consumeRosterSelection().catch(e=>toast(e.message)));

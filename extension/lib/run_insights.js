@@ -20,12 +20,12 @@ export function captureRunInsights(f,now=Date.now()){
  const d=f.insights??={results:{},events:[],last:{},truncated:false,captureStartedAt:now};
  const context={page:(f.symbiosis?.pageIndex??0)+1,pageName:safeText(f.symbiosis?.pages?.[f.symbiosis?.pageIndex]?.name??'当前配置'),loop:(f.loop??0)+1,outerLoop:(f.symbiosis?.outerLoop??0)+1};
  let resultCount=Object.keys(d.results).length;
- const put=(cid,value)=>{const key=recordKey(f,cid);if(!d.results[key]&&resultCount>=20000){d.truncated=true;d.resultsTruncated=true;return;}if(!d.results[key])resultCount++;d.results[key]={cid:Number(cid),label:label(f,cid),...context,...value};};
+ const put=(cid,value)=>{const key=recordKey(f,cid);if(!d.results[key]&&resultCount>=20000){d.truncated=true;d.resultsTruncated=true;return;}if(!d.results[key])resultCount++;d.results[key]={cid:Number(cid),ordinal:f.accountRefs?.[cid]?.index??null,label:label(f,cid),...context,...value};};
  if(f.refill){
-  for(const r of Object.values(f.refill.results??{}))put(r.cid,{outcome:category(f,r),reason:safeText(r.reason),attempt:r.attempt,at:r.at,offlineConfirmed:r.offlineConfirmed!==false,countProgress:r.countProgress??null,retryQueued:f.refill.retry.includes(r.cid)});
+  for(const r of Object.values(f.refill.results??{}))put(r.cid,{outcome:category(f,r),reason:safeText(r.reason),attempt:r.attempt,at:r.at,offlineConfirmed:r.offlineConfirmed!==false,lastStage:r.lastStage??null,lastActivity:r.lastActivity??null,lastProgressAt:r.lastProgressAt??null,lastReadAt:r.lastReadAt??null,countProgress:r.countProgress??null,retryQueued:f.refill.retry.includes(r.cid)});
   for(const j of Object.values(f.refill.active??{})){
    const key=recordKey(f,j.cid);if(d.results[key]){delete d.results[key];resultCount--;}
-   const row={cid:j.cid,...context,stage:j.stage,reason:safeText(j.reason),taskId:j.taskId??null,attempt:j.attempt,startedAt:j.startedAt??null,deadline:j.protectUntil??j.deadline??null,cleanupTries:j.cleanupTries??0,countProgress:j.row?.countProgress??j.displayCounts??null};
+   const row={cid:j.cid,...context,stage:j.stage,activity:j.activity??j.row?.activity,lastProgressAt:j.progressAt,reason:safeText(j.reason),taskId:j.taskId??null,attempt:j.attempt,startedAt:j.startedAt??null,deadline:j.protectUntil??j.deadline??null,cleanupTries:j.cleanupTries??0,countProgress:j.row?.countProgress??j.displayCounts??null};
    const sig=JSON.stringify(row);if(d.last[j.cid]!==sig){d.events.push({...row,at:now});d.last[j.cid]=sig;}
   }
  }else{

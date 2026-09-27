@@ -168,22 +168,24 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
     catch(e){setMessage(e.message,true);start.disabled=false;}finally{busy=false;check.disabled=false;main.inert=false;}}
   async function action(cmd,args={}){try{receiveJob(await call(cmd,args));}catch(e){setMessage(e.message,true);toast?.(e.message);}}
   function drawProgress(){recordView.render(job);recordsTab.textContent='本次记录'+(job?' · '+job.rows.filter(r=>['done','partial','failed','skipped'].includes(r.state)).length:'');}
-  async function open(){
+  let opening=null;
+  function open(){if(opening)return opening;opening=openInner().finally(()=>{opening=null;});return opening;}
+  async function openInner(){
     if(opened){picker?.refresh();job=await call('trainingStatus').catch(()=>job);drawProgress();return;}
     opened=true;form.replaceChildren(el('p','muted','正在载入培养资料…'));
     try{await ensureCatalog();await refreshPresets();void call('maxReferenceStatus').then(info=>{referenceInfo.textContent=`资料 ${info.version}${info.updateError?' · 使用保留资料':''}`;}).catch(()=>{});
       const selection=el('div');settingsPanel.prepend(selection);
-      picker=installTrainingPicker({host:selection,catalog,getAccounts,getSnapshot,getSelection:()=>call('trainingAccounts'),readLive:args=>call('trainingReadAccounts',args),onChange:(next,context={})=>{
+      picker=installTrainingPicker({host:selection,catalog,getAccounts,getSnapshot,getSelection:()=>call('trainingAccounts'),readLive:args=>call('trainingReadAccounts',args),listDynamic:()=>call('rosterLists'),resolveDynamic:id=>call('rosterAnalyze',{id}),onChange:(next,context={})=>{
         const previousAnchor=sourceAnchor,hadForm=!!form.elements.power;
         if(hadForm)draft=controls();rows=next;selectionRule=context.selection||null;sourceAnchor=context.anchor||null;dirty();
         if(!hadForm||!sourceAnchor||previousAnchor?.speciesId!==sourceAnchor.speciesId||previousAnchor?.form!==sourceAnchor.form)drawForm(draft);
         else {const summary=form.querySelector('.training-picked strong');if(summary)summary.textContent=`${selectionRule?.accountIds.length||0} 个账号 · 每号 ${selectionRule?.perAccount||1} 只 · 当前优先候选 ${rows.length} 只`;const unlocked=rows.some(r=>Number(r.moveCharged2)>0);form.elements.trainSecond.disabled=!unlocked;if(!unlocked){form.elements.trainSecond.checked=false;form.elements.secondTargets.disabled=true;form.querySelector('[data-second-slot]').hidden=true;}}
       }});
-      drawForm();job=await call('trainingStatus');drawProgress();if(job&&['queued','running','waiting','review'].includes(job.state))setPage('records');
+      drawForm();const handoff=(await chrome.storage.local.get('pokefleet_roster_handoff')).pokefleet_roster_handoff;if(handoff?.powerId){await chrome.storage.local.remove('pokefleet_roster_handoff');await picker.useDynamic(handoff.powerId);setMessage('已载入动态名单；检查培养设置后开始。');}job=await call('trainingStatus');drawProgress();if(job&&['queued','running','waiting','review'].includes(job.state))setPage('records');
       poll=setInterval(async()=>{if(container.hidden)return;try{const latest=await call('trainingStatus');if(JSON.stringify(latest)!==JSON.stringify(job)){receiveJob(latest);}}catch{}},2000);
     }catch(e){opened=false;setMessage(e.message,true);}
   }
   function receiveJob(next){job=next;if(catalog)drawProgress();if(job&&['done','closed'].includes(job.state)&&refreshStamp!==job.id){refreshStamp=job.id;clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>void picker?.refreshLocal().catch(e=>setMessage(e.message,true)),100);}start.disabled=busy||!selectionRule||!!job?.pending||['queued','running','waiting'].includes(job?.state);}
   chrome.runtime.onMessage.addListener(m=>{if(m?.evt==='trainingProgress')receiveJob(m.job);});
-  return {open,refresh:()=>picker?.refresh()};
+  return {open,useDynamic:async id=>{await open();if(!picker)throw Error('培养资料加载失败，请重试');await picker.useDynamic(id);setMessage('已载入动态名单；检查培养设置后开始。');},refresh:()=>picker?.refresh()};
 }

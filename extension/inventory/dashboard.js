@@ -1,3 +1,4 @@
+import {createRosterCenter} from '../ui/roster_center.js';
 import {createTrainingUI} from './training.js';
 import { createPagination } from "../ui/pagination.js";
 import {installFilterTags,snapshotText} from './filter-tags.js';
@@ -629,6 +630,7 @@ async function refreshBackupState() {
 
 document.querySelectorAll('.nav').forEach((button) => button.addEventListener('click', () => {
   if(button.dataset.view==='training')void trainingUI.open();
+  if(button.dataset.view==='rosters'&&!$('view-rosters').dataset.ready){$('view-rosters').dataset.ready='true';createRosterCenter($('view-rosters'),{onTraining:async id=>{document.querySelector('[data-view=training]').click();await trainingUI.useDynamic(id);}});}
   document.querySelectorAll('.nav').forEach((item) => item.classList.toggle('active', item === button));
   document.querySelectorAll('.view').forEach((view) => { view.hidden = view.id !== `view-${button.dataset.view}`; });
 }));
@@ -899,3 +901,4 @@ collectionView = installCollection({onPendingUpdate:markPendingUpdate,getAccount
 }});
 
 if(location.hash==='#training')document.querySelector('[data-view=training]').click();
+if(location.hash==='#rosters')document.querySelector('[data-view=rosters]').click();
