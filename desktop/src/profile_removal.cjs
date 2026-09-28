@@ -3,7 +3,7 @@ const {idleForUpdate}=require('./updater.cjs');
 function assertRemovable(data,{loginPending=false,requests=0}={}){
  if(loginPending)throw Error('此空间正在登录，请等待登录结束');
  for(const [key,fleet] of Object.entries(data))if(key==='pokefleet_fleet'||key.startsWith('pokefleet_fleet_group_'))idleForUpdate({fleet});
- idleForUpdate({jobs:data.pokefleet_jobs,requests,training:data.pokefleet_training_v1,trainingSession:data.pokefleet_training_session_v1,rename:data.pokefleet_trainer_rename_v1,renameSession:data.pokefleet_rename_session_v1});
+ idleForUpdate({jobs:data.pokefleet_jobs,requests,training:data.pokefleet_training_v1,trainingSession:data.pokefleet_training_session_v1,rename:data.pokefleet_trainer_rename_v1,renameSession:data.pokefleet_rename_session_v1,dailySession:data.pokefleet_daily_session_v1,dailyLists:data.pokefleet_daily_interaction_v1});
  if(data.pokefleet_manual_restart_v1)throw Error('此空间仍有重新开始请求，请先取消');
 }
 module.exports={assertRemovable};

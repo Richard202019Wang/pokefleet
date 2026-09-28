@@ -346,6 +346,10 @@ export class LpmApi {
   }
 
   /** 玩家档案。判断是否需要初始化就看这里的 name 与 team（team===0 表示没选队）。 */
+  getFriends(credentialId, options = {}) {
+    return this.request('/api/game/friends', { ...options, credentialId });
+  }
+
   getPlayer(credentialId, options = {}) {
     return this.request('/api/game/player', { ...options, credentialId });
   }

@@ -1,18 +1,20 @@
 {
-  "desktop": "0.3.62",
-  "core": "1.13.60",
-  "baseline": "Desktop 0.3.61 / 0767d7231412da373df3bbab5546fc02b94237d5",
+  "desktop": "0.3.63",
+  "core": "1.13.61",
+  "baseline": "Desktop 0.3.62 / 684a39773202330ff7b4b3855778c4abfae0f7d3",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
     "macOS Apple Silicon DMG"
   ],
   "tests": {
-    "core_regression_files": 71,
+    "core_regression_files": 72,
     "roster_tests": 19,
-    "electron_ui": "attribute-first state filters, exact username/LPM-label scope, name clipboard, isolated warehouse power entry, standalone run-center reruns, history persistence, training handoff and actual replay admission",
+    "electron_ui": "main-name selection, strict interaction states, direct account matching, deduplicated three-account leader fleet, two-account independent concurrent dispatch, existing preset, fresh post-run verification, unfinished retention and reload persistence",
     "native_installation": "not performed",
-    "real_account_operations": "not performed"
+    "real_account_operations": "not performed",
+    "daily_interaction_tests": 14,
+    "desktop_lifecycle_tests": 9
   },
   "signing": {
     "mac": "Ad-hoc; not Apple notarized",
@@ -27,9 +29,9 @@
     "reviewed_image_pairs": 146
   },
   "packaging": {
-    "source_core_files_verified": 234,
-    "asar_sha256": "6f72fbec990fe0ec776020f1b81b1c314aec3e9909b119e423deabbd0c0c83a2",
-    "asar_header_sha256": "3b3e286fdee490f9c4bb0d058b07d78b56fe40e3bde22c64085f7ba9d1737093",
+    "source_core_files_verified": 236,
+    "asar_sha256": "b21ef280af9da511ca40bedde8ed41fbbcfcbdfd43fb404991cd22fa1842d778",
+    "asar_header_sha256": "93ca776c41f6f835534d8d73371b139dd8b66c1a75c8f2a0358486d3cbe0ff12",
     "mac_bundle_entries_verified": 279,
     "windows_installer_payload_files_verified": 72
   }

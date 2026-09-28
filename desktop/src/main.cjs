@@ -160,7 +160,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
    for(const profile of engines.keys()){
     const data=store.get(profile,'local');
     const fleets=Object.entries(data).filter(([key])=>key==='pokefleet_fleet'||key.startsWith('pokefleet_fleet_group_')).map(([,value])=>value);
-    for(const fleet of fleets.length?fleets:[null])idleForUpdate({fleet,jobs:data.pokefleet_jobs,training:data.pokefleet_training_v1,trainingSession:data.pokefleet_training_session_v1,rename:data.pokefleet_trainer_rename_v1,renameSession:data.pokefleet_rename_session_v1});
+    for(const fleet of fleets.length?fleets:[null])idleForUpdate({fleet,jobs:data.pokefleet_jobs,training:data.pokefleet_training_v1,trainingSession:data.pokefleet_training_session_v1,rename:data.pokefleet_trainer_rename_v1,renameSession:data.pokefleet_rename_session_v1,dailySession:data.pokefleet_daily_session_v1,dailyLists:data.pokefleet_daily_interaction_v1});
    }
    for(const profile of engines.keys()){
     const capture=await sendEngine({cmd:'getInventoryOverview'},undefined,profile);if(!capture.ok)throw new Error(capture.error||'无法确认库存采集状态');

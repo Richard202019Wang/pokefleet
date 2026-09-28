@@ -1,3 +1,4 @@
+import {createDailyInteraction,DAILY_ALARM} from './lib/daily_interaction.js';
 import {createRosterService} from './lib/roster_service.js';
 import {getAccountSnapshot} from './lib/inventory_db.js';
 import {parallelCount,createAccountParallel} from './lib/account_parallel.js';
@@ -609,7 +610,7 @@ const groups = new FleetGroups({
 const reservations=new Reservations({storage:chrome.storage.local,scheme:schemes.getScheme,
  validateConfig:cfg=>bindPresetConfig(cfg,presets,{onRepair:message=>log('warn',message)}),
  trainingBusy:()=>training.busy(),preemptTraining:name=>training.preempt(name),
- fleets:()=>groups.raw(),jobsBusy:async()=>{const jobs=await listJobs();const c=await inventoryCapture.captureStatus();return await trainerRename.busy()||await training.busy()||jobs.some(j=>['running','waiting','paused'].includes(j.state))||!!c.currentId||c.pending>0&&!c.paused;},
+ fleets:()=>groups.raw(),jobsBusy:async()=>{const jobs=await listJobs();const c=await inventoryCapture.captureStatus();return await daily.busy()||await trainerRename.busy()||await training.busy()||jobs.some(j=>['running','waiting','paused'].includes(j.state))||!!c.currentId||c.pending>0&&!c.paused;},
  start:cfg=>groups.start('default',cfg),stop:async name=>{for(const row of await groups.raw())if(row.fleet&&row.fleet.state!=='done'&&!(row.fleet.state==='stopped'&&row.fleet.teardownDone))await groups.instance(row.id).stopFleet({waitForCleanup:false,preemptName:name});},
  log,wake:async()=>{const alarm=await chrome.alarms.get(RESERVATION_ALARM);if(!alarm)await chrome.alarms.create(RESERVATION_ALARM,{delayInMinutes:0.1,periodInMinutes:0.1});}
 });
@@ -622,10 +623,11 @@ const disconnectAll=createDisconnectAll({storage:chrome.storage.local,api,restor
   await inventoryCapture.stopInventoryCapture();
   await training.stop();
   await trainerRename.stop();
+  await daily.stop({pause:true});
   for(const job of await listJobs())if(['running','waiting','paused'].includes(job.state))await handlers.stopJob({jobId:job.id});
   for(const row of await groups.raw())if(row.fleet&&row.fleet.state!=='done'&&row.fleet.state!=='stopped')await groups.stop(row.id,{waitForCleanup:false});
  },
- inFlight:async()=>api.activeWrites>0||activeJobs.size>0||training.inFlight()||trainerRename.inFlight(),
+ inFlight:async()=>api.activeWrites>0||activeJobs.size>0||training.inFlight()||trainerRename.inFlight()||daily.inFlight(),
  unsettled:async()=> (await groups.raw()).some(row=>needsCleanup(row.fleet)),
 });
 api.setRequestGuard((path,method)=>disconnectAll.guard(path,method));
@@ -1194,6 +1196,7 @@ async function authWatchdog() {
 }
 
 chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === DAILY_ALARM) { void daily.tick(); return; }
   if (alarm.name === RENAME_ALARM) { void trainerRename.tick(); return; }
   if (alarm.name === TRAINING_ALARM) { void training.tick(); return; }
   if (alarm.name.startsWith('pokefleet_fleet')) {
@@ -1258,6 +1261,7 @@ async function reconcileOperationLock() {
 
 async function reconcileOne(resource, lock) {
   const drop = () => operationLock.clearOperationLock(resource);
+  if(lock.kind==='daily'){if(await daily.busy())return;return drop();}
   if(lock.kind==='rename'){if(await trainerRename.busy())return;return drop();}
   if(lock.kind==='training'){
     const job=await training.status();
@@ -1609,6 +1613,13 @@ async function launchScheduledScheme(item, { queued = false, prevState = null } 
 async function runDueSchedules(){await reservations.initialize();await reservations.tick();}
 
 async function rosterAccounts(){const snapshots=await getAccounts(),cached=(await chrome.storage.local.get('pokefleet_validation_context_v1')).pokefleet_validation_context_v1?.credentials??[],byId=new Map(snapshots.map(a=>[String(a.credentialId),a]));for(const c of cached){const id=String(c.id),old=byId.get(id)??{};byId.set(id,{...old,credentialId:id,label:c.label||old.label||'',gameAccount:c.auth_username||old.gameAccount||''});}return [...byId.values()];}
+let dailyTimer,dailyHeartbeat;
+const daily=createDailyInteraction({heartbeat:active=>{if(active&&!dailyHeartbeat)dailyHeartbeat=startHeartbeat();if(!active){stopHeartbeat(dailyHeartbeat);dailyHeartbeat=null;}},api,storage:chrome.storage.local,lock:operationLock,protectedIds:async()=>[...await keep.protectedIds()],interruptCapture:inventoryCapture.interruptInventoryCapture,
+ allow:async()=>{if(await disconnectAll.isHeld())throw Error('全部断开保护中，请先解除保护');await restoreToken();},
+ readPreset:async spec=>{if(!spec?.presetId)throw Error('请选择已有预设');return handlers.readTaskPreset(spec);},startFleet:async({groupId,cfg})=>{await groups.ready;return groups.start(groupId,cfg);},
+ getFleet:async groupId=>{await groups.ready;return groups.instance(groupId).getRawFleet();},
+ wake:async ms=>{clearTimeout(dailyTimer);dailyTimer=setTimeout(()=>void daily.tick(),ms);await chrome.alarms.create(DAILY_ALARM,{when:Date.now()+ms});},
+});
 const rosterService=createRosterService({storage:chrome.storage.local,getAccounts:rosterAccounts,getSnapshot:getAccountSnapshot,protectedIds:()=>keep.protectedIds(),loadCatalog:()=>training.catalog(),loadReference:async()=>((await chrome.storage.local.get('pokefleet_max_reference_v1')).pokefleet_max_reference_v1?.data||(await fetch(chrome.runtime.getURL('inventory/catalogs/max-reference.json'))).json()),groups,start:args=>handlers.startFleet(args)});
 async function resolveTrainingRoster(args){if(!args.selection?.dynamicPowerListId)return args;const result=await rosterService.resolve({id:args.selection.dynamicPowerListId});if(!result.ids.length)throw Error('动态名单当前没有符合条件的账号');return {...args,selection:{...args.selection,accountIds:result.ids}};}
 const handlers = {
@@ -2407,6 +2418,14 @@ const handlers = {
 
   async controlRun({groupId='default',id,action,cid}={}) { await groups.ready;return groups.instance(groupId).controlRun({id,action,cid}); },
   async getAccountDiagnostic({groupId='default',id,cid}={}) { await groups.ready;return groups.instance(groupId).getAccountDiagnostic({id,cid}); },
+  async dailyAccounts(){return handlers.trainingAccounts();},
+  async dailyLists(){return daily.lists();},
+  async dailyScan(args){return daily.scan(args);},
+  async dailyPreview(args){return daily.preview(args);},
+  async dailyStart(args){return daily.start(args);},
+  async dailyStop(args){return daily.stop(args);},
+  async dailyStatus(){return {busy:await daily.busy()};},
+  async dailyRemove(args){return daily.remove(args);},
   async rosterLists(){return rosterService.list();},
   async rosterAnalyze(args){return rosterService.resolve(args);},
   async rosterSavePower(args){return rosterService.savePower(args);},
@@ -2471,7 +2490,7 @@ function keepAlive() {
 const LONG_COMMANDS = new Set([
   'renameAccounts','renamePreview','renameStart','renameStop','renameResume','renameReconcile',
   'trainingReadAccounts', 'trainingAccounts', 'trainingQueue', 'trainingPreview','trainingReconcile','trainingRefreshMetadata','trainingCleanup',
-  'rosterAnalyze', 'rosterFollowupStart', 'startFleet', 'stopFleet', 'confirmFleetOffline', 'resumeFleet', 'controlRefill', 'controlRun', 'killAll',
+  'dailyScan', 'dailyPreview', 'dailyStart', 'dailyStop', 'rosterAnalyze', 'rosterFollowupStart', 'startFleet', 'stopFleet', 'confirmFleetOffline', 'resumeFleet', 'controlRefill', 'controlRun', 'killAll',
   'refresh', 'getState', 'diagnose', 'batchActivate', 'batchDeactivate',
   'dispatchTask', 'stopTasks', 'importAccounts', 'retryFailed',
   'inventoryDriveAuthorize', 'inventoryDriveStart', 'inventoryDriveResume',
@@ -2513,6 +2532,7 @@ async function bootstrap() {
   await restoreToken().catch(() => {});
   await training.recover().catch(() => {});
   await trainerRename.recover().catch(() => {});
+  await daily.recover().catch(() => {});
   await pruneJobs().catch(() => {});
   await reconcileOperationLock().catch((e) => appendLog('warn', `互斥锁复核失败：${e?.message ?? e}`).catch(() => {}));
   await rehydrate().catch((e) => appendLog('error', `rehydrate 失败：${e?.message ?? e}`).catch(() => {}));

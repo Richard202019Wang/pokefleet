@@ -6,12 +6,14 @@ async function stopAndWait(send,{allGroups=false,timeoutMs=300000,clock=Date.now
  if(state.data.jobs?.some(j=>['running','waiting'].includes(j.state)))throw new Error('还有独立作业运行，请先在任务页停止作业，再退出');
  const rename=await send({cmd:'renameStop'});if(!rename.ok)throw new Error(rename.error);
  if(rename.data?.pending||rename.data?.state==='review')throw new Error('改名结果或会话待核对，请在批量改名页处理后退出');
+ const daily=await send({cmd:'dailyStop',pause:true});if(!daily.ok)throw new Error(daily.error);
  const stop=await send({cmd:'stopInventoryCapture'});if(!stop.ok)throw new Error(stop.error);
  const result=await send({cmd:allGroups?'stopAllFleets':'stopFleet'});if(!result.ok)throw new Error(result.error);
  const deadline=clock()+timeoutMs;
  for(;;){
   const current=await send({cmd:allGroups?'getAllFleets':'getFleet'});if(!current.ok)throw new Error(current.error);
-  if(allGroups?current.data.every(row=>settled(row.fleet)):settled(current.data))return;
+  const dailyState=await send({cmd:'dailyStatus'});if(!dailyState.ok)throw new Error(dailyState.error);
+  if(!dailyState.data?.busy&&(allGroups?current.data.every(row=>settled(row.fleet)):settled(current.data)))return;
   if(clock()>=deadline)throw new Error('收队尚未确认完成，程序继续运行。请查看收队日志后再退出');
   await delay(1000);
  }

@@ -10,6 +10,10 @@ module.exports.fetch=async(input,options={})=>{
   pokemon:[{pokemon_id:'2422050721214595924',pokedex_id:111,form:846,pokemon_name:'Rhyhorn',family_id:111,level:20,cp:1000,move_fast:233,move_charged_1:95}],dust:1000000,candy:1000,items:{1106:2,1201:20,1202:20,1203:2,1204:2}});
  const {sessions,tasks}=accounts.get(identity);
  if(process.env.POKEFLEET_NONSHINY_QA==='1'&&!accounts.get(identity).nonShinySeeded){const a=accounts.get(identity);a.nonShinySeeded=true;a.pokemon.push({...a.pokemon[0],pokemon_id:'2422050721214599999',pokedex_id:112,form:849,pokemon_name:'Rhydon',shiny:true,cp:3000,individual_attack:15});}
+ if(process.env.POKEFLEET_DAILY_QA==='1'&&p==='/api/game/friends'){
+  const id=Number(new Headers(options.headers).get('X-Credential-ID')),a=accounts.get(identity);a.dailyCompleted??=new Set();
+  const rows=(id===1?[3,4,6,7,8]:[3,5]).map(cid=>({player_id:'daily-'+cid,codename:cid===7?'not-in-account-list':'QA '+cid,interacted_today:cid===6?true:cid===8?null:a.dailyCompleted.has(cid),has_gift_from_me:cid!==4,has_gift_to_me:false,points_earned_today:0,last_interact_day:1}));return json({success:true,data:{friends:rows}});
+ }
  if(process.env.POKEFLEET_TRAINING_QA==='1'){
   const a=accounts.get(identity);
   if(process.env.POKEFLEET_TRAINING_BATCH_QA==='1'&&!a.batchSeeded){a.batchSeeded=true;a.items[1106]=10;a.pokemon.push(...[0,1].map(i=>({pokemon_id:String(2422050721214596924n+BigInt(i)*1000n),pokedex_id:112,form:i?849:0,pokemon_name:'Rhydon',family_id:111,level:20,cp:1100-i*50,individual_attack:14-i,individual_defense:14,individual_stamina:13,move_fast:233,move_charged_1:95})));}
@@ -35,7 +39,7 @@ module.exports.fetch=async(input,options={})=>{
  if(p.includes('deactivate')){sessions.delete(b.credential_id);return json({ok:true});}
  if(p==='/api/automation/tasks'&&method==='GET')return json(tasks);
  if(p==='/api/auth/me')return json({username:identity,max_sessions:20});
- if(p==='/api/automation/tasks'&&method==='POST'){const t={id:n++,credential_id:Number(new Headers(options.headers).get('X-Credential-ID')),type:b.type??b.task_type,status:'running',started_at:new Date().toISOString(),progress:{message:'No raid pass available — paused'}};tasks.push(t);return json(t);}
+ if(p==='/api/automation/tasks'&&method==='POST'){const t={id:n++,credential_id:Number(new Headers(options.headers).get('X-Credential-ID')),type:b.type??b.task_type,status:'running',started_at:new Date().toISOString(),progress:{message:'No raid pass available — paused'}};tasks.push(t);if(process.env.POKEFLEET_DAILY_QA==='1'&&t.type==='friend_manager'){const a=accounts.get(identity);a.dailyCompleted??=new Set();if(t.credential_id===3)a.dailyCompleted.add(3);}return json(t);}
  if(p.startsWith('/api/automation/tasks/')){const t=tasks.find(t=>String(t.id)===p.split('/')[4]);if(method!=='GET'&&t)t.status='stopped';return json(t??{ok:true});}
  if(p.includes('/configs'))return json([{task_type:'raider'}]);
  if(process.env.POKEFLEET_RENAME_QA==='1'){

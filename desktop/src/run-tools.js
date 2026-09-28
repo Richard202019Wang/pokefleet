@@ -1,3 +1,4 @@
+import {openDailyDialog} from '/core/ui/daily_interaction.js';
 import {openRosterDialog} from '/core/ui/roster_center.js';
 import { createPagination } from "/core/ui/pagination.js";
 import {outcomeLabels} from '/core/lib/run_insights.js';
@@ -10,7 +11,8 @@ export function installRunTools(){
  const bar=el('section',null,'run-controlbar');bar.setAttribute('aria-label','运行操作');const pause=el('button','暂停上新号','btn'),stop=el('button','停止并收队','btn danger'),resume=el('button','断点继续','btn'),summary=el('button','运行结果总结','btn');
  const offline=el('button','已在 LPM 全部下线，解除卡住状态','btn');offline.id='run-confirm-offline';
  const followup=el('button','未完成与补跑','btn');followup.id='run-followup';followup.onclick=()=>openRosterDialog({initialTab:'followup',groupId:current?.group?.id||'default',onSelect:ids=>document.dispatchEvent(new CustomEvent('pokefleet:roster-select',{detail:ids}))});
- const status=el('span',null,'muted');bar.append(pause,stop,resume,summary,followup,offline,status);heading.after(bar);
+ const daily=el('button','每日互动','btn');daily.id='run-daily-interaction';daily.onclick=()=>openDailyDialog({groupId:current?.group?.id||'default',onSelect:ids=>document.dispatchEvent(new CustomEvent('pokefleet:roster-select',{detail:ids}))});
+ const status=el('span',null,'muted');bar.append(pause,stop,resume,summary,followup,daily,offline,status);heading.after(bar);
  const reportCard=el('section',null,'workbench-card run-report-card');reportCard.hidden=true;reportCard.append(el('h2','本次运行结果'));const counts=el('p');reportCard.append(counts);const detail=el('button','查看账号结果／导出','btn');reportCard.append(detail);bar.after(reportCard);
  let current=null,busy=false,reportSignature='';
  const act=fn=>async()=>{if(busy||!current)return;const f=current;busy=true;render();try{await fn(f);status.textContent='请求已提交，等待状态更新';}catch(e){status.textContent=e.message;}finally{busy=false;render();}};

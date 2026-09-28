@@ -1,3 +1,4 @@
+import {syncDailyRun} from './daily_interaction.js';
 import {runCoordinateStops} from './coordinate_parallel.js';
 import {syncFollowupReport} from './followup_lists.js';
 import {bindPresetConfig} from './preset_binding.js';
@@ -369,6 +370,7 @@ async function saveFleet(fleet) {
     const plan={runId:fleet.id,pages:structuredClone(fleet.symbiosis?.enabled?fleet.symbiosis.pages:[{name:'当前配置',cfg:fleet.cfg}])};
     await chrome.storage.local.set({[planKey]:[plan,...plans.filter(p=>p.runId!==fleet.id)].slice(0,3)});
     await syncFollowupReport(chrome.storage.local,report,fleet.followup);
+    await syncDailyRun(chrome.storage.local,fleet);
     const stored=await chrome.storage.local.get(key);const history=Array.isArray(stored[key])?stored[key]:[];
     await chrome.storage.local.set({[key]:[report,...history.filter(r=>r.runId!==fleet.id)].slice(0,3)});
     const sample=timingHistoryRow(fleet);if(sample){const timingKey=FLEET_KEY+'_timing_history',saved=(await chrome.storage.local.get(timingKey))[timingKey]??[];await chrome.storage.local.set({[timingKey]:[sample,...saved.filter(r=>r.runId!==fleet.id)].slice(0,30)});}
@@ -1099,6 +1101,7 @@ async function beginFleet(rawCfg, epoch) {
   const fleet = {
     id: fleetId,
     reservationId:String(rawCfg?._reservationId??'')||null,
+    daily:rawCfg?._daily?structuredClone(rawCfg._daily):null,
     followup:rawCfg?._followup?structuredClone(rawCfg._followup):null,
     group: group ?? null,
     state: 'running',
