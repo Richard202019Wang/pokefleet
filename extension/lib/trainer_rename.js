@@ -1,7 +1,7 @@
 import {ONLINE_STATUSES,TASK_TERMINAL_STATUSES} from './api.js';
 import {selectRotationAccounts} from './account_selection.js';
 import {createTrainingSessions} from './training_sessions.js';
-import {randomRenamePrefix,randomRenameLength,interleaveRename,renameLetterKey,MANUAL_RENAME_CONFIRMATIONS,RENAME_GENERATOR_VERSION,RENAME_MAX_LENGTH,createRenameNames} from './rename_names.js';
+import {randomRenamePrefix,randomRenameLength,randomFullRenameLength,interleaveRename,renameLetterKey,MANUAL_RENAME_CONFIRMATIONS,RENAME_GENERATOR_VERSION,RENAME_MAX_LENGTH,createRenameNames} from './rename_names.js';
 export const RENAME_KEY='pokefleet_trainer_rename_v1',RENAME_DRAFT='pokefleet_trainer_rename_draft_v1',RENAME_ALARM='pokefleet_trainer_rename';
 export const RENAME_HISTORY='pokefleet_trainer_rename_history_v1';
 const OWNER='trainer-rename',SESSION_KEY='pokefleet_rename_session_v1';
@@ -19,23 +19,25 @@ export function renameOutcome(value){
  if(['NO_REMAINING_CHANGES','CODENAME_CHANGE_LIMIT_REACHED','NAME_CHANGE_LIMIT_REACHED','CHANGE_NOT_ALLOWED','CODENAME_CHANGE_NOT_ALLOWED'].includes(code))return 'denied';
  return 'unknown';
 }
-export function buildRenameRows(credentials,{attempts=10,prefixes='',nameLayout='interleaved',letterStyle='feature',featureSource=''}={},knownNames=[],generate=randomRenamePrefix){
+export function buildRenameRows(credentials,{attempts=10,prefixes='',nameMode='numbered',nameLayout='interleaved',letterStyle='feature',featureSource=''}={},knownNames=[],generate=randomRenamePrefix){
  attempts=Number(attempts);if(!Number.isInteger(attempts)||attempts<1||attempts>20)throw Error('每个账号候选名字数请输入 1–20');
- const supplied=String(prefixes).split(/[\s,，]+/).filter(Boolean);
+ if(!['numbered','random'].includes(nameMode))throw Error('取名模式无效，请重新选择');
+ const fullyRandom=nameMode==='random';
+ const supplied=String(fullyRandom?'':prefixes).split(/[\s,，]+/).filter(Boolean);
  if(supplied.some(p=>!/^[A-Za-z]{3,12}$/.test(p)))throw Error('自定义前缀请用 3–12 位英文字母，每行一个');
  if(new Set(supplied.map(p=>p.toLowerCase())).size!==supplied.length)throw Error('自定义前缀有重复，请换成不同前缀');
  const used=new Set(knownNames.map(renameLetterKey));let pos=0;
- if(!['interleaved','suffix'].includes(nameLayout)||!['feature','random'].includes(letterStyle))throw Error('取名方式无效，请重新选择');
+ if(!fullyRandom&&(!['interleaved','suffix'].includes(nameLayout)||!['feature','random'].includes(letterStyle)))throw Error('取名方式无效，请重新选择');
  return credentials.map(c=>{
   const username=String(c.auth_username||''),suffix=accountSuffix(username),row={cid:Number(c.id),username,label:String(c.label||''),suffix,ordinal:c.ordinal,candidates:[],attempt:0,status:'queued',message:''};
-  if(!suffix||suffix.length>RENAME_MAX_LENGTH-3)return {...row,status:'skipped',message:!suffix?'登录账号没有末尾数字，未自动改名':'数字尾号太长，无法在 12 位内保留尾号和至少 3 位前缀'};
-  const feature=letterStyle==='feature'?(featureSource||String(c.label||'').replace(/[^a-z]/gi,'')||username.replace(/[^a-z]/gi,'')):'';
+  if(!fullyRandom&&(!suffix||suffix.length>RENAME_MAX_LENGTH-3))return {...row,status:'skipped',message:!suffix?'登录账号没有末尾数字，未自动改名':'数字尾号太长，无法在 12 位内保留尾号和至少 3 位前缀'};
+  const feature=!fullyRandom&&letterStyle==='feature'?(featureSource||String(c.label||'').replace(/[^a-z]/gi,'')||username.replace(/[^a-z]/gi,'')):'';
   let previousLength=null;
   for(let n=0;n<attempts;n++){
    let prefix;
    if(supplied.length){while(pos<supplied.length&&!prefix){const p=supplied[pos++];if(p.length+suffix.length<=RENAME_MAX_LENGTH&&!used.has(p.toLowerCase()))prefix=p;}if(!prefix)break;}
-   else {for(let trial=0;trial<1000&&!prefix;trial++){const p=generate(randomRenameLength(suffix.length,previousLength),n+trial,feature);if(!used.has(p.toLowerCase()))prefix=p;}}
-   if(!prefix)break;previousLength=prefix.length;used.add(prefix.toLowerCase());row.candidates.push(nameLayout==='interleaved'?interleaveRename(prefix,suffix):prefix+suffix);
+   else {for(let trial=0;trial<1000&&!prefix;trial++){const p=generate(fullyRandom?randomFullRenameLength(previousLength):randomRenameLength(suffix.length,previousLength),n+trial,feature);if(!used.has(p.toLowerCase()))prefix=p;}}
+   if(!prefix)break;previousLength=prefix.length;used.add(prefix.toLowerCase());row.candidates.push(fullyRandom?prefix:nameLayout==='interleaved'?interleaveRename(prefix,suffix):prefix+suffix);
   }
   if(!row.candidates.length){row.status='skipped';row.message='没有足够的可用前缀（全名最多 12 位），请补充前缀后重新预览';}
   return row;

@@ -8,6 +8,7 @@ export function randomRenameLength(suffixLength,previous=null){
  const lengths=Array.from({length:max-min+1},(_,i)=>min+i).filter(n=>n!==previous||min===max);
  return lengths[integer(lengths.length)];
 }
+export function randomFullRenameLength(previous=null){const lengths=[10,11,12].filter(n=>n!==previous);return lengths[integer(lengths.length)];}
 export const renameLetterKey=name=>String(name||'').replace(/[^a-z]/gi,'').toLowerCase();
 function shuffle(values){for(let i=values.length-1;i>0;i--){const j=integer(i+1);[values[i],values[j]]=[values[j],values[i]];}return values;}
 export function randomRenamePrefix(length,variant=0,feature=''){

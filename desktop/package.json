@@ -1,9 +1,9 @@
 {
   "name": "pokefleet-desktop",
   "productName": "PokeFleet Desktop",
-  "version": "0.3.68",
+  "version": "0.3.69",
   "private": true,
-  "description": "PokeFleet desktop: independent batch Pokemon training; core v1.13.66",
+  "description": "PokeFleet desktop: independent batch Pokemon training; core v1.13.67",
   "author": "Richard",
   "license": "UNLICENSED",
   "main": "src/main.cjs",

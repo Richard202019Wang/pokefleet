@@ -137,3 +137,21 @@ test('pending request on manually confirmed account is retained for reconciliati
  const h=harness({creds:[{id:24902,auth_username:'yaJW42600'},{id:24903,auth_username:'yaJW42601'}]});await start(h);const q=h.values[RENAME_KEY];q.pending={cid:24902,candidate:'Old42600',before:'000shadow42600',at:Date.now()};q.rows[0].status='checking';delete q.nameGeneratorVersion;
  await h.worker.recover();const next=await h.worker.status();assert.equal(next.state,'review');assert.equal(next.pending.candidate,'Old42600');assert.equal(next.rows[0].status,'checking');await assert.rejects(h.worker.resume(),/核对/);assert.equal(h.calls.length,0);
 });
+
+test('fully random mode needs no digits and ignores numbered-rule leftovers',()=>{
+ const creds=[{id:1,auth_username:'NoDigits',label:'FixedFeature'},{id:2,auth_username:'u12345678901234567890'},{id:3,auth_username:'has12middle'}];
+ const rows=buildRenameRows(creds,{nameMode:'random',attempts:20,prefixes:'bad123',featureSource:'zzzz',nameLayout:'obsolete',letterStyle:'obsolete'});
+ const seen=new Set();for(const r of rows){assert.equal(r.status,'queued');assert.equal(r.candidates.length,20);let last=null;for(const n of r.candidates){assert.match(n,/^[A-Z][a-z]{9,11}$/);assert.notEqual(n.length,last);last=n.length;assert.ok(!seen.has(n.toLowerCase()));seen.add(n.toLowerCase());}}
+ assert.equal(buildRenameRows(creds)[0].status,'skipped');assert.throws(()=>buildRenameRows(creds,{nameMode:'invalid'}),/模式无效/);
+ let features=[];buildRenameRows(creds,{nameMode:'random',attempts:2,featureSource:'fixed'},[],(length,variant,feature)=>{features.push(feature);return crypto.randomUUID().replace(/[^a-z]/g,'').padEnd(length,'x').slice(0,length);});assert.ok(features.every(f=>f===''));
+});
+test('random names execute, retry taken candidates and protect successful no-digit accounts',async()=>{
+ const h=harness({creds:[{id:1,auth_username:'LettersOnly'}],claim:async(cid,name,names,n)=>{if(n===1)return {status:'CODENAME_NOT_AVAILABLE'};names.set(cid,name);return {status:'SUCCESS'};}});
+ const d=await h.worker.preview({selection:{mode:'all'},options:{nameMode:'random',attempts:3}});await h.worker.start({draftId:d.id});await h.worker.tick();await h.worker.stop();const recovered=createTrainerRename(h.io);await recovered.recover();await recovered.resume();await recovered.tick();await recovered.tick();
+ assert.equal(h.calls.length,2);assert.ok(h.calls.every(c=>/^[A-Z][a-z]{9,11}$/.test(c.name)));assert.equal((await recovered.status()).rows[0].status,'success');assert.equal(h.saved[0].name,h.calls[1].name);
+ const again=await recovered.preview({selection:{mode:'all'},options:{nameMode:'random'}});assert.equal(again.rows[0].status,'skipped');
+});
+test('random failed retry preserves mode and generates fresh names',async()=>{
+ let deny=true;const h=harness({creds:[{id:1,auth_username:'LettersOnly'}],claim:async(cid,name,names)=>{if(deny)return {status:'NAME_CHANGE_LIMIT_REACHED'};names.set(cid,name);return {status:'SUCCESS'};}});
+ const d=await h.worker.preview({selection:{mode:'all'},options:{nameMode:'random',attempts:2}});await h.worker.start({draftId:d.id});await h.worker.tick();await h.worker.tick();deny=false;await h.worker.resume();await h.worker.tick();assert.equal(h.calls.length,2);assert.notEqual(h.calls[0].name,h.calls[1].name);assert.match(h.calls[1].name,/^[A-Z][a-z]{9,11}$/);
+});

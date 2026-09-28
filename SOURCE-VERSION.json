@@ -1,16 +1,16 @@
 {
-  "desktop": "0.3.68",
-  "core": "1.13.66",
-  "baseline": "Desktop 0.3.67 / ba70b4ca44dc1114df9c0db4f679edd93a8e9e95",
+  "desktop": "0.3.69",
+  "core": "1.13.67",
+  "baseline": "Desktop 0.3.68 / a57ec29912f14f1c34d9a249e70a2ac6f64920df",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
     "macOS Apple Silicon DMG"
   ],
   "tests": {
-    "core_regression_files": 78,
+    "core_regression_files": 79,
     "roster_tests": 19,
-    "electron_ui": "cold-user player-name reads; failed-only retry; selection/progress persistence; automatic daily/Lucky rematch preserving friend timestamps; 0.3.67 regression",
+    "electron_ui": "pure login clipboard/TXT; pending/Lucky filters; game-name option; saved choices; fully random no-digit login rename with taken-name retry and mapping verification",
     "native_installation": "not performed",
     "real_account_operations": "not performed",
     "daily_interaction_tests": 14,
@@ -21,7 +21,8 @@
     "preset_bulk_tests": 15,
     "daily_identity_tests": 6,
     "power_lucky_tests": 12,
-    "daily_name_reader_tests": 12
+    "daily_name_reader_tests": 12,
+    "plain_export_and_rename_tests": 43
   },
   "signing": {
     "mac": "Ad-hoc; not Apple notarized",
@@ -36,14 +37,14 @@
     "reviewed_image_pairs": 146
   },
   "packaging": {
-    "source_core_files_verified": 246,
-    "asar_sha256": "e8f97f506ac99ef821e77314a23c3f639429417607ba5d4cad87faf5cd6b3170",
-    "asar_header_sha256": "ccb363c24d8a9e597693ddbd1cc06cd0d9355b203253ad078b90260ce7c31024",
+    "source_core_files_verified": 247,
+    "asar_sha256": "61a5494faadb8ef18a00395b69fda12ceaafa995bf549d178cf3877d42084a4f",
+    "asar_header_sha256": "4a0875ec2fc34a8aefa8b41babdb60c2b78bb6cc8b86d76e9d1c9d48cf649d68",
     "windows_runtime_files_verified": 72,
     "mac_application_files_and_symlinks_verified": 279,
     "mac_partition_crcs_verified": true,
-    "windows_installer_sha256": "84805cdeecff9598eeddcd4815947dcbf35d20d245cea5397bbd8bee3bbba739",
-    "mac_dmg_sha256": "ef33899729c2596943804efd440d15cd3e016af570b77f132e6cac2fb53c0a88",
-    "source_archive_files": 554
+    "windows_installer_sha256": "9ccb352ffbf16e1373072a4efc235305156531d0d725ec22e0824c661c229986",
+    "mac_dmg_sha256": "cd0fc3dd13d7ba072c9ef7d550e2fab9eca68542d12f6d863e840563d7ce4144",
+    "source_archive_files": 560
   }
 }
