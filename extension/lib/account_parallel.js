@@ -1,3 +1,4 @@
+import {duplicateRenameRows,archiveRenameBatch} from './rename_recovery.js';
 import {RENAME_GENERATOR_VERSION} from './rename_names.js';
 // Reuse the proven single-account engines in independent persisted lanes.
 // All read/modify/write operations on the envelope are serialized; account IDs
@@ -27,6 +28,7 @@ export function createAccountParallel({kind,makeWorker,options}){
   result.recoveries=jobs.filter(j=>j.recovery).map(j=>({...j.recovery,credentialId:j.rows[j.index]?.credentialId||j.selection?.accountIds[j.accountIndex]}));
   result.concurrentAccounts=p.parallel.limit;result.activeAccounts=jobs.filter(j=>['running','queued','waiting'].includes(j.state)).map(j=>rename?j.rows.find(r=>!['success','failed','skipped'].includes(r.status))?.cid:j.rows[j.index]?.credentialId||j.selection?.accountIds[j.accountIndex]).filter(Boolean);
   result.session=p.parallel.lanes.some(l=>l.values[sessionKey])?{parallel:true,phase:p.parallel.lanes.some(l=>l.values[sessionKey]?.phase==='activating')?'activating':'online',owned:p.parallel.lanes.map(l=>l.values[sessionKey]).filter(Boolean)}:null;
+  if(rename)result.reviewLanes=jobs.filter(j=>j.state==='review').map(j=>({cid:j.pending?.cid||j.rows?.find(r=>r.status==='checking')?.cid||j.rows?.find(r=>!['success','skipped','failed'].includes(r.status))?.cid||j.rows?.at(-1)?.cid,message:j.message}));
   if(rename)result.events=jobs.flatMap(j=>j.events||[]).sort((a,b)=>b.at-a.at).slice(0,200);
   else {result.log=p.log||[];result.logSequence=p.logSequence||0;result.accountIndex=jobs.reduce((n,j)=>n+(j.accountIndex||0),0);result.index=result.rows.findIndex(r=>!['done','partial','failed','skipped'].includes(r.state));if(result.index<0)result.index=result.rows.length;for(const field of ['accountResults','goalReports','smartDiagnostics'])result[field]=jobs.flatMap(j=>j[field]||[]);for(const field of ['completed','attempted','smartAccounts'])result[field]=Object.assign({},...jobs.map(j=>j[field]||{}));if(first.selection)result.selection={...first.selection,accountIds:p.parallel.accountIds};result.smart=first.smart;result.goals=jobs.find(j=>j.goals?.length)?.goals;}
   return result;
@@ -98,6 +100,7 @@ export function createAccountParallel({kind,makeWorker,options}){
   try{
    if(await base.busy())throw Error('已有运行中或待核对批次');
    let ids,groups;const requested=parallelCount(args.options||draft?.options);
+   if(rename&&duplicateRenameRows(draft.rows).length)throw Error('批次包含重复登录账号，请重新生成预览去重');
    if(rename){ids=draft.rows.filter(r=>r.status==='queued').map(r=>String(r.cid));}
    else if(args.selection){ids=[...new Set(args.selection.accountIds.map(String))];}
    else {const rows=await Promise.all(args.keys.map(options.getPokemon));ids=[...new Set(rows.filter(Boolean).map(r=>String(r.credentialId)))];groups=new Map(ids.map(id=>[id,rows.filter(r=>String(r?.credentialId)===id).map(r=>r.key)]));}
@@ -137,6 +140,7 @@ export function createAccountParallel({kind,makeWorker,options}){
   const p=await read();if(!p?.parallel)return base[method](args);
   if(['resume','reconcile','closeReviewed','cleanup'].includes(method)&&(working||starting))throw Error('仍在处理当前请求，请等待');
   if(method==='resume'&&p.parallel.lanes.some(l=>!l.values[key]))throw Error('批次启动未完成，请重新生成预览后开始，已确认成功的账号仍会跳过');
+  if(method==='resume'&&rename&&duplicateRenameRows(aggregate(p).rows).length)throw Error('旧批次包含重复登录账号，请结束并归档后重新预览');
   if(method==='resume'&&p.pending)throw Error('请先核对未完成请求');
   const children=instances(p),outcomes=await Promise.allSettled(children.map(async(c,i)=>{
    const job=p.parallel.lanes[i].values[key];if(!job)return;
@@ -156,7 +160,8 @@ export function createAccountParallel({kind,makeWorker,options}){
   start:async args=>{const d=(await storage.get(previewKey))[previewKey];if(!d)return base.start(args);if(rename&&d.nameGeneratorVersion!==RENAME_GENERATOR_VERSION)throw Error('取名规则已更新，请重新生成预览');if(parallelCount(d.options)===1)return base.start(args);if((rename?d.id!==args.draftId:d.token!==args.token)||d.consumed||Date.now()-d.createdAt>300000)throw Error('预览已失效，请重新预览');return launch({selection:d.selection,options:d.options,goals:d.goals,keys:d.rows.filter(r=>!r.error).map(r=>r.key)},d);},
   tick:async()=>{const p=await read();if(!p?.parallel)return base.tick();if(working||starting||controlling||!['running','queued','waiting'].includes(p.state))return;working=true;options.heartbeat?.(true);try{await lock.acquireOperation({owner,kind,label:'并发'+(rename?'改名':'培养')});await Promise.all(instances(p).map(async(c,i)=>{try{await c.tick();}catch(e){await transact(v=>{v.parallel.lanes[i].error=e.message;const j=v.parallel.lanes[i].values[key];if(j){j.state=j.pending?'review':'paused';j.message=e.message;}});}}));}finally{working=false;options.heartbeat?.(false);await publish();await releaseIfIdle();const next=await read();if(['running','queued','waiting'].includes(next?.state))await options.wake?.(1000);}},
   recover:async()=>{const p=await read();if(!p?.parallel)return base.recover();
-   if(p.parallel.initializing){
+   if(rename&&duplicateRenameRows(aggregate(p).rows).length){await Promise.allSettled(instances(p).map(c=>c.stop()));await transact(v=>{v.parallel.initializing=false;v.parallel.message='旧批次存在重复登录账号，已暂停；请结束并归档后重新预览';});}
+   else if(p.parallel.initializing){
     await Promise.allSettled(instances(p).map(c=>c.stop()));
     await transact(v=>{v.parallel.initializing=false;v.parallel.message='批次启动被中断，已暂停；请重新生成预览后开始';v.parallel.lanes.forEach(l=>{if(!l.values[key])l.error='启动中断，请重新预览';});});
    }else await Promise.all(instances(p).map(c=>c.recover()));
@@ -169,5 +174,20 @@ export function createAccountParallel({kind,makeWorker,options}){
   const p=await read();if(starting||working||p?.parallel&&(await result.busy()))throw Error('请先暂停并核对请求、清理并发会话');
   return base[method](args);
  };
+ if(rename)result.archive=async args=>{
+  if(controlling||starting)throw Error('正在处理改名操作，请稍后再结束批次');
+  controlling++;cancelled=true;
+  try{
+   await control('stop');if(working||base.inFlight()||[...workers.values()].some(c=>c.inFlight()))throw Error('请求尚未结束，请稍后再归档');
+   await lock.acquireOperation({owner,kind,label:'改名已暂停，正在结束批次'});
+   const p=await read(),journal=(await storage.get(sessionKey))[sessionKey],owned=journal?.owned??(journal?[journal]:[]);
+   if(owned.some(s=>s.phase==='activating'&&(!args?.acknowledgeOffline||Date.now()-Number(s.at||Date.now())<60000)))throw Error('有上线结果尚未确认，请至少等待一分钟，并在 LPM 确认离线后再结束批次');
+   const children=p?.parallel?instances(p):p?[base]:[];
+   const cleanup=await Promise.allSettled(children.map(c=>c.cleanupForArchive(args)));
+   const errors=cleanup.filter(r=>r.status==='rejected');if(errors.length)throw Error(errors.map(r=>r.reason.message).join('；'));
+   const raw=await read(),view=await result.status();return await archiveRenameBatch({storage,api,lock,raw,view,acknowledgeOffline:args?.acknowledgeOffline===true});
+  }finally{controlling--;await releaseIfIdle();options.notify?.({evt:'renameUpdated'});}
+ };
  return result;
 }
+

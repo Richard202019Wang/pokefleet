@@ -4,6 +4,19 @@ const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('n
 // unrestricted filesystem path. Inventory transfers remain one account/chunk.
 class DesktopFiles {
  constructor(dialog,identity){this.dialog=dialog;this.identity=identity;this.readers=new Map();this.writers=new Map();}
+ async saveDiagnostic({filename,text}){
+  if(typeof text!=='string'||Buffer.byteLength(text)>20*1024*1024)throw new Error('诊断内容无效或超过 20MB');
+  JSON.parse(text);
+  const result=await this.dialog.showSaveDialog({title:'保存改名诊断',defaultPath:path.basename(filename||'pokefleet-rename-diagnostic.json'),filters:[{name:'JSON 诊断',extensions:['json']}]});if(result.canceled)return {saved:false};
+  const bytes=Buffer.from(text),temp=result.filePath+'.'+crypto.randomUUID()+'.tmp';let handle;
+  try{
+   handle=await fs.open(temp,'wx',0o600);
+   for(let offset=0;offset<bytes.length;){const {bytesWritten}=await handle.write(bytes,offset,Math.min(65536,bytes.length-offset),offset);if(!bytesWritten)throw new Error('诊断文件写入中断');offset+=bytesWritten;}
+   await handle.sync();await handle.close();handle=null;
+   const actual=await fs.readFile(temp);if(!actual.equals(bytes))throw new Error('诊断文件完整性校验失败，请重新导出');JSON.parse(actual.toString('utf8'));
+   await fs.rename(temp,result.filePath);return {saved:true,bytes:bytes.length};
+  }catch(e){await handle?.close().catch(()=>{});await fs.unlink(temp).catch(()=>{});throw e;}
+ }
  async chooseRestore(owner){
   const identity=this.identity(owner);if(!identity)throw new Error('请先登录要恢复库存的 LPM 账号');
   const selected=await this.dialog.showOpenDialog({title:'选择包含 accounts 的账号备份目录',properties:['openDirectory']});if(selected.canceled)return null;

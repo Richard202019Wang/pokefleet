@@ -1,6 +1,6 @@
 import {preserveView} from '../inventory/preserve-view.js';
 import {selectRotationAccounts,lookupRotationAccounts,rotationSelectionFromSaved} from '../lib/account_selection.js';
-function downloadText(filename,text,mime='text/plain'){const url=URL.createObjectURL(new Blob([text],{type:mime}));const a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);}
+async function downloadText(filename,text,mime='text/plain'){if(globalThis.pfDesktop&&mime==='application/json')return pfDesktop.call('files.saveDiagnostic',{filename,text});const url=URL.createObjectURL(new Blob([text],{type:mime}));const a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);}
 const $=id=>document.getElementById(id),node=(tag,text)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;return n;};
 const labels={running:'改名中',paused:'已暂停',done:'已结束',review:'待核对',success:'成功',failed:'失败',skipped:'跳过',queued:'待处理',checking:'待核对'};
 let data=null,draft=null,current=null,selectedIds=[],working=false,previewPage=0,resultPage=0,resultIdentity=null,lastRows='',lastEvents='';
@@ -30,7 +30,7 @@ async function action(fn,label='正在处理操作'){
  working=true;$('error').textContent='';const started=Date.now();note(label);$('preview-log-box').open=true;
  const update=()=>{$('action-status').textContent=label+' · 已等待 '+Math.floor((Date.now()-started)/1000)+' 秒';};update();
  $('preview').textContent='处理中…';renderResults();const timer=setInterval(update,1000);
- try{await fn();$('action-status').textContent=current?.state==='running'?'改名正在后台执行，请在下方查看进度。':current?.state==='paused'?'改名已暂停，点击“继续改名”处理剩余账号。':label+'：完成';note(label+'：完成');}
+ try{await fn();$('action-status').textContent=current?.state==='running'?'改名正在后台执行，请在下方查看进度。':current?.state==='paused'?'改名已暂停，点击“继续改名”处理剩余账号。':current?.state==='review'?'后续改名已暂停，仍有结果或会话待核对，请查看下方原因。':label+'：完成';note(label+'：完成');}
  catch(e){reportError(e);}finally{clearInterval(timer);working=false;$('preview').textContent='生成改名预览';renderResults();}
 }
 async function refreshAccounts(){data=await send('renameAccounts',{},45000);selectedIds=rotationSelectionFromSaved(data.saved).selectedIds;renderSelection();}
@@ -43,7 +43,9 @@ function renderResults(){return preserveView($('rename-records'),renderResultsCo
 function renderResultsContent(){
  const q=current,active=['running','review'].includes(q?.state);$('preview').disabled=working||!data||active;$('start').disabled=working||!draft||active||!draft?.rows.some(r=>r.status==='queued');
  $('stop').disabled=!q||q.state==='done'||q.state==='paused';$('resume').disabled=working||!q||!(q.state==='paused'||q.state==='done'&&q.rows.some(r=>r.status==='failed'));$('resume').textContent=q?.state==='done'?'重试失败账号':'继续改名';$('reconcile').disabled=!q||q.state==='running';$('ack').hidden=!q?.pending||q.state==='running';$('report').disabled=!q;
- if(!q)return;
+ $('archive').disabled=working||!q;$('diagnostic').disabled=working;
+ $('blockers').replaceChildren(...(q?.blockers||[]).map(b=>node('p',b.account+'：'+b.message)));
+ if(!q){$('progress').textContent='没有进行中的改名批次';$('result-rows').replaceChildren();$('events').replaceChildren();return;}
  const counts={};for(const r of q.rows)counts[r.status]=(counts[r.status]||0)+1;
  $('progress').textContent=`${labels[q.state]||q.state} · ${q.rows.length} 个账号 · ${q.concurrentAccounts>1?`并发 ${q.concurrentAccounts}`:'串行'} · 成功 ${counts.success||0} · 失败 ${counts.failed||0} · 跳过 ${counts.skipped||0} · ${q.message||''}`;
  if(q.id!==resultIdentity){resultIdentity=q.id;resultPage=0;lastRows=lastEvents='';}
@@ -59,7 +61,9 @@ function renderResultsContent(){
  const eventsKey=JSON.stringify(q.events);if(eventsKey!==lastEvents){lastEvents=eventsKey;$('events').replaceChildren(...q.events.map(e=>{const p=node('p',`${new Date(e.at).toLocaleTimeString()} · CID ${e.cid} · ${e.message}`);p.dataset.viewKey='rename-event-'+e.at+'-'+e.cid+'-'+e.message;return p;}));}
 
 }
+async function refreshArchives(){const list=await send('renameArchives');$('archives').replaceChildren(...list.map(a=>{const box=node('div'),button=node('button','导出归档诊断');box.append(node('p',new Date(a.at).toLocaleString()+' · 成功 '+a.success+' · 结果未确认 '+a.unresolved.length+(a.unresolved.length?'：'+a.unresolved.map(r=>r.username||r.label).join('、'):'')),button);button.onclick=()=>action(async()=>{const d=await send('renameDiagnostic',{archiveId:a.id});await downloadText('pokefleet-rename-archive-diagnostic.json',JSON.stringify(d,null,2),'application/json');});return box;}));}
 async function refreshStatus(){current=await send('renameStatus',{},15000);renderResults();}
+$('archive').onclick=()=>action(async()=>{if(!confirm('结束本批次，成功记录保留，未核对账号隔离且不会再次改名。软件会清理自己建立的会话；若有上线结果不明，请先在 LPM 确认账号离线。确认结束？'))return;await send('renameArchive',{acknowledgeOffline:true});await refreshStatus();await refreshArchives();},'正在结束并归档批次');
 for(const id of ['pool','from','to','order','names','skip','name-mode','attempts','prefix-mode','prefixes','rename-concurrency','name-layout','letter-style','feature-source'])$(id).addEventListener('input',invalidate);
 $('refresh').onclick=()=>action(async()=>{invalidate();await refreshAccounts();});
 $('reuse').onclick=()=>{if(!data)return;const s=rotationSelectionFromSaved(data.saved);for(const [id,key]of [['pool','mode'],['from','from'],['to','to'],['names','text'],['order','order']])$(id).value=s[key];$('skip').checked=s.skipMissing;selectedIds=s.selectedIds;invalidate();};
@@ -74,7 +78,7 @@ $('filter').onchange=$('result-search').oninput=()=>{resultPage=0;renderResults(
 $('result-prev').onclick=()=>{resultPage=Math.max(0,resultPage-1);renderResults();};$('result-next').onclick=()=>{resultPage++;renderResults();};
 const csv=v=>'"'+String(v??'').replace(/^[=+@-]/,"'$&").replaceAll('"','""')+'"';
 $('export').onclick=()=>action(async()=>{const r=await send('exportProfileCsv');await downloadText(r.filename,r.content,'text/csv;charset=utf-8');});
-$('diagnostic').onclick=()=>action(async()=>{if(!current)return;const {id,state,options,rows,events,pendingRequests,pending,concurrentAccounts}=current;downloadText('pokefleet-rename-diagnostic.json',JSON.stringify({version:1,id,state,options,rows,events,pendingRequests,pending,concurrentAccounts},null,2),'application/json');});
+$('diagnostic').onclick=()=>action(async()=>{const d=await send('renameDiagnostic');await downloadText('pokefleet-rename-diagnostic.json',JSON.stringify(d,null,2),'application/json');},'正在导出异常诊断');
 $('report').onclick=()=>action(async()=>{if(!current)return;const rows=[['CID','LPM 标签','登录账号','改名前','改名后 / 保留名字','结果','原因'],...current.rows.map(r=>[r.cid,r.label||'',r.username,r.beforeName||(r.status==='success'?'旧版本未记录':''),r.status==='success'||r.previouslyRenamed?r.currentName:'',labels[r.status],r.message])];await downloadText('pokefleet-rename-results.csv','\uFEFF'+rows.map(r=>r.map(csv).join(',')).join('\r\n'),'text/csv;charset=utf-8');});
-await action(async()=>{await refreshAccounts();await refreshStatus();},'正在读取账号与改名状态');
+await action(async()=>{await refreshAccounts();await refreshStatus();await refreshArchives();},'正在读取账号与改名状态');
 let polling=false;setInterval(async()=>{if(working||polling)return;polling=true;try{await refreshStatus();}catch(e){reportError(e,{scroll:false});}finally{polling=false;}},2500);

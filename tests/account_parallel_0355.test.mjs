@@ -136,3 +136,39 @@ test('0372 stale serial completed rename also releases only its own lock',async(
  assert.equal(await h.worker.releaseIdle(),true);assert.equal((await h.worker.status()).state,'done');assert.equal(h.owner,null);
  await h.lock.acquireOperation({owner:'fleet:other'});await h.worker.releaseIdle();assert.equal(h.owner,'fleet:other');
 });
+
+test('0373 preview deduplicates login identities and preserves success across duplicate IDs',async()=>{
+ const h=renamer(2,2);h.creds[1].auth_username=h.creds[0].auth_username;
+ await h.start(2);await h.finish();assert.equal(h.calls.filter(c=>c[0]==='rename').length,1);
+ assert.equal((await h.worker.status()).rows[1].duplicateOf,1);
+ h.creds.splice(0,1);const draft=await h.worker.preview({selection:{mode:'all'},options:{attempts:3,concurrency:2}});assert.equal(draft.rows[0].status,'skipped');assert.equal(draft.rows[0].renameEvidence,'success');
+});
+test('0373 archive uncertain writes after cleanup retains evidence and isolates login from replay',async()=>{
+ const h=renamer(2,2);h.api.claimCodename=async(cid,name)=>{h.calls.push(['rename',cid,name]);if(cid===2)throw Error('timeout');h.names.set(cid,name);return {status:'SUCCESS'};};
+ await h.start(2);await h.worker.tick();await h.worker.stop();assert.equal(h.owner,'trainer-rename');
+ const summary=await h.worker.archive({acknowledgeOffline:true});assert.equal(summary.unresolved.length,1);assert.equal(summary.success,1);assert.equal(h.owner,null);assert.equal(await h.worker.status(),null);assert.equal(h.online.size,0);
+ assert.ok(h.data['pokefleet_rename_archive_v1:'+summary.id].raw.parallel);assert.ok(h.data.pokefleet_rename_unresolved_v1.u002);assert.ok(h.data[RENAME_HISTORY]['1']);
+ const draft=await h.worker.preview({selection:{mode:'all'},options:{attempts:3,concurrency:2}});assert.ok(draft.rows.every(r=>r.status==='skipped'));assert.match(draft.rows[1].message,/隔离/);assert.equal(h.calls.filter(c=>c[0]==='rename').length,2);
+});
+test('0373 deleted credential and remaining duplicate session cannot be silently unlocked',async()=>{
+ const h=renamer(2,2);h.api.claimCodename=async()=>{throw Error('timeout');};await h.start(2);await h.worker.tick();
+ const old=h.creds[0];h.creds.splice(0,1);h.creds.push({...old,id:99});h.online.set(99,{credential_id:99,status:'online'});
+ await assert.rejects(h.worker.archive({acknowledgeOffline:true}),/u001/);assert.equal(h.owner,'trainer-rename');assert.ok(await h.worker.status());
+ h.online.delete(99);await h.worker.archive({acknowledgeOffline:true});assert.equal(h.owner,null);const d=await h.worker.preview({selection:{mode:'all'},options:{attempts:1}});assert.ok(d.rows.every(r=>r.status==='skipped'));
+});
+test('0373 incomplete status and cleanup failure do not erase pending batch',async()=>{
+ const h=renamer(2,2);h.api.claimCodename=async()=>{throw Error('timeout');};await h.start(2);await h.worker.tick();
+ const before=structuredClone(h.data[RENAME_KEY]);h.api.sessionStatus=async()=>({});await assert.rejects(h.worker.archive({acknowledgeOffline:true}),/读取不完整/);assert.equal(h.owner,'trainer-rename');assert.equal((await h.worker.status()).pendingRequests.length,2);assert.equal(h.data[RENAME_KEY].id,before.id);
+});
+test('0373 old duplicate running lanes recover paused without additional writes',async()=>{
+ const h=renamer(2,2);await h.start(2);const lanes=h.data[RENAME_KEY].parallel.lanes;lanes[1].values[RENAME_KEY].rows[0].username=lanes[0].values[RENAME_KEY].rows[0].username;
+ h.worker=h.create();await h.worker.recover();await h.worker.tick();assert.equal(h.calls.filter(c=>c[0]==='rename').length,0);assert.equal((await h.worker.status()).state,'paused');await assert.rejects(h.worker.resume(),/重复/);
+});
+
+test('0373 ending active rename waits for submitted writes and does not start next accounts',async()=>{
+ const h=renamer(4,2),g=gate();h.api.claimCodename=async(cid,name)=>{h.calls.push(['rename',cid,name]);await g.promise;h.names.set(cid,name);return {status:'SUCCESS'};};await h.start(2);const tick=h.worker.tick();await until(()=>h.calls.filter(c=>c[0]==='rename').length===2);const archive=h.worker.archive({acknowledgeOffline:true});await sleep(5);assert.equal(h.owner,'trainer-rename');g.release();await tick;const result=await archive;assert.equal(result.success,2);assert.equal(result.total,4);assert.equal(h.calls.filter(c=>c[0]==='rename').length,2);assert.equal(h.owner,null);
+});
+test('0373 recent uncertain activation cannot be acknowledged away',async()=>{
+ const h=renamer(2,2);await h.start(2);await h.worker.stop();const lane=h.data[RENAME_KEY].parallel.lanes[0];lane.values.pokefleet_rename_session_v1={cid:'1',phase:'activating',at:Date.now()};h.data.pokefleet_rename_session_v1={parallel:true,owned:[lane.values.pokefleet_rename_session_v1]};await h.lock.acquireOperation({owner:'trainer-rename'});
+ await assert.rejects(h.worker.archive({acknowledgeOffline:true}),/一分钟|上线结果/);assert.equal(h.owner,'trainer-rename');assert.ok(h.data[RENAME_KEY]);
+});

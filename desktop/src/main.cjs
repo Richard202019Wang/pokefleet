@@ -326,6 +326,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
    if(method==='backup.choose'){const r=await dialog.showOpenDialog({title:'选择本地 / WPS / Google Drive 同步文件夹',properties:['openDirectory','createDirectory']});if(r.canceled)return false;await backup.configure(p,r.filePaths[0]);await backup.settings(p,portable.exportPortableSettings(store.get(p,'local')));return true;}
    if(method==='backup.disable'){await backup.configure(p,null);return true;}
    if(method==='backup.snapshot')return backup.snapshot(p,args);
+   if(method==='files.saveDiagnostic'){if(c.role!=='ui'||new URL(c.url).pathname!=='/core/rename/index.html')throw new Error('请从批量改名页面导出诊断');return files.saveDiagnostic(args);}
    if(method.startsWith('files.')){
     if(c.role!=='ui'||new URL(c.url).pathname!=='/core/inventory/dashboard.html')throw new Error('请从仓库备份页面操作');
     if(method==='files.restoreChoose')return files.chooseRestore(c.owner);

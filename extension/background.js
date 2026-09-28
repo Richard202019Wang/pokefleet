@@ -1,3 +1,4 @@
+import {renameBlockers,renameDiagnostic,RENAME_ARCHIVES} from './lib/rename_recovery.js';
 import { planPagePresetReplacement } from './lib/page_presets.js';
 import {createRegionRelay,RELAY_ALARM} from './lib/region_relay.js';
 import {createDailyInteraction,DAILY_ALARM} from './lib/daily_interaction.js';
@@ -775,6 +776,12 @@ const WORKERS = {
  * @param {string} worker WORKERS 的键
  * @param {Array} items   明文 items（import=行；batch=credential/task id；dispatch={id,config}）
  */
+async function checkRenameAvailability(){
+ await trainerRename.releaseIdle();const lock=await operationLock.currentOperation();if(lock?.kind!=='rename')return;
+ const q=await trainerRename.status(),session=(await chrome.storage.local.get('pokefleet_rename_session_v1')).pokefleet_rename_session_v1;
+ const blockers=renameBlockers({...q,session});
+ if(blockers.length||q?.state==='review')throw Error('改名已暂停或待核对：'+(blockers.slice(0,3).map(b=>b.account+' · '+b.message).join('；')||q?.message||'会话清理未完成')+'。请到「批量改名」核对，或「结束并归档批次」解除占用');
+}
 async function startJob(worker, items, { gapMs, concurrency, chunkSize, meta = {} } = {}) {
   const spec = WORKERS[worker];
   if (!spec) throw new Error(`未知的作业类型：${worker}`);
@@ -785,6 +792,7 @@ async function startJob(worker, items, { gapMs, concurrency, chunkSize, meta = {
   // 跟轮换不可能冲突。之前所有作业抢同一把锁，导致导 2000 个号的几小时里
   // 连轮换都起不来 —— 那是误伤，不是保护。
   const resource = operationLock.resourceOfWorker(worker);
+  if(resource===operationLock.RESOURCE.SESSION)await checkRenameAvailability();
   await operationLock.acquireOperation({ owner: pendingOwner, kind: 'job', label, resource });
   let job;
   try {
@@ -1685,7 +1693,10 @@ const handlers = {
     try{const draft=await trainerRename.preview({...args,credentials:renameAccountSnapshot.credentials,protectedIds:renameAccountSnapshot.protectedIds});await log('info',`批量改名：预览已生成，共 ${draft.rows.length} 个账号`);return draft;}catch(e){await log('error','批量改名：预览失败：'+e.message);throw e;}
   },
   async renameStart(args){await restoreToken();return trainerRename.start(args);},
-  async renameStatus(){return trainerRename.status();},
+  async renameStatus(){const q=await trainerRename.status();if(!q)return null;const session=(await chrome.storage.local.get('pokefleet_rename_session_v1')).pokefleet_rename_session_v1;return {...q,session,blockers:renameBlockers({...q,session})};},
+  async renameArchive(args){await restoreToken();return trainerRename.archive(args);},
+  async renameArchives(){return (await chrome.storage.local.get(RENAME_ARCHIVES))[RENAME_ARCHIVES]||[];},
+  async renameDiagnostic({archiveId}={}){let q;if(archiveId){const list=await handlers.renameArchives();if(!list.some(a=>a.id===archiveId))throw Error('归档记录不存在');q=(await chrome.storage.local.get('pokefleet_rename_archive_v1:'+archiveId))['pokefleet_rename_archive_v1:'+archiveId]?.view;}else q=await handlers.renameStatus();return renameDiagnostic(q,{coreVersion:chrome.runtime.getManifest?.().version||'1.13.71',archiveId:archiveId||null,operation:await operationLock.currentOperation()});},
   async renameStop(){return trainerRename.stop();},
   async renameResume(){await restoreToken();return trainerRename.resume();},
   async renameReconcile(args){await restoreToken();return trainerRename.reconcile(args);},
@@ -1748,7 +1759,7 @@ const handlers = {
     if (![start, end, batchSize].every(Number.isInteger) || start < 1 || end < start || batchSize < 1 || batchSize > 100) {
       throw new Error('请填写有效的账号序号范围及每批数量（1–100，运行时受会话上限限制）');
     }
-    await trainerRename.releaseIdle();
+    await checkRenameAvailability();
     const busy = await operationLock.currentOperation();
     if (busy) throw new Error(`当前正在执行「${busy.label || '会话操作'}」，请结束后再启动仅采集`);
     await restoreToken();
@@ -2095,7 +2106,7 @@ const handlers = {
       await chrome.alarms.clear(JOB_ALARM_PREFIX + j.id);
       await dropJobItems(j.id).catch(() => {});
       await removeJob(j.id).catch(() => {});
-      await operationLock.releaseOperation(`job:${j.id}`, { force: true }).catch(() => {});
+      await operationLock.releaseOperation(`job:${j.id}`).catch(() => {});
     }
 
     if (restart) await chrome.storage.local.remove(PROFILE_KEY);
