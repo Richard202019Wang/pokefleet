@@ -83,7 +83,7 @@ export class Reservations {
    next.message='等待旧任务收队确认';await this.write(s);return;
   }
   if(this.pauseRequested)return;next.runId=crypto.randomUUID();next.status='launching';next.startedAt=now;next.message='正在启动';await this.write(s);
-  try{await this.io.start({...copy(next.cfg),_scheduleName:next.name,_reservationId:next.runId});next.status='running';next.message='已启动，等待全部任务页完成';await this.io.log?.('info','预约「'+next.name+'」已启动');}
+  try{await this.io.beforeStart?.(next.name);if(this.pauseRequested)return;await this.io.start({...copy(next.cfg),_scheduleName:next.name,_reservationId:next.runId});next.status='running';next.message='已启动，等待全部任务页完成';await this.io.log?.('info','预约「'+next.name+'」已启动');}
   catch(e){const current=await this.io.fleets();if(current.some(x=>x.fleet?.reservationId===next.runId)){next.status='running';next.message='已核对启动记录';}else this.finish(next,'failed','启动失败：'+e.message,now);}
   await this.write(s);
  });}

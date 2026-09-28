@@ -1,3 +1,4 @@
+import {openRegionRelay} from '/core/ui/region_relay.js';
 import {openDailyDialog} from '/core/ui/daily_interaction.js';
 import {openRosterDialog} from '/core/ui/roster_center.js';
 import { createPagination } from "/core/ui/pagination.js";
@@ -12,8 +13,10 @@ export function installRunTools(){
  const offline=el('button','已在 LPM 全部下线，解除卡住状态','btn');offline.id='run-confirm-offline';
  const followup=el('button','未完成与补跑','btn');followup.id='run-followup';followup.onclick=()=>openRosterDialog({initialTab:'followup',groupId:current?.group?.id||'default',onSelect:ids=>document.dispatchEvent(new CustomEvent('pokefleet:roster-select',{detail:ids}))});
  const daily=el('button','每日互动','btn');daily.id='run-daily-interaction';daily.onclick=()=>openDailyDialog({groupId:current?.group?.id||'default',onSelect:ids=>document.dispatchEvent(new CustomEvent('pokefleet:roster-select',{detail:ids}))});
- const status=el('span',null,'muted');bar.append(pause,stop,resume,summary,followup,daily,offline,status);heading.after(bar);
- const reportCard=el('section',null,'workbench-card run-report-card');reportCard.hidden=true;reportCard.append(el('h2','本次运行结果'));const counts=el('p');reportCard.append(counts);const detail=el('button','查看账号结果／导出','btn');reportCard.append(detail);bar.after(reportCard);
+ const relay=el('button','地区接力','btn');relay.id='run-region-relay';relay.onclick=()=>openRegionRelay({groupId:current?.group?.id||'default'});
+ const tools=el('section',null,'run-aux-tools');tools.setAttribute('aria-label','按需使用');tools.append(el('span','按需使用','muted'),followup,daily,relay);
+ const status=el('span',null,'muted');bar.append(pause,stop,resume,summary,offline,status);heading.after(bar);bar.after(tools);
+ const reportCard=el('section',null,'workbench-card run-report-card');reportCard.hidden=true;reportCard.append(el('h2','本次运行结果'));const counts=el('p');reportCard.append(counts);const detail=el('button','查看账号结果／导出','btn');reportCard.append(detail);tools.after(reportCard);
  let current=null,busy=false,reportSignature='';
  const act=fn=>async()=>{if(busy||!current)return;const f=current;busy=true;render();try{await fn(f);status.textContent='请求已提交，等待状态更新';}catch(e){status.textContent=e.message;}finally{busy=false;render();}};
  pause.onclick=act(f=>command(f,'controlRun',{id:f.id,action:f.admissionsPaused?'resumeAdmissions':'pauseAdmissions'}));

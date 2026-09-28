@@ -37,7 +37,7 @@ module.exports.fetch=async(input,options={})=>{
  if(p==='/api/sessions/status'||p==='/api/session/status')return json({max_sessions:20,sessions:[...sessions.values()]});
  if(p.includes('activate')&&!p.includes('deactivate')){sessions.set(b.credential_id,{credential_id:b.credential_id,status:'online'});return json({ok:true});}
  if(p.includes('deactivate')){sessions.delete(b.credential_id);return json({ok:true});}
- if(p==='/api/automation/tasks'&&method==='GET')return json(tasks);
+ if(p==='/api/automation/tasks'&&method==='GET'){if(process.env.POKEFLEET_RELAY_QA==='1')for(const t of tasks)if(t.status==='running')t.progress.message=process.env.POKEFLEET_RELAY_SETTLED==='1'?'No raid pass available — paused':'Battle in progress...';return json(tasks);}
  if(p==='/api/auth/me')return json({username:identity,max_sessions:20});
  if(p==='/api/automation/tasks'&&method==='POST'){const t={id:n++,credential_id:Number(new Headers(options.headers).get('X-Credential-ID')),type:b.type??b.task_type,status:'running',started_at:new Date().toISOString(),progress:{message:'No raid pass available — paused'}};tasks.push(t);if(process.env.POKEFLEET_DAILY_QA==='1'&&t.type==='friend_manager'){const a=accounts.get(identity);a.dailyCompleted??=new Set();if(t.credential_id===3)a.dailyCompleted.add(3);}return json(t);}
  if(p.startsWith('/api/automation/tasks/')){const t=tasks.find(t=>String(t.id)===p.split('/')[4]);if(method!=='GET'&&t)t.status='stopped';return json(t??{ok:true});}

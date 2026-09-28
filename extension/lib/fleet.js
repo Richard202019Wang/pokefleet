@@ -1,3 +1,4 @@
+import {relayClosed,relayNoAdmission,relayCoordinate,recordRelayReceipt} from './relay_runtime.js';
 import {syncDailyRun} from './daily_interaction.js';
 import {runCoordinateStops} from './coordinate_parallel.js';
 import {syncFollowupReport} from './followup_lists.js';
@@ -371,6 +372,7 @@ async function saveFleet(fleet) {
     await chrome.storage.local.set({[planKey]:[plan,...plans.filter(p=>p.runId!==fleet.id)].slice(0,3)});
     await syncFollowupReport(chrome.storage.local,report,fleet.followup);
     await syncDailyRun(chrome.storage.local,fleet);
+    await recordRelayReceipt(chrome.storage.local,fleet,report);
     const stored=await chrome.storage.local.get(key);const history=Array.isArray(stored[key])?stored[key]:[];
     await chrome.storage.local.set({[key]:[report,...history.filter(r=>r.runId!==fleet.id)].slice(0,3)});
     const sample=timingHistoryRow(fleet);if(sample){const timingKey=FLEET_KEY+'_timing_history',saved=(await chrome.storage.local.get(timingKey))[timingKey]??[];await chrome.storage.local.set({[timingKey]:[sample,...saved.filter(r=>r.runId!==fleet.id)].slice(0,30)});}
@@ -402,6 +404,7 @@ async function commitIfActive(fleetId, next) {
 
 /** phase 收尾：守卫落盘 + 排下一个 alarm（进入终态则清 alarm）。 */
 async function transition(fleetId, next, when = Date.now() + NEXT_PHASE_MS) {
+  if(next.relay&&!relayClosed(next)&&!TERMINAL.has(next.state))when=Math.min(when,next.relay.endAt,relayNoAdmission(next)?Infinity:next.relay.admitUntil);
   next = { ...next, nextWakeAt: TERMINAL.has(next.state) ? null : when };
   if (!(await commitIfActive(fleetId, next))) return false;
   if (TERMINAL.has(next.state)) {
@@ -468,6 +471,7 @@ function publicFleet(fleet) {
     id: fleet.id,
     runtimeReason:runtimeReason(fleet),
     timing:timingReport(fleet),
+    relay:fleet.relay?{name:fleet.relay.name,region:fleet.relay.region,endAt:fleet.relay.endAt,held:!!fleet.relay.held}:null,
     admissionsPaused:admissionsPaused(fleet),
     runSummary: (()=>{const r=runReport(fleet);return {counts:r.counts,pending:r.pending,truncated:r.truncated,startedAt:r.startedAt,endedAt:r.endedAt};})(),
     refillRules:fleet.cfg.refill,
@@ -1035,6 +1039,29 @@ async function prepareCfg(rawCfg, creds, protectedSet, pageName = '', configCach
   return cfg;
 }
 
+
+// Resolve and freeze account identities without activating accounts or starting tasks.
+async function resolveRelayConfig(raw) {
+  await deps.restoreToken();const creds=await deps.api.listCredentials();await keep.refreshFromCredentials(creds);const protectedSet=await keep.protectedIds(),cache={loaded:false,value:null,rolePresets:new Map()};
+  const freeze=async(c,name)=>{const cfg=await prepareCfg(c,creds,protectedSet,name,cache);delete cfg.accountSelection;delete cfg.dynamicPowerListId;cfg.strictPoolIds=true;cfg.accountOrder='forward';return cfg;};
+  if(raw.symbiosis?.enabled){const pages=[];for(const p of raw.symbiosis.pages)pages.push({id:p.id,name:p.name,cfg:await freeze(p.cfg,p.name)});return {symbiosis:{enabled:true,loops:clampInt(raw.symbiosis.loops,1,999,1),pages}};}
+  return freeze(raw,'');
+}
+async function finishRelayHold(fleet){
+  const next={...fleet,state:'stopped',teardownDone:true,stoppedAt:Date.now(),relay:{...fleet.relay,held:true},message:'地区时段已收尾，账号进度已保存，等待接力调度'};
+  if(await transition(fleet.id,next)){await deps.releaseOperation?.(fleetOperationOwner(next));}
+  return true;
+}
+async function handleRelayBoundary(fleet){
+  if(!fleet?.relay||TERMINAL.has(fleet.state)||fleet.phase==='refill'||fleet.phase==='teardown'||fleet.phase==='soak')return false;
+  const clean=fleet.phase==='gap'||fleet.phase==='connect'&&(!fleet.batch.ids.length||fleet.batch.gapAdvanced);
+  if(clean&&relayNoAdmission(fleet))return finishRelayHold(fleet);
+  if(!relayClosed(fleet))return false;
+  const b=fleet.batch,hasWork=b.taskIds.length||Object.keys(b.taskIntents??{}).length||b.coordDone||b.specialResearchDone?.length||b.candyDone?.length;
+  const next={...fleet,relay:{...fleet.relay,draining:true,returnIds:hasWork?[]:[...b.ids]},soakClock:{remainingMs:0,updatedAt:Date.now(),paused:false},soakUntil:Date.now(),state:'running',phase:b.taskIds.length?'soak':'teardown',message:'时段已结束，正在按原保护规则收尾'};
+  await transition(fleet.id,next);return true;
+}
+
 let starting = false, stopEpoch = 0;
 async function startFleet(rawCfg) {
   if (starting) throw new Error('本组正在启动，请等待结果');
@@ -1102,6 +1129,7 @@ async function beginFleet(rawCfg, epoch) {
     id: fleetId,
     reservationId:String(rawCfg?._reservationId??'')||null,
     daily:rawCfg?._daily?structuredClone(rawCfg._daily):null,
+    relay:rawCfg?._relay?structuredClone(rawCfg._relay):null,
     followup:rawCfg?._followup?structuredClone(rawCfg._followup):null,
     group: group ?? null,
     state: 'running',
@@ -1166,6 +1194,7 @@ async function resumeStoppedFleet(options) {
   const epoch = stopEpoch;
   await deps.restoreToken();
   const prev = await loadFleet();
+  if(prev?.relay)throw Error('请在「地区接力」中继续，避免重置地区时间与账号进度');
   if(prev?.preempted)throw Error('此任务已被预约抢断，不能恢复；请明确创建新任务');
   if (prev?.lastManualResume?.key === options.key && prev.lastManualResume.mode === options.mode) return { fleetId:prev.id, resumed:true };
   let next = resumeStoppedSnapshot(prev, options);
@@ -1202,6 +1231,7 @@ async function resumeAuthFleet() {
   const epoch = stopEpoch;
   await deps.restoreToken();
   const prev = await loadFleet();
+  if(prev?.relay)throw Error('请在「地区接力」中继续，避免重置地区时间与账号进度');
   if(prev?.preempted)throw Error('被预约抢断的任务不自动恢复');
   if (!prev || prev.state !== 'error' || !prev.authHalt) throw new Error('没有可恢复的登录失效断点');
   await deps.acquireOperation?.({ owner: fleetOperationOwner(prev), kind: 'fleet', label: '编队轮换（断点恢复）' });
@@ -1396,8 +1426,10 @@ let stopRequested = false;
 /** 长循环里调用：被要求停止就抛出，由 runAdvance 捕获后安静退出。 */
 function abortIfStopping() {
   if (stopRequested) throw new StopRequested();
+  if(relayClosed(cache)&&['onboard','candy','tether','dispatch'].includes(cache.phase))throw new RelayBoundary();
 }
 
+class RelayBoundary extends Error {constructor(){super('地区时段已结束');this.relayBoundary=true;this.recoveryTemporary=true;}}
 class StopRequested extends Error {
   constructor() { super('已请求停止轮换'); this.name = 'StopRequested'; }
 }
@@ -1550,6 +1582,7 @@ async function runAdvance() {
         await chrome.alarms.create(FLEET_ALARM, { when: fleet.serviceRetryAt, persistAcrossSessions: true });
         return;
       }
+      if(await handleRelayBoundary(fleet))return;
       await deps.renewOperation?.(fleetOperationOwner(fleet));
       // 安全 alarm 先行：本 phase 内 SW 被杀，靠它从当前 phase 续跑（各 phase 均可安全重入）
       await chrome.alarms.create(FLEET_ALARM, { when: Date.now() + SAFETY_MS, persistAcrossSessions: true });
@@ -1618,6 +1651,7 @@ async function runAdvance() {
   } catch (err) {
     // 停止请求不是错误：安静退出，别把轮换标成 error（那样收队会走错分支）
     if (err instanceof StopRequested) return;
+    if(err.relayBoundary){await handleRelayBoundary(await loadFleet());return;}
     await handleFleetError(err);
   } finally {
     engineProgress(false);
@@ -1882,6 +1916,7 @@ function chooseLeader(activated, sessions, excludeIds = []) {
 /** 从 mapConcurrent 结果里揪出 auth 失败：auth 是全局性的，任何一个命中就整体暂停。 */
 function throwIfAuth(results) {
   for (const r of results) {
+    if(!r.ok&&r.error?.relayBoundary)throw r.error;
     if (!r.ok && deps.classifyFailure(r.error).kind === 'auth') {
       throw new AuthHalt(String(r.error?.message ?? r.error));
     }
@@ -1944,7 +1979,7 @@ async function phaseRefill(fleet) {
   const assertActive=async()=>{abortIfStopping();const cur=await loadFleet();if(cur?.id!==fleet.id||TERMINAL.has(cur.state)||cur.phase!=='refill')throw new StopRequested();};
   const mutate=fn=>async(...args)=>{await assertActive();return fn(...args);};
   const tick=()=>tickRefill(fleet,{now:Date.now,save:persist,assertActive,
-    admissionsPaused:()=>admissionsPaused(fleet),reference:cid=>accountRef(fleet,cid),
+    admissionsPaused:()=>admissionsPaused(fleet)||relayNoAdmission(fleet),reference:cid=>accountRef(fleet,cid),
     getPlayer:cid=>deps.api.getPlayer(cid,{timeoutMs:10000}),
     onboard:mutate((cid,team,nickname)=>deps.api.onboard(cid,team,nickname,{timeoutMs:10000})),
     read:async()=>{await deps.checkGroupCapacity?.(fleet);const [sessions,tasks]=await Promise.all([deps.api.sessionStatus({timeoutMs:10000}),deps.api.listTasks({timeoutMs:10000})]);return {sessions,tasks};},
@@ -1957,6 +1992,7 @@ async function phaseRefill(fleet) {
     log:deps.log,name:cid=>formatAccount(fleet,cid)});
   const result=await(deps.withSession?deps.withSession(tick):tick());
   await writes;
+  if(result.relayHeld)return finishRelayHold({...fleet,teardownDone:true});
   if(result.done){
     const summary=refillSummary(fleet.refill);
     await deps.log(summary.failed?'warn':'info',`本页独立补位结束：完成 ${summary.completed}，未完成 ${summary.failed}；全部位置已确认下线`);
@@ -2025,6 +2061,7 @@ async function getReplayPlan(id){const f=await loadFleet();if(f?.id===id)return 
 async function getRunReports(){const f=await loadFleet();const key=FLEET_KEY+'_reports';const stored=await chrome.storage.local.get(key);return {current:runReport(f),history:stored[key]??[]};}
 
 async function phaseConnect(fleet) {
+  if(await handleRelayBoundary(fleet))return;
   if(admissionsPaused(fleet)){await transition(fleet.id,{...fleet,state:'waiting',message:'已暂停上新号；点击继续上号恢复'},Date.now()+5000);return;}
   const continuingLogin=!!fleet.loginResume;
   if(continuingLogin)fleet={...fleet,cursor:fleet.loginResume.cursor,deferred:fleet.loginResume.deferred,forcedBatchIds:fleet.loginResume.ids};
@@ -2173,7 +2210,7 @@ async function phaseConnect(fleet) {
   }
 
   if(cfg.refill.enabled){
-    const refill=fleet.refill??createRefill(cfg);
+    const refill=fleet.refill??{...createRefill(cfg),...(fleet.relay?.refillState?structuredClone(fleet.relay.refillState):{})};
     await transition(fleet.id,{...fleet,refill,batch:emptyBatch(),batchNo:fleet.batchNo+1,phase:'refill',soakUntil:null,soakClock:null,state:'running',message:'准备独立账号补位'});
     return;
   }
@@ -2306,7 +2343,7 @@ async function phaseConnect(fleet) {
   const rateLimited = [];
   const netFailed = [];
   const stats = { ...fleet.stats };
-  const activate = id => admissionsPaused(fleet) ? {admissionDeferred:true} : deps.api.activate(id);
+  const activate = id => (admissionsPaused(fleet)||relayClosed(fleet)) ? {admissionDeferred:true} : deps.api.activate(id);
   const results = await mapConcurrent(toActivate, activateConcurrency, activate);
   throwIfAuth(results);
 
@@ -2523,6 +2560,7 @@ async function refreshSoakClock(fleet) {
 }
 
 function soakRemaining(fleet) {
+  if(relayClosed(fleet))return 0;
   if (fleet.soakClock) {
     const clock = timewin.updateTimer(fleet.cfg, fleet.soakClock);
     return clock.remainingMs <= 0 ? 0 : clock.paused ? Infinity : clock.remainingMs;
@@ -3383,6 +3421,7 @@ async function createJournaledTask(fleet,cid,type,config,key) {
   }
   const baseline=await deps.api.listTasks();
   if(!Array.isArray(baseline)){const e=Error('无法建立派发前任务边界');e.recoveryTemporary=true;throw e;}
+  if(relayClosed(fleet))throw new RelayBoundary();
   fleet={...fleet,batch:{...fleet.batch,taskIntents:{...fleet.batch.taskIntents,[key]:{at:Date.now(),cid,type,config,baseline:baseline.map(t=>String(t.id))}}}};
   if(!(await commitIfActive(fleet.id,fleet)))throw new StopRequested();
   try{
@@ -3432,8 +3471,15 @@ async function confirmTaskStarted(credId, taskType, taskId, sinceTaskIds = null)
  * 这样两页各用一套预设终于能同时生效 —— 之前"载入配置页"是覆盖语义，
  * 载入第 2 页就把第 1 页的冲掉了。
  */
-function resolveWithPage(cfg, credIds, taskType, opts) {
-  return presets.resolveFromPage(opts?.config != null ? '' : cfg?.presetPageId || '', credIds, taskType, opts);
+async function resolveWithPage(cfg, credIds, taskType, opts) {
+  const rows=await presets.resolveFromPage(opts?.config != null ? '' : cfg?.presetPageId || '', credIds, taskType, opts);
+  if(!cfg.relayCoordinates)return rows;
+  let stored;
+  for(const row of rows){
+    if(row.config==null){stored??=await deps.api.listConfigs(credIds[0]);const found=stored?.find(c=>c.task_type===taskType);if(found?.config==null)throw Error('地区坐标替换无法读取 '+taskType+' 的配置，请在方案中指定已有预设');row.config=found.config;}
+    row.config=relayCoordinate(row.config,cfg.relayCoordinates);
+  }
+  return rows;
 }
 
 async function phaseDispatch(fleet) {
@@ -3749,6 +3795,7 @@ async function phaseDispatch(fleet) {
   let started = 0; // 实际起过任务的号数，用于按组歇脚
   // 外层按号、内层按任务：保证"一个号的任务全部起完，再起下一个号"，这正是打团要的顺序
   for (const credId of order) {
+    if(await handleRelayBoundary(await loadFleet()))return;
     abortIfStopping(); // 派发一批要走很多号，每个号开头给一个出口
     if (cfg.capacityCleanup && !cfg.tether && !cur.batch.dispatchedIds.includes(`${credId}:${cfg.taskTypes[0]}`)) {
       const ref = accountRef(cur, credId);
@@ -3775,6 +3822,7 @@ async function phaseDispatch(fleet) {
     let startedThisCred = false;
     const myTypes = typesFor(credId);
     for (let taskIndex = 0; taskIndex < myTypes.length; taskIndex += 1) {
+      if(await handleRelayBoundary(await loadFleet()))return;
       const taskType = myTypes[taskIndex];
       const key = `${credId}:${taskType}`;
       // 大号身上已有同类型在跑 → 跳过不叠加。标记为已派发，免得严格模式判"任务数不完整"。
@@ -4827,7 +4875,7 @@ async function phaseTeardown(fleet) {
   }
 
   // 严格清场：只要还有未保护账号在线，就绝不能进入下一批。
-  if (fleet.cfg.strictBatch && leaked) {
+  if ((fleet.cfg.strictBatch || fleet.relay) && leaked) {
     const cleanupAttempt = (fleet.cleanupAttempt || 0) + 1;
     if (cleanupAttempt < fleet.cfg.cleanupAttempts) {
       await deps.log('warn', `↻ 严格清场 ${cleanupAttempt}/${fleet.cfg.cleanupAttempts} 后仍残留 ${leaked} 个账号；30s 后继续清理，不连接新账号`);
@@ -4855,6 +4903,11 @@ async function phaseTeardown(fleet) {
     deps.pushSummary?.('error', '严格清场失败', reason);
     await transition(fleet.id, failed);
     return;
+  }
+
+  if(fleet.relay&&(relayNoAdmission(fleet)||fleet.relay.draining)&&!leaked){
+    fleet={...fleet,batch:{...fleet.batch,accounted:!(fleet.relay.returnIds?.length)},teardownDone:true};
+    return finishRelayHold(fleet);
   }
 
   // 任一连接 / Tether / 任务启动不完整：清场成功后重做完全相同的一批。
@@ -4980,6 +5033,7 @@ async function phaseTeardown(fleet) {
 
 /** gap：轮次/游标推进 + 批间等待。 */
 async function phaseGap(fleet) {
+  if(await handleRelayBoundary(fleet))return;
   fleet={...fleet,refill:null};
   let cfg = fleet.cfg;
   let { loop, cursor } = fleet;
@@ -5192,8 +5246,8 @@ async function phaseGap(fleet) {
   await transition(fleet.id, next, Date.now() + Math.max(NEXT_PHASE_MS, cfg.batchGapMs));
 }
 
-return { FLEET_ALARM, FLEET_WATCHDOG_ALARM, initFleet, publicFleet, getPublicFleet, controlRun, getAccountDiagnostic, getRunReports, getReplayPlan, controlRefill, resetFleetCacheForTests, listKeepIds, setKeepIds, listAnchorIds, startFleet, resumeFleet, getRawFleet, stopFleet, confirmOfflineStop, advanceFleet, handleFleetError, rehydrateFleet };
+return { FLEET_ALARM, FLEET_WATCHDOG_ALARM, initFleet, publicFleet, getPublicFleet, controlRun, getAccountDiagnostic, getRunReports, getReplayPlan, controlRefill, resetFleetCacheForTests, listKeepIds, setKeepIds, listAnchorIds, resolveRelayConfig, startFleet, resumeFleet, getRawFleet, stopFleet, confirmOfflineStop, advanceFleet, handleFleetError, rehydrateFleet };
 }
 
 const singleton = createFleet();
-export const { FLEET_ALARM, FLEET_WATCHDOG_ALARM, initFleet, publicFleet, getPublicFleet, controlRun, getAccountDiagnostic, getRunReports, getReplayPlan, controlRefill, resetFleetCacheForTests, listKeepIds, setKeepIds, listAnchorIds, startFleet, resumeFleet, getRawFleet, stopFleet, confirmOfflineStop, advanceFleet, handleFleetError, rehydrateFleet } = singleton;
+export const { FLEET_ALARM, FLEET_WATCHDOG_ALARM, initFleet, publicFleet, getPublicFleet, controlRun, getAccountDiagnostic, getRunReports, getReplayPlan, controlRefill, resetFleetCacheForTests, listKeepIds, setKeepIds, listAnchorIds, resolveRelayConfig, startFleet, resumeFleet, getRawFleet, stopFleet, confirmOfflineStop, advanceFleet, handleFleetError, rehydrateFleet } = singleton;

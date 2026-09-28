@@ -1,3 +1,4 @@
+import {createRegionRelay,RELAY_ALARM} from './lib/region_relay.js';
 import {createDailyInteraction,DAILY_ALARM} from './lib/daily_interaction.js';
 import {createRosterService} from './lib/roster_service.js';
 import {getAccountSnapshot} from './lib/inventory_db.js';
@@ -611,7 +612,8 @@ const reservations=new Reservations({storage:chrome.storage.local,scheme:schemes
  validateConfig:cfg=>bindPresetConfig(cfg,presets,{onRepair:message=>log('warn',message)}),
  trainingBusy:()=>training.busy(),preemptTraining:name=>training.preempt(name),
  fleets:()=>groups.raw(),jobsBusy:async()=>{const jobs=await listJobs();const c=await inventoryCapture.captureStatus();return await daily.busy()||await trainerRename.busy()||await training.busy()||jobs.some(j=>['running','waiting','paused'].includes(j.state))||!!c.currentId||c.pending>0&&!c.paused;},
- start:cfg=>groups.start('default',cfg),stop:async name=>{for(const row of await groups.raw())if(row.fleet&&row.fleet.state!=='done'&&!(row.fleet.state==='stopped'&&row.fleet.teardownDone))await groups.instance(row.id).stopFleet({waitForCleanup:false,preemptName:name});},
+ beforeStart:name=>relay.pause({reason:'预约「'+name+'」接管运行',preempt:true}),
+ start:cfg=>groups.start('default',cfg),stop:async name=>{await relay.pause({reason:'被预约「'+name+'」抢断',preempt:true});for(const row of await groups.raw())if(row.fleet&&row.fleet.state!=='done'&&!(row.fleet.state==='stopped'&&row.fleet.teardownDone))await groups.instance(row.id).stopFleet({waitForCleanup:false,preemptName:name});},
  log,wake:async()=>{const alarm=await chrome.alarms.get(RESERVATION_ALARM);if(!alarm)await chrome.alarms.create(RESERVATION_ALARM,{delayInMinutes:0.1,periodInMinutes:0.1});}
 });
 let disconnectTimer;
@@ -624,14 +626,15 @@ const disconnectAll=createDisconnectAll({storage:chrome.storage.local,api,restor
   await training.stop();
   await trainerRename.stop();
   await daily.stop({pause:true});
+  await relay.pause({reason:'全部断开后暂停，需手动继续接力'});
   for(const job of await listJobs())if(['running','waiting','paused'].includes(job.state))await handlers.stopJob({jobId:job.id});
   for(const row of await groups.raw())if(row.fleet&&row.fleet.state!=='done'&&row.fleet.state!=='stopped')await groups.stop(row.id,{waitForCleanup:false});
  },
- inFlight:async()=>api.activeWrites>0||activeJobs.size>0||training.inFlight()||trainerRename.inFlight()||daily.inFlight(),
+ inFlight:async()=>api.activeWrites>0||activeJobs.size>0||training.inFlight()||trainerRename.inFlight()||daily.inFlight()||relay.inFlight(),
  unsettled:async()=> (await groups.raw()).some(row=>needsCleanup(row.fleet)),
 });
 api.setRequestGuard((path,method)=>disconnectAll.guard(path,method));
-async function onFleetSettled(reason=''){if(await disconnectAll.isHeld())return;if(await readManualRestart())await legacyOnFleetSettled(reason);else await reservations.tick();}
+async function onFleetSettled(reason=''){if(await disconnectAll.isHeld())return;if(await readManualRestart())await legacyOnFleetSettled(reason);else await reservations.tick();void relay.tick().catch(e=>log('warn','地区接力检查：'+e.message));}
 
 /**
  * 保留账号（多大号）在任何批量路径下都不得被操作：所有批量 handler 进 pipeline 前统一剔除。
@@ -1196,6 +1199,7 @@ async function authWatchdog() {
 }
 
 chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === RELAY_ALARM) { void relay.tick().catch(e=>log('warn','地区接力检查：'+e.message)); return; }
   if (alarm.name === DAILY_ALARM) { void daily.tick(); return; }
   if (alarm.name === RENAME_ALARM) { void trainerRename.tick(); return; }
   if (alarm.name === TRAINING_ALARM) { void training.tick(); return; }
@@ -1619,6 +1623,16 @@ const daily=createDailyInteraction({heartbeat:active=>{if(active&&!dailyHeartbea
  readPreset:async spec=>{if(!spec?.presetId)throw Error('请选择已有预设');return handlers.readTaskPreset(spec);},startFleet:async({groupId,cfg})=>{await groups.ready;return groups.start(groupId,cfg);},
  getFleet:async groupId=>{await groups.ready;return groups.instance(groupId).getRawFleet();},
  wake:async ms=>{clearTimeout(dailyTimer);dailyTimer=setTimeout(()=>void daily.tick(),ms);await chrome.alarms.create(DAILY_ALARM,{when:Date.now()+ms});},
+});
+let relayTimer;
+const relay=createRegionRelay({storage:chrome.storage.local,scheme:schemes.getScheme,
+ allow:async()=>{if(await disconnectAll.isHeld())throw Error('全部断开保持中，请先解除保持');await restoreToken();},
+ resolve:cfg=>fleet.resolveRelayConfig(cfg),
+ fleet:async id=>{await groups.ready;return groups.instance(id).getRawFleet();},
+ start:(id,cfg)=>groups.start(id,cfg),stop:id=>groups.stop(id,{waitForCleanup:false}),
+ busy:async()=>{if(await daily.busy()||await training.busy()||await trainerRename.busy())return true;const capture=await inventoryCapture.captureStatus();return (await groups.raw()).some(r=>needsCleanup(r.fleet))||(await listJobs()).some(j=>['running','waiting','paused'].includes(j.state))||!!capture.currentId||capture.pending>0&&!capture.paused||!!(await operationLock.currentOperation());},
+ reservationBusy:async()=>{const s=await reservations.read();return s.items.some(r=>['running','launching','preempting'].includes(r.status))||!s.paused&&!reservations.pauseRequested&&s.items.some(r=>r.enabled&&r.status==='pending'&&(r.mode==='after'||r.at<=Date.now()));},
+ wake:async ms=>{clearTimeout(relayTimer);relayTimer=setTimeout(()=>void relay.tick().catch(e=>log('warn','地区接力检查：'+e.message)),Math.max(1000,ms));await chrome.alarms.create(RELAY_ALARM,{when:Date.now()+Math.max(1000,ms),persistAcrossSessions:true});}
 });
 const rosterService=createRosterService({storage:chrome.storage.local,getAccounts:rosterAccounts,getSnapshot:getAccountSnapshot,protectedIds:()=>keep.protectedIds(),loadCatalog:()=>training.catalog(),loadReference:async()=>((await chrome.storage.local.get('pokefleet_max_reference_v1')).pokefleet_max_reference_v1?.data||(await fetch(chrome.runtime.getURL('inventory/catalogs/max-reference.json'))).json()),groups,start:args=>handlers.startFleet(args)});
 async function resolveTrainingRoster(args){if(!args.selection?.dynamicPowerListId)return args;const result=await rosterService.resolve({id:args.selection.dynamicPowerListId});if(!result.ids.length)throw Error('动态名单当前没有符合条件的账号');return {...args,selection:{...args.selection,accountIds:result.ids}};}
@@ -2385,10 +2399,11 @@ const handlers = {
   async saveFleetGroup(args) { return groups.save(args); },
   async removeFleetGroup({ id }) { return groups.remove(id); },
   async getAllFleets() { return (await groups.raw()).map(row => ({ id: row.id, fleet: groups.instance(row.id).publicFleet(row.fleet) })); },
-  async stopAllFleets() { const pause=reservations.control({action:'pause',value:true,reason:'手动停止任务后暂停，避免旧预约立即重启任务'});const result=await groups.stopAll();await pause;return result; },
-  async stopFleetGroup({ id }) {const pause=reservations.control({action:'pause',value:true,reason:'手动停止任务后暂停，避免旧预约立即重启任务'});const result=await groups.stop(id);await pause;return result;},
+  async stopAllFleets() { await relay.pause({reason:'已手动停止所有工作组'});const pause=reservations.control({action:'pause',value:true,reason:'手动停止任务后暂停，避免旧预约立即重启任务'});const result=await groups.stopAll();await pause;return result; },
+  async stopFleetGroup({ id }) {await relay.pause({groupId:id,reason:'已手动停止工作组'});const pause=reservations.control({action:'pause',value:true,reason:'手动停止任务后暂停，避免旧预约立即重启任务'});const result=await groups.stop(id);await pause;return result;},
 
   async startFleet({ cfg, groupId = 'default' }) {
+    await relay.pause({groupId,reason:'手动启动其他方案，接力已暂停'});
     await groups.ready;
     if (groups.catalog.length || groupId !== 'default') return groups.start(groupId, cfg);
     const cur = await fleet.getRawFleet().catch(() => null);
@@ -2418,6 +2433,10 @@ const handlers = {
 
   async controlRun({groupId='default',id,action,cid}={}) { await groups.ready;return groups.instance(groupId).controlRun({id,action,cid}); },
   async getAccountDiagnostic({groupId='default',id,cid}={}) { await groups.ready;return groups.instance(groupId).getAccountDiagnostic({id,cid}); },
+  async relayLists(){return relay.list();},
+  async relaySave({plan}){return relay.save(plan);},
+  async relayControl(args){const result=await relay.control(args);return result;},
+  async relayPause(args){return relay.pause(args);},
   async dailyAccounts(){return handlers.trainingAccounts();},
   async dailyLists(){return daily.lists();},
   async dailyScan(args){return daily.scan(args);},
@@ -2439,6 +2458,7 @@ const handlers = {
   async controlRefill({groupId='default',key,action,cid}={}) { await groups.ready;return groups.instance(groupId).controlRefill({key,action,cid}); },
 
   async confirmFleetOffline({groupId='default',id,confirmed}={}) {
+    await relay.pause({groupId,reason:'手动确认离线，接力已暂停'});
     if(groupId==='default')await saveManualRestart(null);
     await reservations.control({action:'pause',value:true,reason:'手动确认离线后暂停预约，避免重新拉起任务'});
     await groups.ready;
@@ -2446,6 +2466,7 @@ const handlers = {
   },
 
   async stopFleet({ groupId = 'default' } = {}) {
+    await relay.pause({groupId,reason:'已手动停止，接力不会自动重启'});
     if(groupId==='default')await saveManualRestart(null);
     const pause=reservations.control({action:'pause',value:true,reason:'手动停止任务后暂停，避免旧预约立即重启任务'});
     const result=await groups.stop(groupId);await pause;return result;
@@ -2490,7 +2511,7 @@ function keepAlive() {
 const LONG_COMMANDS = new Set([
   'renameAccounts','renamePreview','renameStart','renameStop','renameResume','renameReconcile',
   'trainingReadAccounts', 'trainingAccounts', 'trainingQueue', 'trainingPreview','trainingReconcile','trainingRefreshMetadata','trainingCleanup',
-  'dailyScan', 'dailyPreview', 'dailyStart', 'dailyStop', 'rosterAnalyze', 'rosterFollowupStart', 'startFleet', 'stopFleet', 'confirmFleetOffline', 'resumeFleet', 'controlRefill', 'controlRun', 'killAll',
+  'relaySave', 'relayControl', 'relayPause', 'dailyScan', 'dailyPreview', 'dailyStart', 'dailyStop', 'rosterAnalyze', 'rosterFollowupStart', 'startFleet', 'stopFleet', 'confirmFleetOffline', 'resumeFleet', 'controlRefill', 'controlRun', 'killAll',
   'refresh', 'getState', 'diagnose', 'batchActivate', 'batchDeactivate',
   'dispatchTask', 'stopTasks', 'importAccounts', 'retryFailed',
   'inventoryDriveAuthorize', 'inventoryDriveStart', 'inventoryDriveResume',
@@ -2533,6 +2554,7 @@ async function bootstrap() {
   await training.recover().catch(() => {});
   await trainerRename.recover().catch(() => {});
   await daily.recover().catch(() => {});
+  await relay.recover().catch(() => {});
   await pruneJobs().catch(() => {});
   await reconcileOperationLock().catch((e) => appendLog('warn', `互斥锁复核失败：${e?.message ?? e}`).catch(() => {}));
   await rehydrate().catch((e) => appendLog('error', `rehydrate 失败：${e?.message ?? e}`).catch(() => {}));
@@ -2566,3 +2588,5 @@ chrome.runtime.onStartup.addListener(() => {
 void groups.recover().catch(e => appendLog('error', `轮换唤醒检查失败：${e?.message ?? e}`).catch(() => {}));
 
 chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name===DISCONNECT_ALARM)void disconnectAll.tick();});
+
+void relay.recover().catch(()=>{});

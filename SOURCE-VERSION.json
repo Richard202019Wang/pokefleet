@@ -1,20 +1,22 @@
 {
-  "desktop": "0.3.63",
-  "core": "1.13.61",
-  "baseline": "Desktop 0.3.62 / 684a39773202330ff7b4b3855778c4abfae0f7d3",
+  "desktop": "0.3.64",
+  "core": "1.13.62",
+  "baseline": "Desktop 0.3.63 / db5b02dda69bb54016f996f7dd6ef95a33f3c647",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
     "macOS Apple Silicon DMG"
   ],
   "tests": {
-    "core_regression_files": 72,
+    "core_regression_files": 74,
     "roster_tests": 19,
-    "electron_ui": "main-name selection, strict interaction states, direct account matching, deduplicated three-account leader fleet, two-account independent concurrent dispatch, existing preset, fresh post-run verification, unfinished retention and reload persistence",
+    "electron_ui": "optional run-center entry; computer timezone; custom regions and gaps; full stored scheme; actual coordinate overrides; battle protection; account continuation; original presets retained; manual stop and reload persistence",
     "native_installation": "not performed",
     "real_account_operations": "not performed",
     "daily_interaction_tests": 14,
-    "desktop_lifecycle_tests": 9
+    "desktop_lifecycle_tests": 9,
+    "region_relay_tests": 19,
+    "region_relay_engine_assertions": 36
   },
   "signing": {
     "mac": "Ad-hoc; not Apple notarized",
@@ -29,9 +31,9 @@
     "reviewed_image_pairs": 146
   },
   "packaging": {
-    "source_core_files_verified": 236,
-    "asar_sha256": "b21ef280af9da511ca40bedde8ed41fbbcfcbdfd43fb404991cd22fa1842d778",
-    "asar_header_sha256": "93ca776c41f6f835534d8d73371b139dd8b66c1a75c8f2a0358486d3cbe0ff12",
+    "source_core_files_verified": 240,
+    "asar_sha256": "2685bcf7116341b3624cc38b39429929b2520148bb8442cb9d71629a36794d85",
+    "asar_header_sha256": "0f5fa03ff295d7d85ff3395ac13a77d9ffa7b8675b6f9ab12d1282f546b7eb61",
     "mac_bundle_entries_verified": 279,
     "windows_installer_payload_files_verified": 72
   }

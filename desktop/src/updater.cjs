@@ -8,7 +8,8 @@ function updateSupport({packaged,platform,config={}}){
  if(!['win32','darwin'].includes(platform))return '此系统暂不支持软件内安装更新。';
  return '';
 }
-function idleForUpdate({fleet,jobs,capture,requests,training,trainingSession,rename,renameSession,dailySession,dailyLists}){
+function idleForUpdate({fleet,jobs,capture,requests,training,trainingSession,rename,renameSession,dailySession,dailyLists,relayPlans}){
+ if(relayPlans?.some(p=>p.enabled||p.active))throw new Error('请先停止地区接力并完成收队，再更新或移除空间。');
  if(dailySession||dailyLists?.some(l=>l.state==='reading'||['starting','running','verify'].includes(l.activeRun?.state)))throw new Error('请先停止每日互动读取／轮换并完成复核或清理会话。');
  if(renameSession||rename?.pending||['running','review'].includes(rename?.state))throw new Error('请先停止批量改名并核对结果、清理会话，再重启安装。');
  if(trainingSession)throw new Error('请先清理培养轮换的会话，再重启安装。');

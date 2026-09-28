@@ -1,3 +1,4 @@
+import {relayClosed,relayNoAdmission} from './relay_runtime.js';
 import { evaluateBattleBatch, BATTLE_TYPES } from './battle_finish.js';
 import { initializeRefillAccount } from './fleet_onboard.js';
 const number = (v,lo,hi,fallback) => Number.isFinite(Number(v)) ? Math.max(lo,Math.min(hi,Number(v))) : fallback;
@@ -136,6 +137,10 @@ export async function tickRefill(fleet,io) {
     r.limit=Math.max(0,Math.min(cfg.refill.concurrency,maximum-others-offlineKeep-cfg.reserve,fleet.group?fleet.group.slots-cfg.reserve:Infinity));
   }
   for(const job of Object.values(r.active)){
+    if(relayClosed(fleet,now)){
+      if(['running','protect'].includes(job.stage))job.deadline=Math.min(job.deadline,fleet.relay.endAt);
+      if(['connecting','initializing','dispatch'].includes(job.stage)&&!job.intent){r.relayPending=[...new Set([...(r.relayPending??[]),job.cid])];outcome(job,'skipped','地区时段结束，未派任务，留到下一地区',now);}
+    }
     if(protectedIds.has(job.cid)){r.results[job.cid]={cid:job.cid,outcome:'protected',reason:'已设为保留号，退出补位队列',at:now};delete r.active[job.cid];continue;}
     if(!readError)job.online=sessions.sessions.some(s=>Number(s.credential_id)===job.cid);
     if(['running','protect'].includes(job.stage)){
@@ -155,7 +160,7 @@ export async function tickRefill(fleet,io) {
       const result={cid:job.cid,outcome:job.outcome||'failed',retryKind:retryKind(job),reason:job.outcomeReason??job.reason,at:now,attempt:job.attempt,countProgress:job.row?.countProgress??job.displayCounts??null,lastStage:job.stage,lastActivity:job.activity??job.row?.activity,lastProgressAt:job.progressAt,lastReadAt:job.checkedAt,offlineConfirmed:true};
       r.results[job.cid]=result;delete r.active[job.cid];
       const kind=retryKind(result);r.retryCounts??={};const used=r.retryCounts[job.cid]??={};
-      if(result.outcome!=='done'&&!(r.cancelledRetries??[]).includes(job.cid)&&(used[kind]??0)<retryLimit(cfg.refill,kind)){used[kind]=(used[kind]??0)+1;r.retry.push(job.cid);}
+      if(!relayClosed(fleet,now)&&result.outcome!=='done'&&!(r.cancelledRetries??[]).includes(job.cid)&&(used[kind]??0)<retryLimit(cfg.refill,kind)){used[kind]=(used[kind]??0)+1;r.retry.push(job.cid);}
       if(result.outcome==='done'){fleet.stats.accountsRun++;fleet.skippedIds=(fleet.skippedIds??[]).filter(cid=>cid!==job.cid);}
       else {fleet.stats.failed++;fleet.skippedIds=[...new Set([...(fleet.skippedIds??[]),job.cid])];}
       r.nextAdmission=Math.max(r.nextAdmission,now+cfg.refill.gapMs);
@@ -167,10 +172,10 @@ export async function tickRefill(fleet,io) {
   // allowed below; admission and dispatch still require a fresh full snapshot.
   const allowed=io.allowed();
   // Admit only available slots. Paused/uncertain connections still reserve a slot.
-  if(!isPaused()&&!readError&&allowed&&now>=r.nextAdmission&&!r.awaitingPage&&!r.configurationError){
+  if(!isPaused()&&!relayNoAdmission(fleet,io.now())&&!readError&&allowed&&now>=r.nextAdmission&&!r.awaitingPage&&!r.configurationError){
     let free=Math.max(0,r.limit-Object.keys(r.active).length);
     let admitted=0;
-    while(free>0&&(r.pending.length||r.retry.length)&&admitted<cfg.activateConcurrency){
+    while(!relayNoAdmission(fleet,io.now())&&free>0&&(r.pending.length||r.retry.length)&&admitted<cfg.activateConcurrency){
       const cid=r.pending.length?r.pending.shift():r.retry.shift();
       if(protectedIds.has(cid))continue;
       const attempt=(r.attempts[cid]??0)+1;r.attempts[cid]=attempt;delete r.results[cid];
@@ -210,9 +215,11 @@ export async function tickRefill(fleet,io) {
           job.monitor={type,targets:[{cid:job.cid,targetRaids:job.intent.config?.max_raids??null}],baselineIds:job.intent.baseline,startedAt:job.startedAt,ownedTaskIds:{[job.cid]:job.taskId},bindings:{},candidateSince:null};
           fleet.stats.tasksStarted++;job.reason='任务已确认启动';await save();io.capture?.(job.cid);
         }else{
+          if(relayClosed(fleet,io.now())){r.relayPending=[...new Set([...(r.relayPending??[]),job.cid])];outcome(job,'skipped','地区时段结束，未派任务，留到下一地区',io.now());await save();return;}
           if(r.configurationError)return;
           const config=job.configChecked?job.preparedConfig:await io.config(job.cid,type);
           validateRefillTarget(cfg,config,job.cid);
+          if(relayClosed(fleet,io.now()))return;
           job.intent={at:io.now(),baseline:tasks.map(t=>String(t.id)),config};await save();
           const created=await io.create(job.cid,type,config);if(created?.id!=null)job.taskId=String(created.id);
           job.reason='已提交任务，等待读回';job.nextAt=now+1000;
@@ -259,6 +266,7 @@ export async function tickRefill(fleet,io) {
   fleet.message=`独立补位 · 在线位 ${summary.running}/${summary.slots} · 已完成 ${summary.completed} · 待执行 ${summary.pending} · 暂停 ${summary.paused}`;
   if(readError)fleet.message='状态读取失败；到期账号继续收队，等待确认后才补位：'+readError;
   if(r.configurationError)fleet.message='补位配置需要修改，请停止本组后编辑方案：'+r.configurationError;
+  if(relayNoAdmission(fleet,io.now())&&!summary.running)return {relayHeld:true,wait:0};
   const drained=!summary.running&&!summary.pending;
   if(drained&&summary.failed&&cfg.onBatchFailure==='halt'&&!r.pageAccepted){r.awaitingPage=true;fleet.message='本页有未完成账号，已暂停切页；可确认结果后继续下一页';return {wait:5000};}
   if(drained)return {done:true,wait:0};
