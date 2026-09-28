@@ -14,7 +14,7 @@ export function smartCandyOptions(raw={}){
 }
 const byIndividual=(a,b)=>(Number(b.mon.attackIv)||0)-(Number(a.mon.attackIv)||0)||(b.mon.cp||0)-(a.mon.cp||0)||a.mon.key.localeCompare(b.mon.key);
 const bestReferenceCache=new WeakMap();
-export function smartCandidates(catalog,reference,rows,raw,diagnostics={}){
+export function smartCandidates(catalog,reference,rows,raw,diagnostics={}, {requireFamily=true}={}){
  const cfg=smartCandyOptions(raw),all=[];diagnostics.filtered??={};
  const reject=reason=>diagnostics.filtered[reason]=(diagnostics.filtered[reason]||0)+1;
  for(const mon of rows){
@@ -22,7 +22,7 @@ export function smartCandidates(catalog,reference,rows,raw,diagnostics={}){
   if(mon.shadow===1){reject('暗影');continue;}
   if(cfg.nonShiny&&mon.shiny!==0){reject('闪光或闪光状态未知');continue;}
   if(cfg.maxType==='gigantamax'&&mon.gigantamax!==1||cfg.maxType==='dynamax'&&mon.gigantamax===1){reject(cfg.maxType==='gigantamax'?'不是超极巨化':'不是普通极巨化');continue;}
-  if(!Number.isFinite(mon.level)||mon.level<1||mon.level>51||mon.level*2%1||!(mon.familyId>0)||Number(catalog.pokemon[mon.speciesId]?.family)!==mon.familyId){reject('等级或家族资料不完整');continue;}
+  if(!Number.isFinite(mon.level)||mon.level<1||mon.level>51||mon.level*2%1||requireFamily&&(!(mon.familyId>0)||Number(catalog.pokemon[mon.speciesId]?.family)!==mon.familyId)){reject('等级或家族资料不完整');continue;}
   if(cfg.excluded.includes(mon.speciesId)||cfg.excluded.includes(mon.familyId)){reject('排除名单');continue;}
   const targets=[{dex:mon.speciesId,form:mon.form,path:[]},...evolutionTargets(catalog,mon)];let count=0;
   for(const target of targets){if(cfg.excluded.includes(target.dex))continue;

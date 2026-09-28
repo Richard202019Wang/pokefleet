@@ -1617,6 +1617,12 @@ async function launchScheduledScheme(item, { queued = false, prevState = null } 
 
 async function runDueSchedules(){await reservations.initialize();await reservations.tick();}
 
+async function readRotationAccountDirectory(){
+    await restoreToken();const credentials=await api.listCredentials();await keep.refreshFromCredentials(credentials);
+    const saved=(await chrome.storage.local.get('pokefleet_fleet_form')).pokefleet_fleet_form||{};
+    const fields=['_selectedIds','fleet-pool','fleet-pool=all','fleet-pool=range','fleet-pool=names','fleet-pool=selected','fleet-range-from','fleet-range-to','fleet-name-text','fleet-name-field','fleet-name-skip','fleet-account-order'];
+    return {credentials:credentials.map(c=>({id:c.id,label:c.label,auth_username:c.auth_username,locked:c.locked,is_locked:c.is_locked})),protectedIds:[...await keep.protectedIds()],saved:Object.fromEntries(fields.filter(k=>k in saved).map(k=>[k,saved[k]]))};
+}
 async function rosterAccounts(){const snapshots=await getAccounts(),cached=(await chrome.storage.local.get('pokefleet_validation_context_v1')).pokefleet_validation_context_v1?.credentials??[],byId=new Map(snapshots.map(a=>[String(a.credentialId),a]));for(const c of cached){const id=String(c.id),old=byId.get(id)??{};byId.set(id,{...old,credentialId:id,label:c.label||old.label||'',gameAccount:c.auth_username||old.gameAccount||''});}return [...byId.values()];}
 let dailyTimer,dailyHeartbeat;
 const daily=createDailyInteraction({getAccountNames:getAccounts,heartbeat:active=>{if(active&&!dailyHeartbeat)dailyHeartbeat=startHeartbeat();if(!active){stopHeartbeat(dailyHeartbeat);dailyHeartbeat=null;}},api,storage:chrome.storage.local,lock:operationLock,protectedIds:async()=>[...await keep.protectedIds()],interruptCapture:inventoryCapture.interruptInventoryCapture,
@@ -1685,10 +1691,7 @@ const handlers = {
   async renameReconcile(args){await restoreToken();return trainerRename.reconcile(args);},
   async trainingReadAccounts(args) { await restoreToken();return training.readAccounts(args); },
   async trainingAccounts() {
-    await restoreToken();const credentials=await api.listCredentials();await keep.refreshFromCredentials(credentials);
-    const saved=(await chrome.storage.local.get('pokefleet_fleet_form')).pokefleet_fleet_form||{};
-    const fields=['_selectedIds','fleet-pool','fleet-pool=all','fleet-pool=range','fleet-pool=names','fleet-pool=selected','fleet-range-from','fleet-range-to','fleet-name-text','fleet-name-field','fleet-name-skip','fleet-account-order'];
-    return {credentials:credentials.map(c=>({id:c.id,label:c.label,auth_username:c.auth_username,locked:c.locked,is_locked:c.is_locked})),protectedIds:[...await keep.protectedIds()],saved:Object.fromEntries(fields.filter(k=>k in saved).map(k=>[k,saved[k]]))};
+    return readRotationAccountDirectory();
   },
   async trainingQueue(args) { await restoreToken(); return training.queue(await resolveTrainingRoster(args)); },
   async trainingCleanup(args) { await restoreToken(); return training.cleanup(args); },
@@ -2451,6 +2454,7 @@ const handlers = {
   async dailyStop(args){return daily.stop(args);},
   async dailyStatus(){return {busy:await daily.busy()};},
   async dailyRemove(args){return daily.remove(args);},
+  async rosterAccountSelection(){return readRotationAccountDirectory();},
   async rosterLists(){return rosterService.list();},
   async rosterAnalyze(args){return rosterService.resolve(args);},
   async rosterSavePower(args){return rosterService.savePower(args);},
@@ -2516,7 +2520,7 @@ function keepAlive() {
 /** 这些指令可能跑很久，需要保活。其余都是毫秒级，不必加这个开销。 */
 const LONG_COMMANDS = new Set([
   'previewPagePresetReplacement','previewPresetDeletion','deletePresetGroups','undoPresetDeletion',
-  'renameAccounts','renamePreview','renameStart','renameStop','renameResume','renameReconcile',
+  'rosterAccountSelection','renameAccounts','renamePreview','renameStart','renameStop','renameResume','renameReconcile',
   'trainingReadAccounts', 'trainingAccounts', 'trainingQueue', 'trainingPreview','trainingReconcile','trainingRefreshMetadata','trainingCleanup',
   'relaySave', 'relayControl', 'relayPause', 'dailyScan', 'dailyPreview', 'dailyStart', 'dailyStop', 'rosterAnalyze', 'rosterFollowupStart', 'startFleet', 'stopFleet', 'confirmFleetOffline', 'resumeFleet', 'controlRefill', 'controlRun', 'killAll',
   'refresh', 'getState', 'diagnose', 'batchActivate', 'batchDeactivate',
@@ -2539,6 +2543,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   // F18：只认自有 handler，杜绝 cmd:'toString' 之类取到原型方法。
   const cmd = msg?.cmd;
   if (!cmd || !Object.hasOwn(handlers, cmd)) return false;
+  if(cmd==='rosterAccountSelection'&& !['popup/popup.html','inventory/dashboard.html'].some(path=>_sender.url?.split(/[?#]/)[0]===chrome.runtime.getURL(path))){sendResponse({ok:false,error:'请从属性战力页面读取账号'});return false;}
   if(!['renameStop','renameStatus'].includes(cmd)&&cmd.startsWith('rename') && _sender.url?.split(/[?#]/)[0]!==chrome.runtime.getURL('rename/index.html')){sendResponse({ok:false,error:'请从批量改名页面操作'});return false;}
   if ((cmd.startsWith('inventoryCandy') || cmd.startsWith('inventoryCleanup') || cmd.startsWith('training')) && _sender.url?.split(/[?#]/)[0] !== chrome.runtime.getURL('inventory/dashboard.html')) {
     sendResponse({ ok: false, error: '请从仓库中心执行容量整理' }); return false;
