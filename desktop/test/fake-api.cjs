@@ -10,6 +10,11 @@ module.exports.fetch=async(input,options={})=>{
   pokemon:[{pokemon_id:'2422050721214595924',pokedex_id:111,form:846,pokemon_name:'Rhyhorn',family_id:111,level:20,cp:1000,move_fast:233,move_charged_1:95}],dust:1000000,candy:1000,items:{1106:2,1201:20,1202:20,1203:2,1204:2}});
  const {sessions,tasks}=accounts.get(identity);
  if(process.env.POKEFLEET_NONSHINY_QA==='1'&&!accounts.get(identity).nonShinySeeded){const a=accounts.get(identity);a.nonShinySeeded=true;a.pokemon.push({...a.pokemon[0],pokemon_id:'2422050721214599999',pokedex_id:112,form:849,pokemon_name:'Rhydon',shiny:true,cp:3000,individual_attack:15});}
+ if(process.env.POKEFLEET_DAILY_BATCH_QA==='1'){
+  const cid=Number(new Headers(options.headers).get('X-Credential-ID'));
+  if(p==='/api/game/friends')return json({friends:[2,3].map(id=>({player_id:'batch-'+id,codename:'BatchName'+id,interacted_today:false,is_lucky:true}))});
+  if(p==='/api/game/player'){await new Promise(r=>setTimeout(r,1500));return json({name:'BatchName'+cid,team:1});}
+ }
  if(process.env.POKEFLEET_DAILY_NAMES_QA==='1'){
   const id=Number(new Headers(options.headers).get('X-Credential-ID')),a=accounts.get(identity);
   if(p==='/api/game/friends')return json({friends:[3,4].map(cid=>({player_id:'name-'+cid,codename:'LuckyRex'+cid,interacted_today:cid===4,is_lucky:true}))});
@@ -38,7 +43,7 @@ module.exports.fetch=async(input,options={})=>{
   if(p==='/api/game/use_tm'){a.items[b.item_id]--;if([1201,1203].includes(b.item_id))mon.move_fast=b.target_move||(mon.pokedex_id===464?297:241);else mon[b.reroll_unlocked_move?'move_charged_2':'move_charged_1']=b.target_move||32;return json({status:'SUCCESS',fast_move:mon.move_fast,charged_move:mon.move_charged_1,charged_move_2:mon.move_charged_2});}
  }
  if(p==='/api/settings/credentials/ptc-auth/auto'&&method==='POST')return json({id:10000+n++,auth_username:b.username,label:b.label});
- if(p==='/api/settings/credentials')return json(Array.from({length:process.env.POKEFLEET_RENAME_LARGE_QA==='1'?3430:process.env.POKEFLEET_UI_QA==='1'?3500:process.env.POKEFLEET_MULTI_QA==='1'?20:1},(_,i)=>({id:i+1,label:process.env.POKEFLEET_UI_QA==='1'?'000shadowk'+(42500+i):i?'QA '+(i+1):'Desktop QA',auth_username:process.env.POKEFLEET_RANDOM_RENAME_QA==='1'?'LettersOnly':process.env.POKEFLEET_UI_QA==='1'?'qaTrainer'+String(i+1).padStart(4,'0'):'game-qa-'+i})));
+ if(p==='/api/settings/credentials')return json(Array.from({length:process.env.POKEFLEET_DAILY_BATCH_QA==='1'?42:process.env.POKEFLEET_RENAME_LARGE_QA==='1'?3430:process.env.POKEFLEET_UI_QA==='1'?3500:process.env.POKEFLEET_MULTI_QA==='1'?20:1},(_,i)=>({id:i+1,label:process.env.POKEFLEET_UI_QA==='1'?'000shadowk'+(42500+i):i?'QA '+(i+1):'Desktop QA',auth_username:process.env.POKEFLEET_RANDOM_RENAME_QA==='1'?'LettersOnly':process.env.POKEFLEET_UI_QA==='1'?'qaTrainer'+String(i+1).padStart(4,'0'):'game-qa-'+i})));
  if(p==='/api/sessions/status'||p==='/api/session/status')return json({max_sessions:20,sessions:[...sessions.values()]});
  if(p.includes('activate')&&!p.includes('deactivate')){sessions.set(b.credential_id,{credential_id:b.credential_id,status:'online'});return json({ok:true});}
  if(p.includes('deactivate')){sessions.delete(b.credential_id);return json({ok:true});}

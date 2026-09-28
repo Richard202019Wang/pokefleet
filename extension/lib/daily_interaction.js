@@ -1,3 +1,4 @@
+import {createDailyNameSessions} from './daily_name_sessions.js';
 import {createDailyNameReader,DAILY_NAME_CACHE} from './daily_name_reader.js';
 import {dailyCredentials,matchDailyIdentity,dailyMatchDiagnosis} from './daily_identity.js';
 import {createTrainingSessions} from './training_sessions.js';
@@ -27,7 +28,9 @@ export function dailyPending(list,selected=null){const wanted=selected==null?nul
 export async function syncDailyRun(storage,fleet){if(!fleet.daily||!terminal(fleet))return;await updateDaily(storage,lists=>{const l=lists.find(l=>l.id===fleet.daily.listId);if(l?.activeRun?.token===fleet.daily.token&&['starting','running'].includes(l.activeRun.state)){l.activeRun={...l.activeRun,runId:fleet.id,state:'verify',endedAt:Date.now()};l.message='轮换已结束，等待重新核对大号互动';}});}
 export function createDailyInteraction({api,storage,lock,protectedIds,readPreset,startFleet,getFleet,wake=async()=>{},interruptCapture=async()=>{},allow=async()=>{},now=Date.now,sessionIO={},heartbeat=()=>{},getAccountNames=async()=>[]}){
  let working=false,cancel=false,drafts=new Map();
- const sessions=createTrainingSessions({api,storage,isProtected:async id=>(await protectedIds()).map(Number).includes(Number(id)),sessionKey:DAILY_SESSION,activityLabel:'每日互动读取',...sessionIO});
+ const legacySessions=createTrainingSessions({api,storage,isProtected:async id=>(await protectedIds()).map(Number).includes(Number(id)),sessionKey:DAILY_SESSION,activityLabel:'每日互动读取',...sessionIO});
+ const nameSessions=createDailyNameSessions({api,storage,legacy:legacySessions,check:()=>check(),isProtected:async id=>(await protectedIds()).map(Number).includes(Number(id)),sessionIO});
+ const sessions={ensure:legacySessions.ensure,release:nameSessions.release,status:nameSessions.status};
  const lists=async()=>(await storage.get(DAILY_KEY))[DAILY_KEY]??[];
  const get=async id=>{const l=(await lists()).find(l=>l.id===id);if(!l)throw Error('每日互动名单不存在');return l;};
  const change=(id,fn)=>updateDaily(storage,ls=>{const l=ls.find(l=>l.id===id);if(!l)throw Error('名单不存在');return fn(l);});
@@ -54,7 +57,7 @@ export function createDailyInteraction({api,storage,lock,protectedIds,readPreset
  async function credentials(){const c=await api.listCredentials({timeoutMs:20000});if(!Array.isArray(c))throw Error('账号列表读取失败');const raw=await storage.get(['pokefleet_profile_rows','pokefleet_trainer_rename_history_v1',DAILY_NAME_CACHE]);return dailyCredentials(c,{nameCache:raw[DAILY_NAME_CACHE],profiles:raw.pokefleet_profile_rows,history:raw.pokefleet_trainer_rename_history_v1,accounts:await getAccountNames()});}
  async function rematchAll(onlyId=null){const c=await credentials(),blocked=await protectedIds();await updateDaily(storage,ls=>{for(const l of ls){if(onlyId&&l.id!==onlyId)continue;if(['starting','running','verify'].includes(l.activeRun?.state)){if(onlyId)throw Error('名单正在运行，请结束后刷新对应关系');continue;}const mains=l.mains.map(m=>m.cid);for(const m of l.mains){const a=c.find(a=>Number(a.id)===m.cid);m.playerName=a?.playerName||m.playerName||'';m.username=a?.auth_username||m.username||'';m.rows=matchDailyFriends(m.rows,c,{protectedIds:blocked,mainIds:mains});}l.message='账号对应关系已刷新；互动与 Lucky 状态仍以原读取时间为准';}});}
  async function rematch({id}){return exclusive(async()=>{await get(id);await rematchAll(id);return get(id);});}
- const nameReader=createDailyNameReader({storage,api,lock,sessions,owner:OWNER,credentials,protectedIds,lists,rematchAll,interruptCapture,wake,check,now,exclusive});
+ const nameReader=createDailyNameReader({storage,api,lock,sessions:nameSessions,owner:OWNER,credentials,protectedIds,lists,rematchAll,interruptCapture,wake,check,now,exclusive});
  async function scan({id,mainNames,name:label}){return exclusive(async()=>{
   const c=await credentials();let l;
   if(id){l=await get(id);if(['starting','running'].includes(l.activeRun?.state))throw Error('本名单正在轮换，结束后会自动复核');}
