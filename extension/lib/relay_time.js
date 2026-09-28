@@ -1,3 +1,4 @@
+import {compileSimpleRelay} from './relay_simple.js';
 // Wall times are interpreted in either each region's IANA zone or the current
 // computer zone. Epoch deadlines are frozen only for an already running slot.
 const formatters=new Map();
@@ -16,8 +17,10 @@ export function wallEpoch(date,time,zone,edge='start'){
  return hits.length?(edge==='end'?hits.at(-1):hits[0]):null;
 }
 export function occurrences(plan,now=Date.now(),localZone=computerZone()){
- const out=[],warnings=[];
- for(const [priority,slot] of plan.slots.entries()){
+ const out=[],warnings=[];let slots=plan.slots;
+ if(plan.simple){try{slots=compileSimpleRelay(plan.simple,{now,computerTimeZone:localZone}).slots;}catch(e){return {windows:[],warnings:['简易时间表需检查：'+e.message]};}}
+ for(const [priority,slot] of slots.entries()){
+  if(plan.simple){if(slot.fixedEndAt>now)out.push({key:slot.id+':'+slot.fixedStartAt,slotId:slot.id,name:slot.name,startAt:slot.fixedStartAt,endAt:slot.fixedEndAt,zone:slot.timeZone,priority,slot});continue;}
   const zone=plan.timeBasis==='computer'?localZone:slot.timeZone;
   const today=dayString(partsAt(now,zone));
   const dates=slot.mode==='once'?[slot.date]:Array.from({length:10},(_,i)=>addDays(today,i-1)).filter(d=>slot.weekdays.includes(new Date(d+'T12:00:00Z').getUTCDay()));

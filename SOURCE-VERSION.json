@@ -1,16 +1,16 @@
 {
-  "desktop": "0.3.70",
-  "core": "1.13.68",
-  "baseline": "Desktop 0.3.69 / 6ce591809524825f3ddc7308c640eae639a50104",
+  "desktop": "0.3.71",
+  "core": "1.13.69",
+  "baseline": "Desktop 0.3.70 / 0b1a614e80b4f04c7570e4788d2916f1097b0fa7",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
     "macOS Apple Silicon DMG"
   ],
   "tests": {
-    "core_regression_files": 80,
+    "core_regression_files": 81,
     "roster_tests": 19,
-    "electron_ui": "twenty overlapping reads; stop drains current batch; persisted batch size seven; resume in 7/7/7 batches; automatic identity mapping",
+    "electron_ui": "simple relay bulk input, timezone lookup, draft reload, overlap resolution, save/enable/stop; legacy relay real task coordinates, protected handoff, account continuation and stop persistence",
     "native_installation": "not performed",
     "real_account_operations": "not performed",
     "daily_interaction_tests": 14,
@@ -23,7 +23,8 @@
     "power_lucky_tests": 12,
     "daily_name_reader_tests": 12,
     "plain_export_and_rename_tests": 43,
-    "daily_name_batch_tests": 7
+    "daily_name_batch_tests": 7,
+    "relay_simple_tests": 11
   },
   "signing": {
     "mac": "Ad-hoc; not Apple notarized",
@@ -38,14 +39,20 @@
     "reviewed_image_pairs": 146
   },
   "packaging": {
-    "source_core_files_verified": 248,
-    "asar_sha256": "8a3231e320b9c2ca4d99003a499b0866607b53e574f8824b983e19f5c396aaea",
-    "asar_header_sha256": "be44e8581e3a97c3be0c739430825de99c4e696985a39cd990311b892bfb7c57",
+    "source_core_files_verified": 253,
+    "asar_sha256": "0ba5dcfa73429362b9b5576b1998d8fd937b344a33ce8852868b84d8727017d2",
+    "asar_header_sha256": "076a6767e7546cb75706836c42f7e75bbb4715e81955cdddb0422a65500fdf2f",
     "windows_runtime_files_verified": 72,
     "mac_application_files_and_symlinks_verified": 279,
     "mac_partition_crcs_verified": true,
-    "windows_installer_sha256": "63dee48123cbc4a3e6ce3795b5967f7e323e7a92a2e31da471fc45ac4305971f",
-    "mac_dmg_sha256": "a5bfd2da37101cfcfe58d9098e7c43060c0d1ca878d2af23ea0b72e428492375",
-    "source_archive_files": 565
+    "windows_installer_sha256": "f339fe9eb10e8ffef3ed2928a628aee45f1704c8304a7a933e651f9351160728",
+    "mac_dmg_sha256": "81645c548db5915fb663ca6cb972d8bd91c0ad94ee7682ebc198e1782d59d17d",
+    "source_archive_files": 574
+  },
+  "timezone_lookup": {
+    "package": "@photostructure/tz-lookup",
+    "version": "11.7.0",
+    "license": "CC0-1.0",
+    "manual_correction": true
   }
 }

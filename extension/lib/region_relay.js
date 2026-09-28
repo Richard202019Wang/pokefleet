@@ -1,3 +1,4 @@
+import {compileSimpleRelay} from './relay_simple.js';
 import {computerZone,validZone,validDate,validTime,relayWindow} from './relay_time.js';
 import {runReport} from './run_insights.js';
 import {RELAY_RECEIPTS,relayTaskConfig,recordRelayReceipt} from './relay_runtime.js';
@@ -11,8 +12,9 @@ function stepOf(cfg,progress){const pages=pageList(cfg);return pages[progress.pa
 function nextStep(cfg,p){const pages=pageList(cfg);p.remaining=null;p.refillState=null;p.loop++;if(p.loop>=Math.max(1,pages[p.page].cfg.loops??1)){p.loop=0;p.page++;if(p.page>=pages.length){p.page=0;p.outer++;}}if(p.outer>=Math.max(1,cfg.symbiosis?.enabled?cfg.symbiosis.loops??1:1))p.complete=true;}
 const freshProgress=(round=1)=>({round,outer:0,page:0,loop:0,remaining:null,processed:0,complete:false});
 export function validateRelay(raw){
+ let simple=null;if(raw.simple){const result=compileSimpleRelay(raw.simple);simple=result.simple;raw={...raw,slots:result.slots,timeBasis:'local'};}
  if(!String(raw.name??'').trim())throw Error('请填写接力名称');if(!raw.defaultSchemeId)throw Error('请选择默认方案');
- if(!Array.isArray(raw.slots)||!raw.slots.length||raw.slots.length>50)throw Error('请设置 1–50 个地区时段');
+ if(!Array.isArray(raw.slots)||!raw.slots.length||raw.slots.length>(simple?200:50))throw Error('请设置 1–50 个地区时段');
  const timeBasis=raw.timeBasis==='computer'?'computer':'local',seen=new Set();
  const slots=raw.slots.map((s,i)=>{const id=s.id||crypto.randomUUID();if(seen.has(id))throw Error('时段标识重复');seen.add(id);
   if(!String(s.name??'').trim())throw Error(`时段 ${i+1} 缺少地区名称`);
@@ -20,13 +22,13 @@ export function validateRelay(raw){
   if(!validTime(s.start)||!validTime(s.end))throw Error(`「${s.name}」开始／结束时间无效`);
   const mode=s.mode==='once'?'once':'weekly',weekdays=[...new Set((s.weekdays??[]).map(Number))].filter(v=>Number.isInteger(v)&&v>=0&&v<7);
   if(mode==='once'&&(!validDate(s.date)||(s.endDate&&!validDate(s.endDate))))throw Error(`「${s.name}」日期无效`);
-  if(mode==='once'&&s.endDate&&(s.endDate<s.date||s.endDate===s.date&&s.end<=s.start))throw Error(`「${s.name}」结束时间必须晚于开始时间`);
+  if(!simple&&mode==='once'&&s.endDate&&(s.endDate<s.date||s.endDate===s.date&&s.end<=s.start))throw Error(`「${s.name}」结束时间必须晚于开始时间`);
   if(mode==='weekly'&&!weekdays.length)throw Error(`「${s.name}」请至少选择一天`);
   let coordinates=null;if(s.coordinates){const {lat,lon}=s.coordinates;if(typeof lat!=='number'||!Number.isFinite(lat)||Math.abs(lat)>90||typeof lon!=='number'||!Number.isFinite(lon)||Math.abs(lon)>180)throw Error(`「${s.name}」坐标无效`);coordinates={lat,lon,name:String(s.name).trim()};}
-  return {id,name:String(s.name).trim().slice(0,60),timeZone:s.timeZone,start:s.start,end:s.end,mode,weekdays,date:mode==='once'?s.date:'',endDate:mode==='once'?s.endDate||'':'',coordinates,schemeId:s.schemeId||'',progress:s.progress==='new'?'new':'continue'};
+  return {...(simple?{fixedStartAt:s.fixedStartAt,fixedEndAt:s.fixedEndAt}:{}),id,name:String(s.name).trim().slice(0,60),timeZone:s.timeZone,start:s.start,end:s.end,mode,weekdays,date:mode==='once'?s.date:'',endDate:mode==='once'?s.endDate||'':'',coordinates,schemeId:s.schemeId||'',progress:s.progress==='new'?'new':'continue'};
  });
  const stopBeforeMs=Number(raw.stopBeforeMs??0);if(!Number.isFinite(stopBeforeMs)||stopBeforeMs<0||stopBeforeMs>86400000)throw Error('停止开新批次的提前时间需在 0–1440 分钟');
- return {id:raw.id||crypto.randomUUID(),name:raw.name.trim().slice(0,100),groupId:raw.groupId||'default',timeBasis,defaultSchemeId:raw.defaultSchemeId,slots,stopBeforeMs,afterComplete:raw.afterComplete==='repeat'?'repeat':'wait',resumeAfterReservation:raw.resumeAfterReservation===true};
+ return {...(simple?{simple}:{}),id:raw.id||crypto.randomUUID(),name:raw.name.trim().slice(0,100),groupId:raw.groupId||'default',timeBasis,defaultSchemeId:raw.defaultSchemeId,slots,stopBeforeMs,afterComplete:raw.afterComplete==='repeat'?'repeat':'wait',resumeAfterReservation:raw.resumeAfterReservation===true};
 }
 export function createRegionRelay(io){
  let chain=Promise.resolve(),epoch=0,working=false;

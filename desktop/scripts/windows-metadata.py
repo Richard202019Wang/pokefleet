@@ -45,6 +45,12 @@ if __name__=='__main__':
  _,i,k=ir;assert len(meta)==1 and meta[0]['alg']=='SHA256';oldhash=meta[0]['value'];assert re.fullmatch('[a-f0-9]{64}',digest)
  content=data[i:i+k];assert content.count(oldhash.encode())==1;data[i:i+k]=content.replace(oldhash.encode(),digest.encode())
  assert len(data)==p.stat().st_size
- p.write_bytes(data);assert p.read_bytes()==data
+ # Patch only the two fixed-size resources, avoiding a full executable rewrite.
+ import os
+ with p.open('r+b') as out:
+  out.seek(v);assert out.write(data[v:v+n])==n
+  out.seek(i);assert out.write(data[i:i+k])==k
+  out.flush();os.fsync(out.fileno())
+ assert p.read_bytes()==data
  *_,actual,meta=inspect(data);assert actual==new and meta[0]['value']==digest
  print('Windows version and integrity updated without rebuilding PE sections:',actual)
