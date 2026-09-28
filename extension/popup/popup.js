@@ -1,3 +1,4 @@
+import { installPresetBulkDeletion, installPagePresetReplacement } from './preset_bulk.js';
 import { installPresetReplacement } from './preset_replace.js';
 import {smartCandyControls} from '../inventory/smart-candy-controls.js';
 import {installPlanDiagnostics} from './plan_diagnostics_ui.js';
@@ -2213,6 +2214,7 @@ async function clearSelectedAssignments() {
 
 function bindPresets() {
   installPresetReplacement({send,refresh:hydratePresets,taskLabel});
+  installPresetBulkDeletion({send,refresh:hydratePresets,toast});
   bindPresetPages();
   bindBundle();
   $('btn-preset-new').addEventListener('click', () => openPresetEditor(null));
@@ -5827,3 +5829,15 @@ window.addEventListener('focus',()=>void consumeRosterSelection().catch(e=>toast
 chrome.storage.onChanged?.addListener(changes=>{if(changes.pokefleet_roster_selection?.newValue)void consumeRosterSelection().catch(e=>toast(e.message));});
 
 document.addEventListener('pokefleet:tab',()=>void consumeRosterSelection().catch(e=>toast(e.message)));
+
+installPagePresetReplacement({send,getPages:()=>symState.pages,saveCurrent:saveActiveSymPage,toast,taskLabel,apply:async pages=>{
+  clearTimeout(saveFormTimer);
+  const next={...symState,pages};
+  const snapshot=pages.find(p=>p.id===next.activeId)?.snapshot;
+  if(!snapshot)throw Error('当前页面已不存在，请重新打开');
+  try {
+    await writeFleetPage({[FLEET_SYM_KEY]:next,[FLEET_FORM_KEY]:snapshot});
+  } catch(error) { throw error; }
+  symState=next;savedFleetForm=snapshot;
+  applyFleetSnapshot(snapshot);renderSymPages();emitPlanFacts();
+}});

@@ -1369,3 +1369,18 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
 #replace-groups label,#replace-tasks label { display:flex; gap:8px; align-items:center; padding:10px 0; }
 #replace-names label { display:grid; grid-template-columns:minmax(100px,1fr) minmax(150px,2fr); gap:12px; align-items:center; margin:8px 0; }
 #preset-replace-dialog fieldset>label { display:block; margin:8px 0; }
+
+.preset-bulk-dialog {width:min(860px,94vw);max-height:90vh;padding:0;}
+.preset-bulk-dialog .feature-modal-body {display:grid;gap:16px;overflow:auto;}
+.preset-bulk-dialog .bulk-time-group {display:grid;gap:10px;}
+.preset-bulk-dialog .bulk-time-group>label {display:flex;gap:8px;align-items:center;font-weight:600;}
+.preset-bulk-dialog select,.preset-bulk-dialog input:not([type=checkbox]) {max-width:100%;width:100%;}
+.preset-bulk-dialog .feature-status {overflow-wrap:anywhere;max-height:120px;overflow:auto;}
+.preset-bulk-dialog .bulk-preview section+section {margin-top:14px;}
+
+.preset-bulk-toolbar,.preset-bulk-pages {display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
+.preset-bulk-dialog .replace-entries {display:grid;gap:8px;}
+.preset-bulk-dialog .replace-entries>label {display:flex;align-items:center;gap:10px;padding:12px;border:1px solid var(--fl,#dbe3ed);border-radius:9px;background:var(--fs,#f5f7fb);}
+.preset-bulk-role-grid {display:grid;grid-template-columns:1fr 1fr;gap:14px;}
+.preset-bulk-role-grid .bulk-time-group {margin:0;}
+@media(max-width:680px){.preset-bulk-role-grid{grid-template-columns:1fr;}}

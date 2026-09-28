@@ -1,3 +1,4 @@
+import { serializePresetMutation } from './preset_mutations.js';
 import { TASK_TYPES } from './api.js';
 import * as presets from './presets.js';
 
@@ -36,9 +37,8 @@ export async function readRolePreset(ref, selectedTasks) {
   if (!found) throw new Error('引用的角色预设已删除，请重新选择');
   return { ...validatePlan(found), name: found.name };
 }
-let serial = Promise.resolve();
 export function saveRolePreset({ id, name, plan, presetPageId = '' }) {
-  const run = serial.then(async () => {
+  return serializePresetMutation(async () => {
     name = String(name ?? '').trim();
     if (!name || name.length > 80) throw new Error('请输入 1–80 字的预设名称');
     if (plan?.configSource === 'preset') {
@@ -62,8 +62,6 @@ export function saveRolePreset({ id, name, plan, presetPageId = '' }) {
     await chrome.storage.local.set({ [ROLE_PRESETS_KEY]: all });
     return saved;
   });
-  serial = run.catch(() => {});
-  return run;
 }
 
 // Resolve all references before a run starts, then persist the frozen configs.

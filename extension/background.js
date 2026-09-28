@@ -1,3 +1,4 @@
+import { planPagePresetReplacement } from './lib/page_presets.js';
 import {createRegionRelay,RELAY_ALARM} from './lib/region_relay.js';
 import {createDailyInteraction,DAILY_ALARM} from './lib/daily_interaction.js';
 import {createRosterService} from './lib/roster_service.js';
@@ -2330,6 +2331,10 @@ const handlers = {
     await log('info', `已撤销预设批量替换：恢复 ${r.restored} 项`);
     return r;
   },
+  async previewPagePresetReplacement(args) { return planPagePresetReplacement(args, {...presets, ...rolePresets}); },
+  async previewPresetDeletion(args) { return presets.previewPresetDeletion(args); },
+  async deletePresetGroups(args) { return presets.deletePresetGroups(args); },
+  async undoPresetDeletion() { return presets.undoPresetDeletion(); },
   async listPresets() {
     return presets.listPresets();
   },
@@ -2509,6 +2514,7 @@ function keepAlive() {
 
 /** 这些指令可能跑很久，需要保活。其余都是毫秒级，不必加这个开销。 */
 const LONG_COMMANDS = new Set([
+  'previewPagePresetReplacement','previewPresetDeletion','deletePresetGroups','undoPresetDeletion',
   'renameAccounts','renamePreview','renameStart','renameStop','renameResume','renameReconcile',
   'trainingReadAccounts', 'trainingAccounts', 'trainingQueue', 'trainingPreview','trainingReconcile','trainingRefreshMetadata','trainingCleanup',
   'relaySave', 'relayControl', 'relayPause', 'dailyScan', 'dailyPreview', 'dailyStart', 'dailyStop', 'rosterAnalyze', 'rosterFollowupStart', 'startFleet', 'stopFleet', 'confirmFleetOffline', 'resumeFleet', 'controlRefill', 'controlRun', 'killAll',

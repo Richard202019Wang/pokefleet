@@ -1,22 +1,24 @@
 {
-  "desktop": "0.3.64",
-  "core": "1.13.62",
-  "baseline": "Desktop 0.3.63 / db5b02dda69bb54016f996f7dd6ef95a33f3c647",
+  "desktop": "0.3.65",
+  "core": "1.13.63",
+  "baseline": "Desktop 0.3.64 / 927ef6d8599de43a8ece58ba201f6a4ebd04561b",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
     "macOS Apple Silicon DMG"
   ],
   "tests": {
-    "core_regression_files": 74,
+    "core_regression_files": 75,
     "roster_tests": 19,
-    "electron_ui": "optional run-center entry; computer timezone; custom regions and gaps; full stored scheme; actual coordinate overrides; battle protection; account continuation; original presets retained; manual stop and reload persistence",
+    "electron_ui": "four independent preset targets; selected pages; coordinates; reload persistence; preserve timing/modes; delete all groups and undo exact IDs; light and compact dark modal",
     "native_installation": "not performed",
     "real_account_operations": "not performed",
     "daily_interaction_tests": 14,
     "desktop_lifecycle_tests": 9,
     "region_relay_tests": 19,
-    "region_relay_engine_assertions": 36
+    "region_relay_engine_assertions": 36,
+    "desktop_node_tests": 25,
+    "preset_bulk_tests": 15
   },
   "signing": {
     "mac": "Ad-hoc; not Apple notarized",
@@ -31,9 +33,9 @@
     "reviewed_image_pairs": 146
   },
   "packaging": {
-    "source_core_files_verified": 240,
-    "asar_sha256": "2685bcf7116341b3624cc38b39429929b2520148bb8442cb9d71629a36794d85",
-    "asar_header_sha256": "0f5fa03ff295d7d85ff3395ac13a77d9ffa7b8675b6f9ab12d1282f546b7eb61",
+    "source_core_files_verified": 243,
+    "asar_sha256": "5efb715b7a4b72a58330e5d4896ef78359b3f3ad306e9747f0ba1aa7e60e7e61",
+    "asar_header_sha256": "f08654c12a188b26b71584a1ee860f1c42d94cd4868d161730a5f879c5435641",
     "mac_bundle_entries_verified": 279,
     "windows_installer_payload_files_verified": 72
   }

@@ -1,3 +1,4 @@
+import { serializePresetMutation } from './preset_mutations.js';
 /**
  * 本地预设库 + 按号配置分配（§3）。
  *
@@ -173,7 +174,7 @@ export async function listPresetPages() {
   return Object.values(pages).map(pageMeta).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
 }
 
-export async function savePresetPage({ id = null, name } = {}) {
+async function savePresetPageInternal({ id = null, name } = {}) {
   const cleanName = String(name ?? '').trim();
   if (!cleanName) throw new Error('配置页名称不能为空');
   const pages = await loadPresetPages();
@@ -195,7 +196,7 @@ export async function savePresetPage({ id = null, name } = {}) {
 }
 
 /** 载入会完整替换当前预设与按号分配，因此 UI 必须先二次确认。 */
-export async function loadPresetPage(id) {
+async function loadPresetPageInternal(id) {
   const pages = await loadPresetPages();
   const page = pages[id];
   if (!page) throw new Error('预设配置页不存在');
@@ -245,6 +246,7 @@ export async function resolveFromPage(pageId, credIds, taskType, opts = {}) {
     const current = await loadPresets();
     const preset = current[presetId];
     if (!preset) throw new Error(`当前预设库里找不到预设（id=${presetId}）`);
+    if (canonicalTaskType(preset.taskType) !== canonicalTaskType(taskType)) throw new Error('预设类型不匹配，请重新选择');
     return resolveDispatchItems(credIds, taskType, {
       ...rest,
       config: clone(preset.config ?? null),
@@ -265,7 +267,10 @@ export async function resolveFromPage(pageId, credIds, taskType, opts = {}) {
   // 显式给 presetId：从**本页**的预设里取
   if (presetId) {
     const pr = byId[presetId];
-    if (pr) return credIds.map((id) => ({ id, config: clone(pr.config ?? null) }));
+    if (pr) {
+      if (canonicalTaskType(pr.taskType) !== canonicalTaskType(taskType)) throw new Error('预设类型不匹配，请重新选择');
+      return credIds.map((id) => ({ id, config: clone(pr.config ?? null) }));
+    }
 
     // v1.9.5 以前的 UI 有一个串页错误：页面下拉选择 A，但任务预设下拉仍来自
     // “当前载入”的 B，保存后就会得到 A 页面 + B 预设 ID 的不可能组合。
@@ -293,7 +298,7 @@ export async function resolveFromPage(pageId, credIds, taskType, opts = {}) {
   return credIds.map((id) => ({ id, config: null }));
 }
 
-export async function deletePresetPage(id) {
+async function deletePresetPageInternal(id) {
   const pages = await loadPresetPages();
   if (!pages[id]) throw new Error('预设配置页不存在');
   delete pages[id];
@@ -312,7 +317,7 @@ export async function exportPresetPages(ids = null) {
   };
 }
 
-export async function importPresetPages(data, overwrite = false) {
+async function importPresetPagesInternal(data, overwrite = false) {
   if (!data || data._pokefleet_preset_pages !== true || !Array.isArray(data.pages)) {
     throw new Error('不是 PokeFleet 预设配置页导出文件');
   }
@@ -352,7 +357,7 @@ export async function listPresetsMap() {
   return loadPresets();
 }
 
-export async function savePreset(preset) {
+async function savePresetInternal(preset) {
   if (!preset || typeof preset !== 'object') throw new Error('预设数据无效');
   const name = String(preset.name ?? '').trim();
   const taskType = canonicalTaskType(preset.taskType);
@@ -376,7 +381,7 @@ export async function savePreset(preset) {
   return { preset: saved };
 }
 
-export async function deletePreset(presetId) {
+async function deletePresetInternal(presetId) {
   const store = await loadPresets();
   if (!store[presetId]) throw new Error('预设不存在');
   delete store[presetId];
@@ -454,7 +459,7 @@ export function parseBundleEntries(json, { skipped = [], allowEmpty = false } = 
  * 主任务区和“预设”页沿用这条路径；大号独立 Bundle 不调用它。
  * @param {string|object} json bundle 文本或已解析对象
  */
-export async function importBundle(json) {
+async function importBundleInternal(json) {
   const skipped = [];
   const entries = parseBundleEntries(json, { skipped, allowEmpty: true });
 
@@ -536,7 +541,7 @@ export async function listAssignments() {
   return loadAssignments();
 }
 
-export async function assignPreset(credentialId, taskType, presetId) {
+async function assignPresetInternal(credentialId, taskType, presetId) {
   if (credentialId == null) throw new Error('缺少 credentialId');
   if (!taskType) throw new Error('缺少 taskType');
   const asg = await loadAssignments();
@@ -565,10 +570,7 @@ export async function assignPreset(credentialId, taskType, presetId) {
 // Selection identity includes the page, since snapshots reuse preset IDs.
 const REPLACE_BACKUP_KEY = 'pokefleet_preset_replace_backup_v1';
 const ROLE_KEY = 'pokefleet_role_presets_v1';
-let replacementSerial = Promise.resolve();
-function serializeReplacement(fn) {
-  const next = replacementSerial.then(fn); replacementSerial = next.catch(() => {}); return next;
-}
+const serializeReplacement = serializePresetMutation;
 async function replacementState() {
   await loadPresets(); // finish legacy migration before reading storage
   const raw = await chrome.storage.local.get([PRESETS_KEY, PRESET_PAGES_KEY, ROLE_KEY, REPLACE_BACKUP_KEY, ASSIGN_KEY]);
@@ -725,4 +727,58 @@ async function undoGroupedReplacement(state) {
   }
   await chrome.storage.local.set({[PRESETS_KEY]:state.current,[PRESET_PAGES_KEY]:state.pages,[ROLE_KEY]:state.roles,[REPLACE_BACKUP_KEY]:null});
   presetCache=state.current;return {restored:entries.length};
+}
+
+export function savePresetPage(...args) { return serializePresetMutation(async () => { try { return await savePresetPageInternal(...args); } catch (error) { presetCache = null; presetLoad = null; assignCache = null; assignLoad = null; throw error; } }); }
+export function loadPresetPage(...args) { return serializePresetMutation(async () => { try { return await loadPresetPageInternal(...args); } catch (error) { presetCache = null; presetLoad = null; assignCache = null; assignLoad = null; throw error; } }); }
+export function deletePresetPage(...args) { return serializePresetMutation(async () => { try { return await deletePresetPageInternal(...args); } catch (error) { presetCache = null; presetLoad = null; assignCache = null; assignLoad = null; throw error; } }); }
+export function importPresetPages(...args) { return serializePresetMutation(async () => { try { return await importPresetPagesInternal(...args); } catch (error) { presetCache = null; presetLoad = null; assignCache = null; assignLoad = null; throw error; } }); }
+export function savePreset(...args) { return serializePresetMutation(async () => { try { return await savePresetInternal(...args); } catch (error) { presetCache = null; presetLoad = null; assignCache = null; assignLoad = null; throw error; } }); }
+export function deletePreset(...args) { return serializePresetMutation(async () => { try { return await deletePresetInternal(...args); } catch (error) { presetCache = null; presetLoad = null; assignCache = null; assignLoad = null; throw error; } }); }
+export function importBundle(...args) { return serializePresetMutation(async () => { try { return await importBundleInternal(...args); } catch (error) { presetCache = null; presetLoad = null; assignCache = null; assignLoad = null; throw error; } }); }
+export function assignPreset(...args) { return serializePresetMutation(async () => { try { return await assignPresetInternal(...args); } catch (error) { presetCache = null; presetLoad = null; assignCache = null; assignLoad = null; throw error; } }); }
+
+const DELETE_BACKUP_KEY = 'pokefleet_preset_delete_backup_v1';
+export async function previewPresetDeletion({groupKeys} = {}) {
+  if (!Array.isArray(groupKeys) || !groupKeys.length) throw Error('请选择要删除的预设');
+  const groups = new Map(replacementGroups(await replacementState()).map(g => [g.key,g]));
+  return [...new Set(groupKeys)].map(key => {
+    const g = groups.get(key); if (!g) throw Error('预设列表已变化，请重新选择');
+    return {key:g.key,scope:g.scope,id:g.id,name:g.name,record:clone(g.record)};
+  });
+}
+export function deletePresetGroups({groupKeys,preview} = {}) {
+  return serializePresetMutation(async () => {
+    const rows = await previewPresetDeletion({groupKeys});
+    if (JSON.stringify(rows) !== JSON.stringify(preview)) throw Error('预设在预览后发生变化；未删除，请重新预览');
+    const state = await replacementState();
+    for (const row of rows) {
+      if (row.scope === 'current') { state.current = {}; state.assignments = {}; }
+      else delete (row.scope === 'role' ? state.roles : state.pages)[row.id];
+    }
+    await chrome.storage.local.set({[PRESETS_KEY]:state.current,[ASSIGN_KEY]:state.assignments,[PRESET_PAGES_KEY]:state.pages,[ROLE_KEY]:state.roles,[DELETE_BACKUP_KEY]:{rows,at:Date.now()}});
+    presetCache = state.current; assignCache = state.assignments;
+    return {deleted:rows.length};
+  });
+}
+export function undoPresetDeletion() {
+  return serializePresetMutation(async () => {
+    const { [DELETE_BACKUP_KEY]:backup } = await chrome.storage.local.get(DELETE_BACKUP_KEY);
+    if (!backup?.rows?.length) throw Error('没有可撤销的预设删除');
+    const state = await replacementState();
+    for (const row of backup.rows) {
+      if (row.scope === 'current') {
+        if (Object.keys(state.current).length || Object.keys(state.assignments).length) throw Error('当前预设库已有新内容，请先保存为配置页后再撤销，避免覆盖');
+        state.current=clone(row.record.presets);state.assignments=clone(row.record.assignments);
+      } else {
+        const map=row.scope==='role'?state.roles:state.pages;
+        if (map[row.id]) throw Error('原预设标识已被使用，未覆盖任何新内容');
+        map[row.id]=clone(row.record);
+      }
+    }
+    if(Object.keys(state.pages).length>MAX_PRESET_PAGES)throw Error(`恢复后超过 ${MAX_PRESET_PAGES} 个配置页，请先清理新建副本`);
+    await chrome.storage.local.set({[PRESETS_KEY]:state.current,[ASSIGN_KEY]:state.assignments,[PRESET_PAGES_KEY]:state.pages,[ROLE_KEY]:state.roles,[DELETE_BACKUP_KEY]:null});
+    presetCache=state.current;assignCache=state.assignments;
+    return {restored:backup.rows.length};
+  });
 }
