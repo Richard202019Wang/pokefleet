@@ -4,7 +4,7 @@ const field=(label,c)=>{c.setAttribute('aria-label',label);const n=node('label')
 const input=(value='',type='text')=>{const n=node('input');n.type=type;n.value=value;return n;};
 const select=options=>{const n=node('select');options.forEach(([v,t])=>n.append(new Option(t,v)));return n;};
 // Uses the same sorting, exact-name matching and protected-account rules as rotation.
-export function createRotationAccountPicker({load,onChange=()=>{}}){
+export function createRotationAccountPicker({load,onChange=()=>{},title='选择检查账号'}){
  const host=node('section');host.className='roster-card';let data=null,selected=new Set(),page=1;
  const mode=select([['all','全部非保留账号'],['selected','勾选账号'],['range','序号范围'],['names','按名称名单']]),from=input(1,'number'),to=input(20,'number'),names=node('textarea'),nameField=select([['auto','账号名或 LPM 标签'],['auth_username','仅游戏登录账号'],['label','仅 LPM 标签']]),skip=input('','checkbox'),search=input('','search');
  for(const n of [from,to]){n.min=1;n.step=1;}names.rows=3;names.placeholder='每行一个账号或 LPM 名称';search.placeholder='账号 / LPM 名称 / #序号';
@@ -30,7 +30,7 @@ export function createRotationAccountPicker({load,onChange=()=>{}}){
  }
  async function refresh(){data=null;render();try{data=await load();render();}catch(e){summary.textContent='读取账号失败：'+e.message;throw e;}}
  actions.append(button('沿用轮换选号设置',()=>{if(!data)throw Error('请先刷新账号列表');set(rotationSelectionFromSaved(data.saved));changed();}),button('清空勾选',()=>{selected.clear();mode.value='selected';changed();}),button('刷新账号列表',async()=>{await refresh();onChange();}));
- host.append(node('h3','选择检查账号'),field('账号池（与轮换一致）',mode),range,nameBox,field('查账号（与轮换相同）',search),actions,summary,choices);
+ host.append(node('h3',title),field('账号池（与轮换一致）',mode),range,nameBox,field('查账号（与轮换相同）',search),actions,summary,choices);
  for(const n of [mode,from,to,names,nameField,skip])n.addEventListener(n===names||n===from||n===to?'input':'change',changed);
  search.oninput=()=>{page=1;render();};render();
  return {host,refresh,set,settings,read:()=>({accountIds:rows().map(c=>String(c.id)),accountNames:null,picker:settings()})};

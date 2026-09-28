@@ -1,4 +1,5 @@
-import {dailyCredentials,matchDailyIdentity} from './daily_identity.js';
+import {createDailyNameReader,DAILY_NAME_CACHE} from './daily_name_reader.js';
+import {dailyCredentials,matchDailyIdentity,dailyMatchDiagnosis} from './daily_identity.js';
 import {createTrainingSessions} from './training_sessions.js';
 import {resolvePowerAccountNames} from './power_roster.js';
 export const DAILY_KEY='pokefleet_daily_interaction_v1',DAILY_SESSION='pokefleet_daily_session_v1',DAILY_ALARM='pokefleet_daily_interaction';
@@ -15,7 +16,7 @@ export function dailyFriends(raw){
 }
 export function matchDailyFriends(friends,credentials,{protectedIds=[],mainIds=[]}={}){
  const blocked=new Set([...protectedIds,...mainIds].map(Number));
- return friends.map(f=>{const matches=matchDailyIdentity(f.codename,credentials),c=matches.length===1?matches[0]:null;return {...f,cid:c?Number(c.id):null,label:c?name(c):f.codename,username:c?.auth_username||'',nameSource:c?.nameSource||'账号名称',match:c?'matched':matches.length?'ambiguous':'unmatched',excluded:c?blocked.has(Number(c.id)):false};});
+ return friends.map(f=>{const matches=matchDailyIdentity(f.codename,credentials),c=matches.length===1?matches[0]:null;return {...f,...dailyMatchDiagnosis(f.codename,credentials.filter(c=>!blocked.has(Number(c.id))),matches),cid:c?Number(c.id):null,label:c?name(c):f.codename,username:c?.auth_username||'',nameSource:c?.nameSource||'账号名称',match:c?'matched':matches.length?'ambiguous':'unmatched',excluded:c?blocked.has(Number(c.id)):false};});
 }
 // Lucky is the current friendship flag, never the cumulative lucky trade count.
 export function dailyLuckyRows(list,query=''){
@@ -30,7 +31,7 @@ export function createDailyInteraction({api,storage,lock,protectedIds,readPreset
  const lists=async()=>(await storage.get(DAILY_KEY))[DAILY_KEY]??[];
  const get=async id=>{const l=(await lists()).find(l=>l.id===id);if(!l)throw Error('每日互动名单不存在');return l;};
  const change=(id,fn)=>updateDaily(storage,ls=>{const l=ls.find(l=>l.id===id);if(!l)throw Error('名单不存在');return fn(l);});
- const exclusive=async fn=>{if(working)throw Error('每日互动正在处理，请稍候');working=true;cancel=false;heartbeat(true);try{await allow();return await fn();}finally{working=false;heartbeat(false);}};
+ const exclusive=async(fn,names=false)=>{if(working)throw Error('每日互动正在处理，请稍候');working=true;cancel=false;heartbeat(true);try{await allow();if(!names&&await nameReader.running())throw Error('正在补全游戏名字，请先停止或等待');return await fn();}finally{working=false;heartbeat(false);}};
  const check=()=>{if(cancel)throw Error('已停止本次读取，未读取的状态保留待检查');};
  async function scanList(id,credentials){
   await lock.acquireOperation({owner:OWNER,kind:'daily',label:'读取每日互动'});
@@ -50,8 +51,10 @@ export function createDailyInteraction({api,storage,lock,protectedIds,readPreset
   }
   if(error)throw error;return get(id);
  }
- async function credentials(){const c=await api.listCredentials({timeoutMs:20000});if(!Array.isArray(c))throw Error('账号列表读取失败');const raw=await storage.get(['pokefleet_profile_rows','pokefleet_trainer_rename_history_v1']);return dailyCredentials(c,{profiles:raw.pokefleet_profile_rows,history:raw.pokefleet_trainer_rename_history_v1,accounts:await getAccountNames()});}
- async function rematch({id}){return exclusive(async()=>{const c=await credentials(),blocked=await protectedIds();await change(id,l=>{if(['starting','running'].includes(l.activeRun?.state))throw Error('名单正在运行，请结束后刷新对应关系');const mains=l.mains.map(m=>m.cid);for(const m of l.mains){const a=c.find(a=>Number(a.id)===m.cid);m.playerName=a?.playerName||m.playerName||'';m.username=a?.auth_username||m.username||'';m.rows=matchDailyFriends(m.rows,c,{protectedIds:blocked,mainIds:mains});}l.message='账号对应关系已刷新；互动状态仍以原读取时间为准';});return get(id);});}
+ async function credentials(){const c=await api.listCredentials({timeoutMs:20000});if(!Array.isArray(c))throw Error('账号列表读取失败');const raw=await storage.get(['pokefleet_profile_rows','pokefleet_trainer_rename_history_v1',DAILY_NAME_CACHE]);return dailyCredentials(c,{nameCache:raw[DAILY_NAME_CACHE],profiles:raw.pokefleet_profile_rows,history:raw.pokefleet_trainer_rename_history_v1,accounts:await getAccountNames()});}
+ async function rematchAll(onlyId=null){const c=await credentials(),blocked=await protectedIds();await updateDaily(storage,ls=>{for(const l of ls){if(onlyId&&l.id!==onlyId)continue;if(['starting','running','verify'].includes(l.activeRun?.state)){if(onlyId)throw Error('名单正在运行，请结束后刷新对应关系');continue;}const mains=l.mains.map(m=>m.cid);for(const m of l.mains){const a=c.find(a=>Number(a.id)===m.cid);m.playerName=a?.playerName||m.playerName||'';m.username=a?.auth_username||m.username||'';m.rows=matchDailyFriends(m.rows,c,{protectedIds:blocked,mainIds:mains});}l.message='账号对应关系已刷新；互动与 Lucky 状态仍以原读取时间为准';}});}
+ async function rematch({id}){return exclusive(async()=>{await get(id);await rematchAll(id);return get(id);});}
+ const nameReader=createDailyNameReader({storage,api,lock,sessions,owner:OWNER,credentials,protectedIds,lists,rematchAll,interruptCapture,wake,check,now,exclusive});
  async function scan({id,mainNames,name:label}){return exclusive(async()=>{
   const c=await credentials();let l;
   if(id){l=await get(id);if(['starting','running'].includes(l.activeRun?.state))throw Error('本名单正在轮换，结束后会自动复核');}
@@ -79,12 +82,12 @@ export function createDailyInteraction({api,storage,lock,protectedIds,readPreset
   try{const result=await startFleet({groupId,cfg:{...built.cfg,_daily:link}});if(result.queuedRestart)throw Error('工作组仍在清理，请完成后重新预览');await change(l.id,l=>{if(l.activeRun?.token===token){l.activeRun.runId=result.fleetId;if(l.activeRun.state==='starting')l.activeRun.state='running';l.message='小号并发轮换中；结束后重新核对大号互动';}});await wake(10000);return result;}
   catch(e){const f=await getFleet(groupId).catch(()=>null);await change(l.id,l=>{if(f?.daily?.token===token)l.activeRun={...activeRun,runId:f.id,state:'running'};else l.activeRun={...activeRun,state:'failed',error:e.message};l.message=e.message;});await wake(10000);throw e;}
  });}
- async function tick(){if(working){await wake(10000);return;}try{await allow();const all=await lists();for(const list of all){if(!['starting','running','verify'].includes(list.activeRun?.state))continue;
+ async function tick(){if(working){await wake(1000);return;}if(await nameReader.running()){await nameReader.step();return;}try{await allow();const all=await lists();for(const list of all){if(!['starting','running','verify'].includes(list.activeRun?.state))continue;
    const f=await getFleet(list.activeRun.groupId);if(f?.daily?.token===list.activeRun.token){await syncDailyRun(storage,f);if(!terminal(f))continue;}else if(list.activeRun.state!=='verify'){await change(list.id,l=>{l.activeRun.state='review';l.message='原运行未找到，请手动重新检查互动，不推断完成';});continue;}
    const current=await get(list.id);if(current.activeRun.state!=='verify'||await lock.currentOperation())continue;
    await exclusive(async()=>{try{const c=await credentials();await scanList(list.id,c);await change(list.id,l=>{l.history=[{...l.activeRun,state:'verified',verifiedAt:now(),pending:dailyPending(l).length,readErrors:l.mains.filter(m=>m.status!=='ready').map(m=>m.label)},...l.history].slice(0,30);l.activeRun.state='verified';l.message='轮换后互动状态已复核；未互动和待检查项继续保留';});}catch(e){await change(list.id,l=>{l.activeRun.state='review';l.message='自动复核未完成：'+e.message+'；请重新检查';});}});
   }}catch{}finally{if((await lists()).some(l=>['starting','running','verify'].includes(l.activeRun?.state)))await wake(10000);}}
- async function stop({pause=false}={}){cancel=true;drafts.clear();if(pause)await updateDaily(storage,ls=>{for(const l of ls)if(['starting','running','verify'].includes(l.activeRun?.state)){l.activeRun.state='review';l.message='已暂停自动复核，请手动重新检查互动';}});if(working)return {stopping:true};if(await sessions.status()){await lock.acquireOperation({owner:OWNER,kind:'daily',label:'清理互动读取会话'});try{await sessions.release();}finally{if(!await sessions.status())await lock.releaseOperation(OWNER);}}return {stopped:true};}
- async function recover(){await updateDaily(storage,ls=>{for(const l of ls)if(l.state==='reading'){l.state='review';l.message='上次读取被中断，请重新检查';for(const m of l.mains)if(m.status==='reading'){m.status='error';m.rows=m.rows.map(r=>({...r,interaction:'unknown'}));}}});await wake(1000);}
- return {lists,get,scan,rematch,accounts:async()=>{await allow();return {credentials:(await credentials()).map(({id,label,auth_username,playerName,nameSource})=>({id,label,auth_username,playerName,nameSource}))};},preview,start,tick,stop,recover,busy:async()=>working||!!await sessions.status(),inFlight:()=>working,remove:async({id})=>{if(working)throw Error('正在处理，请稍候');await updateDaily(storage,ls=>{const i=ls.findIndex(l=>l.id===id);if(i<0)return;if(['starting','running','verify'].includes(ls[i].activeRun?.state))throw Error('请先完成轮换和复核');ls.splice(i,1);});}};
+ async function stop({pause=false}={}){cancel=true;drafts.clear();await nameReader.pause();if(pause)await updateDaily(storage,ls=>{for(const l of ls)if(['starting','running','verify'].includes(l.activeRun?.state)){l.activeRun.state='review';l.message='已暂停自动复核，请手动重新检查互动';}});if(working)return {stopping:true};if(await sessions.status()){await lock.acquireOperation({owner:OWNER,kind:'daily',label:'清理互动读取会话'});try{await sessions.release();}finally{if(!await sessions.status())await lock.releaseOperation(OWNER);}}if(!await sessions.status())await lock.releaseOperation(OWNER);return {stopped:true};}
+ async function recover(){await nameReader.recover();await updateDaily(storage,ls=>{for(const l of ls)if(l.state==='reading'){l.state='review';l.message='上次读取被中断，请重新检查';for(const m of l.mains)if(m.status==='reading'){m.status='error';m.rows=m.rows.map(r=>({...r,interaction:'unknown'}));}}});await wake(1000);}
+ return {lists,get,scan,rematch,nameReader,accounts:async()=>{await allow();return {credentials:(await credentials()).map(({id,label,auth_username,playerName,nameSource,nameReadAt})=>({id,label,auth_username,playerName,nameSource,nameReadAt}))};},preview,start,tick,stop,recover,busy:async()=>working||await nameReader.running()||!!await sessions.status(),inFlight:()=>working,remove:async({id})=>{if(working||await nameReader.running())throw Error('正在读取，请停止或完成后删除名单');await updateDaily(storage,ls=>{const i=ls.findIndex(l=>l.id===id);if(i<0)return;if(['starting','running','verify'].includes(ls[i].activeRun?.state))throw Error('请先完成轮换和复核');ls.splice(i,1);});}};
 }
