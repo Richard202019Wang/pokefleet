@@ -1,7 +1,7 @@
 const accounts=new Map();let n=1;
 const json=data=>new Response(JSON.stringify(data),{headers:{'Content-Type':'application/json'}});
 module.exports.fetch=async(input,options={})=>{
- const u=new URL(input),p=u.pathname,b=options.body?JSON.parse(typeof options.body==='string'?options.body:new TextDecoder().decode(options.body)):{},method=options.method??'GET';
+ const u=new URL(input),p=u.pathname,b=options.body?JSON.parse((typeof options.body==='string'?options.body:new TextDecoder().decode(options.body))||'{}'):{},method=options.method??'GET';
  if(u.hostname!=='play.livepokemap.com')return new Response('{}',{status:404});
  if(p==='/api/auth/login')return json({token:'eyJhbGciOiJub25lIn0.'+Buffer.from(JSON.stringify({exp:Math.floor(Date.now()/1000)+86400,sub:b.username})).toString('base64url')+'.test',user:{username:b.username,max_sessions:20}});
  const token=new Headers(options.headers).get('Authorization')?.replace(/^Bearer /,'');

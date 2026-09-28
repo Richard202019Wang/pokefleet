@@ -1,23 +1,23 @@
 {
-  "desktop": "0.3.73",
-  "core": "1.13.71",
-  "baseline": "Desktop 0.3.72 / c9f96ca09c4b2fa375f416d5033bedf61967ffba",
+  "desktop": "0.3.74",
+  "core": "1.13.72",
+  "baseline": "Desktop 0.3.73 / 6c97bd74938f81dd9abde5dcd2b690942551ce64",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
     "macOS Apple Silicon DMG"
   ],
   "tests": {
-    "core_regression_files": 82,
+    "core_regression_files": 83,
     "roster_tests": 19,
-    "electron_ui": "paused rename blockers by login and label; native saved diagnostic; confirmed archive; unresolved isolation; actual profile scan can start after archival",
+    "electron_ui": "two logged-in LPM spaces, kept leader and tethered accounts, live fleet, direct main write gate, actual application restart, explicit release and schedules remaining paused",
     "native_installation": "not performed",
     "real_account_operations": "not performed",
     "daily_interaction_tests": 14,
     "desktop_lifecycle_tests": 9,
     "region_relay_tests": 19,
     "region_relay_engine_assertions": 36,
-    "desktop_node_tests": 26,
+    "desktop_node_tests": 31,
     "preset_bulk_tests": 15,
     "daily_identity_tests": 6,
     "power_lucky_tests": 12,
@@ -26,7 +26,8 @@
     "daily_name_batch_tests": 7,
     "relay_simple_tests": 11,
     "rename_relay_focused_tests": 73,
-    "rename_recovery_focused_tests": 71
+    "rename_recovery_focused_tests": 71,
+    "emergency_and_disconnect_tests": 23
   },
   "signing": {
     "mac": "Ad-hoc; not Apple notarized",
@@ -47,14 +48,14 @@
     "manual_correction": true
   },
   "packaging": {
-    "source_core_files_verified": 254,
-    "asar_sha256": "e67e0a04566ea294e425d2a787361a95e949481e4b52e826737e1086d7ef46c0",
-    "asar_header_sha256": "d1b79ce731b61e9472b216fe15f5b7d37ee0fde645cebac99856f0d7458b1b83",
+    "source_core_files_verified": 256,
+    "asar_sha256": "213b9920963f130f58ff8fc637f61b28aae3828b76b6e1d7acb942dc0cf2daa6",
+    "asar_header_sha256": "afcb6f9166bccd816d44be0edec666f8fa64a8438a68b9ca1539c3c47b53893f",
     "windows_runtime_files_verified": 72,
     "mac_application_files_and_symlinks_verified": 279,
     "mac_partition_crcs_verified": true,
-    "windows_installer_sha256": "b945e5a4fcf7b7c3a5f22b03d4f20fbf906f705df0d64bd6b75519136a85a7c5",
-    "mac_dmg_sha256": "af224f14b14e8699ae12d9e1a9df3cf81eeac35b8a4b3f337433ccd5756607be",
-    "source_archive_files": 582
+    "windows_installer_sha256": "b782cecf1ec70ef123a070a784a0a5ab56e982c9ff11a7f1e2440604f8d83fdf",
+    "mac_dmg_sha256": "7e75c0d6651ff21383f5c6ad79c1b60528cf5abf9ce7a2a43616e31142ab3d0c",
+    "source_archive_files": 589
   }
 }

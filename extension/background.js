@@ -621,17 +621,12 @@ const reservations=new Reservations({storage:chrome.storage.local,scheme:schemes
 let disconnectTimer;
 const disconnectAll=createDisconnectAll({storage:chrome.storage.local,api,restoreToken,emit,
  wake:async ms=>{clearTimeout(disconnectTimer);disconnectTimer=setTimeout(()=>void disconnectAll.tick(),ms);await chrome.alarms.create(DISCONNECT_ALARM,{when:Date.now()+ms});},
- pauseSources:async()=>{
-  await reservations.control({action:'pause',value:true,reason:'全部断开后暂停，需手动恢复预约'});
-  await saveManualRestart(null);
-  await inventoryCapture.stopInventoryCapture();
-  await training.stop();
-  await trainerRename.stop();
-  await daily.stop({pause:true});
-  await relay.pause({reason:'全部断开后暂停，需手动继续接力'});
-  for(const job of await listJobs())if(['running','waiting','paused'].includes(job.state))await handlers.stopJob({jobId:job.id});
-  for(const row of await groups.raw())if(row.fleet&&row.fleet.state!=='done'&&row.fleet.state!=='stopped')await groups.stop(row.id,{waitForCleanup:false});
+ pauseSources:async(emergency=false)=>{
+  const actions=[['预约',()=>reservations.control({action:'pause',value:true,reason:'紧急停止/全部断开后保持暂停，需手动恢复'})],['排队重启',()=>saveManualRestart(null)],['仓库采集',()=>inventoryCapture.stopInventoryCapture()],['培养',()=>training.stop()],['改名',()=>trainerRename.stop()],['每日互动及名字读取',()=>daily.stop({pause:true})],['地区接力',()=>relay.pause({reason:'紧急停止/全部断开后保持暂停，需手动继续'})],['批量作业',async()=>{const rows=await listJobs();const results=await Promise.allSettled(rows.filter(j=>['running','waiting','paused'].includes(j.state)).map(j=>handlers.stopJob({jobId:j.id})));const failed=results.filter(r=>r.status==='rejected');if(failed.length)throw Error(failed.map(r=>r.reason.message).join('；'));}],['轮换及容量任务',async()=>{const rows=await groups.raw();const results=await Promise.allSettled(rows.filter(r=>r.fleet&&r.fleet.state!=='done'&&r.fleet.state!=='stopped').map(r=>groups.stop(r.id,{waitForCleanup:false})));const failed=results.filter(r=>r.status==='rejected');if(failed.length)throw Error(failed.map(r=>r.reason.message).join('；'));}]];
+  const results=await Promise.all(actions.map(async([source,run])=>{try{await run();return {source};}catch(e){return {source,error:e.message};}}));
+  if(!emergency&&results.some(r=>r.error))throw Error(results.filter(r=>r.error).map(r=>r.source+'：'+r.error).join('；'));return results;
  },
+ reviewNeeded:async()=>{const rows=[];const rename=await trainerRename.status(),train=await training.status();if(rename?.pending||(rename?.pendingRequests||[]).length)rows.push('改名有结果待核对：到批量改名核对，或结束并归档批次');if(train?.pending||(train?.pendingRequests||[]).length)rows.push('培养有结果待核对：到精灵培养核对，避免重复消耗资源');return rows;},
  inFlight:async()=>api.activeWrites>0||activeJobs.size>0||training.inFlight()||trainerRename.inFlight()||daily.inFlight()||relay.inFlight(),
  unsettled:async()=> (await groups.raw()).some(row=>needsCleanup(row.fleet)),
 });
@@ -1696,7 +1691,7 @@ const handlers = {
   async renameStatus(){const q=await trainerRename.status();if(!q)return null;const session=(await chrome.storage.local.get('pokefleet_rename_session_v1')).pokefleet_rename_session_v1;return {...q,session,blockers:renameBlockers({...q,session})};},
   async renameArchive(args){await restoreToken();return trainerRename.archive(args);},
   async renameArchives(){return (await chrome.storage.local.get(RENAME_ARCHIVES))[RENAME_ARCHIVES]||[];},
-  async renameDiagnostic({archiveId}={}){let q;if(archiveId){const list=await handlers.renameArchives();if(!list.some(a=>a.id===archiveId))throw Error('归档记录不存在');q=(await chrome.storage.local.get('pokefleet_rename_archive_v1:'+archiveId))['pokefleet_rename_archive_v1:'+archiveId]?.view;}else q=await handlers.renameStatus();return renameDiagnostic(q,{coreVersion:chrome.runtime.getManifest?.().version||'1.13.71',archiveId:archiveId||null,operation:await operationLock.currentOperation()});},
+  async renameDiagnostic({archiveId}={}){let q;if(archiveId){const list=await handlers.renameArchives();if(!list.some(a=>a.id===archiveId))throw Error('归档记录不存在');q=(await chrome.storage.local.get('pokefleet_rename_archive_v1:'+archiveId))['pokefleet_rename_archive_v1:'+archiveId]?.view;}else q=await handlers.renameStatus();return renameDiagnostic(q,{coreVersion:chrome.runtime.getManifest?.().version||'1.13.72',archiveId:archiveId||null,operation:await operationLock.currentOperation()});},
   async renameStop(){return trainerRename.stop();},
   async renameResume(){await restoreToken();return trainerRename.resume();},
   async renameReconcile(args){await restoreToken();return trainerRename.reconcile(args);},

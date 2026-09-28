@@ -7,6 +7,7 @@ const {ProfileStore}=require('./store.cjs');const {DurableScheduler}=require('./
 const {GoogleOAuth,SCOPE}=require('./oauth.cjs');const {LocalBackup,atomicJSON}=require('./backup.cjs');
 const {stopAndWait}=require('./shutdown.cjs');
 const {DesktopFiles}=require('./files.cjs');
+const {EmergencyStop}=require('./emergency.cjs');
 const {UpdateService,idleForUpdate}=require('./updater.cjs');
 const {DmgUpdater}=require('./dmg-updater.cjs');
 const {stalledReason,restartAllowance}=require('./engine-watchdog.cjs');
@@ -17,19 +18,19 @@ const coreVersion=JSON.parse(fs.readFileSync(path.join(root,'core','manifest.jso
 const TEST_MODE=!app.isPackaged&&process.env.POKEFLEET_TEST_MODE==='1';
 app.setName('PokeFleet Desktop');
 if(TEST_MODE&&process.env.POKEFLEET_TEST_DATA)app.setPath('userData',process.env.POKEFLEET_TEST_DATA);
-let store,profiles,scheduler,consoleWindow,lpm,quitting=false,blocker,oauth,backup,tray,quitBusy=false,closingForCleanup=false,closingForUpdate=false,files,updates,navigation=Promise.resolve(),workspacePage;
+let store,profiles,scheduler,consoleWindow,lpm,quitting=false,blocker,oauth,backup,tray,quitBusy=false,closingForCleanup=false,closingForUpdate=false,files,updates,emergency,navigation=Promise.resolve(),workspacePage;
 const inventoryWindows=new Map();
 const contexts=new Map(),pending=new Map(),engines=new Map(),backupTimers=new Map();let sequence=0;
 const selectedGroups=new Map(),removingProfiles=new Set(),overviewTargets=new Map();
 const allReady=()=>[...engines.values()].every(entry=>entry.ready);
 const network=new NetworkGateway();
 if(TEST_MODE&&process.env.POKEFLEET_FAKE_API){network.fetcher=require('../test/fake-api.cjs').fetch;}
-function sendEngine(message,sender,profile=profiles?.active??PROFILE) {
+function sendEngine(message,sender,profile=profiles?.active??PROFILE,timeoutMs=300000) {
  const entry=engines.get(profile),engine=entry?.window;
  if(!engine||engine.isDestroyed()||!entry.ready)return Promise.resolve({ok:false,error:'任务引擎正在启动，请稍后重试'});
  sender??={url:profiles.origin(profile)+'/desktop.html'};
  const id=++sequence;
- return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{pending.delete(id);reject(new Error('引擎请求超时；请检查日志，勿重复提交扣糖等操作'));},300000);
+ return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{pending.delete(id);reject(new Error('引擎请求超时；请检查日志，勿重复提交扣糖等操作'));},timeoutMs);
  pending.set(id,{resolve,reject,timer,profile});engine.webContents.send('pf:command',{id,message,sender});});
 }
 function failPending(profile){for(const [id,p] of pending)if(p.profile===profile){clearTimeout(p.timer);p.reject(new Error('此 LPM 引擎已重启，请查看断点恢复状态'));pending.delete(id);}}
@@ -133,6 +134,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
   const crypto=TEST_MODE?{encryptString:s=>Buffer.from(s),decryptString:b=>b.toString()}:safeStorage;
   store=new ProfileStore(path.join(app.getPath('userData'),'pokefleet.sqlite'),crypto);
   profiles=new Profiles(store);
+  emergency=new EmergencyStop({store,targets:()=>profiles.rows.filter(r=>profiles.identity(r.id)).map(r=>({id:r.id,name:r.name})),abort:()=>{for(const [owner,c] of contexts)if(c.role==='engine')network.abortOwner(owner);},send:(id,message)=>sendEngine(message,undefined,id,message.cmd==='disconnectAllStart'?8000:45000)});
   lpm=new LpmBrowser({electron:require('electron'),store,profiles,getWindow:()=>consoleWindow,
    notify:(profile,state)=>{if(consoleWindow&&!consoleWindow.isDestroyed()&&contexts.get(consoleWindow.webContents.id)?.profile===profile)consoleWindow.webContents.send('pf:event',{name:'desktop',args:[{type:'lpm',state}]});},
    testPage:TEST_MODE&&process.env.POKEFLEET_FAKE_LPM==='1'?require('../test/fake-lpm.cjs').page:undefined});
@@ -237,6 +239,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
     if(c.role!=='ui')throw new Error('请从左侧工作空间管理账号');
     if(method==='profiles.create'){const row=profiles.create(args.name);startEngine(row.id);return row;}
     if(method==='profiles.remove'){
+     if(emergency.state().held)throw Error('紧急停止保护中，请先完成核对并解除保护，再删除空间');
      if(e.sender!==consoleWindow?.webContents)throw Error('请从主窗口管理账号空间');
      const id=args.id??p,row=profiles.get(id);
      if(profiles.rows.length<=1)throw Error('至少保留一个空间；请先添加另一个空间再删除');
@@ -295,20 +298,23 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
     else if(typeof args.key==='string'&&args.key.startsWith('pokefleet_fleet'))entry.work.set(args.key,{busy:args.busy===true,at:Date.now()});
     return true;
    }
-   if(method==='ready'){if(c.role!=='engine')throw new Error('Only engine');const entry=engines.get(p);entry.ready=true;scheduler.enable(p);entry.window.webContents.send('pf:event',{name:'startup'});return true;}
+   if(method.startsWith('emergency.')){if(c.role!=='ui')throw Error('请从运行中心操作紧急停止');if(method==='emergency.start')return emergency.start(args);if(method==='emergency.status')return emergency.status();if(method==='emergency.release')return emergency.release();throw Error('未知紧急停止操作');}
+   if(method==='ready'){if(c.role!=='engine')throw new Error('Only engine');const entry=engines.get(p);entry.ready=true;scheduler.enable(p);entry.window.webContents.send('pf:event',{name:'startup'});emergency.engineReady(p);return true;}
    if(method==='message'){
     if(c.role==='engine'){for(const [id,ctx] of contexts)if(ctx.profile===p&&ctx.role==='ui'){const wc=require('electron').webContents.fromId(id);if(args.evt!=='fleet'||(args.groupId??'default')===(new URL(wc.getURL()).searchParams.get('group')??'default'))wc?.send('pf:event',{name:'message',args:[args]});}return;}
     if(closingForCleanup&&!['getState','getFleet','getAllFleets','listFleetGroups','getInventoryOverview'].includes(args.cmd))throw new Error('正在收队准备退出，请等待完成');
+    emergency.guardCommand(args);
     return sendEngine({...args,groupId:c.group},{url:c.url},p);
    }
    if(method==='fetch'){
+    emergency.guard(args.url,args.method||'GET');
     if(closingForCleanup&&new URL(args.url).hostname==='play.livepokemap.com'&&!['GET','HEAD'].includes(String(args.method).toUpperCase())&&!/\/session\/(deactivate|untether)$|\/automation\/tasks\/[^/]+\/stop$/.test(new URL(args.url).pathname))throw new Error('程序正在收队退出，已暂停新操作');
     const login=new URL(args.url).pathname==='/api/auth/login'&&new URL(args.url).hostname==='play.livepokemap.com';
     const bodyText=login?(typeof args.body==='string'?args.body:new TextDecoder().decode(args.body)):null;
     const username=login?String(JSON.parse(bodyText||'{}').username??'').trim().toLowerCase():null;
     const finish=login?profiles.reserveLogin(p,username):null;
     let success=false,response;const finishSync=c.role==='engine'?lpm.observe(p,args):()=>{};
-    try{const r=await network.request(c.owner,c.role,args);response=r;success=r.status>=200&&r.status<300&&(!login||!!JSON.parse(new TextDecoder().decode(r.body)).token);return r;}finally{finish?.(success);finishSync(response);}
+    try{const r=await network.request(c.owner,c.role,args);response=r;success=r.status>=200&&r.status<300&&(!login||!!JSON.parse(new TextDecoder().decode(r.body)).token);return r;}finally{finish?.(success);finishSync(response);if(login&&success&&emergency.state().held)emergency.engineReady(p);}
 
    }
    if(method==='inventory.openWindow'){if(c.role!=='ui')throw new Error('请从工作空间打开仓库');return showInventoryWindow(p);}
@@ -337,6 +343,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
     if(method==='files.archiveFinish')return files.finish(c.owner,args.id,args.abort);
    }
    if(method==='settings.export'||method==='settings.import'){
+    if(method==='settings.import'&&emergency.state().held)throw Error('紧急停止保护中，请先解除保护再导入配置');
     if(method==='settings.export'){const value=portable.exportPortableSettings(store.get(p,'local'));
      const r=await dialog.showSaveDialog({title:'导出桌面配置',defaultPath:'PokeFleetSettings.json',filters:[{name:'PokeFleet 配置',extensions:['json']}]});
      if(r.canceled)return false;await atomicJSON(r.filePath,value);return true;}

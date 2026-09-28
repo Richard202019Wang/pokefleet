@@ -1,4 +1,6 @@
-# PokeFleet Desktop 0.3.73
+# PokeFleet Desktop 0.3.74
+
+运行中心新增“紧急停止全部”：覆盖本软件全部已登录 LPM 空间，持久阻止新操作，核实远端停止结果后手动解除；旧预约与接力保持暂停。详情见 [更新说明](RELEASE-NOTES-0.3.74.md)。
 
 批量改名按登录账号去重；新增结束并归档批次，恢复暂停后的占用；诊断导出校验完整性。详情见 [更新说明](RELEASE-NOTES-0.3.73.md)。
 
@@ -13,7 +15,7 @@
 
 A local desktop application for LPM account rotation and Pokémon inventory management, with this release packaged for macOS Apple Silicon and Windows x64. Built with Electron, with a shared business core in `extension/`.
 
-**Current source version: Desktop 0.3.59 / Core 1.13.57.** See [0.3.57 release notes](RELEASE-NOTES-0.3.57.md) for interleaved account digits and recognizable randomized letter fragments; existing selectable cross-account concurrency is retained. Prior disconnect, reservation and search improvements are retained.
+**Current source version: Desktop 0.3.74 / Core 1.13.72.** See [0.3.57 release notes](RELEASE-NOTES-0.3.57.md) for interleaved account digits and recognizable randomized letter fragments; existing selectable cross-account concurrency is retained. Prior disconnect, reservation and search improvements are retained.
 
 ## Features
 
