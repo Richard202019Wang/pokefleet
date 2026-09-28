@@ -5817,7 +5817,7 @@ const planDiagnostics=installPlanDiagnostics({capture:captureFleetSnapshot,getPa
 
 $('btn-rename').addEventListener('click',()=>chrome.tabs.create({url:chrome.runtime.getURL('rename/index.html')}));
 
-const rosterButton=document.createElement('button');rosterButton.id='btn-roster-center';rosterButton.className='btn ghost';rosterButton.textContent='动态与补跑名单';rosterButton.type='button';$('btn-inventory-open').after(rosterButton);
+const rosterButton=document.createElement('button');rosterButton.id='btn-roster-center';rosterButton.className='btn ghost';rosterButton.textContent='属性战力缺口';rosterButton.type='button';$('btn-inventory-open').after(rosterButton);
 async function applyRosterSelection(ids){const known=new Set(S.credentials.map(c=>Number(c.id)));const valid=ids.map(Number).filter(id=>known.has(id)&&!S.keepProtected.has(id));if(!valid.length)throw Error('所选账号不在当前空间或均为保留号，请刷新账号列表');S.selected=new Set(valid);const mode=document.querySelector('input[name="fleet-pool"][value="selected"]');mode.checked=true;mode.dispatchEvent(new Event('change',{bubbles:true}));renderList();saveFleetForm();toast('已选中 '+valid.length+' 个账号，请检查任务设置后启动','ok');}
 rosterButton.onclick=()=>openRosterDialog({groupId:S.fleet?.group?.id||'default',onSelect:applyRosterSelection});
 document.addEventListener('pokefleet:roster-select',async e=>{try{await applyRosterSelection(e.detail);}catch(err){toast(err.message);}});

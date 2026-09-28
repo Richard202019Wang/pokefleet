@@ -1,16 +1,16 @@
 {
-  "desktop": "0.3.61",
-  "core": "1.13.59",
-  "baseline": "Desktop 0.3.60 / 847eaaaccf6ca01188bdb6b0beb6f6be5beebc95",
+  "desktop": "0.3.62",
+  "core": "1.13.60",
+  "baseline": "Desktop 0.3.61 / 0767d7231412da373df3bbab5546fc02b94237d5",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
     "macOS Apple Silicon DMG"
   ],
   "tests": {
-    "core_regression_files": 70,
-    "roster_tests": 14,
-    "electron_ui": "cache analysis, dynamic rule save, failure extraction, ordinal/evidence display, replay preview, verified removal, reload persistence, training handoff, real simulated replay admission with exact account and list linkage",
+    "core_regression_files": 71,
+    "roster_tests": 19,
+    "electron_ui": "attribute-first state filters, exact username/LPM-label scope, name clipboard, isolated warehouse power entry, standalone run-center reruns, history persistence, training handoff and actual replay admission",
     "native_installation": "not performed",
     "real_account_operations": "not performed"
   },
@@ -28,8 +28,8 @@
   },
   "packaging": {
     "source_core_files_verified": 234,
-    "asar_sha256": "87ead30806ca0962a49e3c7e59cd646c3f4b120b065e1454073540a41b5ef443",
-    "asar_header_sha256": "32f9a576843a5d5b5e95d9520c991027d2f500be4bbc666100162d5dbddc9e22",
+    "asar_sha256": "6f72fbec990fe0ec776020f1b81b1c314aec3e9909b119e423deabbd0c0c83a2",
+    "asar_header_sha256": "3b3e286fdee490f9c4bb0d058b07d78b56fe40e3bde22c64085f7ba9d1737093",
     "mac_bundle_entries_verified": 279,
     "windows_installer_payload_files_verified": 72
   }

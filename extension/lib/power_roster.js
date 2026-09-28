@@ -7,7 +7,8 @@ export function powerRule(raw={}) {
  const config=smartCandyOptions({...raw,type:'custom',types:raw.types?.length?raw.types:Object.keys(MAX_TYPES)});
  const accountIds=raw.accountIds==null?null:[...new Set(raw.accountIds.map(String))];
  if(accountIds?.some(id=>!/^\d+$/.test(id)||!Number.isSafeInteger(Number(id))||Number(id)<=0))throw Error('账号范围需要有效的 CID');
- return {...config,accountIds,match:raw.match==='candidate'?'candidate':'missing',includeUnknown:raw.includeUnknown===true};
+ const accountNames=raw.accountNames==null?null:[...new Set(raw.accountNames.map(n=>String(n).trim()).filter(Boolean))];
+ return {...config,accountIds,accountNames,match:raw.match==='candidate'?'candidate':'missing',includeUnknown:raw.includeUnknown===true};
 }
 const traitsKnown=m=>m.maxTraitsKnown===true||m.breadMode!=null||m.dynamax===1||m.gigantamax===1;
 const distinct=rows=>{const seen=new Set();return rows.filter(c=>{if(seen.has(c.mon.key))return false;seen.add(c.mon.key);return true;});};
@@ -39,10 +40,14 @@ export function powerListMatches(row,raw) {
  const rule=powerRule(raw);
  return row.types.some(t=>rule.match==='candidate'?t.state==='candidate':['missing','candidate'].includes(t.state))||rule.includeUnknown&&row.types.some(t=>t.state==='unknown');
 }
+export function resolvePowerAccountNames(names,accounts){
+ const aliases=new Map();for(const a of accounts)for(const v of [a.label,a.gameAccount,a.auth_username]){const key=String(v??'').trim().toLocaleLowerCase();if(!key)continue;if(!aliases.has(key))aliases.set(key,new Set());aliases.get(key).add(String(a.credentialId));}
+ const ids=[];for(const name of names){const found=aliases.get(String(name).trim().toLocaleLowerCase());if(!found?.size)throw Error('未找到账号或 LPM 名称「'+name+'」，请检查完整名称或先刷新账号列表');if(found.size!==1)throw Error('名称「'+name+'」对应多个账号，请改填唯一的账号名');ids.push([...found][0]);}return [...new Set(ids)];
+}
 export async function evaluatePowerList({rule,catalog,reference,accounts,getSnapshot,protectedIds=[]}) {
  rule=powerRule(rule);const protectedSet=new Set(protectedIds.map(String));
  const byId=new Map(accounts.map(a=>[String(a.credentialId),a]));
- const ids=rule.accountIds??[...byId.keys()],rows=[];
- for(const id of ids){const a=byId.get(id),row=analyzePowerSnapshot(await getSnapshot(id),rule,catalog,reference,{credentialId:id,label:a?.label||a?.gameAccount});row.protected=protectedSet.has(id);row.selected=!row.protected&&powerListMatches(row,rule);rows.push(row);}
+ const ids=rule.accountNames!=null?resolvePowerAccountNames(rule.accountNames,accounts):rule.accountIds??[...byId.keys()],rows=[];
+ for(const id of ids){const a=byId.get(id),row=analyzePowerSnapshot(await getSnapshot(id),rule,catalog,reference,{credentialId:id,label:a?.label||a?.gameAccount});row.gameAccount=a?.gameAccount||a?.auth_username||'';row.protected=protectedSet.has(id);row.selected=!row.protected&&powerListMatches(row,rule);rows.push(row);}
  return {rule,rows,ids:rows.filter(r=>r.selected).map(r=>r.credentialId),generatedAt:Date.now(),referenceVersion:reference.version,assumptions:reference.assumptions};
 }

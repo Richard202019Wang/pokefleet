@@ -1608,7 +1608,8 @@ async function launchScheduledScheme(item, { queued = false, prevState = null } 
 
 async function runDueSchedules(){await reservations.initialize();await reservations.tick();}
 
-const rosterService=createRosterService({storage:chrome.storage.local,getAccounts,getSnapshot:getAccountSnapshot,protectedIds:()=>keep.protectedIds(),loadCatalog:()=>training.catalog(),loadReference:async()=>((await chrome.storage.local.get('pokefleet_max_reference_v1')).pokefleet_max_reference_v1?.data||(await fetch(chrome.runtime.getURL('inventory/catalogs/max-reference.json'))).json()),groups,start:args=>handlers.startFleet(args)});
+async function rosterAccounts(){const snapshots=await getAccounts(),cached=(await chrome.storage.local.get('pokefleet_validation_context_v1')).pokefleet_validation_context_v1?.credentials??[],byId=new Map(snapshots.map(a=>[String(a.credentialId),a]));for(const c of cached){const id=String(c.id),old=byId.get(id)??{};byId.set(id,{...old,credentialId:id,label:c.label||old.label||'',gameAccount:c.auth_username||old.gameAccount||''});}return [...byId.values()];}
+const rosterService=createRosterService({storage:chrome.storage.local,getAccounts:rosterAccounts,getSnapshot:getAccountSnapshot,protectedIds:()=>keep.protectedIds(),loadCatalog:()=>training.catalog(),loadReference:async()=>((await chrome.storage.local.get('pokefleet_max_reference_v1')).pokefleet_max_reference_v1?.data||(await fetch(chrome.runtime.getURL('inventory/catalogs/max-reference.json'))).json()),groups,start:args=>handlers.startFleet(args)});
 async function resolveTrainingRoster(args){if(!args.selection?.dynamicPowerListId)return args;const result=await rosterService.resolve({id:args.selection.dynamicPowerListId});if(!result.ids.length)throw Error('动态名单当前没有符合条件的账号');return {...args,selection:{...args.selection,accountIds:result.ids}};}
 const handlers = {
   async syncToken({ token, user }) {

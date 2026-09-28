@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import fs from 'node:fs';
+import {resolvePowerAccountNames,powerRule,evaluatePowerList} from '../extension/lib/power_roster.js';
+const accounts=[{credentialId:'12001',label:'日本互动 一',gameAccount:'Mewtwoyuka371'},{credentialId:'12002',label:'火系',gameAccount:'Mewtwoyuka304'}];
+test('account names and LPM labels resolve exactly, retain spaces and deduplicate aliases',()=>{assert.deepEqual(resolvePowerAccountNames(['日本互动 一','mewtwoyuka371','火系'],accounts),['12001','12002']);});
+test('unknown input including numeric IDs never expands to all accounts',()=>{assert.throws(()=>resolvePowerAccountNames(['12001'],accounts),/未找到/);assert.throws(()=>resolvePowerAccountNames(['Mewtwo'],accounts),/未找到/);assert.deepEqual(resolvePowerAccountNames([],accounts),[]);});
+test('ambiguous labels fail closed and unique username resolves the collision',()=>{const rows=[...accounts,{credentialId:'12003',label:'火系',gameAccount:'other'}];assert.throws(()=>resolvePowerAccountNames(['火系'],rows),/多个账号/);assert.deepEqual(resolvePowerAccountNames(['Mewtwoyuka304'],rows),['12002']);});
+test('names survive saved rule normalization and override legacy account IDs',async()=>{const rule=powerRule({types:['fire'],accountNames:['火系'],accountIds:['12001']}),seen=[];const result=await evaluatePowerList({rule,accounts,catalog:{},reference:{version:'test'},getSnapshot:async id=>{seen.push(id);return null;}});assert.deepEqual(rule.accountNames,['火系']);assert.deepEqual(seen,['12002']);assert.equal(result.rows[0].gameAccount,'Mewtwoyuka304');assert.equal(result.rows[0].status,'unknown');});
+test('warehouse has only the power entry and run center has a standalone followup entry',()=>{const read=p=>fs.readFileSync(new URL('../'+p,import.meta.url),'utf8');assert.match(read('extension/inventory/dashboard.html'),/属性战力缺口/);assert.doesNotMatch(read('extension/inventory/dashboard.html'),/补跑/);assert.match(read('desktop/src/run-tools.js'),/followup.id='run-followup'/);});
