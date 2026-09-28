@@ -1748,6 +1748,7 @@ const handlers = {
     if (![start, end, batchSize].every(Number.isInteger) || start < 1 || end < start || batchSize < 1 || batchSize > 100) {
       throw new Error('请填写有效的账号序号范围及每批数量（1–100，运行时受会话上限限制）');
     }
+    await trainerRename.releaseIdle();
     const busy = await operationLock.currentOperation();
     if (busy) throw new Error(`当前正在执行「${busy.label || '会话操作'}」，请结束后再启动仅采集`);
     await restoreToken();

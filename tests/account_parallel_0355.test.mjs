@@ -108,3 +108,31 @@ test('parallel rename excludes user-confirmed account from login and writes, inc
  for(const lane of h.data[RENAME_KEY].parallel.lanes){const q=lane.values[RENAME_KEY];delete q.nameGeneratorVersion;const r=q.rows.find(r=>r.cid===24902);if(r){r.status='failed';r.renameEvidence=null;r.candidates=['Old42600'];}}
  await h.worker.resume();await h.finish();const r=(await h.worker.status()).rows.find(r=>r.cid===24902);assert.equal(r.status,'skipped');assert.equal(r.currentName,'M4a2c600');assert.equal(h.calls.filter(c=>c[1]===24902).length,0);assert.equal(h.calls.filter(c=>c[0]==='rename').length,3);
 });
+
+test('0372 final parallel rename releases capture lock in the same tick',async()=>{
+ const h=renamer(2,2);await h.start(2);await h.worker.tick();
+ assert.equal((await h.worker.status()).state,'done');assert.equal(await h.worker.busy(),false);assert.equal(h.owner,null);assert.equal(h.online.size,0);
+});
+test('0372 stale completed parallel envelope repairs without replay on capture preflight',async()=>{
+ const h=renamer(2,2);await h.start(2);await h.finish();
+ const p=h.data[RENAME_KEY];p.state='running';for(const l of p.parallel.lanes)l.values[RENAME_KEY].state='running';
+ await h.lock.acquireOperation({owner:'trainer-rename'});h.worker=h.create();const before=h.calls.length;
+ assert.equal(await h.worker.releaseIdle(),true);assert.equal(h.calls.length,before);assert.equal((await h.worker.status()).state,'done');assert.equal(h.owner,null);
+});
+test('0372 pending rename and cleanup failure retain the lock until verified',async()=>{
+ const h=renamer(2,2);h.api.claimCodename=async(cid,name)=>{h.calls.push(['rename',cid,name]);throw Error('lost response');};await h.start(2);await h.worker.tick();
+ assert.equal(await h.worker.releaseIdle(),false);assert.equal(h.owner,'trainer-rename');
+ const q=await h.worker.status();for(const p of q.pendingRequests)h.names.set(p.cid,p.candidate);
+ const deactivate=h.api.deactivate;h.api.deactivate=async()=>{throw Error('cleanup unavailable');};await h.worker.reconcile();
+ assert.equal(await h.worker.releaseIdle(),false);assert.equal(h.owner,'trainer-rename');assert.ok((await h.worker.status()).session);
+ h.api.deactivate=deactivate;await h.worker.reconcile();assert.equal((await h.worker.status()).state,'done');assert.equal(h.owner,null);assert.equal(h.calls.filter(c=>c[0]==='rename').length,2);
+});
+test('0372 capture preflight never unlocks an in-flight rename',async()=>{
+ const h=renamer(2,2),g=gate();h.api.claimCodename=async(cid,name)=>{h.calls.push(['rename',cid,name]);await g.promise;h.names.set(cid,name);return {status:'SUCCESS'};};await h.start(2);const tick=h.worker.tick();await until(()=>h.calls.filter(c=>c[0]==='rename').length===2);
+ assert.equal(await h.worker.releaseIdle(),false);assert.equal(h.owner,'trainer-rename');g.release();await tick;assert.equal(h.owner,null);
+});
+test('0372 stale serial completed rename also releases only its own lock',async()=>{
+ const h=renamer(1,1);await h.start(1);await h.finish();h.data[RENAME_KEY].state='running';await h.lock.acquireOperation({owner:'trainer-rename'});
+ assert.equal(await h.worker.releaseIdle(),true);assert.equal((await h.worker.status()).state,'done');assert.equal(h.owner,null);
+ await h.lock.acquireOperation({owner:'fleet:other'});await h.worker.releaseIdle();assert.equal(h.owner,'fleet:other');
+});

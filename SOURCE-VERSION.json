@@ -1,7 +1,7 @@
 {
-  "desktop": "0.3.71",
-  "core": "1.13.69",
-  "baseline": "Desktop 0.3.70 / 0b1a614e80b4f04c7570e4788d2916f1097b0fa7",
+  "desktop": "0.3.72",
+  "core": "1.13.70",
+  "baseline": "Desktop 0.3.71 / 404ba5d9d89dc9680352fe56bcd581fb7a01913d",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
@@ -10,7 +10,7 @@
   "tests": {
     "core_regression_files": 81,
     "roster_tests": 19,
-    "electron_ui": "simple relay bulk input, timezone lookup, draft reload, overlap resolution, save/enable/stop; legacy relay real task coordinates, protected handoff, account continuation and stop persistence",
+    "electron_ui": "simple relay natural gaps, no add-pause control, draft reload, timezone sorting, overlaps, enable/stop, original preset preservation; stale completed rename lock repaired by actual capture entry point",
     "native_installation": "not performed",
     "real_account_operations": "not performed",
     "daily_interaction_tests": 14,
@@ -24,7 +24,8 @@
     "daily_name_reader_tests": 12,
     "plain_export_and_rename_tests": 43,
     "daily_name_batch_tests": 7,
-    "relay_simple_tests": 11
+    "relay_simple_tests": 11,
+    "rename_relay_focused_tests": 73
   },
   "signing": {
     "mac": "Ad-hoc; not Apple notarized",
@@ -38,21 +39,21 @@
     "pending": 14,
     "reviewed_image_pairs": 146
   },
-  "packaging": {
-    "source_core_files_verified": 253,
-    "asar_sha256": "0ba5dcfa73429362b9b5576b1998d8fd937b344a33ce8852868b84d8727017d2",
-    "asar_header_sha256": "076a6767e7546cb75706836c42f7e75bbb4715e81955cdddb0422a65500fdf2f",
-    "windows_runtime_files_verified": 72,
-    "mac_application_files_and_symlinks_verified": 279,
-    "mac_partition_crcs_verified": true,
-    "windows_installer_sha256": "f339fe9eb10e8ffef3ed2928a628aee45f1704c8304a7a933e651f9351160728",
-    "mac_dmg_sha256": "81645c548db5915fb663ca6cb972d8bd91c0ad94ee7682ebc198e1782d59d17d",
-    "source_archive_files": 574
-  },
   "timezone_lookup": {
     "package": "@photostructure/tz-lookup",
     "version": "11.7.0",
     "license": "CC0-1.0",
     "manual_correction": true
+  },
+  "packaging": {
+    "source_core_files_verified": 253,
+    "asar_sha256": "c332ab274c4e19267806902e2031cff0e2cac8c5d7a8ee28e21c2f0428c8e3bc",
+    "asar_header_sha256": "f280560c89d21b251c419db4bbf315291cbe532855444d5bf675b01382e75da1",
+    "windows_runtime_files_verified": 72,
+    "mac_application_files_and_symlinks_verified": 279,
+    "mac_partition_crcs_verified": true,
+    "windows_installer_sha256": "61b40b38ca1b3206cf754ad5abc3927dfdfc8987b55b25f25e85f429e9be611b",
+    "mac_dmg_sha256": "ba2af0c7974a535e00d12c4c246ded486add0f61eff8dee46240f9cdbfbb15fc",
+    "source_archive_files": 576
   }
 }

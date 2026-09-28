@@ -105,7 +105,7 @@ export function createTrainerRename({api,storage,lock,isProtected=async()=>false
  }
  async function settle(q){
   try{await sessions.release();}catch(e){q.state='review';q.message='改名会话清理待核对：'+e.message;await save(q);return false;}
-  if(!q.pending)await lock.releaseOperation(OWNER);return true;
+  if(!q.pending){if(q.rows.every(row=>terminal.has(row.status))){q.state='done';q.message='本批次改名已结束';await save(q);}await lock.releaseOperation(OWNER);}return true;
  }
  async function preview({selection,options,credentials:loadedCredentials,protectedIds:loadedProtectedIds}){return serial(async()=>{
   if(await busy())throw Error('已有改名批次运行或待核对，请先处理当前批次');
@@ -155,7 +155,7 @@ export function createTrainerRename({api,storage,lock,isProtected=async()=>false
    const player=await api.getPlayer(row.cid,{noAuthRetry:true,timeoutMs:15000});
    const before=nameOf(player);if(!before)throw Error('读不到当前游戏名字，未提交改名');row.currentName=before;
    if(!row.candidates.includes(before))row.beforeName??=before;
-   if(row.candidates.includes(before)){await complete(q,row,before);await sessions.release();await wake(1000);return;}
+   if(row.candidates.includes(before)){await complete(q,row,before);await sessions.release();if(q.rows.every(row=>terminal.has(row.status)))await settle(q);await wake(1000);return;}
    if(stopRequested){q.state='paused';q.message='已暂停改名，可继续剩余账号';await save(q);await settle(q);return;}
    const candidate=row.candidates[row.attempt];
    if(!candidate){row.status='failed';event(q,row,'候选名字均不可用，已跳过');await save(q);await sessions.release();await wake(1000);return;}
@@ -173,7 +173,7 @@ export function createTrainerRename({api,storage,lock,isProtected=async()=>false
     if(current===candidate)await complete(q,row,current);
     else {q.state='review';event(q,row,`改名结果待核对：${detail}；不会自动换名重发`);await save(q);return;}
    }
-   if(terminal.has(row.status))await sessions.release();
+   if(terminal.has(row.status)){await sessions.release();if(q.rows.every(row=>terminal.has(row.status)))await settle(q);}
    await wake(1500);
   }catch(e){q.state='review';q.message=e.message;await save(q);}
   finally{running=false;}
@@ -211,5 +211,11 @@ export function createTrainerRename({api,storage,lock,isProtected=async()=>false
   else if(q.state==='running'&&q.nameGeneratorVersion!==RENAME_GENERATOR_VERSION&&!q.options?.prefixes){q.state='paused';q.message='取名规则已更新，点击继续将为未成功账号生成短候选；成功记录保留';await save(q);await lock.releaseOperation(OWNER);}
   else if(q.state==='running'){await acquire();await wake(1000);}
  });}
- return {preview,start,tick,stop,reconcile,resume,recover,status,busy,inFlight:()=>running};
+ async function releaseIdle(){return serial(async()=>{
+  const q=await status();if(running||q?.pending||await sessions.status())return false;
+  if(q?.rows?.length&&q.rows.every(row=>terminal.has(row.status))){q.state='done';q.message='本批次改名已结束';await save(q);}
+  if(['running','stopping','review'].includes(q?.state))return false;
+  await lock.releaseOperation(OWNER);return true;
+ });}
+ return {preview,start,tick,stop,reconcile,resume,recover,status,busy,releaseIdle,inFlight:()=>running};
 }
