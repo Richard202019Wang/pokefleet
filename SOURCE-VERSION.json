@@ -1,16 +1,16 @@
 {
-  "desktop": "0.3.65",
-  "core": "1.13.63",
-  "baseline": "Desktop 0.3.64 / 927ef6d8599de43a8ece58ba201f6a4ebd04561b",
+  "desktop": "0.3.66",
+  "core": "1.13.64",
+  "baseline": "Desktop 0.3.65 / 8505ddf6469d093359983229631a32684e77426a",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
     "macOS Apple Silicon DMG"
   ],
   "tests": {
-    "core_regression_files": 75,
+    "core_regression_files": 76,
     "roster_tests": 19,
-    "electron_ui": "four independent preset targets; selected pages; coordinates; reload persistence; preserve timing/modes; delete all groups and undo exact IDs; light and compact dark modal",
+    "electron_ui": "daily draft survives close/reload; stable preset identity; selected list/accounts/filters restored; game nickname rematch preserves capture timestamp",
     "native_installation": "not performed",
     "real_account_operations": "not performed",
     "daily_interaction_tests": 14,
@@ -18,7 +18,8 @@
     "region_relay_tests": 19,
     "region_relay_engine_assertions": 36,
     "desktop_node_tests": 25,
-    "preset_bulk_tests": 15
+    "preset_bulk_tests": 15,
+    "daily_identity_tests": 6
   },
   "signing": {
     "mac": "Ad-hoc; not Apple notarized",
@@ -33,9 +34,9 @@
     "reviewed_image_pairs": 146
   },
   "packaging": {
-    "source_core_files_verified": 243,
-    "asar_sha256": "5efb715b7a4b72a58330e5d4896ef78359b3f3ad306e9747f0ba1aa7e60e7e61",
-    "asar_header_sha256": "f08654c12a188b26b71584a1ee860f1c42d94cd4868d161730a5f879c5435641",
+    "source_core_files_verified": 244,
+    "asar_sha256": "58dfcb2aaaef65dca79e029f01d8f77b9b932754636f8a63ffe239cefd32fc5a",
+    "asar_header_sha256": "4cae2031494d81f8eed0ad475e72036d65d36ce5e931e931af0ae3f58540ae78",
     "mac_bundle_entries_verified": 279,
     "windows_installer_payload_files_verified": 72
   }

@@ -1619,7 +1619,7 @@ async function runDueSchedules(){await reservations.initialize();await reservati
 
 async function rosterAccounts(){const snapshots=await getAccounts(),cached=(await chrome.storage.local.get('pokefleet_validation_context_v1')).pokefleet_validation_context_v1?.credentials??[],byId=new Map(snapshots.map(a=>[String(a.credentialId),a]));for(const c of cached){const id=String(c.id),old=byId.get(id)??{};byId.set(id,{...old,credentialId:id,label:c.label||old.label||'',gameAccount:c.auth_username||old.gameAccount||''});}return [...byId.values()];}
 let dailyTimer,dailyHeartbeat;
-const daily=createDailyInteraction({heartbeat:active=>{if(active&&!dailyHeartbeat)dailyHeartbeat=startHeartbeat();if(!active){stopHeartbeat(dailyHeartbeat);dailyHeartbeat=null;}},api,storage:chrome.storage.local,lock:operationLock,protectedIds:async()=>[...await keep.protectedIds()],interruptCapture:inventoryCapture.interruptInventoryCapture,
+const daily=createDailyInteraction({getAccountNames:getAccounts,heartbeat:active=>{if(active&&!dailyHeartbeat)dailyHeartbeat=startHeartbeat();if(!active){stopHeartbeat(dailyHeartbeat);dailyHeartbeat=null;}},api,storage:chrome.storage.local,lock:operationLock,protectedIds:async()=>[...await keep.protectedIds()],interruptCapture:inventoryCapture.interruptInventoryCapture,
  allow:async()=>{if(await disconnectAll.isHeld())throw Error('全部断开保护中，请先解除保护');await restoreToken();},
  readPreset:async spec=>{if(!spec?.presetId)throw Error('请选择已有预设');return handlers.readTaskPreset(spec);},startFleet:async({groupId,cfg})=>{await groups.ready;return groups.start(groupId,cfg);},
  getFleet:async groupId=>{await groups.ready;return groups.instance(groupId).getRawFleet();},
@@ -2442,7 +2442,8 @@ const handlers = {
   async relaySave({plan}){return relay.save(plan);},
   async relayControl(args){const result=await relay.control(args);return result;},
   async relayPause(args){return relay.pause(args);},
-  async dailyAccounts(){return handlers.trainingAccounts();},
+  async dailyAccounts(){return daily.accounts();},
+  async dailyRematch(args){return daily.rematch(args);},
   async dailyLists(){return daily.lists();},
   async dailyScan(args){return daily.scan(args);},
   async dailyPreview(args){return daily.preview(args);},
