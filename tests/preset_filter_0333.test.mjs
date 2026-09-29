@@ -13,9 +13,9 @@ const exported=await P.exportPresetPages();assert.doesNotMatch(JSON.stringify(ex
 await P.importPresetPages({_pokefleet_preset_pages:true,pages:[{id:'incoming',name:'Incoming old backup',presets:{keep:valid,old:bad},assignments:{1:{routing:'keep',routard:'old'}}}]});
 assert.equal((await P.readPresetPage('incoming')).presets.old,undefined);assert.deepEqual((await P.readPresetPage('incoming')).assignments,{1:{routing:'keep'}});
 const bundle={_lpm_manager_bundle:true,tools:{...Object.fromEntries(TASK_TYPES.map(t=>[t,{tag:t}])),routard:{tag:'discard'},autoclaim_quests:{tag:'legacy'}}};
-const result=await P.importBundle(bundle);assert.equal(result.imported,13);assert.deepEqual(result.skipped,['routard']);assert.equal(result.byTaskType.routard,undefined);assert.equal(result.presets.find(p=>p.taskType==='researcher').config.tag,'researcher');
-const again=await P.importBundle(bundle);assert.equal(again.created,0);assert.equal(again.updated,13);assert.deepEqual(again.presets.map(p=>p.id),result.presets.map(p=>p.id));
-assert.equal(P.parseBundleEntries(bundle).length,13);assert.throws(()=>P.parseBundleEntries({_lpm_manager_bundle:true,tools:{routard:{}}}),/没有支持的预设/);
+const result=await P.importBundle(bundle);assert.equal(result.imported,TASK_TYPES.length);assert.deepEqual(result.skipped,['routard']);assert.equal(result.byTaskType.routard,undefined);assert.equal(result.presets.find(p=>p.taskType==='researcher').config.tag,'researcher');
+const again=await P.importBundle(bundle);assert.equal(again.created,0);assert.equal(again.updated,TASK_TYPES.length);assert.deepEqual(again.presets.map(p=>p.id),result.presets.map(p=>p.id));
+assert.equal(P.parseBundleEntries(bundle).length,TASK_TYPES.length);assert.throws(()=>P.parseBundleEntries({_lpm_manager_bundle:true,tools:{routard:{}}}),/没有支持的预设/);
 const skipped=await P.importBundle({_lpm_manager_bundle:true,tools:{routard:{},unknown_tool:{}}});assert.equal(skipped.imported,0);assert.deepEqual(skipped.skipped,['routard','unknown_tool']);
 assert.equal((await P.importBundle({_lpm_preset:true,task_type:'routard',config:{}})).imported,0);
 assert.throws(()=>P.parseBundleEntries('{oops'),/JSON 解析失败/);assert.throws(()=>P.parseBundleEntries({_lpm_manager_bundle:true,tools:{}}),/为空/);

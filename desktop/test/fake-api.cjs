@@ -9,6 +9,18 @@ module.exports.fetch=async(input,options={})=>{
  if(!accounts.has(identity))accounts.set(identity,{sessions:new Map(process.env.POKEFLEET_TRAINING_QA==='1'?[[1,{credential_id:1,status:'online'}]]:[]),tasks:[],
   pokemon:[{pokemon_id:'2422050721214595924',pokedex_id:111,form:846,pokemon_name:'Rhyhorn',family_id:111,level:20,cp:1000,move_fast:233,move_charged_1:95}],dust:1000000,candy:1000,items:{1106:2,1201:20,1202:20,1203:2,1204:2}});
  const {sessions,tasks}=accounts.get(identity);
+ if(process.env.POKEFLEET_FEATURES_0375==='1'){
+  const a=accounts.get(identity),cid=Number(new Headers(options.headers).get('X-Credential-ID'));a.featureLog??=[];a.interactions??=new Set();a.effects??={};a.autoEffects??={};
+  if(p==='/api/qa/features')return json({log:a.featureLog,auto:a.autoEffects});
+  if(p==='/api/game/friends')return json({friends:[3,4].map(id=>({player_id:'gift-'+id,codename:'QA '+id,interacted_today:a.interactions.has(cid+':'+id),has_gift_to_me:!a.interactions.has(cid+':'+id),gifts_to_me:[{giftbox_id:'1316918510496780324'+id}],can_send_gift:true}))});
+  if(p==='/api/game/open_gift'||p==='/api/game/send_gift'){a.featureLog.push({p,cid,body:b});if(p.endsWith('open_gift'))a.interactions.add(cid+':'+Number(b.player_id.split('-')[1]));return json({success:true,data:{result:'SUCCESS'}});}
+  if(p==='/api/game/inventory')return json({gifts:[{giftbox_id:'1744674407370955161'+cid}],stardust:1000000});
+  if(p==='/api/game/pokemon')return json({pokemon:cid===5?[]:[{id:'673614819720758739'+cid,pokemon_id:483,move2:394}]});
+  if(p==='/api/game/adventure_effect'&&method==='GET')return json({active:a.effects[cid]||null,settings:[{bonus_type:1,bonus_name:'Roar of Time',move_id:394,move_name:'ROAR_OF_TIME',enabled:true,duration_ms:360000}]});
+  if(p==='/api/game/adventure_effect'&&method==='POST'){a.featureLog.push({p,cid,body:b});return json(a.effects[cid]={bonus_type:1,bonus_name:'Roar of Time',applied_at_ms:Date.now(),expires_at_ms:Date.now()+360000});}
+  if(p==='/api/game/adventure_effect/auto'){a.featureLog.push({p,cid,body:b});a.autoEffects[cid]=b;return json({...b,activated:1});}
+ }
+
  if(process.env.POKEFLEET_NONSHINY_QA==='1'&&!accounts.get(identity).nonShinySeeded){const a=accounts.get(identity);a.nonShinySeeded=true;a.pokemon.push({...a.pokemon[0],pokemon_id:'2422050721214599999',pokedex_id:112,form:849,pokemon_name:'Rhydon',shiny:true,cp:3000,individual_attack:15});}
  if(process.env.POKEFLEET_DAILY_BATCH_QA==='1'){
   const cid=Number(new Headers(options.headers).get('X-Credential-ID'));

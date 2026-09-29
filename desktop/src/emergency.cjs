@@ -1,12 +1,13 @@
 'use strict';
 const KEY='emergencyStop',LOCAL='pokefleet_disconnect_all_v1';
+const adventureCleanup=(p,method,body)=>{if(p!=='/api/game/adventure_effect/auto'||method!=='POST')return false;try{const b=typeof body==='string'?JSON.parse(body):body instanceof Uint8Array?JSON.parse(new TextDecoder().decode(body)):body;return b?.enabled===false;}catch{return false;}};
 const cleanup=p=>/^\/api\/session\/(deactivate|untether)$/.test(p)||/^\/api\/automation\/tasks\/[^/]+\/stop$/.test(p);
 class EmergencyStop {
  constructor(io){this.io=io;this.delivering=new Set();this.errors=new Map();this.releasing=false;}
  state(){return this.io.store.get('_app','desktop',KEY)[KEY]||{held:false,targets:[]};}
  save(value){this.io.store.set('_app','desktop',{[KEY]:value});}
- guard(url,method='GET'){
-  if(!this.state().held)return;const u=new URL(url);if(u.hostname==='play.livepokemap.com'&&!/^(GET|HEAD)$/i.test(method)&&!cleanup(u.pathname)&&u.pathname!=='/api/auth/login')throw Error('紧急停止保护中：所有 LPM 空间禁止新操作，请在运行中心手动解除保护');
+ guard(url,method='GET',body){
+  if(!this.state().held)return;const u=new URL(url);if(u.hostname==='play.livepokemap.com'&&!/^(GET|HEAD)$/i.test(method)&&!cleanup(u.pathname)&&!adventureCleanup(u.pathname,method,body)&&u.pathname!=='/api/auth/login')throw Error('紧急停止保护中：所有 LPM 空间禁止新操作，请在运行中心手动解除保护');
  }
  start({acknowledge=false}={}){
   if(!acknowledge)throw Error('请确认紧急停止所有已登录 LPM 空间（含车头和保留账号）');
@@ -24,7 +25,7 @@ class EmergencyStop {
  status(){const s=this.state();return {...s,profiles:(s.targets||[]).map(t=>({...t,result:this.io.store.get(t.id,'local',LOCAL)[LOCAL]||null,error:this.errors.get(t.id)||'',delivering:this.delivering.has(t.id)}))};}
  guardCommand(args){
   if(!this.state().held)return;const cmd=args.cmd||'';
-  const starts=/^(start|resume|dispatch|restart|retryFailed|rename(Start|Resume|Reconcile)|training(Start|Queue|Resume|ReadAccounts|Reconcile)|inventoryCandy(Use|Prepare|CapacityStart)|inventoryCleanupStart|daily(Start|Scan|NameStart|NameResume)|rosterFollowupStart|captureOnlineInventory|configureInventoryCapture|importAccounts|saveSchedule)/.test(cmd)||cmd==='batchActivate';
+  const starts=/^(start|resume|dispatch|restart|retryFailed|rename(Start|Resume|Reconcile)|training(Start|Queue|Resume|ReadAccounts|Reconcile)|inventoryCandy(Use|Prepare|CapacityStart)|inventoryCleanupStart|daily(Start|Scan|NameStart|NameResume|GiftStart)|rosterFollowupStart|captureOnlineInventory|configureInventoryCapture|importAccounts|saveSchedule)/.test(cmd)||cmd==='batchActivate';
   const resumes=(cmd==='controlRun'||cmd==='controlRefill')&&!['pauseAdmissions','pause','stop','skip'].includes(args.action)||cmd==='relayControl'&&args.action==='start'||cmd==='toggleSchedule'&&args.enabled||cmd==='scheduleQueueControl'&&!(args.action==='pause'&&args.value===true)&&args.action!=='delete';
   if(starts||resumes||cmd==='disconnectAllRelease')throw Error('紧急停止保护中，请先在运行中心手动解除保护');
  }
@@ -38,4 +39,4 @@ class EmergencyStop {
   }finally{this.releasing=false;}
  }
 }
-module.exports={EmergencyStop};
+module.exports={EmergencyStop,adventureCleanup};

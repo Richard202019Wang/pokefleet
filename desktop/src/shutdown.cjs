@@ -8,6 +8,7 @@ async function stopAndWait(send,{allGroups=false,timeoutMs=300000,clock=Date.now
  if(rename.data?.pending||rename.data?.state==='review')throw new Error('改名结果或会话待核对，请在批量改名页处理后退出');
  const relay=await send({cmd:'relayPause',reason:'退出程序，接力已暂停'});if(!relay.ok)throw new Error(relay.error);
  const daily=await send({cmd:'dailyStop',pause:true});if(!daily.ok)throw new Error(daily.error);
+ const effect=await send({cmd:'adventureStop'});if(!effect.ok)throw new Error(effect.error);
  const stop=await send({cmd:'stopInventoryCapture'});if(!stop.ok)throw new Error(stop.error);
  const result=await send({cmd:allGroups?'stopAllFleets':'stopFleet'});if(!result.ok)throw new Error(result.error);
  const deadline=clock()+timeoutMs;

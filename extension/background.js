@@ -1,3 +1,4 @@
+import {installAdventureTasks} from './lib/adventure_effect.js';
 import {renameBlockers,renameDiagnostic,RENAME_ARCHIVES} from './lib/rename_recovery.js';
 import { planPagePresetReplacement } from './lib/page_presets.js';
 import {createRegionRelay,RELAY_ALARM} from './lib/region_relay.js';
@@ -88,6 +89,7 @@ const batchCandy = createBatchCandy({ api, storage: chrome.storage.local, saveIt
  * 派发和 Stop 任务（但仍绝不允许下线/解编队）。
  * log 用惰性包装，因为它在下面才定义。
  */
+const adventure=installAdventureTasks(api,chrome.storage.local,{allow:async()=>{if(await disconnectAll.isHeld())throw Error('全部断开保护中');}});
 keep.installKeepGuard(api, {
   log: (lvl, txt) => log(lvl, txt),
   allowManualDisconnect: (id, options) => disconnectAll.allow(id, options),
@@ -622,15 +624,15 @@ let disconnectTimer;
 const disconnectAll=createDisconnectAll({storage:chrome.storage.local,api,restoreToken,emit,
  wake:async ms=>{clearTimeout(disconnectTimer);disconnectTimer=setTimeout(()=>void disconnectAll.tick(),ms);await chrome.alarms.create(DISCONNECT_ALARM,{when:Date.now()+ms});},
  pauseSources:async(emergency=false)=>{
-  const actions=[['预约',()=>reservations.control({action:'pause',value:true,reason:'紧急停止/全部断开后保持暂停，需手动恢复'})],['排队重启',()=>saveManualRestart(null)],['仓库采集',()=>inventoryCapture.stopInventoryCapture()],['培养',()=>training.stop()],['改名',()=>trainerRename.stop()],['每日互动及名字读取',()=>daily.stop({pause:true})],['地区接力',()=>relay.pause({reason:'紧急停止/全部断开后保持暂停，需手动继续'})],['批量作业',async()=>{const rows=await listJobs();const results=await Promise.allSettled(rows.filter(j=>['running','waiting','paused'].includes(j.state)).map(j=>handlers.stopJob({jobId:j.id})));const failed=results.filter(r=>r.status==='rejected');if(failed.length)throw Error(failed.map(r=>r.reason.message).join('；'));}],['轮换及容量任务',async()=>{const rows=await groups.raw();const results=await Promise.allSettled(rows.filter(r=>r.fleet&&r.fleet.state!=='done'&&r.fleet.state!=='stopped').map(r=>groups.stop(r.id,{waitForCleanup:false})));const failed=results.filter(r=>r.status==='rejected');if(failed.length)throw Error(failed.map(r=>r.reason.message).join('；'));}]];
+  const actions=[['预约',()=>reservations.control({action:'pause',value:true,reason:'紧急停止/全部断开后保持暂停，需手动恢复'})],['排队重启',()=>saveManualRestart(null)],['仓库采集',()=>inventoryCapture.stopInventoryCapture()],['培养',()=>training.stop()],['改名',()=>trainerRename.stop()],['每日互动及名字读取',()=>daily.stop({pause:true})],['冒险效果自动开启',()=>adventure.stopAll()],['地区接力',()=>relay.pause({reason:'紧急停止/全部断开后保持暂停，需手动继续'})],['批量作业',async()=>{const rows=await listJobs();const results=await Promise.allSettled(rows.filter(j=>['running','waiting','paused'].includes(j.state)).map(j=>handlers.stopJob({jobId:j.id})));const failed=results.filter(r=>r.status==='rejected');if(failed.length)throw Error(failed.map(r=>r.reason.message).join('；'));}],['轮换及容量任务',async()=>{const rows=await groups.raw();const results=await Promise.allSettled(rows.filter(r=>r.fleet&&r.fleet.state!=='done'&&r.fleet.state!=='stopped').map(r=>groups.stop(r.id,{waitForCleanup:false})));const failed=results.filter(r=>r.status==='rejected');if(failed.length)throw Error(failed.map(r=>r.reason.message).join('；'));}]];
   const results=await Promise.all(actions.map(async([source,run])=>{try{await run();return {source};}catch(e){return {source,error:e.message};}}));
   if(!emergency&&results.some(r=>r.error))throw Error(results.filter(r=>r.error).map(r=>r.source+'：'+r.error).join('；'));return results;
  },
  reviewNeeded:async()=>{const rows=[];const rename=await trainerRename.status(),train=await training.status();if(rename?.pending||(rename?.pendingRequests||[]).length)rows.push('改名有结果待核对：到批量改名核对，或结束并归档批次');if(train?.pending||(train?.pendingRequests||[]).length)rows.push('培养有结果待核对：到精灵培养核对，避免重复消耗资源');return rows;},
- inFlight:async()=>api.activeWrites>0||activeJobs.size>0||training.inFlight()||trainerRename.inFlight()||daily.inFlight()||relay.inFlight(),
+ inFlight:async()=>api.activeWrites>0||activeJobs.size>0||training.inFlight()||trainerRename.inFlight()||daily.inFlight()||adventure.inFlight()||relay.inFlight(),
  unsettled:async()=> (await groups.raw()).some(row=>needsCleanup(row.fleet)),
 });
-api.setRequestGuard((path,method)=>disconnectAll.guard(path,method));
+api.setRequestGuard((path,method,body)=>disconnectAll.guard(path,method,body));
 async function onFleetSettled(reason=''){if(await disconnectAll.isHeld())return;if(await readManualRestart())await legacyOnFleetSettled(reason);else await reservations.tick();void relay.tick().catch(e=>log('warn','地区接力检查：'+e.message));}
 
 /**
@@ -2452,6 +2454,14 @@ const handlers = {
   async relaySave({plan}){return relay.save(plan);},
   async relayControl(args){const result=await relay.control(args);return result;},
   async relayPause(args){return relay.pause(args);},
+  async adventureConfig(){return adventure.config();},
+  async adventureSaveConfig({config}){return adventure.saveConfig(config);},
+  async adventureAcknowledge(args){return adventure.acknowledge(args);},
+  async adventureStatus(){const rows=await adventure.read(),accounts=await api.listCredentials();return rows.map(r=>({...r,account:accounts.find(a=>Number(a.id)===r.credential_id)?.auth_username||accounts.find(a=>Number(a.id)===r.credential_id)?.label||'账号名称待刷新'}));},
+  async adventureStop(){return adventure.stopAll();},
+  async dailyGiftPreview(args){if(await daily.busy())throw Error('每日互动正在处理，请稍候');return daily.gifts.prepare(args);},
+  async dailyGiftStart(args){if(await daily.busy())throw Error('每日互动正在处理，请稍候');return daily.gifts.start(args);},
+  async dailyGiftStatus(){return daily.gifts.read();},
   async dailyNameStart(args){return daily.nameReader.start(args);},
   async dailyNameResume(args){return daily.nameReader.resume(args);},
   async dailyNameStatus(){return daily.nameReader.read();},
@@ -2532,7 +2542,7 @@ const LONG_COMMANDS = new Set([
   'previewPagePresetReplacement','previewPresetDeletion','deletePresetGroups','undoPresetDeletion',
   'rosterAccountSelection','renameAccounts','renamePreview','renameStart','renameStop','renameResume','renameReconcile',
   'trainingReadAccounts', 'trainingAccounts', 'trainingQueue', 'trainingPreview','trainingReconcile','trainingRefreshMetadata','trainingCleanup',
-  'dailyNameStart', 'dailyNameResume', 'dailyNameStatus', 'relaySave', 'relayControl', 'relayPause', 'dailyScan', 'dailyPreview', 'dailyStart', 'dailyStop', 'rosterAnalyze', 'rosterFollowupStart', 'startFleet', 'stopFleet', 'confirmFleetOffline', 'resumeFleet', 'controlRefill', 'controlRun', 'killAll',
+  'dailyGiftStart', 'dailyGiftPreview', 'adventureStop', 'dailyNameStart', 'dailyNameResume', 'dailyNameStatus', 'relaySave', 'relayControl', 'relayPause', 'dailyScan', 'dailyPreview', 'dailyStart', 'dailyStop', 'rosterAnalyze', 'rosterFollowupStart', 'startFleet', 'stopFleet', 'confirmFleetOffline', 'resumeFleet', 'controlRefill', 'controlRun', 'killAll',
   'refresh', 'getState', 'diagnose', 'batchActivate', 'batchDeactivate',
   'dispatchTask', 'stopTasks', 'importAccounts', 'retryFailed',
   'inventoryDriveAuthorize', 'inventoryDriveStart', 'inventoryDriveResume',
@@ -2573,6 +2583,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 async function bootstrap() {
   await disconnectAll.recover();
   await restoreToken().catch(() => {});
+  await adventure.recover();
   await training.recover().catch(() => {});
   await trainerRename.recover().catch(() => {});
   await daily.recover().catch(() => {});

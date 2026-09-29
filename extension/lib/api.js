@@ -137,7 +137,7 @@ export class LpmApi {
   }
 
   async #requestOnce(path, { method = 'GET', body, credentialId, signal, skipAuth = false, timeoutMs, cache } = {}) {
-    if (this.#requestGuard) await this.#requestGuard(path.split('?')[0], method);
+    if (this.#requestGuard) await this.#requestGuard(path.split('?')[0], method, body);
     const writing = !/^(GET|HEAD)$/i.test(method);
     if (writing) this.#activeWrites++;
     try {
@@ -346,6 +346,11 @@ export class LpmApi {
   }
 
   /** 玩家档案。判断是否需要初始化就看这里的 name 与 team（team===0 表示没选队）。 */
+  getAdventureEffect(credentialId) { return this.request('/api/game/adventure_effect',{credentialId,noAuthRetry:true,timeoutMs:20000,cache:'no-store'}); }
+  activateAdventureEffect(credentialId,body) { assertPokemonInstance(body.pokemon_id); return this.request('/api/game/adventure_effect',{method:'POST',credentialId,body,noAuthRetry:true,timeoutMs:20000}); }
+  setAdventureAuto(credentialId,body) { assertPokemonInstance(body.pokemon_id); if(typeof body.enabled!=='boolean')throw Error('自动开启设置无效');return this.request('/api/game/adventure_effect/auto',{method:'POST',credentialId,body,noAuthRetry:true,timeoutMs:15000}); }
+  openGift(credentialId,body) { assertPokemonInstance(body.giftbox_id);return this.request('/api/game/open_gift',{method:'POST',credentialId,body,noAuthRetry:true,timeoutMs:20000}); }
+  sendGift(credentialId,body) { assertPokemonInstance(body.giftbox_id);return this.request('/api/game/send_gift',{method:'POST',credentialId,body,noAuthRetry:true,timeoutMs:20000}); }
   getFriends(credentialId, options = {}) {
     return this.request('/api/game/friends', { ...options, credentialId });
   }
@@ -575,6 +580,7 @@ export function canonicalTaskType(type) {
 
 /** 服务端支持的自动化任务类型（实测自 /api/automation/configs）。 */
 export const TASK_TYPES = Object.freeze([
+  'adventure_effect', // PokeFleet bridges recorded game endpoints, not a server runner.
   'researcher',
   'box_cleanup',
   'buddy_manager',
@@ -593,6 +599,7 @@ export const TASK_TYPES = Object.freeze([
 ]);
 
 export const TASK_LABELS = Object.freeze({
+  adventure_effect: '冒险效果 / Adventure Effects',
   researcher: 'Researcher',
   box_cleanup: '清理精灵 Box',
   buddy_manager: '伙伴管理',

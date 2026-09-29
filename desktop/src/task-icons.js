@@ -1,6 +1,7 @@
 // Local SVG artwork: fixed colors and geometry across macOS, Windows and themes.
 // These icons describe automation tasks; inventory Pokemon artwork is unchanged.
 const artwork = {
+ adventure_effect: '<path d="m16 2 4 9 10 5-10 4-4 10-4-10L2 16l10-5Z" fill="#91bdf3"/><circle cx="16" cy="16" r="4" fill="#ffeb97"/>',
  item_cleanup: '<path fill="#ecac39" d="M10 12V9a6 6 0 0 1 12 0v3"/><rect x="6" y="10" width="20" height="19" rx="5" fill="#f5ba4d"/><path d="M10 11v8h12v-8" fill="#ffda83"/><rect x="10" y="21" width="12" height="5" rx="2" fill="#da9230"/><path d="M15 17h2M8 15v10" stroke="#fff1be"/>',
  raider: '<path d="m5 3 5 2 15 18-4 3L6 8Z" fill="#dce9f5"/><path d="m27 3-5 2L7 23l4 3L26 8Z" fill="#f0f6fc"/><path d="m5 20 7 7m8-7 7 7" stroke="#ba8134" stroke-width="3"/><path d="m8 24-4 4m20-4 4 4" stroke="#de9d3d" stroke-width="4"/>',
  stamp_rally: '<path d="M13 13h6l1 8H12Z" fill="#4785d5"/><circle cx="16" cy="8" r="5" fill="#6ba8ee"/><path d="M8 20h16l3 5H5Z" fill="#3972bf"/><rect x="5" y="25" width="22" height="4" rx="1" fill="#adcdf1"/>',

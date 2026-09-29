@@ -10,7 +10,7 @@ export function createDisconnectAll(io){
  const read=async()=> (await io.storage.get(DISCONNECT_KEY))[DISCONNECT_KEY]??null;
  async function save(s){await io.storage.set({[DISCONNECT_KEY]:s});io.emit?.({evt:'disconnectAllProgress',data:s});}
  async function isHeld(){if(!ready){const saved=await read();if(!ready){held=!!saved?.held;ready=true;}}return held;}
- async function guard(path,method){if(!/^(GET|HEAD)$/i.test(method)&&await isHeld()&&!cleanupPath(path)&&path!=='/api/auth/login')throw Error('全部断开保护中：请在账号页点击“解除断开保护”后再启动新操作');}
+ async function guard(path,method,body){if(!/^(GET|HEAD)$/i.test(method)&&await isHeld()&&!cleanupPath(path)&&!(path==='/api/game/adventure_effect/auto'&&method==='POST'&&body?.enabled===false)&&path!=='/api/auth/login')throw Error('全部断开保护中：请在账号页点击“解除断开保护”后再启动新操作');}
  const allow=(id,options)=>running&&options?.disconnectAll===true&&authorized.has(Number(id));
  async function start({acknowledge=false,emergency=false}={}){
   if(!acknowledge)throw Error('请确认断开当前 LPM 空间的全部账号（含保留账号）');

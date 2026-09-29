@@ -3496,6 +3496,7 @@ async function phaseDispatch(fleet) {
   // 打团编队的启动顺序是硬要求（实测见 SPEC §10）：车头先起，大号随后**倒序**（大号2 → 大号1）。
   // 收队时反过来（大号1 → 大号2 → 车头），见 runTeardown。anchorIds 为空时退化成原来的行为。
   // 启动顺序：普通小号（车头）→ 副大号 → 主大号 → **独立小号最后**
+  const effectFollowers = cfg.tether && cfg.taskTypes.includes('adventure_effect') ? normal.filter(id=>id!==fleet.batch.leaderId) : [];
   const order = [...crew, ...[...cfg.anchorIds].reverse(), ...soloCrew];
   // ——— 互动模式：主大号、副大号、小号各自使用自己的任务清单和配置 ———
   // anchorPlans 为空 = 所有大号沿用小号任务（旧配置行为不变）。
@@ -3503,10 +3504,10 @@ async function phaseDispatch(fleet) {
   const leaderActive = leaderPlanActive(cfg) && fleet.batch.leaderId != null;
   const isLeader = (credId) => leaderActive && Number(credId) === Number(fleet.batch.leaderId);
   const isSolo = (credId) => soloSet.has(Number(credId));
-  const typesFor = (credId) => planById.get(credId)?.taskTypes
+  const typesFor = (credId) => effectFollowers.includes(credId) ? ['adventure_effect'] : planById.get(credId)?.taskTypes
     ?? (isSolo(credId) ? soloTypesOf(cfg)
       : (isLeader(credId) ? cfg.leaderTaskTypes : cfg.taskTypes));
-  const hasPlannedTasks = order.some((id) => typesFor(id).length > 0);
+  const hasPlannedTasks = effectFollowers.length>0 || order.some((id) => typesFor(id).length > 0);
 
   const sourceForPlan = (plan) => plan.configSource === 'inherit' ? cfg.configSource : plan.configSource;
   const leaderSource = cfg.leaderConfigSource === 'inherit' ? cfg.configSource : cfg.leaderConfigSource;
@@ -3517,7 +3518,7 @@ async function phaseDispatch(fleet) {
   // 别放进双重循环里逐个调），再按"号 → 任务"的顺序真正派发。
   const configOf = new Map();
   const independentStampKeys = new Set();
-  const crewIds = order.filter((id) => !planById.has(id) && !isLeader(id) && !isSolo(id));
+  const crewIds = [...order,...effectFollowers].filter((id) => !planById.has(id) && !isLeader(id) && !isSolo(id));
 
   const optsFor = (source, presetIds, taskType, bundleConfigs = null) => {
     if (source === 'bundle') return { config: bundleConfigs?.[taskType] ?? null, useAssignments: false };
@@ -3744,6 +3745,7 @@ async function phaseDispatch(fleet) {
 
   // 派发前先记下服务端已有的任务 id。createTask 万一没回 id，读回确认要靠"新出现的"来判断，
   // 不能把上一批的残留任务当成本次的成果。
+  order.push(...effectFollowers); // Game effects do not inherit through tethering.
   let preExistingTaskIds = new Set();
   // 大号身上「已经在跑的任务类型」。大号不下线、任务跨批存活，
   // 批前的 stopAnchorsSerial 尽力停过一遍，但团战结算慢时可能超时没停干净。
@@ -3913,6 +3915,7 @@ async function phaseDispatch(fleet) {
         continue;
       }
 
+      if(taskType==='adventure_effect'&&data?.message)await deps.log(data.outcome==='review'?'warn':'info',`冒险效果 ${formatAccount(fleet,credId)}：${data.message}`);
       const confirmed = await confirmTaskStarted(credId, taskType, data?.id ?? null, preExistingTaskIds);
       if (!confirmed) {
         const reason = `任务 ${TASK_LABELS[taskType] ?? taskType} → ${formatAccount(fleet, credId)} 已提交但未能从任务列表读回确认`;

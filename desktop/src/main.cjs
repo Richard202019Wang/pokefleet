@@ -162,7 +162,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
    for(const profile of engines.keys()){
     const data=store.get(profile,'local');
     const fleets=Object.entries(data).filter(([key])=>key==='pokefleet_fleet'||key.startsWith('pokefleet_fleet_group_')).map(([,value])=>value);
-    for(const fleet of fleets.length?fleets:[null])idleForUpdate({fleet,jobs:data.pokefleet_jobs,training:data.pokefleet_training_v1,trainingSession:data.pokefleet_training_session_v1,rename:data.pokefleet_trainer_rename_v1,renameSession:data.pokefleet_rename_session_v1,dailyNameJob:data.pokefleet_daily_names_job_v1,dailySession:data.pokefleet_daily_session_v1,dailyNameSessions:data.pokefleet_daily_name_sessions_v1,dailyLists:data.pokefleet_daily_interaction_v1,relayPlans:data.pokefleet_region_relay_v1});
+    for(const fleet of fleets.length?fleets:[null])idleForUpdate({fleet,jobs:data.pokefleet_jobs,training:data.pokefleet_training_v1,trainingSession:data.pokefleet_training_session_v1,rename:data.pokefleet_trainer_rename_v1,renameSession:data.pokefleet_rename_session_v1,adventureTasks:data.pokefleet_adventure_tasks_v1,dailyGifts:data.pokefleet_daily_gifts_v1,dailyGiftSessions:data.pokefleet_daily_gift_sessions_v1,dailyNameJob:data.pokefleet_daily_names_job_v1,dailySession:data.pokefleet_daily_session_v1,dailyNameSessions:data.pokefleet_daily_name_sessions_v1,dailyLists:data.pokefleet_daily_interaction_v1,relayPlans:data.pokefleet_region_relay_v1});
    }
    for(const profile of engines.keys()){
     const capture=await sendEngine({cmd:'getInventoryOverview'},undefined,profile);if(!capture.ok)throw new Error(capture.error||'无法确认库存采集状态');
@@ -307,8 +307,8 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
     return sendEngine({...args,groupId:c.group},{url:c.url},p);
    }
    if(method==='fetch'){
-    emergency.guard(args.url,args.method||'GET');
-    if(closingForCleanup&&new URL(args.url).hostname==='play.livepokemap.com'&&!['GET','HEAD'].includes(String(args.method).toUpperCase())&&!/\/session\/(deactivate|untether)$|\/automation\/tasks\/[^/]+\/stop$/.test(new URL(args.url).pathname))throw new Error('程序正在收队退出，已暂停新操作');
+    emergency.guard(args.url,args.method||'GET',args.body);
+    if(closingForCleanup&&new URL(args.url).hostname==='play.livepokemap.com'&&!['GET','HEAD'].includes(String(args.method).toUpperCase())&&!require('./emergency.cjs').adventureCleanup(new URL(args.url).pathname,String(args.method).toUpperCase(),args.body)&&!/\/session\/(deactivate|untether)$|\/automation\/tasks\/[^/]+\/stop$/.test(new URL(args.url).pathname))throw new Error('程序正在收队退出，已暂停新操作');
     const login=new URL(args.url).pathname==='/api/auth/login'&&new URL(args.url).hostname==='play.livepokemap.com';
     const bodyText=login?(typeof args.body==='string'?args.body:new TextDecoder().decode(args.body)):null;
     const username=login?String(JSON.parse(bodyText||'{}').username??'').trim().toLowerCase():null;

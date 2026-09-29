@@ -1,16 +1,16 @@
 {
-  "desktop": "0.3.74",
-  "core": "1.13.72",
-  "baseline": "Desktop 0.3.73 / 6c97bd74938f81dd9abde5dcd2b690942551ce64",
+  "desktop": "0.3.75",
+  "core": "1.13.73",
+  "baseline": "Desktop 0.3.74 / 1758d98b39260b1254544b51e079691f1490f4e3",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
     "macOS Apple Silicon DMG"
   ],
   "tests": {
-    "core_regression_files": 83,
+    "core_regression_files": 84,
     "roster_tests": 19,
-    "electron_ui": "two logged-in LPM spaces, kept leader and tethered accounts, live fleet, direct main write gate, actual application restart, explicit release and schedules remaining paused",
+    "electron_ui": "recorded API fixtures: default settings persist, leader/follower effect requests, unavailable Pokemon skip, rotation stop, daily preview and 2 mains x 2 friends open/send/verify, emergency auto-off",
     "native_installation": "not performed",
     "real_account_operations": "not performed",
     "daily_interaction_tests": 14,
@@ -27,7 +27,8 @@
     "relay_simple_tests": 11,
     "rename_relay_focused_tests": 73,
     "rename_recovery_focused_tests": 71,
-    "emergency_and_disconnect_tests": 23
+    "emergency_and_disconnect_tests": 23,
+    "adventure_gift_tests": 12
   },
   "signing": {
     "mac": "Ad-hoc; not Apple notarized",
@@ -48,14 +49,14 @@
     "manual_correction": true
   },
   "packaging": {
-    "source_core_files_verified": 256,
-    "asar_sha256": "213b9920963f130f58ff8fc637f61b28aae3828b76b6e1d7acb942dc0cf2daa6",
-    "asar_header_sha256": "afcb6f9166bccd816d44be0edec666f8fa64a8438a68b9ca1539c3c47b53893f",
+    "source_core_files_verified": 259,
+    "asar_sha256": "61273fcdb9c2c5cb17402d19ae1570a274aa9592b00646dc9b0311315a790d96",
+    "asar_header_sha256": "8dfe1dd1efbc5caf8742ab901bbbce611ac80884ab43fd436cc90d689d2990d2",
     "windows_runtime_files_verified": 72,
     "mac_application_files_and_symlinks_verified": 279,
     "mac_partition_crcs_verified": true,
-    "windows_installer_sha256": "b782cecf1ec70ef123a070a784a0a5ab56e982c9ff11a7f1e2440604f8d83fdf",
-    "mac_dmg_sha256": "7e75c0d6651ff21383f5c6ad79c1b60528cf5abf9ce7a2a43616e31142ab3d0c",
-    "source_archive_files": 589
+    "windows_installer_sha256": "e3d68e55a436014137e7142460df86db5ca0bcc25e2f4538c112a12a5935c6da",
+    "mac_dmg_sha256": "10767b7ba04a371bc00a9278b8f09afdc926f1ef7d91266c4a3172472eac80ef",
+    "source_archive_files": 595
   }
 }

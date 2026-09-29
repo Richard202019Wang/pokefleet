@@ -1,3 +1,4 @@
+import {installAdventureConfig,adventureForm} from '../ui/adventure_config.js';
 import { installPresetBulkDeletion, installPagePresetReplacement } from './preset_bulk.js';
 import { installPresetReplacement } from './preset_replace.js';
 import {smartCandyControls} from '../inventory/smart-candy-controls.js';
@@ -1896,7 +1897,15 @@ async function assignPresetToSelected(preset, btn) {
 
 /* —— 预设编辑器 —— */
 
-let editingPresetId = null;
+let editingPresetId = null,adventurePresetForm=null;
+function syncAdventurePresetEditor(){
+ document.getElementById('adventure-preset-editor')?.remove();adventurePresetForm=null;
+ if($('preset-task').value!=='adventure_effect')return;
+ let value;try{value=JSON.parse($('preset-config').value);}catch{}
+ adventurePresetForm=adventureForm(value?.bonus_type?value:undefined);adventurePresetForm.element.id='adventure-preset-editor';$('preset-config').before(adventurePresetForm.element);
+ adventurePresetForm.element.addEventListener('change',()=>{$('preset-config').value=JSON.stringify(adventurePresetForm.read(),null,2);});
+ $('preset-config').value=JSON.stringify(adventurePresetForm.read(),null,2);
+}
 
 function openPresetEditor(preset) {
   editingPresetId = preset?.id ?? null;
@@ -1906,6 +1915,7 @@ function openPresetEditor(preset) {
   $('preset-config').value = preset ? JSON.stringify(preset.config ?? {}, null, 2) : '';
   $('preset-err').hidden = true;
   $('preset-editor').hidden = false;
+  syncAdventurePresetEditor();
   $('preset-name').focus();
 }
 
@@ -5841,3 +5851,6 @@ installPagePresetReplacement({send,getPages:()=>symState.pages,saveCurrent:saveA
   symState=next;savedFleetForm=snapshot;
   applyFleetSnapshot(snapshot);renderSymPages();emitPlanFacts();
 }});
+
+$('preset-task').addEventListener('change',syncAdventurePresetEditor);
+installAdventureConfig({call:async(cmd,args={})=>{const r=await send({cmd,...args});if(!r?.ok)throw Error(r?.error||'后台无响应');return r.data;},toast,onSaved:hydratePresets});
