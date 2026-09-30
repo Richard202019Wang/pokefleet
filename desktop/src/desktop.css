@@ -274,3 +274,5 @@ html.desktop-root[data-theme="dark"]{--desktop-bg:#111722;--desktop-panel:#1a223
 /* Rename has its own scroll area inside the fixed desktop shell. */
 .desktop-rename>.rename-main{grid-column:2;grid-row:1/-1;min-height:0;min-width:0;height:100%;overflow:auto;overflow-anchor:none;margin:0;max-width:none;width:100%;padding:28px}
 .desktop-inventory>main:has(.training-progress:not([hidden])){overflow-anchor:none}
+
+.finder-primary #finder-card-id{flex:0 1 190px;min-width:145px;}

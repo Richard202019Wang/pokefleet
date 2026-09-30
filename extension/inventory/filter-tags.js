@@ -1,4 +1,4 @@
-const labels={query:'搜索', 'excluded-dex':'排除编号',iv:'最低 IV',cp:'最低 CP',legendary:'Legendary',shiny:'闪光',shadow:'暗影',costume:'装扮',perfect:'4★',dynamax:'极巨化',gmax:'超极巨化',emax:'无极巨化',xxl:'XXL',xxs:'XXS',card:'背卡',pvp:'PvP 联盟','pvp-rank':'PvP 排名前'};
+const labels={query:'搜索', 'excluded-dex':'排除编号',iv:'最低 IV',cp:'最低 CP',legendary:'Legendary',shiny:'闪光',shadow:'暗影',costume:'装扮',perfect:'4★',dynamax:'极巨化',gmax:'超极巨化',emax:'无极巨化',xxl:'XXL',xxs:'XXS',card:'背卡','card-id':'背卡编号',pvp:'PvP 联盟','pvp-rank':'PvP 排名前'};
 export function installFilterTags(root,prefix,run){
  const field=k=>root.querySelector(`#${prefix}-${k}`),host=root.querySelector(`#${prefix}-tags`);
  function draw(){

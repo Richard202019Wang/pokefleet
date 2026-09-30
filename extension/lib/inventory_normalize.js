@@ -343,7 +343,11 @@ export function matchesPokemon(row, filters = {}) {
   if ((filters.dynamax || filters.gigantamax || filters.eternamax) &&
       !(filters.dynamax && row.dynamax || filters.gigantamax && row.gigantamax || filters.eternamax && row.eternamax)) return false;
   if ((filters.xxl || filters.xxs) && !(filters.xxl && row.xxl || filters.xxs && row.xxs)) return false;
-  if (filters.locationCard && !row.locationCardId && !row.locationCardName) return false;
+  if (filters.locationCard && !row.locationCardId && !row.locationCardName && !row.locationCardAsset) return false;
+  if (filters.locationCardId != null && String(filters.locationCardId).trim() !== '') {
+    const id = Number(filters.locationCardId);
+    if (!Number.isSafeInteger(id) || id <= 0 || Number(row.locationCardId) !== id) return false;
+  }
   if (Number.isFinite(Number(filters.minIv)) && filters.minIv !== '' && Number(row.iv ?? -1) < Number(filters.minIv)) return false;
   if (Number.isFinite(Number(filters.minCp)) && filters.minCp !== '' && Number(row.cp ?? -1) < Number(filters.minCp)) return false;
   return true;

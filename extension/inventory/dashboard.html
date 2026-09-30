@@ -118,6 +118,7 @@
         <label><input id="finder-xxl" type="checkbox"> XXL</label>
         <label><input id="finder-xxs" type="checkbox"> XXS</label>
         <label><input id="finder-card" type="checkbox"> Location Card</label>
+        <input id="finder-card-id" type="number" min="1" step="1" placeholder="背卡编号，例如 332" aria-label="背卡编号（Location Card）">
         <label>PvP 联盟 <select id="finder-pvp"><option value="">不限</option><option value="gl">GL · 超级联盟</option><option value="ul">UL · 高级联盟</option><option value="either">GL 或 UL</option></select></label>
         <label>排名前 <input id="finder-pvp-rank" type="number" min="1" step="1" value="100" aria-label="PvP 排名前 N"> 名</label>
         <button id="finder-run">查找</button>
@@ -127,6 +128,7 @@
           <p><strong>组合筛选：</strong>输入 <code>#636</code> 后勾选 Shiny，只找编号 636 的闪光；输入 <code>636,637</code> 并勾选 Shiny，只找这两种的闪光。再勾选其他条件时也必须满足。</p>
           <p><strong>名称或账号：</strong>输入名称、昵称、账号编号或账号名片段。搜索框不支持把 <code>636 shiny</code> 当成组合表达式，请使用旁边的筛选开关。</p>
           <p><strong>快捷词：</strong>单独输入 <code>shiny</code>、<code>legendary</code>、<code>shadow</code>、<code>4*</code>、<code>costume</code>、<code>dynamax</code>、<code>gigantamax</code>、<code>xxl</code>、<code>xxs</code>、<code>gl</code> 或 <code>ul</code>。Legendary 不含幻之宝可梦和究极异兽。</p>
+          <p><strong>背卡编号：</strong>在“背卡编号”填 <code>332</code>，只查找这张背卡；无需勾选 Location Card。留空表示不限。可与图鉴编号、闪光等条件组合。</p>
           <p><strong>排除编号：</strong>在“排除编号”栏填入要排除的编号；常用组合可保存为搜索条件。</p>
         </details>
         <div id="finder-tags" class="filter-tags" aria-label="当前精灵筛选条件"></div><p id="finder-snapshot-times" class="muted search-help"></p>

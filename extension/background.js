@@ -2468,6 +2468,8 @@ const handlers = {
   async dailyAccounts(){return daily.accounts();},
   async dailyRematch(args){return daily.rematch(args);},
   async dailyLists(){return daily.lists();},
+  async dailySmallExclusions(){return daily.smallExclusions();},
+  async dailySetSmallExclusions(args){return daily.setSmallExclusions(args);},
   async dailyScan(args){return daily.scan(args);},
   async dailyPreview(args){return daily.preview(args);},
   async dailyStart(args){return daily.start(args);},

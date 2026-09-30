@@ -24,3 +24,18 @@ test('automatic verification survives reload; new scan may show a new day pendin
 test('stop/cancel invalidates preview and held disconnect protection blocks reads/starts',async()=>{const x=setup();const l=await x.s.scan({mainNames:['main-a']});const p=await x.s.preview({id:l.id,options});await x.s.stop();await assert.rejects(x.s.start({token:p.token}),/过期/);x.held=true;await assert.rejects(x.s.scan({id:l.id}),/held/);});
 test('protected offline mains are not activated; stopped during a read does not dispatch work',async()=>{const x=setup();const l=await x.s.scan({mainNames:['SmallThree']});assert.equal(l.mains[0].status,'error');assert.equal(x.events.some(e=>e[0]==='activate'&&e[1]===5),false);let release,entered;const ready=new Promise(r=>entered=r);x.api.getFriends=async()=>{entered();return new Promise(r=>release=r);};const scanning=x.s.scan({mainNames:['main-a']});await ready;await x.s.stop();release({friends:[friend('SmallOne')]});await assert.rejects(scanning,/停止/);assert.equal(x.sessions.size,0);assert.equal(x.fleet,null);});
 test('update/removal and shutdown account for daily scan ownership',async()=>{const {createRequire}=await import('node:module'),require=createRequire(import.meta.url),{idleForUpdate}=require('../desktop/src/updater.cjs'),{assertRemovable}=require('../desktop/src/profile_removal.cjs'),{stopAndWait}=require('../desktop/src/shutdown.cjs');assert.throws(()=>idleForUpdate({dailySession:{cid:1}}),/每日互动/);assert.throws(()=>idleForUpdate({dailyLists:[{state:'reading'}]}),/每日互动/);assert.throws(()=>assertRemovable({pokefleet_daily_session_v1:{cid:1}}),/每日互动/);let stopped=false,reads=0;await stopAndWait(async m=>{if(m.cmd==='dailyStop'){stopped=m.pause;return {ok:true};}if(m.cmd==='dailyStatus')return {ok:true,data:{busy:++reads<2}};return {ok:true,data:{jobs:[],state:'done'}};},{delay:async()=>{}});assert.equal(stopped,true);assert.equal(reads,2);});
+test('small-open exclusions persist across lists, leave pending rows visible, and still allow main gifts',async()=>{
+ const x=setup();x.responses[1]=[friend('SmallOne'),friend('SmallTwo')];x.responses[2]=[friend('SmallOne'),friend('SmallTwo')];
+ const a=await x.s.scan({mainNames:['main-a']}),b=await x.s.scan({mainNames:['main-b']});
+ await x.s.setSmallExclusions({accountIds:[3]});
+ for(const l of await x.create().lists()){assert.equal(l.mains[0].rows[0].interaction,'pending');assert.equal(l.mains[0].rows[0].smallOpenExcluded,true);assert.deepEqual(dailyPending(l),[4]);}
+ const p=await x.s.preview({id:a.id,selectedIds:[3,4],options});assert.equal(p.count,1);assert.equal(p.accounts[0].username,'small-2');
+ const g=await x.s.gifts.prepare({id:b.id,mainIds:[2],selectedIds:[3],concurrency:1});assert.equal(g.rows.length,1);assert.equal(g.rows[0].smallId,3);
+ await x.s.start({token:p.token});assert.deepEqual(x.fleet.cfg.poolIds,[4]);await assert.rejects(x.s.setSmallExclusions({accountIds:[]}),/结束每日互动/);
+});
+test('exclusion edits invalidate old previews, empty exclusions restore eligibility, malformed IDs fail closed',async()=>{
+ const x=setup(),a=await x.s.scan({mainNames:['main-a']});const p=await x.s.preview({id:a.id,options});
+ await x.s.setSmallExclusions({accountIds:[3]});await assert.rejects(x.s.start({token:p.token}),/过期/);await assert.rejects(x.s.preview({id:a.id,selectedIds:[3],options}));assert.equal(x.fleet,null);
+ await assert.rejects(x.s.setSmallExclusions({accountIds:[999]}),/不在 LPM/);await assert.rejects(x.s.setSmallExclusions({accountIds:['bad']}),/格式/);
+ await x.s.setSmallExclusions({accountIds:[]});assert.deepEqual(dailyPending(await x.s.get(a.id)),[3]);
+});

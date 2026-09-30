@@ -1,7 +1,7 @@
 {
-  "desktop": "0.3.75",
-  "core": "1.13.73",
-  "baseline": "Desktop 0.3.74 / 1758d98b39260b1254544b51e079691f1490f4e3",
+  "desktop": "0.3.76",
+  "core": "1.13.74",
+  "baseline": "Desktop 0.3.75 / a88d8463770584c0cc26254d8ef147e3f1800acb",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
@@ -10,10 +10,10 @@
   "tests": {
     "core_regression_files": 84,
     "roster_tests": 19,
-    "electron_ui": "recorded API fixtures: default settings persist, leader/follower effect requests, unavailable Pokemon skip, rotation stop, daily preview and 2 mains x 2 friends open/send/verify, emergency auto-off",
+    "electron_ui": "0.3.76: exclusion picker, small preview skips excluded accounts, two mains open and send excluded friends; exact card 332; paging, draft query and view survive activation, reload and navigation",
     "native_installation": "not performed",
     "real_account_operations": "not performed",
-    "daily_interaction_tests": 14,
+    "daily_interaction_tests": 16,
     "desktop_lifecycle_tests": 9,
     "region_relay_tests": 19,
     "region_relay_engine_assertions": 36,
@@ -28,7 +28,8 @@
     "rename_relay_focused_tests": 73,
     "rename_recovery_focused_tests": 71,
     "emergency_and_disconnect_tests": 23,
-    "adventure_gift_tests": 12
+    "adventure_gift_tests": 12,
+    "location_card_tests": 1
   },
   "signing": {
     "mac": "Ad-hoc; not Apple notarized",
@@ -49,14 +50,14 @@
     "manual_correction": true
   },
   "packaging": {
-    "source_core_files_verified": 259,
-    "asar_sha256": "61273fcdb9c2c5cb17402d19ae1570a274aa9592b00646dc9b0311315a790d96",
-    "asar_header_sha256": "8dfe1dd1efbc5caf8742ab901bbbce611ac80884ab43fd436cc90d689d2990d2",
+    "source_core_files_verified": 260,
+    "asar_sha256": "aaae87607532e6f0f1ab9ad150ce63be9abbe8a980ec1f5472c4af28ed5ced93",
+    "asar_header_sha256": "c393b384508b7aee21fb89c348ef728334983787cad96eb1111720a1162c4bee",
     "windows_runtime_files_verified": 72,
     "mac_application_files_and_symlinks_verified": 279,
     "mac_partition_crcs_verified": true,
-    "windows_installer_sha256": "e3d68e55a436014137e7142460df86db5ca0bcc25e2f4538c112a12a5935c6da",
-    "mac_dmg_sha256": "10767b7ba04a371bc00a9278b8f09afdc926f1ef7d91266c4a3172472eac80ef",
-    "source_archive_files": 595
+    "windows_installer_sha256": "6f65f742c5a631b41aeaa731364a2343011eae8b9942ffa4f81089d712b4f1e6",
+    "mac_dmg_sha256": "d0adc5ea7148f3a17307e7c3b8ea7660884643bb95592da475f04fe47f09bb24",
+    "source_archive_files": 599
   }
 }

@@ -69,7 +69,7 @@ function showWorkspace(page='core/popup/popup.html',profile=profiles.active,grou
    contexts.set(owner,{profile,role:'ui'});
    await consoleWindow.loadURL(target);workspacePage=target;
   }
-  profiles.select(profile);selectedGroups.set(profile,group);store.set(profile,'desktop',{selectedGroup:group});
+  profiles.select(profile);selectedGroups.set(profile,group);store.set(profile,'desktop',{selectedGroup:group,workspacePage:url.pathname.slice(1)+url.search+url.hash});
   if(!engines.has(profile))startEngine(profile);
   consoleWindow.show();consoleWindow.focus();
  };
@@ -87,6 +87,15 @@ function showInventoryWindow(profile){
  if(w.isMinimized())w.restore();w.show();w.focus();
 }
 function showConsole(){return showWorkspace();}
+function restoreConsole(){
+ if(consoleWindow&&!consoleWindow.isDestroyed()){
+  if(consoleWindow.isMinimized())consoleWindow.restore();
+  consoleWindow.show();consoleWindow.focus();return Promise.resolve();
+ }
+ const saved=store.get(profiles.active,'desktop').workspacePage;
+ const allowed=/^(core\/(popup\/popup|inventory\/dashboard|rename\/index)\.html|desktop\.html)([?#].*)?$/;
+ return showWorkspace(typeof saved==='string'&&allowed.test(saved)?saved:'core/popup/popup.html');
+}
 function restartEngine(profile,entry,reason){
  if(removingProfiles.has(profile)||!profiles.rows.some(r=>r.id===profile)||quitting||closingForUpdate||closingForCleanup||engines.get(profile)!==entry||entry.restarting)return;
  entry.restarting=true;entry.ready=false;scheduler.profiles.delete(profile);failPending(profile);
@@ -128,7 +137,7 @@ async function quitSafely(){
  finally{quitBusy=false;closingForCleanup=false;}
 }
 if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
- app.on('second-instance',()=>{if(store)showConsole();});
+ app.on('second-instance',()=>{if(store)restoreConsole();});
  app.whenReady().then(async()=>{
   if(!TEST_MODE&&(!safeStorage.isEncryptionAvailable()||(process.platform==='linux'&&safeStorage.getSelectedStorageBackend()==='basic_text')))throw new Error('系统凭据加密不可用，无法安全保存登录信息。请先启用系统钥匙串/凭据存储。');
   const crypto=TEST_MODE?{encryptString:s=>Buffer.from(s),decryptString:b=>b.toString()}:safeStorage;
@@ -363,12 +372,12 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
   ipcMain.on('pf:abort',(e,id)=>{try{verify(e);network.abort(e.sender.id,id);}catch{}});
   ipcMain.on('pf:lpm-interaction',(e,args)=>lpm.interaction(e,args??{}));
   Menu.setApplicationMenu(Menu.buildFromTemplate([{label:'PokeFleet',submenu:[{label:'控制台',click:showConsole},{label:'仓库中心',click:()=>showWorkspace('core/inventory/dashboard.html')},{label:'桌面设置与迁移',click:()=>showWorkspace('desktop.html')},{type:'separator'},{label:'退出…',click:()=>quitSafely()}]},{role:'editMenu'},{role:'viewMenu'},{role:'windowMenu'}]));
-  if(!TEST_MODE){tray=new Tray(nativeImage.createFromPath(path.join(root,'core/icons/icon128.png')).resize({width:20,height:20}));tray.setToolTip('PokeFleet Desktop');tray.setContextMenu(Menu.buildFromTemplate([{label:'打开控制台',click:showConsole},{label:'仓库中心',click:()=>showWorkspace('core/inventory/dashboard.html')},{label:'退出…',click:()=>quitSafely()}]));tray.on('double-click',showConsole);}
-  for(const row of profiles.rows)if(row.id===PROFILE||row.id===profiles.active||profiles.identity(row.id))startEngine(row.id);await showConsole();updates.start();
-  if(TEST_MODE)global.__pfTest={sendEngine,store,showConsole,profiles,lpm,getEngine:(profile=profiles.active)=>engines.get(profile)?.window,getConsole:()=>consoleWindow,
+  if(!TEST_MODE){tray=new Tray(nativeImage.createFromPath(path.join(root,'core/icons/icon128.png')).resize({width:20,height:20}));tray.setToolTip('PokeFleet Desktop');tray.setContextMenu(Menu.buildFromTemplate([{label:'打开控制台',click:showConsole},{label:'仓库中心',click:()=>showWorkspace('core/inventory/dashboard.html')},{label:'退出…',click:()=>quitSafely()}]));tray.on('double-click',restoreConsole);}
+  for(const row of profiles.rows)if(row.id===PROFILE||row.id===profiles.active||profiles.identity(row.id))startEngine(row.id);await restoreConsole();updates.start();
+  if(TEST_MODE)global.__pfTest={sendEngine,store,showConsole,restoreConsole,profiles,lpm,getEngine:(profile=profiles.active)=>engines.get(profile)?.window,getConsole:()=>consoleWindow,
     quit:()=>{quitting=true;app.quit();},crash:(profile=profiles.active)=>engines.get(profile).window.webContents.forcefullyCrashRenderer()};
  }).catch(e=>{console.error('PokeFleet startup failed:',e);if(!TEST_MODE)dialog.showErrorBox('PokeFleet 启动失败',e.message);quitting=true;app.quit();});
- app.on('activate',()=>{if(store)showConsole();});
+ app.on('activate',()=>{if(store)restoreConsole();});
  app.on('window-all-closed',()=>{});
  app.on('before-quit',e=>{if(!quitting){e.preventDefault();void quitSafely();}});
  app.on('will-quit',()=>{lpm?.close();updates?.stop();scheduler?.stop();if(blocker!=null)powerSaveBlocker.stop(blocker);store?.close();});

@@ -1,3 +1,4 @@
+import {installInventoryViewState} from './view-state.js';
 import {createRosterCenter} from '../ui/roster_center.js';
 import {createTrainingUI} from './training.js';
 import { createPagination } from "../ui/pagination.js";
@@ -50,6 +51,7 @@ let includedCredentialIds = [], includeEnabled = false;
 let includeSave = Promise.resolve(), finderScopeReady = Promise.resolve();
 let excludeSave = Promise.resolve();
 let finderPage = 1;
+let inventoryViewState=null;
 let finderPages = 1;
 let finderSearchSequence = 0;
 let accountDialogId = null;
@@ -466,7 +468,7 @@ function finderFilters(prefix = 'finder') {
     shiny: field('shiny').checked, shadow: field('shadow').checked, costume: field('costume').checked,
     perfect: field('perfect').checked, pvpLeague: field('pvp').value, pvpMaxRank: field('pvp-rank').value,
     dynamax: field('dynamax').checked, gigantamax: field('gmax').checked, eternamax: field('emax').checked,
-    xxl: field('xxl').checked, xxs: field('xxs').checked, locationCard: field('card').checked,
+    xxl: field('xxl').checked, xxs: field('xxs').checked, locationCard: field('card').checked, locationCardId: field('card-id').value,
   };
 }
 
@@ -532,7 +534,8 @@ function candyPanel(row, sequence) {
   return panel;
 }
 
-async function runFinder(page = 1, { scroll = true } = {}) {
+async function runFinder(page = 1, { scroll = true, filters = null } = {}) {
+  const searchFilters=filters??finderFilters();
   const sequence = ++finderSearchSequence;
   const stale = (await getAccounts()).filter((a) => Number(a.inventorySchema ?? 1) < 3).length;
   if (sequence !== finderSearchSequence) return;
@@ -543,9 +546,9 @@ async function runFinder(page = 1, { scroll = true } = {}) {
   $('finder-run').disabled = true;
   try {
     await finderScopeReady;
-    const result = await searchPokemonPage(finderFilters(), finderPage, PAGE_SIZE);
+    const result = await searchPokemonPage(searchFilters, finderPage, PAGE_SIZE);
     if (sequence !== finderSearchSequence) return;
-    if (result.total && result.page > result.pages) return runFinder(result.pages);
+    if (result.total && result.page > result.pages) return runFinder(result.pages,{scroll,filters:searchFilters});
     $('finder-snapshot-times').textContent=snapshotText(result);
     finderPage = result.page;
     finderPages = result.pages;
@@ -557,6 +560,7 @@ async function runFinder(page = 1, { scroll = true } = {}) {
     const frag = document.createDocumentFragment();
     result.rows.forEach((row) => frag.append(pokemonCard(row)));
     list.append(frag);
+    inventoryViewState?.searched(searchFilters);
     if (scroll) window.scrollTo({ top: document.querySelector('#view-finder').offsetTop - 70, behavior: 'smooth' });
   } catch (err) {
     if (sequence !== finderSearchSequence) return;
@@ -902,3 +906,5 @@ collectionView = installCollection({onPendingUpdate:markPendingUpdate,getAccount
 
 if(location.hash==='#training')document.querySelector('[data-view=training]').click();
 if(location.hash==='#rosters')document.querySelector('[data-view=rosters]').click();
+
+inventoryViewState=installInventoryViewState({document,storage:localStorage,key:'pokefleet_inventory_view_v1'+(new URLSearchParams(location.search).has('detached')?':detached':''),readSearch:()=>({page:finderPage}),restoreSearch:s=>{finderPage=Math.max(1,Number(s?.page)||1);},runSearch:(page,filters)=>runFinder(page,{scroll:false,filters}),ready:new Promise(resolve=>{if(document.readyState==='complete')resolve();else addEventListener('load',resolve,{once:true});}).then(()=>finderScopeReady)});

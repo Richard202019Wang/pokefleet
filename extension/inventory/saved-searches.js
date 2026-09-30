@@ -1,5 +1,5 @@
 const KEY = 'pokefleet-inventory-saved-searches-v1';
-const fields = ['query','excluded-dex','iv','cp','legendary','shiny','shadow','costume','perfect','dynamax','gmax','emax','xxl','xxs','card','pvp','pvp-rank'];
+const fields = ['query','excluded-dex','iv','cp','legendary','shiny','shadow','costume','perfect','dynamax','gmax','emax','xxl','xxs','card','card-id','pvp','pvp-rank'];
 export function installSavedSearches(root, prefix, run) {
   const el = name => root.querySelector(`#${prefix}-${name}`);
   const status = message => { el('search-status').textContent = message; };
