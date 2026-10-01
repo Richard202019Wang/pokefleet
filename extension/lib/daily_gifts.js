@@ -12,16 +12,16 @@ export function createDailyGifts(io){
  const check=()=>{if(cancel)throw Error('大号补开送礼物已暂停');};
  const sessions=createDailyNameSessions({api:io.api,storage:io.storage,legacy:{status:async()=>null,release:async()=>{}},isProtected:async cid=>(await io.protectedIds()).map(Number).includes(Number(cid)),check,sessionIO:io.sessionIO,sessionKey:'pokefleet_daily_gift_sessions_v1',activityLabel:'大号补开送礼物'});
  async function friends(cid){const raw=await io.api.getFriends(cid,{noAuthRetry:true,timeoutMs:20000,cache:'no-store'});io.parse(raw);return raw?.data?.friends??raw.friends;}
- async function prepare({id,mainIds,selectedIds,concurrency=3,pinPostcard=false}){
+ async function prepare({id,mainIds,concurrency=3,pinPostcard=false}){
   await io.allow();if(running||(await read())?.state==='running')throw Error('大号补开送礼物正在运行');
   const list=await io.get(id);if(['starting','running','verify'].includes(list.activeRun?.state))throw Error('请先等小号轮换结束并完成复核');
   const count=Number(concurrency);if(!Number.isInteger(count)||count<1||count>20)throw Error('大号并发请填 1–20');
-  if(!Array.isArray(mainIds)||!mainIds.length||!Array.isArray(selectedIds)||!selectedIds.length)throw Error('请选择大号，并勾选需要补互动的小号');
-  const wanted=new Set(selectedIds.map(Number)),mains=list.mains.filter(m=>mainIds.map(Number).includes(m.cid));
+  if(!Array.isArray(mainIds)||!mainIds.length)throw Error('请选择需要补互动的大号');
+  const mains=list.mains.filter(m=>mainIds.map(Number).includes(m.cid));
   if(mains.length!==new Set(mainIds.map(Number)).size||mains.some(m=>m.status!=='ready'))throw Error('所选大号尚未检查或读取失败');
-  const rows=mains.flatMap(m=>m.rows.filter(r=>wanted.has(r.cid)&&r.interaction==='pending'&&r.match==='matched'&&!r.excluded&&!r.absent).map(r=>({mainId:m.cid,mainName:m.playerName||m.label,mainUsername:m.username||'',smallId:r.cid,gameName:r.codename,username:r.username,playerId:r.playerId,state:'pending',open:'未处理',send:'未处理'})));
-  if(!rows.length)throw Error('所选范围没有已匹配的未互动好友');
-  preview={token:crypto.randomUUID(),listId:id,rows,concurrency:count,pinPostcard:pinPostcard===true,at:Date.now()};return structuredClone(preview);
+  const rows=mains.flatMap(m=>m.rows.filter(r=>r.interaction==='pending'&&!r.absent&&typeof r.playerId==='string'&&r.playerId.length>0).map(r=>({mainId:m.cid,mainName:m.playerName||m.label,mainUsername:m.username||'',smallId:r.cid??null,gameName:r.codename,username:r.match==='matched'?r.username||'':'',match:r.match||'unmatched',playerId:r.playerId,state:'pending',open:'未处理',send:'未处理'})));
+  if(!rows.length)throw Error('所选大号没有已确认的未互动好友，请重新检查互动状态');
+  preview={token:crypto.randomUUID(),listId:id,scope:'all-pending-friends',rows,concurrency:count,pinPostcard:pinPostcard===true,at:Date.now()};return structuredClone(preview);
  }
  async function start({token}){if(starting)throw Error('大号补礼物正在启动');starting=true;const ticket=++generation;try{await io.allow();if(ticket!==generation)throw Error('启动已取消');if(running||(await read())?.state==='running')throw Error('大号补开送礼物正在运行');if(!preview||preview.token!==token||Date.now()-preview.at>120000)throw Error('预览过期，请重新预览');
   const list=await io.get(preview.listId);if(['starting','running','verify'].includes(list.activeRun?.state))throw Error('小号轮换尚未结束');

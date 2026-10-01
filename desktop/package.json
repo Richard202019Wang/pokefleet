@@ -1,9 +1,9 @@
 {
   "name": "pokefleet-desktop",
   "productName": "PokeFleet Desktop",
-  "version": "0.3.76",
+  "version": "0.3.77",
   "private": true,
-  "description": "PokeFleet desktop: exact location card search, daily gift exclusions and workspace state; core v1.13.74",
+  "description": "PokeFleet desktop: main gift follow-up for all non-interacted friends; core v1.13.75",
   "author": "Richard",
   "license": "UNLICENSED",
   "main": "src/main.cjs",

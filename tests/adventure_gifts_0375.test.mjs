@@ -26,7 +26,27 @@ function gifts(){const s=storage(),calls=[],sessions=new Map(),rows=[1,2].map(ma
 }
 const options={id:'list',mainIds:[1,2],selectedIds:[3],concurrency:2,pinPostcard:false};
 test('targeted mains open then also send even if opening already produced interaction; verify, cleanup and release lock',async()=>{const h=gifts(),p=await h.service.prepare(options);await h.service.start({token:p.token});await h.service.tick();const job=await h.service.read();assert.equal(job.state,'done');assert.ok(job.rows.every(r=>r.state==='done'));assert.equal(h.calls.filter(c=>c.open).length,2);assert.equal(h.calls.filter(c=>c.send).length,2);assert.ok(h.calls.filter(c=>c.send||c.open).every(c=>c.body.player_id==='p3'&&typeof c.body.giftbox_id==='string'));assert.equal(h.sessions.size,0);assert.equal(h.owner,null);});
-test('already-interacted friend, empty selection, and main with existing task cannot write',async()=>{const h=gifts();h.interacted.add(1);h.api.listTasks=async()=>[{credential_id:2,status:'running'}];await assert.rejects(h.service.prepare({...options,selectedIds:[]}));const p=await h.service.prepare(options);await h.service.start({token:p.token});await h.service.tick();assert.equal(h.calls.filter(c=>c.open||c.send).length,0);});
+test('already-interacted friend, empty main selection, and main with existing task cannot write',async()=>{const h=gifts();h.interacted.add(1);h.api.listTasks=async()=>[{credential_id:2,status:'running'}];await assert.rejects(h.service.prepare({...options,mainIds:[]}));const p=await h.service.prepare(options);await h.service.start({token:p.token});await h.service.tick();assert.equal(h.calls.filter(c=>c.open||c.send).length,0);});
 test('gift write timeout is not retried by a later run; persistent journal preserves uint64 strings',async()=>{const h=gifts();h.api.openGift=async(cid,b)=>{h.calls.push({open:cid});throw Error('timeout');};h.api.sendGift=async()=>({result:'SUCCESS'});for(let i=0;i<2;i++){const p=await h.service.prepare({...options,mainIds:[1]});await h.service.start({token:p.token});await h.service.tick();}assert.equal(h.calls.filter(c=>c.open).length,1);assert.ok(Object.values(h.s.db[GIFT_JOURNAL]).some(r=>r.state==='unknown'&&r.giftId==='13169185104967803248'));});
 test('pause in flight finishes pending open but sends no more gifts and cleans owned sessions',async()=>{const h=gifts();let entered,go;const ready=new Promise(r=>entered=r);h.api.openGift=async()=>{entered();return new Promise(r=>go=r);};const p=await h.service.prepare({...options,mainIds:[1]});await h.service.start({token:p.token});const run=h.service.tick();await ready;await h.service.stop();go({result:'SUCCESS'});await run;assert.equal(h.calls.filter(c=>c.send).length,0);assert.equal(h.sessions.size,0);assert.equal((await h.service.read()).state,'paused');});
 test('borrowed/protected online main stays online; unknown inventory gift IDs are never fabricated',async()=>{const h=gifts();h.sessions.set(1,{credential_id:1,status:'online'});h.io.protectedIds=async()=>[1];const p=await h.service.prepare({...options,mainIds:[1]});await h.service.start({token:p.token});await h.service.tick();assert.equal(h.sessions.size,1);assert.deepEqual(outgoingGifts({items:[{id:1,count:10}],gifts:[{giftbox_id:18446744073709551614}]}),[]);});
+test('all pending friends includes unmatched, ambiguous and protected friend identities; ignores old small selection',async()=>{
+ const h=gifts(),l=await h.io.get();l.mains[0].rows.push(
+ {cid:null,playerId:'outside',codename:'Outside',match:'unmatched',interaction:'pending'},
+ {cid:null,playerId:'ambiguous',codename:'DuplicateName',match:'ambiguous',interaction:'pending'},
+ {cid:2,playerId:'protected',codename:'OtherMain',match:'matched',excluded:true,interaction:'pending'},
+ {cid:7,playerId:'excluded-small',codename:'Excluded',match:'matched',smallOpenExcluded:true,interaction:'pending'},
+ {playerId:'done',codename:'AlreadyDone',interaction:'done'},
+ {playerId:'unknown',codename:'Unknown',interaction:'unknown'},
+ {playerId:'absent',codename:'Absent',interaction:'pending',absent:true});
+ const p=await h.service.prepare({...options,mainIds:[1],selectedIds:[]});
+ assert.equal(p.scope,'all-pending-friends');assert.deepEqual(p.rows.map(r=>r.playerId),['p3','outside','ambiguous','protected','excluded-small']);assert.ok(p.rows.every(r=>r.mainId===1));
+ assert.equal(p.rows.find(r=>r.playerId==='outside').smallId,null);
+});
+test('unmatched external friend is opened and sent using player ID without any small-account login',async()=>{
+ const h=gifts(),l=await h.io.get();l.mains[0].rows=[{cid:null,playerId:'external:friend',codename:'OutsideLPM',match:'unmatched',interaction:'pending'}];
+ let done=false;h.api.getFriends=async()=>({friends:[{player_id:'external:friend',codename:'OutsideLPM',interacted_today:done,has_gift_to_me:!done,gifts_to_me:[{giftbox_id:'18446744073709551000'}],can_send_gift:true}]});
+ h.api.openGift=async(cid,body)=>{h.calls.push({open:cid,body});done=true;return {result:'SUCCESS'};};
+ const p=await h.service.prepare({...options,mainIds:[1],selectedIds:[]});await h.service.start({token:p.token});await h.service.tick();
+ assert.deepEqual(h.calls.filter(c=>c.activate).map(c=>c.activate),[1]);assert.equal(h.calls.filter(c=>c.open).length,1);assert.equal(h.calls.filter(c=>c.send).length,1);assert.ok(h.calls.filter(c=>c.open||c.send).every(c=>c.body.player_id==='external:friend'));assert.equal((await h.service.read()).rows[0].state,'done');assert.equal(h.sessions.size,0);
+});

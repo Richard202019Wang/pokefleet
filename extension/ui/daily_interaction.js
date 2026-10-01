@@ -70,12 +70,12 @@ export function openDailyDialog({groupId='default',onSelect=null}={}){
   const start=button('确认开始轮换',async()=>{try{await call('dailyStart',{token:preview.token});d.close();await refresh();say('互动轮换已启动，可在运行中心查看或停止。');}catch(e){message.textContent=e.message;}}),back=button('返回',()=>d.close());body.append(start,back,message);d.append(body);document.body.append(d);d.onclose=()=>d.remove();d.showModal();
  },{primary:true}));host.append(runActions);
  const giftPanel=node('details'),giftMains=node('div'),giftConcurrency=input(3,'number'),giftPin=input('','checkbox'),giftState=node('p'),giftRows=node('div');giftPanel.id='daily-main-gifts';giftConcurrency.min=1;giftConcurrency.max=20;
- giftPanel.append(node('summary','大号补开／送礼物'),node('p','先运行小号并复核，再勾选上方仍未互动的小号。这里仅处理所选大号与这些小号的好友关系：有礼物就开，能送就送，最后重新检查互动。不同大号并发，同一大号逐个处理。','muted'),giftMains,field('大号并发数量（1–20）',giftConcurrency),field('开礼物时收藏明信片',giftPin));
+ giftPanel.append(node('summary','大号补开／送礼物'),node('p','处理所选大号的全部未互动好友：有礼物就开，能送就送，最后重新检查互动。无需勾选上方小号；好友是否在 LPM、是否匹配账号、是否在小号开礼物排除名单中，均不影响。不同大号并发，同一大号逐个处理。','muted'),giftMains,field('大号并发数量（1–20）',giftConcurrency),field('开礼物时收藏明信片',giftPin));
  let giftMainSelection=new Set(),giftListId='',giftPage=1;const giftPager=createPagination({label:'大号补礼物结果分页',onPage:p=>{giftPage=p;renderGifts();}});
  const giftActions=node('div',null,'roster-actions');giftActions.append(button('预览大号补开送礼物',async()=>{
-  if(!id||!picked.size)throw Error('请先勾选仍未互动的小号');const p=await call('dailyGiftPreview',{id,mainIds:[...giftMainSelection],selectedIds:[...picked],concurrency:Number(giftConcurrency.value),pinPostcard:giftPin.checked});
-  const d=node('dialog',null,'roster-dialog'),body=node('div',null,'roster-center'),msg=node('p');body.append(node('h2','确认大号补开送礼物'),node('p',`所选大号 ${new Set(p.rows.map(r=>r.mainId)).size} 个 · 好友关系 ${p.rows.length} 条 · 大号并发 ${p.concurrency}`),node('p','运行时重新核对，已互动好友跳过；仅针对下列小号，开礼物后能送也会送。'));
-  for(const r of p.rows.slice(0,100))body.append(node('p',`${r.mainName}（${r.mainUsername}） → ${r.gameName}（${r.username}）`));
+  if(!id||!giftMainSelection.size)throw Error('请先检查互动并选择补礼物的大号');const p=await call('dailyGiftPreview',{id,mainIds:[...giftMainSelection],concurrency:Number(giftConcurrency.value),pinPostcard:giftPin.checked});
+  const d=node('dialog',null,'roster-dialog'),body=node('div',null,'roster-center'),msg=node('p');body.append(node('h2','确认大号补开送礼物'),node('p',`所选大号 ${new Set(p.rows.map(r=>r.mainId)).size} 个 · 好友关系 ${p.rows.length} 条 · 大号并发 ${p.concurrency}`),node('p','范围为所选大号的全部未互动好友，不受上方小号勾选、搜索筛选和小号排除名单限制。运行时重新核对，已互动好友跳过；开礼物后能送也会送。'));
+  for(const r of p.rows.slice(0,100))body.append(node('p',`${r.mainName}（${r.mainUsername}） → ${r.gameName}${r.username?'（'+r.username+'）':'（无 LPM 登录账号）'}`));
   if(p.rows.length>100)body.append(node('p',`另有 ${p.rows.length-100} 条所选好友关系，执行后可分页查看。`));
   body.append(button('确认开始大号补礼物',async()=>{try{await call('dailyGiftStart',{token:p.token});d.close();say('大号补开送礼物已启动，可关闭此页面；结果在下方保留。');await refresh();}catch(e){msg.textContent=e.message;}}),button('返回',()=>d.close()),msg);d.append(body);document.body.append(d);d.onclose=()=>d.remove();d.showModal();
  },{primary:true}),button('停止大号补礼物',async()=>{await call('dailyStop');await refresh();say('已停止后续礼物操作，正在清理临时会话。');},{independent:true}));giftPanel.append(giftActions,giftState,giftRows,giftPager);host.append(giftPanel);
@@ -85,7 +85,7 @@ export function openDailyDialog({groupId='default',onSelect=null}={}){
   giftRows.replaceChildren();giftPager.hidden=true;if(!giftJob||giftJob.listId!==id){giftState.textContent='还没有本名单的大号补礼物记录。';return;}
   giftState.textContent=giftJob.message+(giftJob.cleanupError?' · 临时会话待清理：'+giftJob.cleanupError:'');
   giftPager.hidden=false;const pages=Math.max(1,Math.ceil(giftJob.rows.length/20));giftPage=Math.min(giftPage,pages);giftPager.update({page:giftPage,pages,total:giftJob.rows.length});
-  for(const r of giftJob.rows.slice((giftPage-1)*20,giftPage*20)){const row=node('article',null,'roster-card');row.append(node('strong',r.mainName+' → '+r.gameName+'（'+r.username+'）'),node('p','开礼物：'+r.open+' · 送礼物：'+r.send),node('p',r.message||'等待处理'));giftRows.append(row);}
+  for(const r of giftJob.rows.slice((giftPage-1)*20,giftPage*20)){const row=node('article',null,'roster-card');row.append(node('strong',r.mainName+' → '+r.gameName+(r.username?'（'+r.username+'）':'（无 LPM 登录账号）')),node('p','开礼物：'+r.open+' · 送礼物：'+r.send),node('p',r.message||'等待处理'));giftRows.append(row);}
  }
 
  function render(){renderGifts();queueMicrotask(saveDraft);for(const g of results.querySelectorAll('[data-main]'))open.set(g.dataset.main,g.open);results.replaceChildren();if(!current){summary.textContent='检查后会按大号显示未互动账号。';pickInfo.textContent='';return;}

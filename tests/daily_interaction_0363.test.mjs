@@ -30,7 +30,7 @@ test('small-open exclusions persist across lists, leave pending rows visible, an
  await x.s.setSmallExclusions({accountIds:[3]});
  for(const l of await x.create().lists()){assert.equal(l.mains[0].rows[0].interaction,'pending');assert.equal(l.mains[0].rows[0].smallOpenExcluded,true);assert.deepEqual(dailyPending(l),[4]);}
  const p=await x.s.preview({id:a.id,selectedIds:[3,4],options});assert.equal(p.count,1);assert.equal(p.accounts[0].username,'small-2');
- const g=await x.s.gifts.prepare({id:b.id,mainIds:[2],selectedIds:[3],concurrency:1});assert.equal(g.rows.length,1);assert.equal(g.rows[0].smallId,3);
+ const g=await x.s.gifts.prepare({id:b.id,mainIds:[2],selectedIds:[3],concurrency:1});assert.equal(g.rows.length,2);assert.equal(g.rows[0].smallId,3);
  await x.s.start({token:p.token});assert.deepEqual(x.fleet.cfg.poolIds,[4]);await assert.rejects(x.s.setSmallExclusions({accountIds:[]}),/结束每日互动/);
 });
 test('exclusion edits invalidate old previews, empty exclusions restore eligibility, malformed IDs fail closed',async()=>{

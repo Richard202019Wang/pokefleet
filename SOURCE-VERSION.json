@@ -1,35 +1,18 @@
 {
-  "desktop": "0.3.76",
-  "core": "1.13.74",
-  "baseline": "Desktop 0.3.75 / a88d8463770584c0cc26254d8ef147e3f1800acb",
+  "desktop": "0.3.77",
+  "core": "1.13.75",
+  "baseline": "Desktop 0.3.76 / b6f2848fb812c4ee1d69dba31601426cc05d33d5",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
     "macOS Apple Silicon DMG"
   ],
   "tests": {
-    "core_regression_files": 84,
-    "roster_tests": 19,
-    "electron_ui": "0.3.76: exclusion picker, small preview skips excluded accounts, two mains open and send excluded friends; exact card 332; paging, draft query and view survive activation, reload and navigation",
-    "native_installation": "not performed",
-    "real_account_operations": "not performed",
-    "daily_interaction_tests": 16,
-    "desktop_lifecycle_tests": 9,
-    "region_relay_tests": 19,
-    "region_relay_engine_assertions": 36,
+    "daily_and_gift_tests": 30,
     "desktop_node_tests": 31,
-    "preset_bulk_tests": 15,
-    "daily_identity_tests": 6,
-    "power_lucky_tests": 12,
-    "daily_name_reader_tests": 12,
-    "plain_export_and_rename_tests": 43,
-    "daily_name_batch_tests": 7,
-    "relay_simple_tests": 11,
-    "rename_relay_focused_tests": 73,
-    "rename_recovery_focused_tests": 71,
-    "emergency_and_disconnect_tests": 23,
-    "adventure_gift_tests": 12,
-    "location_card_tests": 1
+    "electron_ui": "0.3.77: zero small selections, unmatched external friend, small-open exclusion and no visible search results; 2 mains x 3 friends open/send/verify with no owned session leak",
+    "native_installation": "not performed",
+    "real_account_operations": "not performed"
   },
   "signing": {
     "mac": "Ad-hoc; not Apple notarized",
@@ -51,13 +34,13 @@
   },
   "packaging": {
     "source_core_files_verified": 260,
-    "asar_sha256": "aaae87607532e6f0f1ab9ad150ce63be9abbe8a980ec1f5472c4af28ed5ced93",
-    "asar_header_sha256": "c393b384508b7aee21fb89c348ef728334983787cad96eb1111720a1162c4bee",
+    "asar_sha256": "03e4c44d3ab0e1dbe36905fd7f525714c82604a1abd99506d665939532d34358",
+    "asar_header_sha256": "c41d73033bf7735c92b59b05b66e0fe6572ea651d82968aa4321f4f5f388306c",
     "windows_runtime_files_verified": 72,
     "mac_application_files_and_symlinks_verified": 279,
     "mac_partition_crcs_verified": true,
-    "windows_installer_sha256": "6f65f742c5a631b41aeaa731364a2343011eae8b9942ffa4f81089d712b4f1e6",
-    "mac_dmg_sha256": "d0adc5ea7148f3a17307e7c3b8ea7660884643bb95592da475f04fe47f09bb24",
-    "source_archive_files": 599
+    "windows_installer_sha256": "61451c5795ea9c4c99186c39e22f532e6d4bb59695acffcac618f5a31ae72574",
+    "mac_dmg_sha256": "7e2ff6026dfdd648d516d829b2ae2d5d1c7a68d9d32b20b959773ce1587e7f72",
+    "source_archive_files": 601
   }
 }

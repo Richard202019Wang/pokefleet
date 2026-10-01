@@ -12,7 +12,7 @@ module.exports.fetch=async(input,options={})=>{
  if(process.env.POKEFLEET_FEATURES_0375==='1'){
   const a=accounts.get(identity),cid=Number(new Headers(options.headers).get('X-Credential-ID'));a.featureLog??=[];a.interactions??=new Set();a.effects??={};a.autoEffects??={};
   if(p==='/api/qa/features')return json({log:a.featureLog,auto:a.autoEffects});
-  if(p==='/api/game/friends')return json({friends:[3,4].map(id=>({player_id:'gift-'+id,codename:'QA '+id,interacted_today:a.interactions.has(cid+':'+id),has_gift_to_me:!a.interactions.has(cid+':'+id),gifts_to_me:[{giftbox_id:'1316918510496780324'+id}],can_send_gift:true}))});
+  if(p==='/api/game/friends')return json({friends:[3,4].map(id=>({player_id:'gift-'+id,codename:'QA '+id,interacted_today:a.interactions.has(cid+':'+id),has_gift_to_me:!a.interactions.has(cid+':'+id),gifts_to_me:[{giftbox_id:'1316918510496780324'+id}],can_send_gift:true})).concat(process.env.POKEFLEET_FEATURES_0377==='1'?[{player_id:'gift-900',codename:'OutsideLPM',interacted_today:a.interactions.has(cid+':900'),has_gift_to_me:!a.interactions.has(cid+':900'),gifts_to_me:[{giftbox_id:'18446744073709551000'}],can_send_gift:true}]:[])});
   if(p==='/api/game/open_gift'||p==='/api/game/send_gift'){a.featureLog.push({p,cid,body:b});if(p.endsWith('open_gift'))a.interactions.add(cid+':'+Number(b.player_id.split('-')[1]));return json({success:true,data:{result:'SUCCESS'}});}
   if(p==='/api/game/inventory')return json({gifts:[{giftbox_id:'1744674407370955161'+cid}],stardust:1000000});
   if(p==='/api/game/pokemon')return json({pokemon:cid===5?[]:[{id:'673614819720758739'+cid,pokemon_id:483,move2:394}]});
