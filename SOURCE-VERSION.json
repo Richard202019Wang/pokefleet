@@ -1,16 +1,16 @@
 {
-  "desktop": "0.3.77",
-  "core": "1.13.75",
-  "baseline": "Desktop 0.3.76 / b6f2848fb812c4ee1d69dba31601426cc05d33d5",
+  "desktop": "0.3.78",
+  "core": "1.13.76",
+  "baseline": "Desktop 0.3.77 / 050d2218b3709cfcf8a1f0772915d6d77d5b9a44",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
     "macOS Apple Silicon DMG"
   ],
   "tests": {
-    "daily_and_gift_tests": 30,
+    "daily_and_gift_tests": 35,
     "desktop_node_tests": 31,
-    "electron_ui": "0.3.77: zero small selections, unmatched external friend, small-open exclusion and no visible search results; 2 mains x 3 friends open/send/verify with no owned session leak",
+    "electron_ui": "0.3.78: top live monitor and collapsed friend results; 2 mains x 3 friends including unmatched/excluded open/send/verify; clear all finished lists and gift logs while preserving exclusions; no owned session leak",
     "native_installation": "not performed",
     "real_account_operations": "not performed"
   },
@@ -33,14 +33,14 @@
     "manual_correction": true
   },
   "packaging": {
-    "source_core_files_verified": 260,
-    "asar_sha256": "03e4c44d3ab0e1dbe36905fd7f525714c82604a1abd99506d665939532d34358",
-    "asar_header_sha256": "c41d73033bf7735c92b59b05b66e0fe6572ea651d82968aa4321f4f5f388306c",
+    "source_core_files_verified": 261,
+    "asar_sha256": "794a6fd1fb27f261fa620c7f682653fd31ea24434f494b5689af904bc396ba0a",
+    "asar_header_sha256": "ed09456b35303a48a447b9961a60f60936d7ce7562a76b1961fbbd90241c9052",
     "windows_runtime_files_verified": 72,
     "mac_application_files_and_symlinks_verified": 279,
     "mac_partition_crcs_verified": true,
-    "windows_installer_sha256": "61451c5795ea9c4c99186c39e22f532e6d4bb59695acffcac618f5a31ae72574",
-    "mac_dmg_sha256": "7e2ff6026dfdd648d516d829b2ae2d5d1c7a68d9d32b20b959773ce1587e7f72",
-    "source_archive_files": 601
+    "windows_installer_sha256": "513c967fe78c0a66cb88e79207aab551abfc24a07831463994e4eb6461c52b16",
+    "mac_dmg_sha256": "5f53c827749217999fc4ae02ef572679f624d6308c29e11bc5899e963b496190",
+    "source_archive_files": 604
   }
 }

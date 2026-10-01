@@ -39,3 +39,18 @@ test('exclusion edits invalidate old previews, empty exclusions restore eligibil
  await assert.rejects(x.s.setSmallExclusions({accountIds:[999]}),/不在 LPM/);await assert.rejects(x.s.setSmallExclusions({accountIds:['bad']}),/格式/);
  await x.s.setSmallExclusions({accountIds:[]});assert.deepEqual(dailyPending(await x.s.get(a.id)),[3]);
 });
+test('bulk clear removes finished lists and gift results, preserving active fleet, identity cache, exclusions and journal',async()=>{
+ const x=setup(),a=await x.s.scan({mainNames:['main-a']}),b=await x.s.scan({mainNames:['main-b']});await x.s.setSmallExclusions({accountIds:[4]});
+ x.db.pokefleet_daily_game_names_v1={saved:true};x.db.pokefleet_daily_gift_writes_v1={safe:{state:'unknown'}};x.db.pokefleet_daily_gifts_v1={state:'done',listId:b.id,rows:[],logs:[]};
+ const p=await x.s.preview({id:a.id,options});await x.s.start({token:p.token});const r=await x.s.clearFinished();assert.deepEqual(r,{removed:1,retained:1,giftsCleared:true});assert.deepEqual((await x.create().lists()).map(l=>l.id),[a.id]);assert.deepEqual(await x.s.smallExclusions(),[4]);assert.deepEqual(x.db.pokefleet_daily_game_names_v1,{saved:true});assert.equal(x.db.pokefleet_daily_gift_writes_v1.safe.state,'unknown');assert.equal(x.db.pokefleet_daily_gifts_v1,null);
+});
+test('bulk clear keeps scheduled gift list and cannot race an active scan',async()=>{
+ const x=setup(),a=await x.s.scan({mainNames:['main-a']});await x.s.scan({mainNames:['main-b']});const p=await x.s.gifts.prepare({id:a.id,mainIds:[1]});await x.s.gifts.start({token:p.token});assert.deepEqual(await x.s.clearFinished(),{removed:1,retained:1,giftsCleared:false});await x.s.stop();assert.equal((await x.s.clearFinished()).removed,1);
+ let entered,release;const ready=new Promise(r=>entered=r);x.api.getFriends=async()=>{entered();return new Promise(r=>release=r);};const scanning=x.s.scan({mainNames:['main-a']});await ready;await assert.rejects(x.s.clearFinished(),/读取或收尾/);release({friends:[friend('SmallOne')]});await scanning;assert.equal((await x.s.clearFinished()).removed,1);assert.equal((await x.create().lists()).length,0);
+});
+test('clearing other completed lists during main gift read retains live list and does not interrupt gifts',async()=>{
+ const x=setup(),a=await x.s.scan({mainNames:['main-a']});await x.s.scan({mainNames:['main-b']});let entered,release;const ready=new Promise(r=>entered=r),original=x.api.getFriends;let once=true;
+ x.api.getFriends=async id=>{if(once){once=false;entered();await new Promise(r=>release=r);}return original(id);};
+ const p=await x.s.gifts.prepare({id:a.id,mainIds:[1]});await x.s.gifts.start({token:p.token});const run=x.s.tick();await ready;
+ assert.deepEqual(await x.s.clearFinished(),{removed:1,retained:1,giftsCleared:false});assert.equal((await x.s.gifts.status()).inFlight,true);release();await run;assert.equal((await x.s.gifts.status()).state,'done');assert.equal((await x.s.lists()).length,1);assert.equal((await x.s.clearFinished()).removed,1);
+});

@@ -1,0 +1,25 @@
+const node=(tag,text,cls='')=>{const n=document.createElement(tag);n.className=cls;if(text!=null)n.textContent=text;return n;};
+const label={running:'运行中',verifying:'复核收尾中',paused:'已暂停',review:'需要检查',done:'已结束'};
+export function createDailyGiftMonitor({stop}){
+ const host=node('section',null,'daily-gift-monitor roster-card');host.id='daily-gift-monitor';host.hidden=true;
+ const heading=node('h3','大号开送礼物 · 运行状态'),status=node('p'),counts=node('p'),progress=node('progress'),mains=node('div',null,'daily-gift-mains'),actions=node('div',null,'roster-actions'),logs=node('pre',null,'daily-gift-log'),notice=node('p',null,'muted');
+ status.setAttribute('role','status');progress.setAttribute('aria-label','大号补礼物处理进度');logs.setAttribute('aria-label','大号补礼物运行日志');
+ const filter=node('select');filter.setAttribute('aria-label','日志筛选');filter.append(new Option('全部日志','all'),new Option('仅异常日志','errors'));
+ const follow=node('input');follow.type='checkbox';follow.checked=true;const followLabel=node('label','跟随最新日志 ');followLabel.prepend(follow);
+ const copy=node('button','复制日志','btn ghost'),stopButton=node('button','停止大号补礼物','btn ghost');copy.type=stopButton.type='button';
+ let job=null,stamp='';
+ const lines=()=>{const list=(job?.logs||[]).filter(l=>filter.value==='all'||l.level!=='info');return list.map(l=>`${new Date(l.at).toLocaleTimeString()} ${l.level==='error'?'[错误] ':l.level==='warning'?'[注意] ':''}${l.mainName?l.mainName+(l.mainUsername?'（'+l.mainUsername+'）':'')+' → '+(l.friendName||'')+' · ':''}${l.message}`).join('\n');};
+ const renderLogs=()=>{const text=lines();if(text===stamp)return;const top=logs.scrollTop;logs.textContent=text||'暂无此类日志。';stamp=text;logs.scrollTop=follow.checked?logs.scrollHeight:top;};
+ filter.onchange=()=>{stamp='';renderLogs();};follow.onchange=()=>{if(follow.checked)logs.scrollTop=logs.scrollHeight;};
+ copy.onclick=async()=>{try{await navigator.clipboard.writeText(lines());notice.textContent='日志已复制。';}catch(e){notice.textContent='复制失败：'+e.message;}};
+ stopButton.onclick=async()=>{stopButton.disabled=true;try{await stop();}catch(e){notice.textContent=e.message;}finally{stopButton.disabled=false;}};
+ actions.append(filter,followLabel,copy,stopButton);host.append(heading,status,progress,counts,mains,actions,logs,notice);
+ function update(value){job=value;host.hidden=!job;if(!job)return;const rows=job.rows||[],done=rows.filter(r=>!['pending','running'].includes(r.state)).length,confirmed=rows.filter(r=>r.state==='done').length,review=rows.filter(r=>['review','pending-result'].includes(r.state)).length;
+  const active=job.inFlight||['running','verifying'].includes(job.state)||job.cleanupPending;
+  status.textContent=(job.state==='paused'&&active?'正在停止／清理':label[job.state]||job.state)+' · '+(job.message||'')+(job.cleanupError?' · 清理异常：'+job.cleanupError:'');
+  progress.max=Math.max(1,rows.length);progress.value=done;counts.textContent=`已处理 ${done}/${rows.length} · 确认互动 ${confirmed} · 待检查／仍未互动 ${review} · 开礼成功 ${rows.filter(r=>r.open==='请求成功').length} · 送礼成功 ${rows.filter(r=>r.send==='请求成功').length}`;
+  stopButton.hidden=!active;mains.replaceChildren();for(const id of new Set(rows.map(r=>r.mainId))){const own=rows.filter(r=>r.mainId===id),r=own[0],p=job.mainProgress?.[id];mains.append(node('p',`${r.mainName}${r.mainUsername?'（'+r.mainUsername+'）':''} · ${own.filter(r=>!['pending','running'].includes(r.state)).length}/${own.length} · ${p?.message||'等待处理'}${p?.friendName&& !['finished','cleanup'].includes(p.stage)?' → '+p.friendName:''}`));}
+  notice.textContent=`开始：${new Date(job.startedAt).toLocaleString()} · 更新：${new Date(job.updatedAt||job.startedAt).toLocaleTimeString()} · 保留最近 1000 条日志${job.logsDropped?'，更早 '+job.logsDropped+' 条已省略':''}`;renderLogs();
+ }
+ return {host,update};
+}

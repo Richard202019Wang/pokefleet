@@ -50,3 +50,14 @@ test('unmatched external friend is opened and sent using player ID without any s
  const p=await h.service.prepare({...options,mainIds:[1],selectedIds:[]});await h.service.start({token:p.token});await h.service.tick();
  assert.deepEqual(h.calls.filter(c=>c.activate).map(c=>c.activate),[1]);assert.equal(h.calls.filter(c=>c.open).length,1);assert.equal(h.calls.filter(c=>c.send).length,1);assert.ok(h.calls.filter(c=>c.open||c.send).every(c=>c.body.player_id==='external:friend'));assert.equal((await h.service.read()).rows[0].state,'done');assert.equal(h.sessions.size,0);
 });
+test('live progress survives reads; paused in-flight gift cannot be cleared; completed clear preserves write journal',async()=>{
+ const h=gifts();let entered,release;const ready=new Promise(r=>entered=r);h.api.openGift=async()=>{entered();return new Promise(r=>release=r);};
+ const p=await h.service.prepare({...options,mainIds:[1]});await h.service.start({token:p.token});const run=h.service.tick();await ready;
+ let j=await h.service.status();assert.equal(j.inFlight,true);assert.equal(j.mainProgress[1].stage,'open');assert.equal(j.logs.at(-1).friendName,'Small3');assert.ok(j.logs.some(l=>l.stage==='login'));
+ await h.service.stop();assert.equal(await h.service.clearRecord(),false);assert.equal((await h.service.status()).inFlight,true);release({result:'SUCCESS'});await run;
+ j=await h.service.status();assert.equal(j.inFlight,false);assert.equal(j.cleanupPending,false);assert.ok(j.logs.some(l=>l.stage==='stopping'));assert.ok(j.finishedAt>=j.startedAt);
+ const journal=structuredClone(h.s.db[GIFT_JOURNAL]);assert.equal(await h.service.clearRecord(),true);assert.equal(await h.service.read(),null);assert.deepEqual(h.s.db[GIFT_JOURNAL],journal);assert.equal(await h.service.clearRecord(),false);
+});
+test('gift errors appear in persisted log and legacy records remain readable',async()=>{
+ const h=gifts();h.api.openGift=async()=>{throw Error('request timeout');};const p=await h.service.prepare({...options,mainIds:[1]});await h.service.start({token:p.token});await h.service.tick();const j=await h.service.status();assert.ok(j.logs.some(l=>l.level==='warning'&&l.message.includes('request timeout')));assert.equal(createDailyGifts(h.io).inFlight(),false);assert.deepEqual((await createDailyGifts(h.io).status()).logs,j.logs);
+});

@@ -1,3 +1,4 @@
+import {createDailyGiftMonitor} from './daily_gift_monitor.js';
 import {createRotationAccountPicker} from './rotation_account_picker.js';
 import {dailyFriendVisible,dailyPlainNames} from '../lib/daily_export.js';
 import {dailyMatchDiagnosis} from '../lib/daily_identity.js';
@@ -24,6 +25,12 @@ export function openDailyDialog({groupId='default',onSelect=null}={}){
  const renderChoices=()=>{choices.replaceChildren();if(!search.value.trim()){choices.append(node('p','输入账号或 LPM 名称筛选。','muted'));return;}for(const a of accounts.filter(a=>`${a.label} ${a.auth_username} ${a.playerName||''}`.toLowerCase().includes(search.value.toLowerCase())).slice(0,30))choices.append(button(named(a.id),()=>{mains.value=[...new Set([...mains.value.split('\n').filter(Boolean),a.auth_username||a.label])].join('\n');mains.dispatchEvent(new Event('input'));say('已添加大号。');}));};search.oninput=renderChoices;
  host.append(node('h2','每日互动'),node('p','选择大号，查看每日互动或亮晶晶好友；未互动小号可选择已有预设并发轮换。','muted'),status,field('已保存的每日互动名单',saved),field('名单名称',title),field('要检查的大号（账号 / LPM 名称）',mains),searchBox);
  const actions=node('div',null,'roster-actions');actions.append(button('检查并保存名单',async()=>{const names=mains.value.split(/[\n,，、;；]+/).map(x=>x.trim()).filter(Boolean);say('正在读取大号好友状态；离线且非保留的大号会临时上线，完成后下线。');const result=await call('dailyScan',id?{id}:{mainNames:names,name:title.value});id=result.id;await refresh(true);say(result.message);},{primary:true}),button('停止读取／清理读取会话',async()=>{await call('dailyStop');say('已请求停止读取；已有小号轮换请在运行中心停止。');},{independent:true}),button('刷新账号对应关系',async()=>{if(!id)throw Error('请先选择已保存名单');say('正在重新匹配游戏名字与 LPM 账号…');const result=await call('dailyRematch',{id});accounts=(await call('dailyAccounts')).credentials;await refresh(true);say(result.message);}),button('刷新已保存结果',()=>refresh()),button('删除此名单',async()=>{if(!id)throw Error('请选择名单');await call('dailyRemove',{id});id='';current=null;await refresh();say('名单已删除。');}));host.append(actions);
+ const clearAll=button('清空全部已结束记录',async()=>{
+  const d=node('dialog',null,'roster-dialog'),body=node('div',null,'roster-center'),message=node('p');
+  body.append(node('h2','清空每日互动记录'),node('p',`当前保存 ${all.length} 份名单。清空所有已结束名单及已结束的大号开送礼物结果和日志。正在运行、待复核或暂停待续读的名单会保留。`),node('p','账号对应关系、排除名单和预设继续保留。清空后无法恢复这些结果。'));
+  body.append(button('确认清空已结束记录',async()=>{try{const r=await call('dailyClearFinished');await refresh();if(!current){id='';saved.value='';mains.value='';picked.clear();render();}d.close();say(`已清空 ${r.removed} 份名单${r.giftsCleared?'及大号礼物记录':''}；保留 ${r.retained} 份未结束名单。`);}catch(e){message.textContent=e.message;}}),button('取消',()=>d.close()),message);d.append(body);document.body.append(d);d.onclose=()=>d.remove();d.showModal();
+ });actions.append(clearAll);
+ const giftMonitor=createDailyGiftMonitor({stop:async()=>{await call('dailyStop');await refresh();}});status.after(giftMonitor.host);
  const exclusionsPanel=node('details'),exclusionsInfo=node('p');exclusionsPanel.id='daily-small-exclusions';
  const exclusionsPicker=createRotationAccountPicker({title:'选择不自动上线开礼物的账号',load:async()=>({credentials:accounts,protectedIds:[],saved:{}})});
  exclusionsPicker.set({mode:'selected',selectedIds:[]});let exclusionsReady=false;
@@ -77,14 +84,14 @@ export function openDailyDialog({groupId='default',onSelect=null}={}){
   const d=node('dialog',null,'roster-dialog'),body=node('div',null,'roster-center'),msg=node('p');body.append(node('h2','确认大号补开送礼物'),node('p',`所选大号 ${new Set(p.rows.map(r=>r.mainId)).size} 个 · 好友关系 ${p.rows.length} 条 · 大号并发 ${p.concurrency}`),node('p','范围为所选大号的全部未互动好友，不受上方小号勾选、搜索筛选和小号排除名单限制。运行时重新核对，已互动好友跳过；开礼物后能送也会送。'));
   for(const r of p.rows.slice(0,100))body.append(node('p',`${r.mainName}（${r.mainUsername}） → ${r.gameName}${r.username?'（'+r.username+'）':'（无 LPM 登录账号）'}`));
   if(p.rows.length>100)body.append(node('p',`另有 ${p.rows.length-100} 条所选好友关系，执行后可分页查看。`));
-  body.append(button('确认开始大号补礼物',async()=>{try{await call('dailyGiftStart',{token:p.token});d.close();say('大号补开送礼物已启动，可关闭此页面；结果在下方保留。');await refresh();}catch(e){msg.textContent=e.message;}}),button('返回',()=>d.close()),msg);d.append(body);document.body.append(d);d.onclose=()=>d.remove();d.showModal();
- },{primary:true}),button('停止大号补礼物',async()=>{await call('dailyStop');await refresh();say('已停止后续礼物操作，正在清理临时会话。');},{independent:true}));giftPanel.append(giftActions,giftState,giftRows,giftPager);host.append(giftPanel);
- function renderGifts(){
+  body.append(button('确认开始大号补礼物',async()=>{try{await call('dailyGiftStart',{token:p.token});d.close();say('大号补开送礼物已启动，可关闭此页面；进度和日志显示在顶部运行区。');await refresh();giftMonitor.host.scrollIntoView({block:'start'});}catch(e){msg.textContent=e.message;}}),button('返回',()=>d.close()),msg);d.append(body);document.body.append(d);d.onclose=()=>d.remove();d.showModal();
+ },{primary:true}),button('停止大号补礼物',async()=>{await call('dailyStop');await refresh();say('已停止后续礼物操作，正在清理临时会话。');},{independent:true}));giftPanel.append(giftActions);actions.after(giftPanel);const giftDetails=node('details');giftDetails.id='daily-gift-results';giftDetails.append(node('summary','展开逐个好友结果'),giftState,giftRows,giftPager);giftMonitor.host.append(giftDetails);giftDetails.ontoggle=()=>renderGifts();
+ function renderGifts(){giftMonitor.update(giftJob);
   if(giftListId!==id){giftListId=id;giftMainSelection=new Set(current?.mains.map(m=>m.cid)||[]);}
   giftMains.replaceChildren();for(const m of current?.mains||[]){const cb=input('','checkbox');cb.checked=giftMainSelection.has(m.cid);cb.onchange=()=>{cb.checked?giftMainSelection.add(m.cid):giftMainSelection.delete(m.cid);saveDraft();};giftMains.append(field('补礼物大号：'+(m.playerName||m.label)+(m.username?'（'+m.username+'）':''),cb));}
-  giftRows.replaceChildren();giftPager.hidden=true;if(!giftJob||giftJob.listId!==id){giftState.textContent='还没有本名单的大号补礼物记录。';return;}
+  giftRows.replaceChildren();giftPager.hidden=true;if(!giftJob){giftState.textContent='还没有大号补礼物记录。';return;}
   giftState.textContent=giftJob.message+(giftJob.cleanupError?' · 临时会话待清理：'+giftJob.cleanupError:'');
-  giftPager.hidden=false;const pages=Math.max(1,Math.ceil(giftJob.rows.length/20));giftPage=Math.min(giftPage,pages);giftPager.update({page:giftPage,pages,total:giftJob.rows.length});
+  if(!giftDetails.open)return;giftPager.hidden=false;const pages=Math.max(1,Math.ceil(giftJob.rows.length/20));giftPage=Math.min(giftPage,pages);giftPager.update({page:giftPage,pages,total:giftJob.rows.length});
   for(const r of giftJob.rows.slice((giftPage-1)*20,giftPage*20)){const row=node('article',null,'roster-card');row.append(node('strong',r.mainName+' → '+r.gameName+(r.username?'（'+r.username+'）':'（无 LPM 登录账号）')),node('p','开礼物：'+r.open+' · 送礼物：'+r.send),node('p',r.message||'等待处理'));giftRows.append(row);}
  }
 
