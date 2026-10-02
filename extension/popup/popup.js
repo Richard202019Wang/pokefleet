@@ -2882,7 +2882,9 @@ function collectAnchorCfg() {
     anchorPresetIds: {}, anchorBundleConfigs: {},
   };
   if (!$('fleet-anchor-own').checked) return empty;
-  const anchorPlans = Object.keys(ANCHOR_SLOTS).map(collectAnchorPlan).filter(Boolean);
+  // Do not pass map's index as collectAnchorPlan's localOnly argument:
+  // index 1 silently discarded the secondary account's selected preset.
+  const anchorPlans = Object.keys(ANCHOR_SLOTS).map(slot => collectAnchorPlan(slot)).filter(Boolean);
   if (!anchorPlans.length) throw new Error('已开启「大号独立任务方案」，但还没有选择主大号或副大号');
   if (new Set(anchorPlans.map((p) => p.credentialId)).size !== anchorPlans.length) {
     throw new Error('主大号和副大号不能选择同一个账号');

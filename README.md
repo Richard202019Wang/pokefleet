@@ -1,4 +1,6 @@
-# PokeFleet Desktop 0.3.78
+# PokeFleet Desktop 0.3.79
+
+修复副大号忽略所选预设及旧方案预约沿用旧配置；选择配置后自动生效，派发时显示抓捕规则摘要。详见 [更新说明](RELEASE-NOTES-0.3.79.md)。
 
 每日互动顶部新增大号开送礼物运行进度与日志，逐好友结果折叠；支持一键清空已结束记录。详情见 [更新说明](RELEASE-NOTES-0.3.78.md)。
 
@@ -23,7 +25,7 @@
 
 A local desktop application for LPM account rotation and Pokémon inventory management, with this release packaged for macOS Apple Silicon and Windows x64. Built with Electron, with a shared business core in `extension/`.
 
-**Current source version: Desktop 0.3.74 / Core 1.13.72.** See [0.3.57 release notes](RELEASE-NOTES-0.3.57.md) for interleaved account digits and recognizable randomized letter fragments; existing selectable cross-account concurrency is retained. Prior disconnect, reservation and search improvements are retained.
+**Current source version: Desktop 0.3.79 / Core 1.13.77.** See [0.3.57 release notes](RELEASE-NOTES-0.3.57.md) for interleaved account digits and recognizable randomized letter fragments; existing selectable cross-account concurrency is retained. Prior disconnect, reservation and search improvements are retained.
 
 ## Features
 

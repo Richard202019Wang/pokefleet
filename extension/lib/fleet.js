@@ -11,6 +11,7 @@ import { checkpointInfo, resumeStoppedSnapshot } from './fleet_checkpoint.js';
 import { raidCountPolicy } from './raid_count.js';
 import { recoveryLimits, inspectRecovery } from './session_recovery.js';
 import { resolveRolePresets } from './role_presets.js';
+import { catchConfigSummary } from './catch_config_summary.js';
 import { readCleanupCapacity, cleanupTask } from './capacity_cleanup.js';
 /**
  * 编队轮换引擎（SPEC §3）：connect → tether → dispatch → soak → teardown → gap 阶段机。
@@ -799,6 +800,7 @@ function normalizeCfg(raw) {
       presetIds: normalizeTaskMap(rawPlan?.presetIds),
       bundleConfigs: normalizeTaskMap(rawPlan?.bundleConfigs),
       rolePresetRef: String(rawPlan?.rolePresetRef ?? ''),
+      name: String(rawPlan?.name ?? ''),
     };
   }).filter((plan) => {
     if (!Number.isFinite(plan.credentialId) || !cfg.anchorIds.includes(plan.credentialId)
@@ -3848,6 +3850,11 @@ async function phaseDispatch(fleet) {
       );
 
       let taskConfig = configOf.get(key) ?? null;
+      if (taskType === 'raider' || taskType === 'max_battler') {
+        const sourceName = anchorPlan?.rolePresetRef ? anchorPlan.name
+          : isSolo(credId) && cfg.soloRolePresetRef ? cfg.soloPresetName : '';
+        await deps.log('info', `本次派发抓捕配置 · ${formatAccount(fleet, credId)}${anchorRole ? `（${anchorRole}）` : isSolo(credId) ? '（独立小号）' : '（小号）'}${sourceName ? ` · 预设「${sourceName}」` : ''}：${catchConfigSummary(taskConfig)}`);
+      }
       let stampPick = null;
       if (taskType === 'stamp_rally' && cfg.stampAuto && !independentStampKeys.has(key)) {
         const picked = await resolveStampConfig(credId, cfg);

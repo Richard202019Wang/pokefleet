@@ -9,6 +9,8 @@
  *   两者都做，成本也就多 40 行。
  */
 
+import { repairSchemeRoleReferences } from './role_plan_repair.js';
+
 const SCHEME_KEY = 'pokefleet_schemes_v1';
 const SCHEDULE_KEY = 'pokefleet_schedules_v1';
 export const SCHEDULE_ALARM = 'pokefleet_schedule';
@@ -28,7 +30,7 @@ const MAX_SCHEMES = 50;
 
 async function readSchemes() {
   const got = await chrome.storage.local.get(SCHEME_KEY);
-  return Array.isArray(got[SCHEME_KEY]) ? got[SCHEME_KEY] : [];
+  return Array.isArray(got[SCHEME_KEY]) ? got[SCHEME_KEY].map(repairSchemeRoleReferences) : [];
 }
 
 async function writeSchemes(list) {

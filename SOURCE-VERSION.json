@@ -1,16 +1,18 @@
 {
-  "desktop": "0.3.78",
-  "core": "1.13.76",
-  "baseline": "Desktop 0.3.77 / 050d2218b3709cfcf8a1f0772915d6d77d5b9a44",
+  "desktop": "0.3.79",
+  "core": "1.13.77",
+  "baseline": "Desktop 0.3.78 / 79ee92a5e1ae746a40d1c0122fc32b7ff3e5e539",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
     "macOS Apple Silicon DMG"
   ],
   "tests": {
-    "daily_and_gift_tests": 35,
+    "core_regression_files": 86,
+    "new_role_preset_tests": 7,
     "desktop_node_tests": 31,
-    "electron_ui": "0.3.78: top live monitor and collapsed friend results; 2 mains x 3 friends including unmatched/excluded open/send/verify; clear all finished lists and gift logs while preserving exclusions; no owned session leak",
+    "electron_ui": "0.3.79: four-slot replacement across two pages; no Load; switch/reload/save; exact outgoing config for normal/solo/primary/secondary",
+    "provided_export": "4 pages / 7 enabled role configurations exactly match selected preset pages",
     "native_installation": "not performed",
     "real_account_operations": "not performed"
   },
@@ -33,14 +35,14 @@
     "manual_correction": true
   },
   "packaging": {
-    "source_core_files_verified": 261,
-    "asar_sha256": "794a6fd1fb27f261fa620c7f682653fd31ea24434f494b5689af904bc396ba0a",
-    "asar_header_sha256": "ed09456b35303a48a447b9961a60f60936d7ce7562a76b1961fbbd90241c9052",
+    "source_core_files_verified": 263,
+    "asar_sha256": "c835d9482a88b6c428971a0ee69cf25e603a7f6fd423e47b6304788beb65bdfc",
+    "asar_header_sha256": "50c4be86c12ffcc0758f4837186041a72d2d50fc508c5652ffc56dd8545552de",
     "windows_runtime_files_verified": 72,
     "mac_application_files_and_symlinks_verified": 279,
     "mac_partition_crcs_verified": true,
-    "windows_installer_sha256": "513c967fe78c0a66cb88e79207aab551abfc24a07831463994e4eb6461c52b16",
-    "mac_dmg_sha256": "5f53c827749217999fc4ae02ef572679f624d6308c29e11bc5899e963b496190",
-    "source_archive_files": 604
+    "windows_installer_sha256": "1036a250c34e6cc4fdd0915c2c20e237079ce5c23f15198ae075cf74a9d5b061",
+    "mac_dmg_sha256": "e745a5d0835385750c42629f093ece1a27ddf3148d8325f2339c22aa90152ba0",
+    "source_archive_files": 609
   }
 }

@@ -16,16 +16,16 @@ export function installRolePresetControls({ send, collectLocal, getTaskTypes, ap
     sel.value = desired;
     const local = $('fleet-role-' + slot + '-local'), isPage = desired.startsWith('page:');
     local.hidden = !!desired && !isPage;local.classList.toggle('role-page-source', isPage);
-    $('fleet-role-' + slot + '-edit').textContent = isPage ? '载入配置' : '载入编辑';
+    $('fleet-role-' + slot + '-edit').textContent = isPage ? '刷新配置' : '载入编辑';
     const hint = $('fleet-role-' + slot + '-hint');
     try {
       const p = selection(slot);
       hint.textContent = p ? `引用「${p.name}」：${p.taskTypes.map(taskLabel).join(' → ')}。共生各页可复用；修改预设后下次启动统一生效。` : '设置一次后可保存任务、顺序和配置。账号与人数仍由各页指定。';
-    } catch (e) { hint.textContent = e.message; }
       if (isPage) {
         const page = pages.find(p => 'page:' + p.id === desired), tasks = getTaskTypes(slot);
-        hint.textContent = `配置来源「${page?.name ?? '待载入'}」 · 只为手动勾选的任务提供参数，不自动勾选或改变顺序。当前已选：${tasks.map(taskLabel).join(' → ') || '无，请勾选任务'}。`;
+        hint.textContent = `已引用「${page.name}」：保存与启动自动使用所选配置，无需再点载入；修改预设后下次启动生效。只为手动勾选的任务提供参数，不改变任务顺序。当前已选：${tasks.map(taskLabel).join(' → ')}。`;
       }
+    } catch (e) { hint.textContent = e.message; }
     $('fleet-role-' + slot + '-edit').hidden = !desired;
     $('fleet-role-' + slot + '-save').hidden = !!desired;
     const editing = select(slot).dataset.editing;
@@ -60,7 +60,7 @@ export function installRolePresetControls({ send, collectLocal, getTaskTypes, ap
     $('fleet-role-' + slot + '-edit').onclick = async () => {
       try {
         const ref = select(slot).value;
-        if (ref.startsWith('page:')) { await refresh(); save(); toast('配置页已引用；任务勾选和顺序保持不变，请在下方选择任务'); return; }
+        if (ref.startsWith('page:')) { await refresh(); selection(slot); save(); toast('已刷新配置列表；所选配置在下次启动自动生效，任务顺序不变'); return; }
         const r = await send({ cmd: 'readRolePreset', ref });
         if (!r.ok) throw Error(r.error);
         if (select(slot).value !== ref) return;
