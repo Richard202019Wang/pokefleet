@@ -1,9 +1,9 @@
 {
   "name": "pokefleet-desktop",
   "productName": "PokeFleet Desktop",
-  "version": "0.3.79",
+  "version": "0.3.80",
   "private": true,
-  "description": "PokeFleet desktop: main gift follow-up for all non-interacted friends; core v1.13.77",
+  "description": "PokeFleet desktop: main gift follow-up for all non-interacted friends; core v1.13.78",
   "author": "Richard",
   "license": "UNLICENSED",
   "main": "src/main.cjs",

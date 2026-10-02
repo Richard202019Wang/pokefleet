@@ -1,5 +1,6 @@
 import { TASK_TYPES } from '../lib/api.js';
 import { askName } from './dialogs.js';
+import { installRolePresetPreviews } from './role_preset_preview.js';
 
 // A selected reference is saved by the existing form/symbiosis snapshot system.
 // Role presets deliberately contain no account IDs, slot counts or run timers.
@@ -7,6 +8,7 @@ export function installRolePresetControls({ send, collectLocal, getTaskTypes, ap
   const $ = id => document.getElementById(id), slots = ['primary', 'secondary', 'solo'];
   let saved = [], pages = [], sequence = 0;
   const select = slot => $('fleet-role-' + slot + '-preset');
+  const previews = installRolePresetPreviews({ send, collectLocal, getTaskTypes, taskLabel });
   function render(slot, desired = select(slot).value) {
     const sel = select(slot);
     sel.replaceChildren(new Option('本页单独设置', ''));
@@ -30,6 +32,7 @@ export function installRolePresetControls({ send, collectLocal, getTaskTypes, ap
     $('fleet-role-' + slot + '-save').hidden = !!desired;
     const editing = select(slot).dataset.editing;
     $('fleet-role-' + slot + '-update').hidden = !!desired || !editing;
+    previews.update(slot);
   }
   function selection(slot) {
     const ref = select(slot).value;

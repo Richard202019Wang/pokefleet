@@ -1336,6 +1336,14 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
 .role-preset-toolbar label{display:flex;flex:1 1 220px;min-width:0;flex-direction:column;gap:6px}
 .role-preset-toolbar select{width:100%;min-width:0}
 .role-preset-hint{line-height:1.6;overflow-wrap:anywhere;margin:6px 0 14px}
+.role-config-preview{margin:12px 0;min-width:0}
+.role-config-caption{font-size:12px;opacity:.75;margin-bottom:8px}
+.role-config-card{border:1px solid var(--desktop-line,#40516b);border-radius:8px;padding:12px;margin:8px 0;background:var(--desktop-panel,transparent);min-width:0}
+.role-config-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.role-config-source{font-size:12px;opacity:.8;margin-top:6px;overflow-wrap:anywhere}
+.role-config-summary{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;line-height:1.7;margin:8px 0 0}
+.role-config-dialog{max-width:min(720px,90vw);max-height:85vh;overflow:auto}
+.role-config-dialog .preset-json{white-space:pre-wrap;overflow-wrap:anywhere;max-height:48vh;overflow:auto;user-select:text}
 
 .role-page-source>.anchor-bundle-box,.role-page-source>.dp-src,.role-page-source>.preset-rows{display:none!important}
 
