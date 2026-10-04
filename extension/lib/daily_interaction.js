@@ -1,3 +1,4 @@
+import {friendshipFields} from './friendship_levels.js';
 import {createDailyGifts} from './daily_gifts.js';
 import {createDailyNameSessions} from './daily_name_sessions.js';
 import {createDailyNameReader,DAILY_NAME_CACHE} from './daily_name_reader.js';
@@ -15,7 +16,7 @@ export function dailyFriends(raw){
  if(!Array.isArray(data?.friends)||data.has_more===true||data.hasMore===true||data.next_cursor||data.nextCursor||Number(data.total??data.total_count??data.friends.length)>data.friends.length)throw Error('好友列表不完整，请刷新后重试');
  if(data.friends.some(f=>!f||typeof f.player_id!=='string'||!f.player_id||typeof f.codename!=='string'||!f.codename.trim()))throw Error('好友身份字段缺失');
  const seen=new Set();for(const f of data.friends){if(seen.has(f.player_id))throw Error('好友记录重复，暂不生成名单');seen.add(f.player_id);}
- return data.friends.map(f=>({playerId:f.player_id,codename:f.codename,isLucky:typeof f.is_lucky==='boolean'?f.is_lucky:null,interaction:f.interacted_today===true?'done':f.interacted_today===false?'pending':'unknown',giftFromMain:typeof f.has_gift_from_me==='boolean'?f.has_gift_from_me:null,giftToMain:typeof f.has_gift_to_me==='boolean'?f.has_gift_to_me:null}));
+ return data.friends.map(f=>({...friendshipFields(f),playerId:f.player_id,codename:f.codename,isLucky:typeof f.is_lucky==='boolean'?f.is_lucky:null,interaction:f.interacted_today===true?'done':f.interacted_today===false?'pending':'unknown',giftFromMain:typeof f.has_gift_from_me==='boolean'?f.has_gift_from_me:null,giftToMain:typeof f.has_gift_to_me==='boolean'?f.has_gift_to_me:null}));
 }
 export function matchDailyFriends(friends,credentials,{protectedIds=[],mainIds=[]}={}){
  const blocked=new Set([...protectedIds,...mainIds].map(Number));
