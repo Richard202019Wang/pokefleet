@@ -1,4 +1,6 @@
-# PokeFleet Desktop 0.3.81
+# PokeFleet Desktop 0.3.82
+
+修复极巨粒子不足暂停未触发单号补位，新增开始收队日志。详见 [更新说明](RELEASE-NOTES-0.3.82.md)。
 
 每日互动新增好友等级筛选、所属大号筛选、等级关系表和分组 TXT 导出。详见 [更新说明](RELEASE-NOTES-0.3.81.md)。
 

@@ -98,8 +98,13 @@ export function classifyBattleTask(task, type) {
       if (counted.state === 'done' && counted.activity === 'settled') return {state:'done',reason:counted.reason};
     }
     const reached = /^max battles reached \((\d+)\/(\d+)\) - paused$/.exec(lower);
+    // Particle shortage has several explanations (not only the daily loot cap).
+    // Require an actual pause or an explicit paused suffix: a running task may
+    // still be collecting particles. Never treat an arbitrary pause as done.
+    const particlesPaused = /^insufficient max particles(?: \([^()\r\n]+\))?(?: - paused)?[.!]?$/.test(lower)
+      && (status === 'paused' || / - paused[.!]?$/.test(lower));
     if (type === 'max_battler' && (reached && Number(reached[2]) > 0 && Number(reached[1]) >= Number(reached[2])
-      || lower === 'insufficient max particles (daily loot cap reached) - paused')) return { state: 'done', reason: message };
+      || particlesPaused)) return { state: 'done', reason: message };
     // New messages, lobbies, cooldowns, Listen mode and scanning all keep waiting.
     return { state: 'active', reason: message || '任务尚未确认结束；暂停不等于完成' };
   }

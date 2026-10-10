@@ -146,6 +146,7 @@ export async function tickRefill(fleet,io) {
     if(['running','protect'].includes(job.stage)){
       observeRefillJob(job,tasks??[],cfg,now,readError);
       if(!readError&&!job.online&&job.stage!=='stopping')outcome(job,'disconnected','账号离线，任务未确认完成',now);
+      if(job.stage==='stopping')await io.log('info',`${io.name(job.cid)} · 开始收队 · ${job.reason}；确认下线后自动补位`);
     }
     if(job.stage==='connecting'&&job.online){job.stage=cfg.onboardEnabled?'initializing':'dispatch';job.dispatchAt=now;job.onboardDeadline=now+cfg.refill.onboardMs;job.nextAt=now;}
     if(job.stage==='initializing'&&(!job.online&&!readError||now>=job.onboardDeadline))outcome(job,'startup_failed',!job.online&&!readError?'初始化期间账号离线':'初始化超过上限，尚未读回确认；未启动战斗',now);

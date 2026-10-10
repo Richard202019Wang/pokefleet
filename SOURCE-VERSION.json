@@ -1,17 +1,17 @@
 {
-  "desktop": "0.3.81",
-  "core": "1.13.79",
-  "baseline": "Desktop 0.3.80 / 096cf2e64fd0c653b66b944afe9f72999549e584",
+  "desktop": "0.3.82",
+  "core": "1.13.80",
+  "baseline": "Desktop 0.3.81 / 97e143e337c0f939f7466af6d99739cf03babd02",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
-    "macOS Apple Silicon DMG"
+    "macOS Apple Silicon ZIP"
   ],
   "tests": {
-    "core_regression_files": 87,
+    "core_regression_files": 88,
     "desktop_node_tests": 31,
-    "friendship_and_existing_export_tests": 10,
-    "electron_ui": "0.3.81: API grade storage; grade/main filters; interacted and unmatched friends; clipboard and three file exports; per-grade deduplication; restored filters after reload",
+    "new_max_particles_tests": 5,
+    "electron_ui": "not performed for 0.3.82",
     "native_installation": "not performed",
     "real_account_operations": "not performed"
   },
@@ -35,13 +35,12 @@
   },
   "packaging": {
     "source_core_files_verified": 265,
-    "asar_sha256": "92cdd402fd4d269de53f81ac06c217a7de55d52e4e42093700ce4e16af1d5ba5",
-    "asar_header_sha256": "04a2fd3c72da0613e2ba9d67c4719a0e27e8f415cab59c0724e401b412bc3883",
-    "windows_runtime_files_verified": 72,
-    "mac_application_files_and_symlinks_verified": 279,
-    "mac_partition_crcs_verified": true,
-    "source_archive_files": 616,
-    "windows_installer_sha256": "3c7526949256ce0622bcc7423c942b14029d395755e58944987ed30fa9bfd456",
-    "mac_dmg_sha256": "8eee6f476d4163b6fc83f6c7ef7659ed12a5adf5db2fcdab3c44ada5df1a7e74"
+    "asar_sha256": "9370548f87e90c6648c203b7a23e7402351f0ca69a2a8f4ca219cbc003ede791",
+    "asar_header_sha256": "b20ea91bf745731a081b39688a4d3968863f26431032caa6ace71c9611327d41",
+    "source_archive_files": 618,
+    "windows_runtime_files_verified": 73,
+    "mac_application_files_and_symlinks_verified": 280,
+    "windows_installer_sha256": "e5a8652542220dcf941e3914b17d4f70302a1ed393b59d021cd348a2da5cf81f",
+    "mac_zip_sha256": "3e595aad6dd1b1678495e86d589b018df8aa6456d39e0a508356208092dfaced"
   }
 }

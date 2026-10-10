@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Patch same-width version and ASAR integrity resources in an unsigned runtime.
+"""Patch version and ASAR integrity resources in an unsigned runtime.
 Preserves all PE section offsets and the complete Electron executable.
 """
 import pathlib,struct,json,re,sys
@@ -39,8 +39,31 @@ if __name__=='__main__':
   path,version,digest=sys.argv[2:];*_,actual,meta=inspect(pathlib.Path(path).read_bytes());assert actual==version+'.0' and meta[0]['value']==digest;print('Verified PE version and ASAR integrity:',actual);sys.exit(0)
  path,version,digest=sys.argv[1:];p=pathlib.Path(path);data=bytearray(p.read_bytes());_,vr,ir,fixed,old,meta=inspect(data)
  major,minor,patch=map(int,version.split('.'));new=version+'.0';_,v,n=vr
- before=data[v:v+n];oldshort='.'.join(old.split('.')[:3]);a=oldshort.encode('utf-16le');b=version.encode('utf-16le');assert len(a)==len(b),'Only same-width versions supported'
- resource=before.replace(a,b);data[v:v+n]=resource
+ before=data[v:v+n];oldshort='.'.join(old.split('.')[:3]);a=oldshort.encode('utf-16le');b=version.encode('utf-16le')
+ if len(a)==len(b):resource=before.replace(a,b)
+ else:
+  # Rebuild the VERSIONINFO tree within its original allocation. Optional
+  # InternalName/OriginalFilename strings can be omitted to make room.
+  def rebuild(start,omit=False):
+   length,vl,typ=struct.unpack_from('<HHH',before,start);pos=start+6;end=pos
+   while before[end:end+2]!=b'\0\0':end+=2
+   key=before[pos:end].decode('utf-16le');pos=(end+2+3)&~3
+   value=bytes(before[pos:pos+(vl*2 if typ else vl)]);child=(pos+len(value)+3)&~3;children=[]
+   while child+6<=start+length and struct.unpack_from('<H',before,child)[0]:
+    block,size=rebuild(child,omit)
+    if block:children.append(block)
+    child=(child+size+3)&~3
+   if omit and key in ('InternalName','OriginalFilename'):return b'',length
+   if key in ('FileVersion','ProductVersion'):
+    value=(value.decode('utf-16le').rstrip('\0').replace(oldshort,version)+'\0').encode('utf-16le');vl=len(value)//2
+   result=bytearray(struct.pack('<HHH',0,vl,typ)+key.encode('utf-16le')+b'\0\0');result.extend(bytes((-len(result))%4));result.extend(value)
+   for block in children:result.extend(bytes((-len(result))%4));result.extend(block)
+   struct.pack_into('<H',result,0,len(result));return bytes(result),length
+  resource=rebuild(0)[0]
+  if len(resource)>n:resource=rebuild(0,True)[0]
+  assert len(resource)<=n,'VERSIONINFO allocation too small'
+  resource=resource.ljust(n,b'\0')
+ data[v:v+n]=resource
  for offset in [8,16]:struct.pack_into('<II',data,fixed+offset,(major<<16)|minor,patch<<16)
  _,i,k=ir;assert len(meta)==1 and meta[0]['alg']=='SHA256';oldhash=meta[0]['value'];assert re.fullmatch('[a-f0-9]{64}',digest)
  content=data[i:i+k];assert content.count(oldhash.encode())==1;data[i:i+k]=content.replace(oldhash.encode(),digest.encode())
