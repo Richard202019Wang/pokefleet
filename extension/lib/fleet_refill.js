@@ -4,7 +4,7 @@ import { initializeRefillAccount } from './fleet_onboard.js';
 const number = (v,lo,hi,fallback) => Number.isFinite(Number(v)) ? Math.max(lo,Math.min(hi,Number(v))) : fallback;
 export function normalizeRefill(raw={}) {
   raw=raw??{};
-  return {pollMs:number(raw.pollMs,100,300000,15000),confirmMs:number(raw.confirmMs,100,60000,3000),enabled:raw.enabled===true, concurrency:Math.floor(number(raw.concurrency,1,100,20)),
+  return {pollMs:number(raw.pollMs,100,300000,15000),confirmMs:number(raw.confirmMs,100,60000,3000),enabled:raw.enabled===true, concurrency:Math.floor(number(raw.concurrency,1,Number.MAX_SAFE_INTEGER,20)),
     maxMs:number(raw.maxMs,6000,86400000,900000), idleMs:number(raw.idleMs,6000,86400000,300000),
     onboardMs:number(raw.onboardMs,6000,600000,180000),
     protectMs:number(raw.protectMs,0,3600000,300000), protectAction:raw.protectAction==='pause'?'pause':'force',

@@ -201,7 +201,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
   updates.on('change',state=>{for(const [id,ctx] of contexts)if(ctx.role==='ui')require('electron').webContents.fromId(id)?.send('pf:event',{name:'desktop',args:[{type:'update',state}]});});
   ipcMain.handle('pf:call',async(e,{method,args={},source})=>{
    const c=verify(e,source),p=c.profile;
-   if(removingProfiles.has(p)&&!['storage.get','engine.heartbeat','engine.progress'].includes(method))throw Error('此空间正在检查删除，请稍后');
+   if(removingProfiles.has(p)&&!['storage.get','engine.heartbeat','engine.progress'].includes(method))throw Error('此空间正在处理账号，请稍后');
    if(method.startsWith('appearance.')){
     if(c.role!=='ui')throw new Error('外观设置仅供界面使用');
     const interfacePrefs=()=>({density:store.get('_app','desktop','density').density??'comfortable',motion:store.get('_app','desktop','motion').motion??'normal'});
@@ -247,6 +247,45 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
    if(method.startsWith('profiles.')||method==='groups.select'){
     if(c.role!=='ui')throw new Error('请从左侧工作空间管理账号');
     if(method==='profiles.create'){const row=profiles.create(args.name);startEngine(row.id);return row;}
+    if(method==='profiles.logout'){
+     if(e.sender!==consoleWindow?.webContents)throw Error('请从主窗口管理账号');
+     if(emergency.state().held)throw Error('请先完成紧急停止核对，再退出登录');
+     const id=p;
+     const assertIdle=()=>{
+      require('./profile_removal.cjs').assertRemovable(store.get(id,'local'),{
+       loginPending:[...profiles.logins.values()].some(r=>r.id===id),
+       requests:[...network.active.keys()].filter(k=>[...contexts].some(([owner,ctx])=>ctx.profile===id&&k.startsWith(owner+':'))).length+[...pending.values()].filter(r=>r.profile===id).length
+      });
+      if((store.get(id,'local','pokefleet_reservations_v2').pokefleet_reservations_v2?.items??[]).some(r=>['running','launching','preempting'].includes(r.status)))throw Error('请先停止正在执行的预约并完成收队');
+     };
+     assertIdle();
+     const answer=await dialog.showMessageBox(consoleWindow,{type:'question',buttons:['取消','Logout'],defaultId:0,cancelId:0,
+      message:'退出当前 LPM 登录？',detail:'清除本机登录及自动登录凭据，同时退出内嵌 LPM 网页。保留此空间的账号绑定、配置、预设和仓库；预约将暂停。此操作不会给服务端游戏账号下号。'});
+     if(answer.response!==1)return {cancelled:true};
+     if(removingProfiles.has(id))throw Error('此空间正在处理');
+     removingProfiles.add(id);scheduler.profiles.delete(id);
+     let stopped=false;
+     try{
+      assertIdle();
+      const entry=engines.get(id);
+      if(!entry?.ready)throw Error('后台尚未就绪，无法确认任务状态，请稍后再试');
+      const result=await sendEngine({cmd:'getInventoryOverview'},undefined,id);
+      if(!result.ok)throw Error('无法确认仓库采集状态，请重试');
+      idleForUpdate({capture:result.data});assertIdle();
+      entry.restarting=true;entry.ready=false;engines.delete(id);
+      network.abortOwner(entry.window.webContents.id);entry.window.destroy();stopped=true;
+      require('./profile_logout.cjs').clearProfileLogin(store,id);
+      const inventory=inventoryWindows.get(id);if(inventory&&!inventory.isDestroyed())inventory.destroy();inventoryWindows.delete(id);
+      lpm.remove(id);
+      const ses=require('electron').session;
+      await ses.fromPartition('persist:lpm-'+id).clearStorageData();
+     }finally{
+      removingProfiles.delete(id);
+      if(stopped){startEngine(id);await showWorkspace('core/popup/popup.html',id,selectedGroups.get(id)??'default');}
+      else if(engines.get(id)?.ready)scheduler.enable(id);
+     }
+     return {loggedOut:true};
+    }
     if(method==='profiles.remove'){
      if(emergency.state().held)throw Error('紧急停止保护中，请先完成核对并解除保护，再删除空间');
      if(e.sender!==consoleWindow?.webContents)throw Error('请从主窗口管理账号空间');

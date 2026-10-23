@@ -257,7 +257,7 @@
       <div class="toolbar ops">
         <button id="btn-activate" class="btn primary" disabled>批量上号</button>
         <label class="inline-num" title="批量上号、下号、派发和名字读取；1 为串行">批量并发（1=串行）
-          <input id="concurrency" type="number" value="4" min="1" max="20">
+          <input id="concurrency" type="number" value="4" min="1">
         </label>
         <button id="btn-disconnect-all" class="btn danger" type="button">全部断开（含 tether）</button>
         <button id="btn-release-disconnect" class="btn" type="button" hidden>解除断开保护</button>
@@ -531,7 +531,7 @@
 
         <div class="dp-row">
           <label class="inline-num">每批数量
-            <input id="fleet-batch-size" type="number" value="20" min="1" max="100">
+            <input id="fleet-batch-size" type="number" value="20" min="1">
           </label>
           <label class="cb-label" title="每批开始前按真实 max_sessions − 在线保留号 − 预留 动态计算">
             <input id="fleet-auto-size" type="checkbox" checked>智能批量
@@ -541,7 +541,7 @@
             <input id="fleet-login-concurrency" type="number" value="3" min="1" step="1">
           </label>
           <label class="inline-num" id="fleet-reserve-row">预留空位
-            <input id="fleet-reserve" type="number" value="0" min="0" max="20">
+            <input id="fleet-reserve" type="number" value="0" min="0">
           </label>
         </div>
         <div class="dp-row">
@@ -559,7 +559,7 @@
             <input id="fleet-skip-cd" type="number" value="0" max="720" min="0" step="0.1" inputmode="decimal">
           </label>
           <label class="inline-num" title="每启动这么多个号就停一下，避免一批号在几秒内全部启动完；0 = 不停">启动分组
-            <input id="fleet-dispatch-group" type="number" value="0" min="0" max="100">
+            <input id="fleet-dispatch-group" type="number" value="0" min="0">
           </label>
           <label class="inline-num" title="每组之间等待多少秒">组间隔(秒)
             <input id="fleet-dispatch-gap" type="number" value="0" max="300" class="wide" min="0" step="0.1" inputmode="decimal">
@@ -586,7 +586,7 @@
           <h3>单号完成与补位规则</h3>
           <p class="muted">本页支持先初始化再独立执行一种团战或 Max 任务。初始化按账号读回确认，已初始化账号跳过。完成并确认下线后补下一个；每个账号独立计时。本页全部处理完再切共生页。</p>
           <div class="dp-row">
-            <label>同时运行数量<input id="fleet-refill-concurrency" type="number" min="1" max="100" value="20"></label>
+            <label>同时运行数量<input id="fleet-refill-concurrency" type="number" min="1" value="20"></label>
             <label>初始化上限（分）<input id="fleet-refill-onboard" type="number" max="10" value="3" min="0.1" step="0.1" inputmode="decimal"></label>
             <label>单号运行上限（分）<input id="fleet-refill-max" type="number" max="1440" value="15" min="0.1" step="0.1" inputmode="decimal"></label>
             <label>无进展上限（分）<input id="fleet-refill-idle" type="number" max="1440" value="5" min="0.1" step="0.1" inputmode="decimal"></label>

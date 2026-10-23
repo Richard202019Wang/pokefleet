@@ -1,3 +1,4 @@
+import {parallelCount} from '../lib/account_parallel.js';
 import {installAdventureConfig,adventureForm} from '../ui/adventure_config.js';
 import { installPresetBulkDeletion, installPagePresetReplacement } from './preset_bulk.js';
 import { installPresetReplacement } from './preset_replace.js';
@@ -886,24 +887,15 @@ function fleetLoginConcurrencyLimit() {
   return Number.isFinite(value) && value >= 1 ? value : null;
 }
 
-/**
- * 上号并发最大值跟随实时 max_sessions。旧方案里即使保存了更大的值，载入到
- * 较小的 Apex 后也会立即压到当前上限；换成更大的 Apex 后输入框上限随之放宽。
- */
+/** Keep the requested value; only execution is bounded by live Apex capacity. */
 function renderFleetLoginConcurrency() {
   const input = $('fleet-login-concurrency');
   if (!input) return;
+  input.removeAttribute('max');
   const limit = fleetLoginConcurrencyLimit();
-  if (limit == null) {
-    input.removeAttribute('max');
-    input.title = '尚未取到 Apex 会话上限；启动时会按服务端实时上限校准';
-    return;
-  }
-  input.max = String(limit);
-  input.title = `当前 Apex 最多允许 ${limit} 个并发登录`;
-  const raw = Math.floor(Number(input.value));
-  const value = Number.isFinite(raw) ? raw : 3;
-  input.value = String(Math.max(1, Math.min(limit, value)));
+  input.title = limit == null
+    ? '可填写任意正整数；运行时按实时 Apex 可用名额限制'
+    : `当前显示的 Apex 上限为 ${limit}；保留你的设置，运行时按实时可用名额限制`;
 }
 
 /**
@@ -957,7 +949,9 @@ function bindBatchOps() {
       toast('选中的账号均为保留账号，已跳过', 'warn');
       return;
     }
-    const concurrency = Math.min(20, Math.max(1, +$('concurrency').value || 4));
+    let concurrency;
+    try { concurrency = parallelCount({concurrency: +$('concurrency').value}); }
+    catch (error) { toast(error.message, 'warn'); return; }
     const max = S.user?.max_sessions;
     const newOnes = t.ids.filter((id) => !isOnline(S.sessions.get(id))).length;
     const projected = S.onlineCount + newOnes;
@@ -4803,12 +4797,8 @@ function collectFleetConfig(snapshot = null) {
     ...windowCfg,
     batchSize: Math.max(1, +$('fleet-batch-size').value || 20),
     autoBatchSize: $('fleet-auto-size').checked,
-    // 只控制 phaseConnect 里同时发起的 activate 数量。最大值跟随当前 Apex
-    // 的 max_sessions；引擎启动每一批时还会用服务端实时值二次校准。
-    activateConcurrency: Math.max(1, Math.min(
-      fleetLoginConcurrencyLimit() ?? Number.MAX_SAFE_INTEGER,
-      Math.floor(+$('fleet-login-concurrency').value) || 3,
-    )),
+    // Preserve requested concurrency across plan upgrades and downgrades.
+    activateConcurrency: parallelCount({concurrency: +$('fleet-login-concurrency').value}),
     reserve: Math.max(0, +$('fleet-reserve').value || 0),
     tether,
     taskTypes,

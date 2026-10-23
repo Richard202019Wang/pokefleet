@@ -1875,23 +1875,21 @@ const handlers = {
     await restoreToken();
     const ids = await stripKeepIds(credentialIds);
 
-    // F11：先读在线数与 max_sessions，超额提前拒绝并给出可用槽位。
-    let maxSessions = 22;
-    let online = new Set();
-    try {
-      const status = await api.sessionStatus();
-      if (status?.max_sessions != null) maxSessions = status.max_sessions;
-      online = new Set((status?.sessions ?? []).map((s) => s.credential_id));
-    } catch {
-      /* 拿不到就不预检，交给服务端逐个裁决 */
-    }
-    const toActivate = ids.filter((id) => !online.has(id));
-    const available = maxSessions - online.size;
+    // Capacity must come from a fresh snapshot, never a guessed package limit.
+    const status = await api.sessionStatus();
+    const maxSessions = Number(status?.max_sessions);
+    if (!Number.isSafeInteger(maxSessions) || maxSessions < 1 || !Array.isArray(status?.sessions))
+      throw new Error('无法确认实时 Apex 名额，请刷新后重试');
+    const online = new Set(status.sessions
+      .filter(s => !['offline', 'disconnected'].includes(String(s.status).toLowerCase()))
+      .map(s => Number(s.credential_id)));
+    const toActivate = ids.filter(id => !online.has(Number(id)));
+    const available = Math.max(0, maxSessions - online.size);
     if (toActivate.length > available) {
       throw new Error(`可用槽位不足：当前在线 ${online.size}/${maxSessions}，仅剩 ${available} 个槽位，需新上线 ${toActivate.length} 个。请先下线部分号或减少选择。`);
     }
-
-    const job = await startJob('activate', ids, { concurrency, meta: { message: '批量上号' } });
+    const effective = Math.min(parallelCount({concurrency: concurrency ?? 4}), maxSessions);
+    const job = await startJob('activate', ids, { concurrency: effective, meta: { message: '批量上号' } });
     return { jobId: job.id };
   },
 

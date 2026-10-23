@@ -27,7 +27,7 @@ function renamer(n=6,max=3){
  h.start=async concurrency=>{const draft=await h.worker.preview({selection:{mode:'all'},options:{attempts:3,concurrency}});return h.worker.start({draftId:draft.id});};
  h.finish=async()=>{for(let i=0;i<30;i++){const q=await h.worker.status();if(!['running','queued','waiting'].includes(q.state))return q;await h.worker.tick();}throw Error('never finished');};return h;
 }
-test('parallel count validates explicit 1–20; default remains serial',()=>{assert.equal(parallelCount(),1);assert.equal(parallelCount({concurrency:'20'}),20);for(const n of [0,21,1.5,'oops'])assert.throws(()=>parallelCount({concurrency:n}));});
+test('parallel count accepts positive user-selected counts; default remains serial',()=>{assert.equal(parallelCount(),1);assert.equal(parallelCount({concurrency:'20'}),20);assert.equal(parallelCount({concurrency:30}),30);for(const n of [0,-1,1.5,'oops'])assert.throws(()=>parallelCount({concurrency:n}));});
 test('rename crosses accounts concurrently, respects capacity and saves every success',async()=>{
  const h=renamer(7,3);await h.start(20);assert.equal((await h.worker.status()).concurrentAccounts,3);const q=await h.finish();
  assert.equal(q.state,'done');assert.equal(h.peak(),3);assert.equal(h.maxOnline,3);assert.equal(q.rows.filter(r=>r.status==='success').length,7);assert.equal(Object.keys(h.data[RENAME_HISTORY]).length,7);assert.equal(h.owner,null);assert.equal(h.online.size,0);

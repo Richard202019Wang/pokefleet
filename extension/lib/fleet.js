@@ -809,8 +809,8 @@ function normalizeCfg(raw) {
     seenSlots.add(plan.slot);
     return true;
   });
-  cfg.batchSize = clampInt(cfg.batchSize, 1, 100, CFG_DEFAULTS.batchSize);
-  cfg.reserve = clampInt(cfg.reserve, 0, 50, CFG_DEFAULTS.reserve);
+  cfg.batchSize = clampInt(cfg.batchSize, 1, Number.MAX_SAFE_INTEGER, CFG_DEFAULTS.batchSize);
+  cfg.reserve = clampInt(cfg.reserve, 0, Number.MAX_SAFE_INTEGER, CFG_DEFAULTS.reserve);
   cfg.soakMs = clampInt(cfg.soakMs, 6_000, 86_400_000, CFG_DEFAULTS.soakMs);
   cfg.loops = clampInt(cfg.loops, 1, 999, CFG_DEFAULTS.loops);
   cfg.batchGapMs = clampInt(cfg.batchGapMs, 0, 86_400_000, CFG_DEFAULTS.batchGapMs);
@@ -824,7 +824,7 @@ function normalizeCfg(raw) {
       ? Math.max(1, requested)
       : CFG_DEFAULTS.activateConcurrency;
   }
-  cfg.dispatchGroupSize = clampInt(cfg.dispatchGroupSize, 0, 100, CFG_DEFAULTS.dispatchGroupSize);
+  cfg.dispatchGroupSize = clampInt(cfg.dispatchGroupSize, 0, Number.MAX_SAFE_INTEGER, CFG_DEFAULTS.dispatchGroupSize);
   cfg.dispatchGapMs = clampInt(cfg.dispatchGapMs, 0, 300_000, CFG_DEFAULTS.dispatchGapMs);
   cfg.taskGapMs = clampInt(cfg.taskGapMs, 0, 300_000, CFG_DEFAULTS.taskGapMs);
   cfg.autoBatchSize = Boolean(cfg.autoBatchSize);

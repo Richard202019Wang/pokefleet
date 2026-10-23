@@ -4,7 +4,7 @@ import {RENAME_GENERATOR_VERSION} from './rename_names.js';
 // All read/modify/write operations on the envelope are serialized; account IDs
 // belong to exactly one lane, and the outer operation lock is released last.
 export function parallelCount(options={}){
- const n=Number(options.concurrency??1);if(!Number.isInteger(n)||n<1||n>20)throw Error('并发账号数必须为 1–20');return n;
+ const n=Number(options.concurrency??1);if(!Number.isSafeInteger(n)||n<1)throw Error('并发账号数必须为正整数');return n;
 }
 export function createAccountParallel({kind,makeWorker,options}){
  const {storage,api,lock}=options,rename=kind==='rename',key=rename?'pokefleet_trainer_rename_v1':'pokefleet_training_v1',sessionKey=rename?'pokefleet_rename_session_v1':'pokefleet_training_session_v1',previewKey=rename?'pokefleet_trainer_rename_draft_v1':'pokefleet_training_preview_v1',stopKey='pokefleet_training_stop_v1',owner=rename?'trainer-rename':'training';

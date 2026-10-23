@@ -45,7 +45,7 @@ export function installWorkspaces(sidebar, page) {
   void refresh().catch(showError); setInterval(() => refresh().catch(showError), 15000);
   if (page === 'settings') {
     const section = node('section'); section.id = 'lpm-spaces'; section.className = 'full-width';
-    section.innerHTML = '<h2>LPM 账号空间</h2><p>每个空间对应一个 LPM 账号，登录与数据分别保存。切换空间后，其他空间的任务继续运行。</p><div class="spaces-workspace"><div id="desktop-space-list" class="desktop-space-list"></div><aside id="desktop-space-detail" class="space-detail"></aside></div><div class="desktop-inline-form"><label>空间名称<input id="desktop-space-name" maxlength="40" placeholder="例如：主账号 / 第二个 LPM"></label><button id="desktop-space-add" class="primary" type="button">添加并登录</button><button id="desktop-space-rename" type="button">重命名</button><button id="desktop-space-delete" class="danger" type="button">删除此空间</button></div><p id="desktop-space-message" role="status" aria-live="polite"></p>';
+    section.innerHTML = '<h2>LPM 账号空间</h2><p>每个空间对应一个 LPM 账号，登录与数据分别保存。切换空间后，其他空间的任务继续运行。</p><div class="spaces-workspace"><div id="desktop-space-list" class="desktop-space-list"></div><aside id="desktop-space-detail" class="space-detail"></aside></div><div class="desktop-inline-form"><label>空间名称<input id="desktop-space-name" maxlength="40" placeholder="例如：主账号 / 第二个 LPM"></label><button id="desktop-space-add" class="primary" type="button">添加并登录</button><button id="desktop-space-rename" type="button">重命名</button><button id="desktop-space-logout" type="button">Logout · 退出登录</button><button id="desktop-space-delete" class="danger" type="button">删除此空间</button></div><p id="desktop-space-message" role="status" aria-live="polite"></p>';
     document.querySelector('.settings-grid').prepend(section);
     const action = (id, fn) => document.querySelector(id).addEventListener('click', async e => {
       const button = e.currentTarget; button.disabled = true;
@@ -55,6 +55,7 @@ export function installWorkspaces(sidebar, page) {
     });
     action('#desktop-space-add', async name => { const row = await pfDesktop.call('profiles.create', { name }); await pfDesktop.call('profiles.select', { id: row.id }); });
     action('#desktop-space-rename', name => pfDesktop.call('profiles.rename', { name }));
+    action('#desktop-space-logout', () => pfDesktop.call('profiles.logout'));
     action('#desktop-space-delete',async()=>{const state=await pfDesktop.call('desktop.status');await pfDesktop.call('profiles.remove',{id:state.profile});});
   }
   function renderSpaces(status) {

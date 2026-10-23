@@ -1,17 +1,16 @@
 {
-  "desktop": "0.3.82",
-  "core": "1.13.80",
-  "baseline": "Desktop 0.3.81 / 97e143e337c0f939f7466af6d99739cf03babd02",
+  "desktop": "0.3.83",
+  "core": "1.13.81",
+  "baseline": "Desktop 0.3.82 / 4437917d1de5ae49205843c6abbbe79686b67931",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
     "macOS Apple Silicon ZIP"
   ],
   "tests": {
-    "core_regression_files": 88,
-    "desktop_node_tests": 31,
-    "new_max_particles_tests": 5,
-    "electron_ui": "not performed for 0.3.82",
+    "targeted_tests_passed": 46,
+    "coverage": "capacity, live refill admission, profile logout, workspace isolation, account parallelism, Max particle pause",
+    "electron_ui": "not performed",
     "native_installation": "not performed",
     "real_account_operations": "not performed"
   },
@@ -34,13 +33,6 @@
     "manual_correction": true
   },
   "packaging": {
-    "source_core_files_verified": 265,
-    "asar_sha256": "9370548f87e90c6648c203b7a23e7402351f0ca69a2a8f4ca219cbc003ede791",
-    "asar_header_sha256": "b20ea91bf745731a081b39688a4d3968863f26431032caa6ace71c9611327d41",
-    "source_archive_files": 618,
-    "windows_runtime_files_verified": 73,
-    "mac_application_files_and_symlinks_verified": 280,
-    "windows_installer_sha256": "e5a8652542220dcf941e3914b17d4f70302a1ed393b59d021cd348a2da5cf81f",
-    "mac_zip_sha256": "3e595aad6dd1b1678495e86d589b018df8aa6456d39e0a508356208092dfaced"
+    "status": "Source update only; Windows/macOS binaries not built for 0.3.83"
   }
 }
