@@ -1,16 +1,16 @@
 {
-  "desktop": "0.3.83",
-  "core": "1.13.81",
-  "baseline": "Desktop 0.3.82 / 4437917d1de5ae49205843c6abbbe79686b67931",
+  "desktop": "0.3.84",
+  "core": "1.13.82",
+  "baseline": "Desktop 0.3.83 / e0ea4e9101caccec1e743cf15bbd2ae21bda24af",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
     "macOS Apple Silicon ZIP"
   ],
   "tests": {
-    "targeted_tests_passed": 46,
-    "coverage": "capacity, live refill admission, profile logout, workspace isolation, account parallelism, Max particle pause",
-    "electron_ui": "not performed",
+    "research_all_tests": 5,
+    "research_api_assertions": 10,
+    "stamp_lifecycle_tests": 47,
     "native_installation": "not performed",
     "real_account_operations": "not performed"
   },
@@ -33,6 +33,10 @@
     "manual_correction": true
   },
   "packaging": {
-    "status": "Source update only; Windows/macOS binaries not built for 0.3.83"
+    "runtime_baseline": "0.3.83",
+    "targets": [
+      "Windows x64 NSIS",
+      "macOS Apple Silicon ZIP"
+    ]
   }
 }

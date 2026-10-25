@@ -2953,8 +2953,9 @@ async function runSpecialResearch(fleet) {
         }
 
         sawActionableResearch = true;
-        const candidate = candidates.find((row) => !specialResearchLedgerHas(ledger, row.questId, credId));
-        if (!candidate) {
+        const remaining = [...new Map(candidates.map(row => [row.questId, row])).values()]
+          .filter(row => !specialResearchLedgerHas(ledger, row.questId, credId));
+        if (!remaining.length) {
           done.add(credId);
           skipped += 1;
           if (!(await persistBatch())) return { fleet, selected, skipped, deferred, interrupted: true };
@@ -2964,8 +2965,11 @@ async function runSpecialResearch(fleet) {
           continue;
         }
 
+        let accountPending = false;
+        for (const candidate of remaining) {
+        const choiceKey = `${credId}:${candidate.questId}`;
         const chooseActualBranch = () => {
-          const stored = choices[credId];
+          const stored = choices[choiceKey] ?? choices[credId];
           const storedQuestId = typeof stored === 'object' ? String(stored?.questId ?? '') : candidate.questId;
           const storedIndex = Number(typeof stored === 'object' ? stored?.choiceIndex : stored);
           const reusable = storedQuestId === candidate.questId
@@ -2973,7 +2977,7 @@ async function runSpecialResearch(fleet) {
           const picked = reusable
             ? storedIndex
             : candidate.branches[Math.floor(Math.random() * candidate.branches.length)].choiceIndex;
-          choices[credId] = { questId: candidate.questId, choiceIndex: picked };
+          choices[choiceKey] = choices[credId] = { questId: candidate.questId, choiceIndex: picked };
           return picked;
         };
         let choice = chooseActualBranch();
@@ -2998,8 +3002,7 @@ async function runSpecialResearch(fleet) {
                 detail: `${err?.status ?? '-'} ${err?.code ?? ''} ${info.message}`.trim(),
               };
             }
-            if (info.temporary === true || info.infra === true) throw err;
-            throw err;
+            return { kind: 'deferred', detail: info.message || String(err) };
           }
         };
 
@@ -3009,7 +3012,6 @@ async function runSpecialResearch(fleet) {
         const chosen = outcome.kind === 'selected';
         const confirmed = chosen || outcome.kind === 'complete';
         if (confirmed) {
-          done.add(credId);
           resolvedThisSweep += 1;
           specialResearchLedgerAdd(ledger, candidate.questId, credId);
           if (chosen) {
@@ -3021,7 +3023,7 @@ async function runSpecialResearch(fleet) {
           } else {
             skipped += 1;
             await deps.log('info',
-              `⏭ Special Research ${formatAccount(fleet, credId)}：服务端明确表示已经选择完成，直接继续普通任务`);
+              `⏭ Special Research ${formatAccount(fleet, credId)}：服务端明确表示该研究已经选择完成，继续检查其他研究`);
           }
           if (!(await persistBatch())) return { fleet, selected, skipped, deferred, interrupted: true };
           try {
@@ -3031,12 +3033,17 @@ async function runSpecialResearch(fleet) {
           }
         } else {
           attempted.delete(credId);
-          nextPending.push(credId);
+          accountPending = true;
           sawTransientFailure = true;
           await deps.log('warn',
             `↻ Special Research ${formatAccount(fleet, credId)}：本次仍未选上，先继续后面的账号；本批稍后回头补选（${outcome.detail ?? '服务端暂不接受'}）`);
           if (!(await persistBatch())) return { fleet, selected, skipped, deferred, interrupted: true };
         }
+
+        } // Every pending research for this account, not just the first.
+        if (accountPending) nextPending.push(credId);
+        else { done.add(credId); attempted.delete(credId); }
+        if (!(await persistBatch())) return { fleet, selected, skipped, deferred, interrupted: true };
 
         if (cfg.specialResearchFocusGapMs > 0 && index < pending.length - 1) {
           await waitSpecialResearchRetry(cfg.specialResearchFocusGapMs);
