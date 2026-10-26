@@ -6,7 +6,8 @@ const btn=(label,fn)=>{const b=el('button','ghost',label);b.type='button';b.oncl
 const field=(label,input)=>{const n=el('label','training-field');n.append(el('span','',label),input);return n;};
 const select=(name,options)=>{const n=el('select');n.name=name;for(const [value,label]of options){const o=el('option','',label);o.value=value;n.append(o);}return n;};
 export function installTrainingPicker({host,catalog,getAccounts,getSnapshot,getSelection,readLive,resolveDynamic,listDynamic,onChange}) {
-  const excluded=new Set();let snapshots=[],generation=0,loadedIds=[],matched=[],chosen=[],accountData=null,goal={},loading=false,readGeneration=0,selectedIds=null;
+  const excluded=new Set();let snapshots=[],generation=0,loadedIds=[],matched=[],chosen=[],accountData=null,goal={},loading=false,readGeneration=0,selectedIds=null,previewEnabled=false,computeGeneration=0,page=0;
+  const yieldUI=()=>new Promise(resolve=>setTimeout(resolve,0));
   const section=el('section','training-section training-picker');section.append(el('h3','','1. 选择账号与精灵'));
   const pool=select('trainingAccountPool',[['dynamic','动态战力名单'],['range','序号范围'],['all','全部非保留账号'],['names','名称名单'],['selected','沿用轮换勾选账号']]);
   pool.value='range';
@@ -24,7 +25,9 @@ export function installTrainingPicker({host,catalog,getAccounts,getSnapshot,getS
   const count=el('p','muted','正在读取完整 LPM 账号列表…'),actions=el('div','training-actions');
   const apply=btn('应用选号（执行时读取最新库存）',()=>void load(false));apply.disabled=true;
   const reload=btn('重新读取最新库存',()=>void load(true));reload.disabled=true;
-  actions.append(apply,reload,btn('沿用轮换选号设置',()=>{if(!accountData)return;applySaved();invalidate();void load(false);}),btn('刷新账号列表',()=>void refresh()));
+  const previewButton=btn('预览本地候选',()=>void load(false,true));previewButton.disabled=true;
+  const cancel=btn('取消预览',()=>{generation++;computeGeneration++;loading=false;previewEnabled=false;snapshots=[];matched=[];chosen=[];candidates.replaceChildren();apply.disabled=reload.disabled=previewButton.disabled=!accountData;cancel.hidden=true;publish();});cancel.hidden=true;
+  actions.append(apply,previewButton,cancel,reload,btn('沿用轮换选号设置',()=>{if(!accountData)return;applySaved();invalidate();void load(false);}),btn('刷新账号列表',()=>void refresh()));
   function settings(){return {mode:pool.value,dynamicPowerListId:dynamic.value,from:Number(from.value),to:Number(to.value),text:names.value,field:nameField.value,skipMissing:skip.checked,order:order.value,selectedIds:selectedIds??rotationSelectionFromSaved(accountData?.saved).selectedIds};}
   function applySaved(){const v=rotationSelectionFromSaved(accountData?.saved);selectedIds=v.selectedIds;pool.value=v.mode;dynamic.value=v.dynamicPowerListId||'';order.value=v.order;from.value=v.from;to.value=v.to;names.value=v.text;nameField.value=v.field;skip.checked=v.skipMissing;}
   const lookup=el('input');lookup.type='search';lookup.name='trainingAccountSearch';lookup.placeholder='名称 / #序号 / CID 13025';lookup.setAttribute('aria-label','搜索培养账号');
@@ -42,8 +45,8 @@ export function installTrainingPicker({host,catalog,getAccounts,getSnapshot,getS
     try{const selected=selectRotationAccounts(settings(),accountData.credentials,accountData.protectedIds),first=selected[0],last=selected.at(-1);count.textContent=`完整列表 ${accountData.credentials.length} 个 · 已选 ${selected.length} 个 · 从 #${first.ordinal} ${first.label||first.auth_username} 到 #${last.ordinal} ${last.label||last.auth_username}。序号包含保留账号，执行时跳过保留账号。`;}
     catch(e){count.textContent=e.message;}
   }
-  function invalidate(){generation++;loading=false;apply.disabled=reload.disabled=!accountData;snapshots=[];matched=[];chosen=[];loadedIds=[];candidates.replaceChildren();onChange([],{selection:null,anchor:null});status.textContent='选号已变化，请读取所选账号精灵。';renderAccounts();}
-  async function refresh(){const serial=++readGeneration;invalidate();accountData=null;apply.disabled=reload.disabled=true;count.textContent='正在读取完整 LPM 账号列表…';try{const data=await getSelection();if(serial!==readGeneration)return;accountData=data;renderAccounts();apply.disabled=reload.disabled=false;}catch(e){if(serial===readGeneration)count.textContent='读取账号失败：'+e.message;}}
+  function invalidate(){generation++;computeGeneration++;previewEnabled=false;cancel.hidden=true;loading=false;apply.disabled=reload.disabled=previewButton.disabled=!accountData;snapshots=[];matched=[];chosen=[];loadedIds=[];candidates.replaceChildren();onChange([],{selection:null,anchor:null});status.textContent='选号已变化，请应用选号。';renderAccounts();}
+  async function refresh(){const serial=++readGeneration;invalidate();accountData=null;apply.disabled=reload.disabled=previewButton.disabled=true;count.textContent='正在读取完整 LPM 账号列表…';try{const data=await getSelection();if(serial!==readGeneration)return;accountData=data;renderAccounts();apply.disabled=reload.disabled=previewButton.disabled=false;}catch(e){if(serial===readGeneration)count.textContent='读取账号失败：'+e.message;}}
   const speciesSearch=el('input');speciesSearch.type='search';speciesSearch.placeholder='搜索精灵名称 / 图鉴编号';speciesSearch.setAttribute('aria-label','搜索培养精灵');
   const species=select('batchSpecies',[['','先选择账号']]);species.setAttribute('aria-label','培养精灵种类');
   const form=select('batchForm',[['all','全部形态']]);form.setAttribute('aria-label','培养精灵形态');
@@ -64,7 +67,7 @@ export function installTrainingPicker({host,catalog,getAccounts,getSnapshot,getS
     fillForms();filterSpecies();
   }
   function fillForms(){
-    const old=form.value,forms=new Set(snapshots.flatMap(s=>s?.pokemon??[]).filter(r=>Number(r.speciesId)===Number(species.value)).map(r=>Number(r.form)||0));
+    const old=form.value,forms=new Set(Object.keys(catalog.pokemon?.[species.value]?.forms||{}).map(Number));
     form.replaceChildren();const all=el('option','','全部形态');all.value='all';form.append(all);
     for(const id of forms){const o=el('option','',speciesLabel(catalog,species.value,id));o.value=id;form.append(o);}
     form.value=[...form.options].some(o=>o.value===old)?old:'all';
@@ -72,34 +75,58 @@ export function installTrainingPicker({host,catalog,getAccounts,getSnapshot,getS
   function filterSpecies(){const q=speciesSearch.value.trim().toLowerCase();for(const o of species.options)o.hidden=!o.textContent.toLowerCase().includes(q);}
   function rule(){return {accountIds:loadedIds,dynamicPowerListId:pool.value==='dynamic'?dynamic.value:null,speciesId:Number(species.value),form:form.value==='all'?null:Number(form.value),policy:policy.value,perAccount:Number(limit.value),preferAdvanced:advanced.checked,nonShinyOnly:nonShiny.checked,maxOnly:maxOnly.checked,excludedKeys:[...excluded]};}
   function anchor(){return {speciesId:Number(species.value),form:form.value==='all'?Number(catalog.pokemon?.[species.value]?.default_form_id)||0:Number(form.value),name:speciesLabel(catalog,species.value),credentialId:loadedIds[0]};}
-  async function load(live=false){
+  async function load(live=false,preview=false){
     if(!accountData)return;let selected;try{if(pool.value==='dynamic'){if(!dynamic.value)throw Error('请选择动态名单');const resolved=await resolveDynamic(dynamic.value),ids=new Set(resolved.ids.map(String));selected=accountData.credentials.filter(c=>ids.has(String(c.id))&&!accountData.protectedIds.map(String).includes(String(c.id)));if(!selected.length)throw Error('动态名单当前没有符合条件的账号');}else selected=selectRotationAccounts(settings(),accountData.credentials,accountData.protectedIds);}catch(e){invalidate();status.textContent=e.message;return;}
-    const serial=++generation;loadedIds=selected.map(c=>String(c.id));loading=true;snapshots=[];matched=[];chosen=[];candidates.replaceChildren();onChange([],{selection:null,anchor:species.value?anchor():null,loading:true});status.textContent=live?'正在轮换读取最新背包…':'正在加载本地候选；执行时再次读取最新背包…';apply.disabled=reload.disabled=true;
+    const serial=++generation;computeGeneration++;loadedIds=selected.map(c=>String(c.id));snapshots=[];matched=[];chosen=[];excluded.clear();page=0;candidates.replaceChildren();
+    previewEnabled=live||preview;loading=false;fillSpecies();publish();
+    if(!previewEnabled)return;
+    loading=true;cancel.hidden=false;apply.disabled=reload.disabled=previewButton.disabled=true;
     try{
-      const report=live?await readLive({accountIds:loadedIds,execution:goal.execution||'rotation'}):null;if(serial!==generation)return;
+      status.textContent=live?'正在读取最新背包…':'正在预览本地候选 0 / '+loadedIds.length;
+      await yieldUI();
+      const report=live?await readLive({accountIds:loadedIds,execution:goal.execution||'rotation'}):null;
+      if(serial!==generation)return;
       const failed=new Set((report?.accounts||[]).filter(a=>a.error).map(a=>String(a.credentialId)));
-      const next=await Promise.all(loadedIds.map(id=>failed.has(id)?null:getSnapshot(id)));if(serial!==generation)return;
-      snapshots=next;loading=false;excluded.clear();fillSpecies();recompute();
-      if(failed.size)status.textContent+=' 最新读取失败：'+(report.accounts.filter(a=>a.error).map(a=>`CID ${a.credentialId} ${a.error}`).join('；'));
-    }catch(e){if(serial===generation){loading=false;onChange([],{selection:null,anchor:species.value?anchor():null});status.textContent='读取失败：'+e.message;}}
-    finally{if(serial===generation)apply.disabled=reload.disabled=false;}
+      const next=[];let errors=failed.size;
+      for(let i=0;i<loadedIds.length;i+=8){
+        if(serial!==generation)return;
+        const batch=await Promise.all(loadedIds.slice(i,i+8).map(async id=>{if(failed.has(id))return null;try{return await getSnapshot(id);}catch{errors++;return null;}}));
+        if(serial!==generation)return;next.push(...batch);
+        status.textContent=`正在预览本地候选 ${Math.min(i+8,loadedIds.length)} / ${loadedIds.length}`;
+        await yieldUI();
+      }
+      snapshots=next;loading=false;await recompute();
+      if(serial===generation&&errors)status.textContent+=` · ${errors} 个账号读取失败，执行时会重新检查`;
+    }catch(e){if(serial===generation){loading=false;previewEnabled=false;snapshots=[];matched=[];chosen=[];publish();status.textContent+=' · 预览失败：'+e.message;}}
+    finally{if(serial===generation){loading=false;cancel.hidden=true;apply.disabled=reload.disabled=previewButton.disabled=false;}}
   }
   async function refreshLocal(){
-    if(loading||!loadedIds.length)return;const serial=++generation;
-    const next=await Promise.all(loadedIds.map(getSnapshot));if(serial!==generation)return;snapshots=next;fillSpecies();recompute();
+    // Finishing a job must never implicitly scan the entire account pool.
+    generation++;computeGeneration++;loading=false;previewEnabled=false;snapshots=[];matched=[];chosen=[];candidates.replaceChildren();cancel.hidden=true;apply.disabled=reload.disabled=previewButton.disabled=!accountData;publish();
   }
-  function recompute(){
-    limit.disabled=policy.value==='all';
-    const all=snapshots.flatMap(s=>s?.pokemon??[]),selection=rule();
+
+  async function recompute(){
+    const serial=++computeGeneration,loadSerial=generation;limit.disabled=policy.value==='all';page=0;
+    if(!previewEnabled||!snapshots.length){matched=[];chosen=[];renderCandidates();publish();return;}
+    const selection=rule(),byId=new Map(snapshots.filter(Boolean).map(s=>[String(s.account?.credentialId),s]));
     const hasGoal=goal.evolve&&goal.evolve!=='keep'||goal.power&&goal.power!=='keep'||['fastTargets','chargedTargets','secondTargets'].some(k=>goal[k]?.length);
-    const ranked=[];
-    for(const cid of loadedIds){const snap=snapshots.find(s=>String(s?.account?.credentialId)===cid),accountRows=all.filter(r=>String(r.credentialId)===cid);
-      const list=hasGoal?rankedTrainingCandidates(accountRows,selection,catalog,goal,snap?.account?.level):selectTrainingPokemon(accountRows,{...selection,perAccount:100000,catalog,goal}).chosen.filter(r=>!excluded.has(r.key));ranked.push(...list);}
-    matched=ranked;chosen=[];
-    for(const cid of loadedIds){const list=ranked.filter(r=>String(r.credentialId)===cid);chosen.push(...(policy.value==='all'?list:list.slice(0,Math.max(1,Number(limit.value)||1))));}
-    renderCandidates();publish();
+    const ranked=[],picked=[];cancel.hidden=false;
+    try{
+      for(let i=0;i<loadedIds.length;i++){
+        if(serial!==computeGeneration||loadSerial!==generation)return;
+        const snap=byId.get(loadedIds[i]),accountRows=snap?.pokemon||[];
+        const list=hasGoal?rankedTrainingCandidates(accountRows,selection,catalog,goal,snap?.account?.level):selectTrainingPokemon(accountRows,{...selection,perAccount:100000,catalog,goal}).chosen.filter(r=>!excluded.has(r.key));
+        for(const r of list)ranked.push(r);
+        for(const r of (policy.value==='all'?list:list.slice(0,Math.max(1,Number(limit.value)||1))))picked.push(r);
+        if(i%8===0){status.textContent=`正在筛选本地候选 ${i+1} / ${loadedIds.length}`;await yieldUI();}
+      }
+      if(serial!==computeGeneration||loadSerial!==generation)return;
+      matched=ranked;chosen=picked;renderCandidates();publish();
+    }catch(e){if(serial===computeGeneration)status.textContent='预览失败：'+e.message;}
+    finally{if(serial===computeGeneration)cancel.hidden=true;}
   }
   function publish(){
+    if(!previewEnabled){status.textContent=`已应用 ${loadedIds.length} 个账号；未读取仓库。请选择培养目标，开始后逐账号读取最新背包。`;onChange([],{selection:loadedIds.length&&Number(species.value)>0?rule():null,anchor:Number(species.value)>0?anchor():null});return;}
     const rows=chosen,hit=new Set(matched.map(r=>String(r.credentialId))),noMatch=loadedIds.filter(id=>!hit.has(id));
     const stamps=snapshots.filter(Boolean).map(s=>s.capturedAt).filter(Boolean),oldest=stamps.length?new Date(Math.min(...stamps)).toLocaleString():'尚无快照';
     status.textContent=`本地候选 ${matched.length} 只，优先 ${rows.length} 只。快照：${oldest}。执行时按最新背包重新选择并自动补选。${noMatch.length?'本地暂无待培养精灵：CID '+noMatch.slice(0,20).join('、')+'；仍会在线检查。':''}`;
@@ -108,7 +135,9 @@ export function installTrainingPicker({host,catalog,getAccounts,getSnapshot,getS
   function renderCandidates(){
     candidates.replaceChildren();if(!chosen.length)return;
     const head=el('div','training-actions');head.append(el('strong','','当前优先候选（执行时自动补选）'),btn('恢复勾选',()=>{excluded.clear();recompute();}));candidates.append(head);
-    for(const r of chosen){
+    const pages=Math.ceil(chosen.length/50);page=Math.min(page,Math.max(0,pages-1));
+    const prev=btn('上一页',()=>{page--;renderCandidates();}),next=btn('下一页',()=>{page++;renderCandidates();});prev.disabled=page===0;next.disabled=page>=pages-1;head.append(prev,el('span','',`${page+1} / ${pages} 页 · 共 ${chosen.length} 只`),next);
+    for(const r of chosen.slice(page*50,page*50+50)){
       const label=el('label','training-candidate'),input=el('input');input.type='checkbox';input.checked=!excluded.has(r.key);input.dataset.trainingKey=r.key;
       input.onchange=()=>{input.checked?excluded.delete(r.key):excluded.add(r.key);recompute();};
       const info=el('span');info.append(el('strong','',`CID ${r.credentialId} · ${r.nickname||speciesLabel(catalog,r.speciesId,r.form)}`),el('small','muted',`${r.shiny?'闪光':'非闪光'}${r.gigantamax?' · 超极巨化':r.dynamax?' · 极巨化':''} · Lv.${r.level??'?'} · CP ${r.cp??'?'} · 攻击 IV ${r.attackIv??'?'} · IV ${r.iv==null?'?':Number(r.iv).toFixed(1)+'%'} · ID …${String(r.instanceId).slice(-8)}`));label.append(input,info);candidates.append(label);

@@ -93,13 +93,13 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
     const rare=el('div','training-grid');for(const[k,label]of [['rare','神奇糖果'],['rareXL','神奇糖果 XL']])rare.append(field(`${label}每只最多使用`,number(k+'Budget',null)),field(`${label}账号至少保留`,number(k+'Reserve',0)));budgetDetails.append(rare);budget.append(el('p','muted','神奇糖果默认关闭，开启后只补足计划所需的差额；预览不消耗资源。预算按每只精灵计算，账号资源共享。'));
     const moves=section('4. 统一目标技能'),moveGrid=el('div','training-grid');
     const unlocked=rows.filter(r=>Number(r.moveCharged2)>0).length;
-    const secondToggle=toggle('trainSecond',`同时培养已解锁的第二 Charge（当前 ${unlocked} 只已解锁）`);secondToggle.firstChild.disabled=!unlocked;
+    const secondToggle=toggle('trainSecond',`同时培养已解锁的第二 Charge（执行时检查）`);secondToggle.firstChild.disabled=false;
     for(const [name,label]of [['fastTargets','Fast · 普通招式'],['chargedTargets','Charge · 第一蓄力槽'],['secondTargets','Charge · 第二蓄力槽']]){
       const s=select(name,[],'');s.multiple=true;s.size=5;const search=el('input');search.type='search';search.placeholder='搜索名称 / 编号';search.setAttribute('aria-label','搜索'+label);
       search.oninput=()=>{const q=search.value.toLowerCase();for(const o of s.options)o.hidden=!o.textContent.toLowerCase().includes(q);};
       const f=field(label,s,'不选则保留。可按 Ctrl / ⌘ 多选，命中任意一个就停止。');if(name==='secondTargets'){f.dataset.secondSlot='true';f.hidden=true;s.disabled=true;}f.insertBefore(search,s);f.append(button('清除此槽目标',()=>{for(const o of s.options)o.selected=false;dirty();}));moveGrid.append(f);
     }
-    const syncSecond=()=>{const enabled=rows.some(r=>Number(r.moveCharged2)>0)&&form.elements.trainSecond.checked;form.elements.trainSecond.checked=enabled;const f=moveGrid.querySelector('[data-second-slot]');f.hidden=!enabled;form.elements.secondTargets.disabled=!enabled;if(!enabled)for(const o of form.elements.secondTargets.options)o.selected=false;};
+    const syncSecond=()=>{const enabled=form.elements.trainSecond.checked;form.elements.trainSecond.checked=enabled;const f=moveGrid.querySelector('[data-second-slot]');f.hidden=!enabled;form.elements.secondTargets.disabled=!enabled;if(!enabled)for(const o of form.elements.secondTargets.options)o.selected=false;};
     secondToggle.firstChild.onchange=syncSecond;
     moves.append(secondToggle,moveGrid,toggle('elite','使用厉害学习器定向学习（稀有道具，默认关闭）'));
     form.elements.elite.onchange=populateMoves;
@@ -179,7 +179,7 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
         const previousAnchor=sourceAnchor,hadForm=!!form.elements.power;
         if(hadForm)draft=controls();rows=next;selectionRule=context.selection||null;sourceAnchor=context.anchor||null;dirty();
         if(!hadForm||!sourceAnchor||previousAnchor?.speciesId!==sourceAnchor.speciesId||previousAnchor?.form!==sourceAnchor.form)drawForm(draft);
-        else {const summary=form.querySelector('.training-picked strong');if(summary)summary.textContent=`${selectionRule?.accountIds.length||0} 个账号 · 每号 ${selectionRule?.perAccount||1} 只 · 当前优先候选 ${rows.length} 只`;const unlocked=rows.some(r=>Number(r.moveCharged2)>0);form.elements.trainSecond.disabled=!unlocked;if(!unlocked){form.elements.trainSecond.checked=false;form.elements.secondTargets.disabled=true;form.querySelector('[data-second-slot]').hidden=true;}}
+        else {const summary=form.querySelector('.training-picked strong');if(summary)summary.textContent=`${selectionRule?.accountIds.length||0} 个账号 · 每号 ${selectionRule?.perAccount||1} 只 · 当前优先候选 ${rows.length} 只`;form.elements.trainSecond.disabled=false;}
       }});
       drawForm();const handoff=(await chrome.storage.local.get('pokefleet_roster_handoff')).pokefleet_roster_handoff;if(handoff?.powerId){await chrome.storage.local.remove('pokefleet_roster_handoff');await picker.useDynamic(handoff.powerId);setMessage('已载入动态名单；检查培养设置后开始。');}job=await call('trainingStatus');drawProgress();if(job&&['queued','running','waiting','review'].includes(job.state))setPage('records');
       poll=setInterval(async()=>{if(container.hidden)return;try{const latest=await call('trainingStatus');if(JSON.stringify(latest)!==JSON.stringify(job)){receiveJob(latest);}}catch{}},2000);
