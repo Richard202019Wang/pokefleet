@@ -1,3 +1,4 @@
+import {autoEvolveOptions,autoEvolutionCandidates,autoEvolveProtected,buddyPokemonId} from './auto_evolve.js';
 import {smartCandyOptions,planSmartCandy} from './smart_candy.js';
 import {candyAmount,normalizeCandyConfig,validateCandyConfig} from './fleet_candy.js';
 import {normalizeTrainingGoals,allocateGoalSlots,assignGoalCandidates,describeGoalSlot,goalDescription,evolutionRequirement,requestedGoalLevel,maxTypeMatches} from './training_goals.js';
@@ -155,7 +156,8 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
   });}
   const hasGoal=o=>o.evolve!=='keep'||o.power!=='keep'||o.fastTargets.length||o.chargedTargets.length||o.secondTargets.length;
   async function ruleJob(input,optionsInput,goalInputs,smart){
-    const selection=trainingSelection(input),options=trainingOptions(optionsInput),cat=await catalog();
+    const selection=trainingSelection(input),options=trainingOptions(input.autoEvolve?autoEvolveOptions(optionsInput):optionsInput),cat=await catalog();
+    if(selection.autoEvolve){selection.policy='iv';selection.perAccount=1;smart=null;goalInputs=null;}
     if(!smart&&!goalInputs&&!hasGoal(options))throw Error('请设置进化、强化或目标技能');
     if(!cat.pokemon?.[selection.speciesId])throw Error('精灵种类不在当前资料中');
     const job={id:crypto.randomUUID(),state:'queued',createdAt:now(),options,catalog:cat,metadataVersion:cat.version,selection,accountIndex:0,completed:{},attempted:{},accountResults:[],index:0,rows:[],log:[],pending:null};
@@ -175,13 +177,14 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
         if(job.options.execution==='rotation')await sessions.ensure(cid);
         const data=await withCandyAccount(cid,()=>fresh(cid,[]));
         job.recovery=null;
-        const ranked=rankedTrainingCandidates(data.snapshot.pokemon,selection,job.catalog,job.options,data.snapshot.account.level,job.attempted[cid]||[]);
-        if(!ranked.length){const reason=completed?'其余精灵已达标或均已尝试':'没有尚需培养的匹配精灵';job.accountResults.push({credentialId:cid,completed,reason});log(job,`CID ${cid}：${reason}，继续下一个账号`);job.accountIndex++;await save(job);continue;}
+        const buddyId=selection.autoEvolve?buddyPokemonId(await readRetry(()=>api.getPlayer(Number(cid)))):null;
+        const ranked=selection.autoEvolve?autoEvolutionCandidates(data.snapshot.pokemon,job.catalog,m=>trainingResources(data.inventory,data.player,m),job.options,job.attempted[cid]||[],buddyId??buddyPokemonId(data.inventory)):rankedTrainingCandidates(data.snapshot.pokemon,selection,job.catalog,job.options,data.snapshot.account.level,job.attempted[cid]||[]);
+        if(!ranked.length){const reason=selection.autoEvolve?'无符合保护条件且糖果足够的可进化精灵':completed?'其余精灵已达标或均已尝试':'没有尚需培养的匹配精灵';job.accountResults.push({credentialId:cid,completed,reason});log(job,`CID ${cid}：${reason}，继续下一个账号`);job.accountIndex++;await save(job);continue;}
         // Check known eligibility against this one live snapshot. A shared item
         // shortage must not cause another full inventory read for every specimen.
         const blocked=[],reasons=new Map();let mon;
         for(const candidate of ranked){
-          const reason=localCandidateBlock(job.catalog,candidate,trainingResources(data.inventory,data.player,candidate),job.options);
+          const reason=localCandidateBlock(job.catalog,candidate,trainingResources(data.inventory,data.player,candidate),candidate.autoPlanOptions||job.options);
           if(!reason){mon=candidate;break;}
           blocked.push(candidate.key);reasons.set(reason,(reasons.get(reason)||0)+1);
         }
@@ -194,7 +197,8 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
         }
         if(blocked.length)log(job,`CID ${cid}：已一次排除 ${blocked.length} 只不适用精灵；${summary}，继续可执行候选`,null,'skipped');
         assertPokemonInstance(mon.instanceId);
-        job.rows.push({key:mon.key,credentialId:cid,instanceId:mon.instanceId,name:mon.name,original:mon,deferred:true,sequential:true,state:'queued',spent:emptyCost(),used:{fast:0,charged:0},evolved:0,verified:false});
+        job.rows.push({autoEvolve:selection.autoEvolve,planOptions:mon.autoPlanOptions,key:mon.key,credentialId:cid,instanceId:mon.instanceId,name:mon.name,original:mon,deferred:true,sequential:true,state:'queued',spent:emptyCost(),used:{fast:0,charged:0},evolved:0,verified:false});
+        if(selection.autoEvolve)log(job,`CID ${cid}：自动进化 · 耗糖 ${mon.autoCandy} · IV ${mon.iv??'?'} · CP ${mon.cp??'?'}`);
         seeded.set(mon.key,data);log(job,`CID ${cid}：从最新背包选择 ${mon.name} · ID …${mon.instanceId.slice(-8)}`);await save(job);return true;
       }catch(e){
         if(recoverable(e)||[401,403].includes(Number(e.status))||e.code==='TRAINING_SESSION_REVIEW')throw e;
@@ -440,6 +444,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
           if(current.familyId!==a.familyId||!(resources.items[a.itemId]>=a.count)||(limit.mode!=='all'&&resources.items[a.itemId]-a.count<limit.reserve))throw Error('糖果余额或家族已变化，跳过此项，不重复补发');
           try{row.lastRejected=false;confirmed=await submit(job,row,{kind:'candy',resource:type==='xl'?'xl':'candy',itemId:a.itemId,count:a.count,cost:{...emptyCost(),items:{[a.itemId]:a.count}}},current);}catch(e){if(row.lastRejected&&row.fallbackRejectionAllowed&&await advanceCandyFallback(job,row,e.message))continue;throw e;}continue;
         }
+        if(row.autoEvolve&&row.evolved===0&&autoEvolveProtected(current,cat,buddyPokemonId(await readRetry(()=>api.getPlayer(Number(row.credentialId))))))throw Error('精灵保护状态已变化，取消自动进化');
         if(row.deferred){
           if(row.sequential){const planned=planPokemon(cat,current,resources,{...options,power:'keep',fastTargets:[],chargedTargets:[],secondTargets:[]});Object.assign(row,planned,{key:row.key,options:{...options,secondTargets:options.secondUnlockedOnly&&!Number(current.moveCharged2)?[]:options.secondTargets},deferred:false,verified:true,powerPlanned:false,fingerprint:fingerprint(current)});await save(job);}
           else {const table=options.power==='keep'?[]:(await readRetry(()=>api.powerUpPreview(Number(row.credentialId),row.instanceId,current.cp)))?.cost_table;

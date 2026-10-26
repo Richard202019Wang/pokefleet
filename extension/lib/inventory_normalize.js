@@ -168,6 +168,7 @@ function normalizePokemon(mon, credentialId, index) {
     level: numberOr(first(mon, ['level', 'pokemon_level', 'pokemonLevel']), null),
     shiny: bool(first(mon, ['shiny', 'is_shiny', 'isShiny'], false)) ? 1 : 0,
     lucky: bool(first(mon, ['lucky', 'is_lucky', 'isLucky'], false)) ? 1 : 0,
+    buddy: bool(first(mon, ['buddy','is_buddy','isBuddy'], false)) ? 1 : 0,
     favorite: bool(first(mon, ['favorite', 'is_favorite', 'isFavorite'], false)) ? 1 : 0,
     shadow: bool(first(mon, ['shadow', 'is_shadow', 'isShadow'], false)) || Number(mon.alignment) === 1 ? 1 : 0,
     purified: bool(first(mon, ['purified', 'is_purified', 'isPurified'], false)) || Number(mon.alignment) === 2 ? 1 : 0,

@@ -39,7 +39,7 @@ export function trainingSelection(input){
  const speciesId=Number(input.speciesId),perAccount=Number(input.perAccount),form=input.form==null?null:Number(input.form);
  if(!Number.isInteger(speciesId)||speciesId<=0||!Number.isInteger(perAccount)||perAccount<1||perAccount>100||form!==null&&(!Number.isInteger(form)||form<0))throw Error('精灵种类、形态或每号数量无效');
  if(!['iv','attack','cp','all'].includes(input.policy))throw Error('培养排序无效');
- return {accountIds,speciesId,form,perAccount,policy:input.policy,preferAdvanced:input.preferAdvanced===true,nonShinyOnly:input.nonShinyOnly===true,maxOnly:input.maxOnly===true,excludedKeys:Array.isArray(input.excludedKeys)?input.excludedKeys.map(String):[]};
+ return {autoEvolve:input.autoEvolve===true,accountIds,speciesId,form,perAccount,policy:input.policy,preferAdvanced:input.preferAdvanced===true,nonShinyOnly:input.nonShinyOnly===true,maxOnly:input.maxOnly===true,excludedKeys:Array.isArray(input.excludedKeys)?input.excludedKeys.map(String):[]};
 }
 export function trainingGoalReached(catalog,row,options,playerLevel=null){
  if(options.evolve==='target'&&(Number(row.speciesId)!==Number(options.targetDex)||options.targetForm&&(Number(row.form)||Number(catalog.pokemon?.[row.speciesId]?.default_form_id))!==Number(options.targetForm)))return false;
