@@ -38,7 +38,7 @@ export function smartCandyControls(host,{prefix='smart',onChange=()=>{},includeA
  add('overflow','指定数量 / 保留模式：补足后也将余量转给兜底','bool',true);
  const fallback=add('fallbackSpecies','清糖兜底编号（按顺序；留空使用默认名单）','text','');fallback.placeholder='例如 94, 890, 888, 889';
  const fallbackHint=document.createElement('p');fallbackHint.className='muted';fallbackHint.style.gridColumn='1 / -1';fallbackHint.textContent='全部用掉：先逐属性补缺口，再将剩余转给兜底。留空默认 无极汰那 #890 → 苍响 #888 → 藏玛然特 #889；填写后仅按你的名单。兜底只转糖，不受属性、极巨化类型或非闪光筛选限制，不会培养兜底对象。前者不在背包或被明确拒绝时顺位；全部不可用则报告剩余数量。';grid.append(fallbackHint);
- if(allowTraining){add('concurrency','账号执行方式',Array.from({length:20},(_,i)=>[String(i+1),i?'并发 '+(i+1)+' 个账号':'串行（逐个账号）']),'1');add('execution','账号处理方式',[['rotation','轮换账号'],['online','仅处理已在线账号']],'rotation');add('unattended','读取失败后自动恢复','bool',true);}
+ if(allowTraining){const concurrency=add('concurrency','并发账号数（1 = 串行）','number',1);concurrency.min=1;concurrency.removeAttribute('max');add('execution','账号处理方式',[['rotation','轮换账号'],['online','仅处理已在线账号']],'rotation');add('unattended','读取失败后自动恢复','bool',true);}
  if(allowTraining)add('continueTraining','转换后继续进化、强化和匹配输出属性的 Fast 技能','bool',false);
  if(includeAmounts)for(const[type,label]of [['regular','普通彩糖'],['xl','彩糖 XL']]){
   add(type+'Enabled',label+'启用','bool',type==='regular');

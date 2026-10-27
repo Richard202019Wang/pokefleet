@@ -13,7 +13,7 @@ export const speciesLabel = (catalog,id,form=0) => {
 };
 export function trainingOptions(input={}) {
   const o={...TRAINING_DEFAULTS,...input};
-  o.concurrency=Number(o.concurrency);if(!Number.isInteger(o.concurrency)||o.concurrency<1||o.concurrency>20)throw Error('并发账号数必须为 1–20');
+  o.concurrency=Number(o.concurrency);if(!Number.isSafeInteger(o.concurrency)||o.concurrency<1)throw Error('并发账号数必须为正整数');
   if(!['online','rotation'].includes(o.execution))throw Error('请选择在线培养或账号轮换');
   if (!['keep','target','highest'].includes(o.evolve) || !['keep','level','max'].includes(o.power)) throw Error('培养方式无效');
   for (const k of ['rareBudget','rareXLBudget','rareReserve','rareXLReserve','dustBudget','candyBudget','xlBudget','dustReserve','candyReserve','xlReserve','maxFast','maxCharged','fastReserve','chargedReserve','targetDex','targetForm']) {
