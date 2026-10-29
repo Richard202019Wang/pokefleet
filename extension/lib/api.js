@@ -596,6 +596,7 @@ export const TASK_TYPES = Object.freeze([
   // 集章。实测 POST /api/automation/tasks
   // {type:'stamp_rally', credential_id, config:{rally_id, catch_only_shiny}}
   'stamp_rally',
+  'trick_or_treat', // Recorded LPM task; config comes unchanged from the selected preset.
 ]);
 
 export const TASK_LABELS = Object.freeze({
@@ -613,4 +614,5 @@ export const TASK_LABELS = Object.freeze({
   routing: '路线巡逻',
   shadow_hunter: '火箭队暗影',
   stamp_rally: '集章',
+  trick_or_treat: '不给糖就捣蛋 / Trick or Treat',
 });

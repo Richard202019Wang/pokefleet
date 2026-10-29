@@ -1,14 +1,14 @@
 {
-  "desktop": "0.3.87",
-  "core": "1.13.85",
-  "baseline": "Desktop 0.3.86 / 292f90916327470e25a81d463ae48416d8e17a29",
+  "desktop": "0.3.88",
+  "core": "1.13.86",
+  "baseline": "Desktop 0.3.87 / a986581d099720ad897378868934fa5d2268b62e",
   "electron": "44.2.0",
   "targets": [
     "Windows x64 NSIS",
     "macOS Apple Silicon ZIP"
   ],
   "tests": {
-    "automated_tests": 85,
+    "automated_tests": 18,
     "native_installation": "not performed",
     "real_account_operations": "not performed"
   },
@@ -31,7 +31,7 @@
     "manual_correction": true
   },
   "packaging": {
-    "runtime_baseline": "0.3.86",
+    "runtime_baseline": "0.3.87",
     "targets": [
       "Windows x64 NSIS",
       "macOS Apple Silicon ZIP"
