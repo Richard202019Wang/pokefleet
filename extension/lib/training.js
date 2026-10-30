@@ -234,7 +234,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
       if(job.smart.smart.continueTraining&&job.smartAccounts[cid].goals.length){
         job.goals=normalizeTrainingGoals(job.smartAccounts[cid].goals,job.selection,job.options,job.catalog,60);
         if(await nextGoalCandidate(job,cid))return true;
-      }else{const saved=job.smartAccounts[cid];job.accountResults.push({credentialId:cid,completed:job.rows.filter(r=>r.credentialId===cid&&r.smartDone).length,outcome:job.rows.some(r=>r.credentialId===cid&&r.state!=='done')||Object.values(saved.diagnostics?.remaining||{}).some(n=>n>0)||['regular','xl'].some(t=>job.smart[t].enabled&&job.smart[t].mode==='all'&&saved.diagnostics?.stockAfterPlan?.[t]>0)?'partial':'done',reason:'糖果分配已结束；'+(saved.skipped.join('；')||'具体数量与去向见分配明细')});job.accountIndex++;await save(job);}
+      }else{const saved=job.smartAccounts[cid];job.accountResults.push({credentialId:cid,completed:job.rows.filter(r=>r.credentialId===cid&&r.smartDone).length,outcome:saved.skipped.length>0||job.rows.some(r=>r.credentialId===cid&&r.state!=='done')||Object.values(saved.diagnostics?.remaining||{}).some(n=>n>0)||['regular','xl'].some(t=>job.smart[t].enabled&&job.smart[t].mode==='all'&&saved.diagnostics?.stockAfterPlan?.[t]>0)?'partial':'done',reason:'糖果分配已结束；'+(saved.skipped.join('；')||'具体数量与去向见分配明细')});job.accountIndex++;await save(job);}
       }catch(e){if(recoverable(e)||[401,403].includes(Number(e.status))||e.code==='TRAINING_SESSION_REVIEW')throw e;job.accountResults.push({credentialId:cid,completed:0,outcome:'skipped',reason:e.message});log(job,`CID ${cid}：智能分配跳过：${e.message}`);job.accountIndex++;await save(job);}
     }
     return false;
