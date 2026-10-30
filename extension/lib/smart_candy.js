@@ -1,7 +1,9 @@
+import {parseBatchTargets,planBatchCandy} from './training_batch_targets.js';
 import {MAX_TYPES,maxAttacks} from './max_reference.js';
 import {evolutionTargets,speciesLabel,trainingFormMatches} from './training_plan.js';
 export const DEFAULT_CANDY_FALLBACK=[890,888,889];
 export function smartCandyOptions(raw={}){
+ if(raw.batch)parseBatchTargets(raw.batch.text);
  const n=(key,fallback,min,max)=>{const v=raw[key]==null?fallback:Number(raw[key]);if(!Number.isInteger(v)||v<min||v>max)throw Error('智能糖果：'+key+' 超出范围');return v;};
  const type=raw.type||'auto';
  if(!['auto','custom'].includes(type)&&!Object.hasOwn(MAX_TYPES,type))throw Error('请选择有效输出属性');
@@ -10,7 +12,7 @@ export function smartCandyOptions(raw={}){
  if(type==='custom'&&!types.length)throw Error('请至少选择一个输出属性，并确认优先顺序');
  const fallback=Array.isArray(raw.fallbackSpecies)?raw.fallbackSpecies:String(raw.fallbackSpecies||'').trim().split(/[\s,，、;；>→]+/).filter(Boolean);
  if(fallback.some(v=>!/^\d+$/.test(String(v))||Number(v)<1||Number(v)>2000)||fallback.length>30)throw Error('清糖兜底请填有效图鉴编号，最多 30 个，按顺序用逗号分隔');
- return {type,types:[...new Set(types)],nonShiny:raw.nonShiny===true,maxType:['either','dynamax','gigantamax'].includes(raw.maxType)?raw.maxType:'either',targetLevel:n('targetLevel',40,1,50),quantity:n('quantity',1,1,3),minPercent:n('minPercent',75,0,100),preferStronger:raw.preferStronger!==false,overflow:raw.overflow!==false,fallbackSpecies:[...new Set(fallback.map(Number))],clearTypes:['regular','xl'].filter(t=>raw.clearTypes?.includes(t)),continueTraining:raw.continueTraining===true,excluded:Array.isArray(raw.excluded)?raw.excluded.map(Number):[]};
+ return {...raw.batch?{batch:structuredClone(raw.batch)}:{},type,types:[...new Set(types)],nonShiny:raw.nonShiny===true,maxType:['either','dynamax','gigantamax'].includes(raw.maxType)?raw.maxType:'either',targetLevel:n('targetLevel',40,1,50),quantity:n('quantity',1,1,3),minPercent:n('minPercent',75,0,100),preferStronger:raw.preferStronger!==false,overflow:raw.overflow!==false,fallbackSpecies:[...new Set(fallback.map(Number))],clearTypes:['regular','xl'].filter(t=>raw.clearTypes?.includes(t)),continueTraining:raw.continueTraining===true,excluded:Array.isArray(raw.excluded)?raw.excluded.map(Number):[]};
 }
 const byIndividual=(a,b)=>(Number(b.mon.attackIv)||0)-(Number(a.mon.attackIv)||0)||(b.mon.cp||0)-(a.mon.cp||0)||a.mon.key.localeCompare(b.mon.key);
 const bestReferenceCache=new WeakMap();
@@ -51,6 +53,7 @@ function evolveNeed(catalog,c){let mon=c.mon,candy=0;for(const step of (c.target
 const ready=(c,cfg)=>c.target.dex===c.mon.speciesId&&Number(c.mon.level)>=cfg.targetLevel&&(c.kind==='gigantamax'||c.fastTargets.includes(c.mon.moveFast));
 const balanceNumber=v=>v!=null&&Number.isFinite(Number(v))&&Number(v)>=0?Number(v):null;
 export function planSmartCandy({catalog,reference,rows,inventory,config,amounts,limits={},fallbackRows=rows}){
+ if(config.batch)return planBatchCandy({catalog,rows,inventory,batch:config.batch,limits});
  const cfg=smartCandyOptions(config),diagnostics={filtered:{},attributes:[],allocations:[],fallback:[],remaining:{},stock:{},stockAfterPlan:{}},candidates=smartCandidates(catalog,reference,rows,cfg,diagnostics),picked=[],used=new Set(),coverage={},skipped=[];
  const types=cfg.type==='auto'?Object.keys(MAX_TYPES):cfg.types;
  for(const type of types){
@@ -96,3 +99,4 @@ export function planSmartCandy({catalog,reference,rows,inventory,config,amounts,
  const merged=new Map(),reserves=[];for(const a of actions){if(a.reserve){reserves.push(a);continue;}const k=a.itemId+':'+a.familyId;const old=merged.get(k);if(old){old.count+=a.count;old.outputTypes=[...new Set([...old.outputTypes,...a.outputTypes])];if(!old.reason.includes(a.reason))old.reason+='；'+a.reason;}else merged.set(k,{...a});}
  return {actions:[...merged.values(),...reserves],candidates:picked,coverage,skipped,diagnostics,typeOrder:types,priorityLabel:cfg.type==='auto'?'自动补齐':types.map(t=>MAX_TYPES[t]).join(' → '),referenceVersion:reference.version,assumptions:reference.assumptions};
 }
+

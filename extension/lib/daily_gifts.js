@@ -23,7 +23,7 @@ export function createDailyGifts(io){
  async function prepare({id,mainIds,concurrency=3,pinPostcard=false}){
   io.assertStart?.();if(clearing)throw Error('正在清理记录，请稍候');await io.allow();if(running||(await read())?.state==='running')throw Error('大号补开送礼物正在运行');
   const list=await io.get(id);if(['starting','running','verify'].includes(list.activeRun?.state))throw Error('请先等小号轮换结束并完成复核');
-  const count=Number(concurrency);if(!Number.isInteger(count)||count<1||count>20)throw Error('大号并发请填 1–20');
+  const count=Number(concurrency);if(!Number.isSafeInteger(count)||count<1)throw Error('大号并发请填正整数');
   if(!Array.isArray(mainIds)||!mainIds.length)throw Error('请选择需要补互动的大号');
   const mains=list.mains.filter(m=>mainIds.map(Number).includes(m.cid));
   if(mains.length!==new Set(mainIds.map(Number)).size||mains.some(m=>m.status!=='ready'))throw Error('所选大号尚未检查或读取失败');
@@ -87,3 +87,4 @@ export function createDailyGifts(io){
   stop:async()=>{generation++;cancel=true;preview=null;await change(j=>{if(['running','verifying'].includes(j.state)){j.state='paused';j.message='已请求暂停；等待在途操作结束后清理临时会话';}});await event('stopping','已请求停止，等待在途操作结束并清理会话');if(!running){await sessions.release();}},
   recover:async()=>{await change(j=>{if(['running','verifying'].includes(j.state)){j.state='review';j.message='上次补礼物被中断，请先清理读取会话并重新核对；不会自动重发礼物';for(const r of j.rows)if(r.state==='running')r.state='review';}});}};
 }
+

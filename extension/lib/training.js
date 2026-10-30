@@ -161,7 +161,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
     if(!smart&&!goalInputs&&!hasGoal(options))throw Error('请设置进化、强化或目标技能');
     if(!cat.pokemon?.[selection.speciesId])throw Error('精灵种类不在当前资料中');
     const job={id:crypto.randomUUID(),state:'queued',createdAt:now(),options,catalog:cat,metadataVersion:cat.version,selection,accountIndex:0,completed:{},attempted:{},accountResults:[],index:0,rows:[],log:[],pending:null};
-    if(smart){job.smart=normalizeCandyConfig({...smart,strategy:'smart',enabled:true,preview:false});validateCandyConfig(job.smart);job.smart.smart=smartCandyOptions(smart.smart);job.maxReference=await loadMaxReference();job.smartAccounts={};job.goalReports=[];}
+    if(smart){job.smart=normalizeCandyConfig({...smart,strategy:'smart',enabled:true,preview:false});validateCandyConfig(job.smart);job.smart.smart=smartCandyOptions(smart.smart);if(smart.smart?.batch?.goals?.length)normalizeTrainingGoals(smart.smart.batch.goals,selection,options,cat);job.maxReference=smart.smart?.batch?null:await loadMaxReference();job.smartAccounts={};job.goalReports=[];}
     if(goalInputs){job.goals=normalizeTrainingGoals(goalInputs,selection,options,cat);job.goalReports=[];}
     await storage.set({[STOP_KEY]:null});stopRequested=false;log(job,'按最新背包动态选择：跳过已达标或不适用精灵，自动补选下一只');await save(job);await wake(500);return publicJob(job);
   }
@@ -220,8 +220,9 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
         // Budget is reserved by persisted rows, including uncertain submissions.
         for(const [type,itemId]of [['regular',1301],['xl',1302]])amounts[type]=Math.min(amounts[type],Math.max(0,job.smart[type].budget-committed[type]));
         const plan=planSmartCandy({catalog:job.catalog,reference:job.maxReference,rows:data.snapshot.pokemon,inventory:data.inventory,config:{...job.smart.smart,clearTypes:['regular','xl'].filter(t=>job.smart[t].enabled&&job.smart[t].mode==='all')},amounts,limits:job.smart});
-        const goals=plan.candidates.map(c=>({candidateKeys:[c.mon.key],selection:{...job.selection,speciesId:c.mon.speciesId,form:c.mon.form,policy:'attack',perAccount:1,nonShinyOnly:job.smart.smart.nonShiny,maxOnly:true,preferAdvanced:true},quantity:1,maxType:c.kind,options:{...job.options,evolve:'target',targetDex:c.target.dex,targetForm:c.target.form,power:'level',targetLevel:job.smart.smart.targetLevel,partial:true,useRareCandy:false,useRareXL:false,allowCandy:true,allowXL:true,fastTargets:c.fastTargets,chargedTargets:[],secondTargets:[],secondUnlockedOnly:true}}));
+        const goals=plan.explicitGoals||plan.candidates.map(c=>({candidateKeys:[c.mon.key],selection:{...job.selection,speciesId:c.mon.speciesId,form:c.mon.form,policy:'attack',perAccount:1,nonShinyOnly:job.smart.smart.nonShiny,maxOnly:true,preferAdvanced:true},quantity:1,maxType:c.kind,options:{...job.options,evolve:'target',targetDex:c.target.dex,targetForm:c.target.form,power:'level',targetLevel:job.smart.smart.targetLevel,partial:true,useRareCandy:false,useRareXL:false,allowCandy:true,allowXL:true,fastTargets:c.fastTargets,chargedTargets:[],secondTargets:[],secondUnlockedOnly:true}}));
         const grouped=new Map();for(const g of goals){const k=JSON.stringify([g.selection.speciesId,g.selection.form,g.options.targetDex,g.options.targetForm,g.maxType,g.options.fastTargets]);if(grouped.has(k)){grouped.get(k).selection.perAccount++;grouped.get(k).candidateKeys.push(...g.candidateKeys);}else grouped.set(k,g);}
+        if(plan.explicitGoals){grouped.clear();plan.explicitGoals.forEach((g,i)=>grouped.set(i,g));}
         job.smartAccounts[cid]={prepared:true,referenceVersion:plan.referenceVersion,typeOrder:plan.typeOrder,actions:plan.actions,goals:[...grouped.values()],skipped:plan.skipped,diagnostics:plan.diagnostics};
         for(const a of plan.actions){const mon=data.snapshot.pokemon.find(r=>r.speciesId===a.speciesId&&r.familyId===a.familyId&&(!a.instanceId||r.instanceId===a.instanceId)&&(a.reserve||(r.dynamax===1||r.gigantamax===1)&&(!job.smart.smart.nonShiny||r.shiny===0)));if(!mon)continue;
           job.rows.push({key:mon.key+':candy:'+crypto.randomUUID(),credentialId:cid,instanceId:mon.instanceId,name:a.name,original:mon,smartAction:a,smartDone:false,state:'queued',spent:emptyCost(),used:{fast:0,charged:0},evolved:0,goalSelection:{maxOnly:!a.reserve,nonShinyOnly:!a.reserve&&job.smart.smart.nonShiny}});
@@ -611,3 +612,4 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
   return {catalog,preview,start,queue,readAccounts,tick,stop,resume,reconcile,closeReviewed,recover,refreshMetadata,
     status,cleanup,clearRecords,preempt,inFlight:()=>active||previewing,busy:async()=>active||previewing||!!await sessions.status()||!!(await read(TRAINING_KEY))?.pending||ACTIVE.has((await read(TRAINING_KEY))?.state)};
 }
+

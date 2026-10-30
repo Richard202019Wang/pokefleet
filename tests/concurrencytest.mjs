@@ -15,11 +15,8 @@ const fleet = fs.readFileSync(new URL('../extension/lib/fleet.js', import.meta.u
 check('轮换页提供最小为 1 的上号并发输入框且不写死 max=8',
   /id="fleet-login-concurrency"[^>]*value="3"[^>]*min="1"/.test(html)
     && !/id="fleet-login-concurrency"[^>]*max="8"/.test(html));
-check('界面上限读取当前账号 max_sessions',
-  /function fleetLoginConcurrencyLimit\(\)[\s\S]*?S\.user\?\.max_sessions/.test(popup)
-    && /input\.max = String\(limit\)/.test(popup));
-check('启动配置按当前 Apex 上限钳制用户输入',
-  /fleetLoginConcurrencyLimit\(\) \?\? Number\.MAX_SAFE_INTEGER/.test(popup));
+check('界面保留请求并发，只显示 Apex 名额', /input\.removeAttribute\('max'\)/.test(popup) && /S\.user\?\.max_sessions/.test(popup));
+check('启动时验证正整数', /activateConcurrency: parallelCount/.test(popup));
 check('输入框位于 fleet-form 内，会随方案和共生页快照保存',
   html.indexOf('id="fleet-login-concurrency"') > html.indexOf('id="fleet-form"'));
 check('引擎对旧方案默认 3，但不再写死限制 8',
@@ -33,3 +30,4 @@ check('运行状态会显示本批实际并发数', /并发 \$\{activateConcurre
 
 console.log(`\n通过 ${passed}，失败 ${failed}`);
 process.exit(failed ? 1 : 0);
+

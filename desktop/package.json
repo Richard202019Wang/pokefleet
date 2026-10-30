@@ -1,9 +1,9 @@
 {
   "name": "pokefleet-desktop",
   "productName": "PokeFleet Desktop",
-  "version": "0.3.88",
+  "version": "0.3.89",
   "private": true,
-  "description": "PokeFleet desktop: main gift follow-up for all non-interacted friends; core v1.13.86",
+  "description": "PokeFleet Desktop: batch cultivation and configurable concurrency; core v1.13.87",
   "author": "Richard",
   "license": "UNLICENSED",
   "main": "src/main.cjs",
@@ -24,6 +24,7 @@
     "electron": "44.2.0",
     "electron-builder": "26.15.3",
     "fake-indexeddb": "6.2.5",
+    "jsdom": "^30.1.3",
     "playwright-core": "1.62.1"
   },
   "build": {

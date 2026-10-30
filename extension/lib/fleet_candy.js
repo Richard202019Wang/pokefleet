@@ -39,7 +39,7 @@ export function normalizeCandyConfig(raw = {}) {
   });
   return {
     enabled: raw.enabled === true, preview: raw.preview !== false,
-    concurrency: Math.max(1, integer(raw.concurrency, 1, 20)),
+    concurrency: Math.max(1, integer(raw.concurrency, 1, Number.MAX_SAFE_INTEGER)),
     strategy: ['priority', 'priority_weighted', 'weighted', 'highest', 'smart'].includes(raw.strategy) ? raw.strategy : 'priority_weighted',
     smart:smartCandyOptions(raw.smart), preferred: parseCandySpecies(raw.preferred), excluded: parseCandySpecies(raw.excluded),
     weights: Object.fromEntries(CANDY_RULES.map(([id, , weight]) => [id, integer(raw.weights?.[id], raw.weights ? 0 : (id === 'any' ? 0 : weight), 10000)])),
@@ -277,3 +277,4 @@ export function createBatchCandy({ api, storage, saveItems = async () => {}, sav
     await persist(); return entry;
   }) };
 }
+

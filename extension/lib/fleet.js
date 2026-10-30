@@ -754,7 +754,7 @@ function normalizeCfg(raw) {
   cfg.coordEnabled = cfg.coordEnabled === true;
   cfg.coordScan = cfg.coordScan !== false;
   cfg.coordMode = ['tour', 'per_batch', 'per_loop', 'fixed'].includes(cfg.coordMode) ? cfg.coordMode : 'tour';
-  cfg.coordConcurrency = clampInt(cfg.coordConcurrency, 1, 20, CFG_DEFAULTS.coordConcurrency);
+  cfg.coordConcurrency = clampInt(cfg.coordConcurrency, 1, Number.MAX_SAFE_INTEGER, CFG_DEFAULTS.coordConcurrency);
   cfg.coordOrder = ['by_account', 'by_point'].includes(cfg.coordOrder) ? cfg.coordOrder : 'by_account';
   cfg.coordDwellMs = clampInt(cfg.coordDwellMs, 100, 600_000, CFG_DEFAULTS.coordDwellMs);
   cfg.coordPoints = (Array.isArray(cfg.coordPoints) ? cfg.coordPoints : [])
@@ -5268,3 +5268,4 @@ return { FLEET_ALARM, FLEET_WATCHDOG_ALARM, initFleet, publicFleet, getPublicFle
 
 const singleton = createFleet();
 export const { FLEET_ALARM, FLEET_WATCHDOG_ALARM, initFleet, publicFleet, getPublicFleet, controlRun, getAccountDiagnostic, getRunReports, getReplayPlan, controlRefill, resetFleetCacheForTests, listKeepIds, setKeepIds, listAnchorIds, resolveRelayConfig, startFleet, resumeFleet, getRawFleet, stopFleet, confirmOfflineStop, advanceFleet, handleFleetError, rehydrateFleet } = singleton;
+

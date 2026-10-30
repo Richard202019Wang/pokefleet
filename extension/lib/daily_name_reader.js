@@ -11,7 +11,7 @@ export function playerGameName(raw){
 }
 export function createDailyNameReader({storage,api,lock,sessions,owner,credentials,protectedIds,lists,rematchAll,interruptCapture,wake,check,now=Date.now,exclusive}){
  let writes=Promise.resolve(),cacheWrites=Promise.resolve();
- const batchLimit=value=>{const n=Number(value);if(!Number.isInteger(n)||n<1||n>20)throw Error('每批读取账号数请输入 1–20');return n;};
+ const batchLimit=value=>{const n=Number(value);if(!Number.isSafeInteger(n)||n<1)throw Error('每批读取账号数请输入正整数');return n;};
  const saveName=(row,gameName)=>{const task=cacheWrites.catch(()=>{}).then(async()=>{const raw=(await storage.get(DAILY_NAME_CACHE))[DAILY_NAME_CACHE]??{};raw[String(row.cid)]={username:row.username,gameName,readAt:now()};await storage.set({[DAILY_NAME_CACHE]:raw});});cacheWrites=task;return task;};
  const read=async()=>(await storage.get(DAILY_NAMES_KEY))[DAILY_NAMES_KEY]??null;
  const update=fn=>{const task=writes.catch(()=>{}).then(async()=>{const q=await read();const result=await fn(q);if(q){q.updatedAt=now();await storage.set({[DAILY_NAMES_KEY]:q});}return result;});writes=task;return task;};
@@ -88,3 +88,4 @@ export function createDailyNameReader({storage,api,lock,sessions,owner,credentia
  async function recover(){await update(q=>{if(q&&['running','review'].includes(q.state)){q.state='paused';q.message='上次名字读取已暂停，点击继续读取；会先核对并清理上次临时会话';for(const r of q.rows)if(r.state==='reading'){r.state='pending';r.message='上次读取中断，等待重新核对';}}});if(!await sessions.status())await lock.releaseOperation(owner);}
  return {read:summary,start,resume,pause,step,recover,running};
 }
+

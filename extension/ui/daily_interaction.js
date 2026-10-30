@@ -41,9 +41,9 @@ export function openDailyDialog({groupId='default',onSelect=null}={}){
   const saved=await call('dailySetSmallExclusions',{accountIds:ids});showExclusions(saved);await refresh();say('排除名单已保存，大号补开送礼物不受影响。');
  }),button('清空排除名单',async()=>{await call('dailySetSmallExclusions',{accountIds:[]});exclusionsPicker.set({mode:'selected',selectedIds:[]});showExclusions([]);await refresh();}));host.append(exclusionsPanel);
  exclusionsPanel.ontoggle=async()=>{if(exclusionsPanel.open&&!exclusionsReady){try{await exclusionsPicker.refresh();exclusionsReady=true;}catch(e){say(e.message);}}};
- const namePanel=node('details',null,'roster-attribute'),nameSummary=node('summary','补全游戏名字与账号对应关系'),nameProgress=node('p'),nameRows=node('div'),nameMode=select([['missing','只补缺少游戏名字的账号'],['all','全部重新读取（核对改名或旧资料）']]);const nameBatch=input(20,'number');nameBatch.min=1;nameBatch.max=20;nameBatch.step=1;let nameJob=null,namePickerReady=false,nameJobStamp='',namePage=1;
+ const namePanel=node('details',null,'roster-attribute'),nameSummary=node('summary','补全游戏名字与账号对应关系'),nameProgress=node('p'),nameRows=node('div'),nameMode=select([['missing','只补缺少游戏名字的账号'],['all','全部重新读取（核对改名或旧资料）']]);const nameBatch=input(20,'number');nameBatch.min=1;nameBatch.step=1;let nameJob=null,namePickerReady=false,nameJobStamp='',namePage=1;
  const namePicker=createRotationAccountPicker({title:'选择读取游戏名字的账号',load:()=>call('rosterAccountSelection'),onChange:()=>saveDraft()});
- namePanel.append(nameSummary,node('p','首次使用：选择小号范围，点击开始补全。默认每批同时读取 20 个账号，本批全部读取及清理完成后再换下一批；登录名额不足时按可用名额读取。保存游戏名字后自动重新匹配；切换页面不会停止。大号和保留号跳过，原本在线的账号保持在线。','muted'),namePicker.host,field('名字读取方式',nameMode),field('每批读取账号数（1–20）',nameBatch));
+ namePanel.append(nameSummary,node('p','首次使用：选择小号范围，点击开始补全。默认每批同时读取 20 个账号，本批全部读取及清理完成后再换下一批；登录名额不足时按可用名额读取。保存游戏名字后自动重新匹配；切换页面不会停止。大号和保留号跳过，原本在线的账号保持在线。','muted'),namePicker.host,field('名字读取方式',nameMode),field('每批读取账号数（正整数）',nameBatch));
  const nameActions=node('div',null,'roster-actions');
  nameActions.append(button('开始补全游戏名字',async()=>{if(!id)throw Error('请先检查大号并保存互动名单');const scope=namePicker.read();nameJob=await call('dailyNameStart',{id,accountIds:scope.accountIds,mode:nameMode.value,batchSize:Number(nameBatch.value)});await refresh();say(nameJob.message);},{primary:true}),button('停止名字读取',async()=>{await call('dailyStop');await refresh();say('已停止开新账号；已有结果保留，临时会话会完成清理。');},{independent:true}),button('继续剩余读取',async()=>{if(!nameJob)throw Error('没有可继续的名字读取任务');await call('dailyNameResume',{id:nameJob.id,batchSize:Number(nameBatch.value)});await refresh();}),button('仅重试失败账号',async()=>{if(!nameJob)throw Error('没有名字读取任务');await call('dailyNameResume',{id:nameJob.id,failedOnly:true,batchSize:Number(nameBatch.value)});await refresh();}));
  const namePager=createPagination({label:'名字读取结果分页',onPage:p=>{namePage=p;renderNameJob();}});
@@ -81,8 +81,8 @@ export function openDailyDialog({groupId='default',onSelect=null}={}){
   const detail=node('details');detail.append(node('summary','查看本次预设内容'),node('pre',JSON.stringify({small:preview.preset.config,leader:preview.leader?.config},null,2)));body.append(detail,node('p','开始前会再次核对，已互动的小号不会按旧名单启动。轮换结束后重新读取大号好友状态，确认互动才移出待办。','muted'));
   const start=button('确认开始轮换',async()=>{try{await call('dailyStart',{token:preview.token});d.close();await refresh();say('互动轮换已启动，可在运行中心查看或停止。');}catch(e){message.textContent=e.message;}}),back=button('返回',()=>d.close());body.append(start,back,message);d.append(body);document.body.append(d);d.onclose=()=>d.remove();d.showModal();
  },{primary:true}));host.append(runActions);
- const giftPanel=node('details'),giftMains=node('div'),giftConcurrency=input(3,'number'),giftPin=input('','checkbox'),giftState=node('p'),giftRows=node('div');giftPanel.id='daily-main-gifts';giftConcurrency.min=1;giftConcurrency.max=20;
- giftPanel.append(node('summary','大号补开／送礼物'),node('p','处理所选大号的全部未互动好友：有礼物就开，能送就送，最后重新检查互动。无需勾选上方小号；好友是否在 LPM、是否匹配账号、是否在小号开礼物排除名单中，均不影响。不同大号并发，同一大号逐个处理。','muted'),giftMains,field('大号并发数量（1–20）',giftConcurrency),field('开礼物时收藏明信片',giftPin));
+ const giftPanel=node('details'),giftMains=node('div'),giftConcurrency=input(3,'number'),giftPin=input('','checkbox'),giftState=node('p'),giftRows=node('div');giftPanel.id='daily-main-gifts';giftConcurrency.min=1;
+ giftPanel.append(node('summary','大号补开／送礼物'),node('p','处理所选大号的全部未互动好友：有礼物就开，能送就送，最后重新检查互动。无需勾选上方小号；好友是否在 LPM、是否匹配账号、是否在小号开礼物排除名单中，均不影响。不同大号并发，同一大号逐个处理。','muted'),giftMains,field('大号并发数量（正整数）',giftConcurrency),field('开礼物时收藏明信片',giftPin));
  let giftMainSelection=new Set(),giftListId='',giftPage=1;const giftPager=createPagination({label:'大号补礼物结果分页',onPage:p=>{giftPage=p;renderGifts();}});
  const giftActions=node('div',null,'roster-actions');giftActions.append(button('预览大号补开送礼物',async()=>{
   if(!id||!giftMainSelection.size)throw Error('请先检查互动并选择补礼物的大号');const p=await call('dailyGiftPreview',{id,mainIds:[...giftMainSelection],concurrency:Number(giftConcurrency.value),pinPostcard:giftPin.checked});
@@ -135,3 +135,4 @@ export function openDailyDialog({groupId='default',onSelect=null}={}){
  renderChoices();render();host.inert=false;hydrated=true;saveDraft();say('设置自动保存；互动结果显示原读取时间，启动前会重新核对。');if(!dialog.isConnected)return;timer=setInterval(()=>{if(!busy&&dialog.open)void refresh().catch(()=>{});},2000);})().catch(e=>{host.inert=false;status.textContent=e.message;});
  return dialog;
 }
+

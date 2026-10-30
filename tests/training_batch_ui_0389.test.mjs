@@ -1,0 +1,18 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';
+// Install test-only DOM: npm install --no-save --prefix tools jsdom
+import {JSDOM} from '../desktop/node_modules/jsdom/lib/api.js';
+import {createTrainingUI} from '../extension/inventory/training.js';
+test('batch paste generates candy-only and training requests without scanning',async()=>{
+ const dom=new JSDOM('<main></main>',{url:'https://local.test'});for(const k of ['document','Option','FormData','Event'])globalThis[k]=dom.window[k];dom.window.HTMLElement.prototype.scrollIntoView=()=>{};
+ const timers=[];const old=setInterval;globalThis.setInterval=(fn,ms)=>{const id=old(fn,ms);timers.push(id);return id;};
+ globalThis.chrome={storage:{local:{get:async()=>({}),set:async()=>{},remove:async()=>{}}},runtime:{onMessage:{addListener:()=>{}}}};
+ const catalog=JSON.parse(fs.readFileSync(new URL('../extension/inventory/catalogs/training.json',import.meta.url)));let request,reads=0;
+ const ui=createTrainingUI({container:document.querySelector('main'),getSnapshot:async()=>{reads++;throw Error('no scan');},send:async m=>{const values={trainingCatalog:catalog,rosterLists:{power:[]},trainingAccounts:{credentials:[{id:1,auth_username:'a'}],protectedIds:[]},trainingStatus:null,maxReferenceStatus:{version:'test'}};if(m.cmd==='trainingQueue'){request=m;return {ok:false,error:'captured request'};}return {ok:true,data:values[m.cmd]};}});
+ try{await ui.open();const button=t=>[...document.querySelectorAll('button')].find(b=>b.textContent.includes(t));button('应用选号').click();await new Promise(r=>setTimeout(r,25));
+ const box=[...document.querySelectorAll('section')].find(s=>s.querySelector('h3')?.textContent==='批量目标');box.querySelector('textarea').value='888, 1, 350\n889, 2, 350\n900, 3, 10%';button('解析并替换清单').click();
+ const mode=document.querySelector('[name=trainingWorkMode]');mode.value='candy';mode.dispatchEvent(new Event('change'));
+ document.querySelector('[name=concurrency]').value='35';button('按规则开始培养').click();await new Promise(r=>setTimeout(r,20));assert.ok(request);assert.equal(request.options.concurrency,35);assert.equal(request.smart.smart.continueTraining,false);assert.equal(request.smart.smart.batch.goals.length,0);assert.match(request.smart.smart.batch.text,/900, 3, 10%/);assert.equal(reads,0);
+ mode.value='manual';mode.dispatchEvent(new Event('change'));button('按规则开始培养').click();await new Promise(r=>setTimeout(r,20));assert.equal(request.smart.smart.batch.goals.length,3);assert.equal(request.smart.smart.batch.goals[1].selection.perAccount,2);
+ }finally{timers.forEach(clearInterval);globalThis.setInterval=old;dom.window.close();}
+});
+

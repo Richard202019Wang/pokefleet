@@ -44,7 +44,8 @@ test('stop before activation prevents new logins and restores pending rows',asyn
  const x=await setup(20),slow=gate(),entered=gate();let calls=0;x.api.listTasks=async()=>{if(++calls===20)entered.resolve();await slow.promise;return [];};await x.s.nameReader.start({id:x.list.id,accountIds:x.ids});const task=x.s.tick();await entered.promise;await x.s.stop();slow.resolve();await task;assert.equal(x.events.filter(e=>e[0]==='on').length,0);assert.equal((await x.s.nameReader.read()).pending,20);assert.equal(x.owner,null);
 });
 test('batch size validated, legacy queue resumes at default twenty, lifecycle guards see orphaned journals',async()=>{
- const x=await setup(21);for(const size of [0,21,1.5,'oops'])await assert.rejects(x.s.nameReader.start({id:x.list.id,accountIds:x.ids,batchSize:size}),/1–20/);
+ const x=await setup(21);for(const size of [0,-1,1.5,'oops',Number.MAX_SAFE_INTEGER+1])await assert.rejects(x.s.nameReader.start({id:x.list.id,accountIds:x.ids,batchSize:size}),/正整数/);
  await x.s.nameReader.start({id:x.list.id,accountIds:x.ids});await x.s.stop();delete x.db[DAILY_NAMES_KEY].batchSize;const next=x.make();await next.recover();await next.nameReader.resume({id:x.db[DAILY_NAMES_KEY].id});await next.tick();assert.equal((await next.nameReader.read()).done,20);
  const {createRequire}=await import('node:module'),require=createRequire(import.meta.url),{idleForUpdate}=require('../desktop/src/updater.cjs'),{assertRemovable}=require('../desktop/src/profile_removal.cjs');assert.throws(()=>idleForUpdate({dailyNameSessions:{2:{cid:'2'}}}),/每日互动/);assert.throws(()=>assertRemovable({[DAILY_NAME_SESSIONS]:{2:{cid:'2'}}}),/每日互动/);
 });
+

@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 // Test-only DOM: npm install --no-save --prefix tools jsdom
-import {JSDOM} from '../../tools/node_modules/jsdom/lib/api.js';
+import {JSDOM} from '../desktop/node_modules/jsdom/lib/api.js';
 import {installTrainingPicker} from '../extension/inventory/training-batch.js';
 const pause=()=>new Promise(r=>setTimeout(r,5));
 async function setup(n=3439,getSnapshot=async()=>null){
@@ -32,3 +32,4 @@ test('preview paginates candidates and yields while computing; errors do not loc
  ui.button('下一页').click();assert.equal(ui.host.querySelectorAll('.training-candidate').length,19);
  assert.equal(ui.button('预览本地候选').disabled,false);
 });
+
