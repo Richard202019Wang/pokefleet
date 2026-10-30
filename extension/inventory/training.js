@@ -68,6 +68,7 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
     }
   }
   function drawForm(saved=null){
+    const expanded=new Set([...form.querySelectorAll('details[open]')].map(d=>d.querySelector('summary')?.textContent));
     form.replaceChildren();if(!sourceAnchor){form.append(el('p','muted','请先应用选号，再批量添加目标；无需扫描库存。'));check.hidden=true;start.hidden=true;return;}
     check.hidden=smartMode||autoEvolveMode||candyOnly||!!batchText;start.hidden=false;form.hidden=smartMode||autoEvolveMode;start.disabled=!selectionRule||!!job?.pending||['queued','running','waiting'].includes(job?.state);
     const summary=el('div','training-picked');summary.append(el('strong','',`${selectionRule?.accountIds.length||0} 个账号 · 每号 ${selectionRule?.policy==='all'?'全部匹配精灵':(selectionRule?.perAccount||1)+' 只'} · 当前优先候选 ${rows.length} 只`),el('p','muted',rows.slice(0,5).map(r=>`${r.name} · CID ${r.credentialId} · Lv.${r.level??'?'}`).join('；')+(rows.length>5?'…':'')));
@@ -122,6 +123,7 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
     syncSecond();
     if(saved&&target.value!=='')for(const k of ['fastTargets','chargedTargets','secondTargets'])for(const o of form.elements[k].options)o.selected=!o.disabled&&saved[k]?.includes(Number(o.value));
     syncSecond();
+    for(const d of form.querySelectorAll('details'))if(expanded.has(d.querySelector('summary')?.textContent))d.open=true;
   }
 
   function drawBatchEditor(){
@@ -196,8 +198,8 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
     try{await ensureCatalog();await refreshPresets();void call('maxReferenceStatus').then(info=>{referenceInfo.textContent=`资料 ${info.version}${info.updateError?' · 使用保留资料':''}`;}).catch(()=>{});
       const selection=el('details');selection.open=true;selection.append(el('summary','','选择账号（沿用轮换选号）'));settingsPanel.insertBefore(selection,modeBox.nextSibling);
       picker=installTrainingPicker({host:selection,catalog,getAccounts,getSnapshot,getSelection:()=>call('trainingAccounts'),readLive:args=>call('trainingReadAccounts',args),listDynamic:()=>call('rosterLists'),resolveDynamic:id=>call('rosterAnalyze',{id}),onChange:(next,context={})=>{
-        const previousAnchor=sourceAnchor,hadForm=!!form.elements.power;
-        if(hadForm)draft=controls();rows=next;selectionRule=context.selection||null;if(selectionRule?.accountIds.length){selection.open=false;selection.querySelector('summary').textContent='已选 '+selectionRule.accountIds.length+' 个账号 · 修改选号';}sourceAnchor=context.anchor||null;dirty();
+        const previousAnchor=sourceAnchor,previousSelection=selectionRule,hadForm=!!form.elements.power;
+        if(hadForm)draft=controls();rows=next;selectionRule=context.selection||null;if(selectionRule?.accountIds.length){if(!previousSelection)selection.open=false;selection.querySelector('summary').textContent='已选 '+selectionRule.accountIds.length+' 个账号 · 修改选号';}sourceAnchor=context.anchor||null;dirty();
         if(!hadForm||!sourceAnchor||previousAnchor?.speciesId!==sourceAnchor.speciesId||previousAnchor?.form!==sourceAnchor.form)drawForm(draft);
         else {const summary=form.querySelector('.training-picked strong');if(summary)summary.textContent=`${selectionRule?.accountIds.length||0} 个账号 · 每号 ${selectionRule?.perAccount||1} 只 · 当前优先候选 ${rows.length} 只`;form.elements.trainSecond.disabled=false;}
       }});
