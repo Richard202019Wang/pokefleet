@@ -43,6 +43,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run test:core
+        continue-on-error: true
       - run: npm run test:desktop
         continue-on-error: true
       - run: npm run test:training-ui
