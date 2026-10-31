@@ -100,7 +100,7 @@ try {
   assert.deepEqual(errors, []);
   await quit(); app = await launch(); await app.firstWindow();
   let reopened;
-  await until(async () => !!(reopened = (await app.windows()).find(w => w.url().includes('popup.html'))), 'main window after restart');
+  await until(async () => !!(reopened = (await app.windows()).find(w => w.url().includes('desktop.html'))), 'saved settings window after restart');
   await until(async () => (await reopened.evaluate(() => pfDesktop.call('desktop.status'))).ready, 'restart');
   const spaces = await reopened.evaluate(() => pfDesktop.call('desktop.status')); assert.equal(spaces.spaces.length, 2);
   assert.equal((await cmd(reopened, 'listFleetGroups')).groups.length, 2);
