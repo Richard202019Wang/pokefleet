@@ -36,6 +36,7 @@
     <button id="capacity-warning" class="capacity-warning" hidden><span id="capacity-warning-text"></span></button>
     <nav>
       <button class="nav active" data-view="accounts">Account Health</button>
+      <button class="nav" data-view="scores">账号评估</button>
       <button class="nav" data-view="rosters">属性战力缺口</button>
       <button class="nav" data-view="training">批量精灵培养</button>
       <button class="nav" data-view="finder">Smart Finder</button>
@@ -44,6 +45,23 @@
       <button class="nav" data-view="backup">备份与存储</button>
     </nav>
 
+    <section id="view-scores" class="view" hidden>
+      <div class="panel"><h2>账号评估</h2>
+      <p>按当前仓库快照计算。收藏与极巨战力独立计分。展开账号可查看具体精灵和每条加分。</p>
+      <details id="score-editor"><summary>评分规则与权重</summary>
+        <p>每只精灵的基础分取最具体的匹配规则，同等具体时取高分。标为加分的规则可叠加。</p>
+        <form id="score-form"><div id="score-rules"></div>
+        <button type="button" id="score-add">添加规则</button>
+        <label>战力取前几只（0 = 全部）<input type="number" id="score-top" min="0" step="1" required></label>
+        <label>收藏权重<input type="number" id="score-cw" min="0" step="any" required></label>
+        <label>战力权重<input type="number" id="score-bw" min="0" step="any" required></label>
+        <button>保存并重新评估</button></form>
+      </details>
+      <div class="collection-toolbar"><input id="score-search" placeholder="搜索账号名或 CID">
+      <select id="score-order"><option value="collection">按收藏分</option><option value="battle">按战力分</option><option value="total">按加权总分</option></select>
+      <button id="score-refresh">重新读取快照</button></div><p id="score-status" role="status"></p>
+      <div id="score-list"></div><div id="score-pages"></div></div>
+    </section>
     <section id="view-rosters" class="view" hidden></section>
     <section id="view-training" class="view" hidden></section>
     <section id="view-accounts" class="view">
@@ -233,6 +251,7 @@
     </div>
   </dialog>
   <div id="toast" role="status"></div>
+  <script type="module" src="scoreboard.js"></script>
   <script type="module" src="dashboard.js"></script>
 </body>
 </html>
