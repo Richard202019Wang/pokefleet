@@ -71,10 +71,29 @@ function render(){
   $('score-pages').replaceChildren(createPagination({page,pages,total:filtered.length,onPage:n=>{page=n;render();},label:'账号评估分页'}));
 }
 
+const resultKey='account-score-result-v1';
+let report=null;
+function showReport(){
+  rows=report?.rows??[];page=1;render();
+  $('score-status').textContent=report
+    ? '上次评估 '+new Date(report.at).toLocaleString()+' · '+rows.length+' 个账号 · 跳过异常快照 '+report.excluded+' 个 · 已移出账号 '+report.missing+' 个'+
+      (JSON.stringify(report.config)!==JSON.stringify(settings)?' · 规则已更改，点「重新评估」应用':'')
+    : '尚无评估结果，点「重新评估」开始';
+}
 async function scan(){
   const token=++revision,config=settings;const result=[];
   try{
-    const accounts=await getAccounts();
+    $('score-refresh').disabled=true;
+    const reply=await new Promise(resolve=>chrome.runtime.sendMessage({cmd:'getState'},r=>resolve(chrome.runtime.lastError?null:r)));
+    if(!reply?.ok||!reply.data?.loggedIn||!Array.isArray(reply.data.credentials))throw Error('无法核对当前账号状态，请登录 LPM 后重试');
+    const directory=new Map(reply.data.credentials.map(c=>[String(c.id),c]));
+    let excluded=0,missing=0;
+    const accounts=(await getAccounts()).filter(a=>{
+      const credential=directory.get(String(a.credentialId));
+      if(!credential){missing++;return false;}
+      if(credential.account_status&&!/^(active|ok|normal|good)$/i.test(credential.account_status)){excluded++;return false;}
+      return true;
+    });
     for(const [index,a] of accounts.entries()){
       if(token!==revision)return;
       $('score-status').textContent='读取快照 '+(index+1)+' / '+accounts.length;
@@ -91,8 +110,10 @@ async function scan(){
       }catch(error){result.push({label,error:'读取失败：'+error.message});}
     }
     if(token!==revision)return;
-    rows=result;page=1;render();$('score-status').textContent='已评估 '+result.length+' 个账号 · 每页 20 个';
-  }catch(error){if(token===revision)$('score-status').textContent=error.message;}
+    const next={rows:result,excluded,missing,config,at:Date.now()};
+    await setMeta(resultKey,next);report=next;showReport();
+  }catch(error){if(token===revision)$('score-status').textContent='评估未完成：'+error.message;}
+  finally{$('score-refresh').disabled=false;}
 }
 
 $('score-add').onclick=()=>addRule();
@@ -103,7 +124,7 @@ $('score-form').onsubmit=async event=>{
     r.points=Number(r.points);r.bonus=r.bonus==='yes';return r;
   });
   const next={rules,top:Number($('score-top').value),cw:Number($('score-cw').value),bw:Number($('score-bw').value)};
-  try{await setMeta(settingsKey,next);settings=next;await scan();}
+  try{await setMeta(settingsKey,next);settings=next;showReport();}
   catch(error){$('score-status').textContent='保存失败：'+error.message;}
 };
 $('score-refresh').onclick=()=>{if(settings)void scan();};
@@ -116,6 +137,6 @@ document.querySelector('[data-view="scores"]').addEventListener('click',async()=
     names=new Map((catalog.species??[]).map(s=>[s.id,s.zh||s.en]));
     $('score-rules').replaceChildren();settings.rules.forEach(addRule);
     for(const [id,key] of [['score-top','top'],['score-cw','cw'],['score-bw','bw']])$(id).value=settings[key];
-    await scan();
+    report=await getMeta(resultKey);showReport();
   }catch(error){initialized=false;$('score-status').textContent=error.message;}
 });
