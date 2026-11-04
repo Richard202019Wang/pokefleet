@@ -1064,7 +1064,7 @@
             <input type="checkbox" id="fleet-coord-on"> 坐标轮换（按账号执行）
           </label>
         </div>
-        <div id="fleet-coord-box" hidden><label>飞坐标执行方式<input id="fleet-coord-concurrency" type="number" min="1" step="1" value="1"></label>
+        <div id="fleet-coord-box" hidden><button type="button" id="fleet-uk-route">载入英国 26 站 Researcher 路线</button><label><input type="checkbox" id="fleet-stop-researcher"> 每站开启 Researcher，停留结束后停止</label><label>飞坐标执行方式<input id="fleet-coord-concurrency" type="number" min="1" step="1" value="1"></label>
           <div class="dp-row dp-src">
             <span class="muted">模式</span>
             <label class="radio" title="每个号依次走完全部坐标，每站停留设定时间"><input type="radio" name="fleet-coord-mode" value="tour" checked>每号巡游全部坐标</label>

@@ -3640,8 +3640,22 @@ async function phaseDispatch(fleet) {
           if (deps.classifyFailure(err).kind === 'auth') throw new AuthHalt(String(err?.message ?? err));
           failed += 1;
           await deps.log('warn', `✗ [${i + 1}/${stops.length}] ${formatAccount(fleet, id)} 飞往「${label}」失败：${err?.message ?? err}`);
+          if (cfg.coordResearcher) return;
         }
-        await delay(cfg.coordDwellMs);
+        if (cfg.coordResearcher) {
+          abortIfStopping();
+          const task = await deps.api.createTask(id, 'researcher');
+          if (!task?.id) throw new Error('Researcher 启动未返回任务编号，停止巡游');
+          try {
+            await deps.log('info', `📍 ${formatAccount(fleet, id)} · ${label}：Researcher 已启动 #${task.id}`);
+            await delay(cfg.coordDwellMs);
+          } finally {
+            try { await deps.api.stopTask(task.id); }
+            catch (error) { if (error?.status !== 404) throw error; }
+          }
+        } else {
+          await delay(cfg.coordDwellMs);
+        }
         abortIfStopping(); // 9 分钟的巡游，必须每站都能被打断
 
         }, checkpoint:async indices => {

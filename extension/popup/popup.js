@@ -2922,6 +2922,7 @@ function collectCoordCfg() {
   if (dwell < 100) throw new Error('坐标停留时间至少 0.1 秒');
   return {
     coordEnabled: true,
+    coordResearcher: $('fleet-stop-researcher').checked,
     coordPoints: points,
     coordMode: document.querySelector('input[name="fleet-coord-mode"]:checked')?.value ?? 'tour',
     coordOrder: document.querySelector('input[name="fleet-coord-order"]:checked')?.value ?? 'by_account',
@@ -4065,6 +4066,40 @@ function bindV13() {
     }
   }
   $('fleet-coord-on').addEventListener('change', () => { renderCoordHint(); saveFleetForm(); });
+  $('fleet-uk-route').addEventListener('click', () => {
+    if ($('fleet-coord-points').value.trim() && !window.confirm('用英国 26 站替换当前坐标清单？')) return;
+    $('fleet-coord-points').value = `51.5569,-0.6817
+51.0411,-1.5352
+51.0492,-0.1952
+51.2588,-0.3741
+51.0928,0.4082
+52.0221,-1.0080
+52.2365,0.2440
+52.6849,-2.6671
+52.9431,-0.6176
+52.7997,-1.4558
+53.2709,-1.0518
+52.2718,-2.0832
+53.1830,-1.3196
+52.1410,-0.0498
+53.3828,-2.4001
+54.1095,-1.5818
+53.3382,-2.0544
+54.5516,-5.6018
+52.9377,-3.0917
+50.7913,-3.4575
+50.8110,-2.0316
+51.4156,-2.1170
+51.1051,-2.3179
+51.5617,-3.0279
+50.2171,-5.0337
+51.4405,-2.7116`;
+    document.querySelector('[name="fleet-coord-mode"][value="tour"]').checked = true;
+    $('fleet-stop-researcher').checked = true;
+    renderCoordHint();
+    saveFleetForm();
+  });
+  $('fleet-stop-researcher').addEventListener('change', saveFleetForm);
   $('fleet-coord-points').addEventListener('input', () => { renderCoordHint(); saveFleetForm(); });
   $('fleet-coord-dwell').addEventListener('input', () => { renderCoordHint(); saveFleetForm(); });
   $('fleet-coord-concurrency').addEventListener('change', () => { renderCoordHint(); saveFleetForm(); });
