@@ -12,9 +12,10 @@ export async function openIndependent(){
     if(catalog.groups.some(g=>g.id===INDEPENDENT_GROUP)){await enter();return;}
     if(catalog.capacity.error)throw Error(catalog.capacity.error);
     const room=catalog.enabled?catalog.capacity.available:catalog.capacity.max-catalog.capacity.reserved-1;
-    if(room<1)throw Error('没有空闲名额。请在运行页的「车头分组 → 管理固定名额」减少普通组名额，留出至少 1 个，再打开此页。');
-    status.textContent=catalog.enabled?'首次创建预留 1 个独立位置；以后可在本页调整固定名额。':'首次创建将为普通轮换保留 '+(catalog.capacity.max-catalog.capacity.reserved-1)+' 个名额，为独立小号预留 1 个名额。已有方案不变。';
+    if(room<1&&!(catalog.groups.find(g=>g.id==='default')?.slots>1))throw Error('没有空闲名额。请在运行页的「车头分组 → 管理固定名额」减少普通组名额，留出至少 1 个，再打开此页。');
+    status.textContent=catalog.enabled?'启用后预留 1 个独立位置；没有空闲名额时从普通组划出 1 个（普通组需已收队）。已保存的选号和预设会保留。':'首次创建将为普通轮换保留 '+(catalog.capacity.max-catalog.capacity.reserved-1)+' 个名额，为独立小号预留 1 个名额。已有方案不变。';
     open.disabled=false;open.onclick=async()=>{open.disabled=true;status.textContent='正在创建独立工作组…';try{
+      if(catalog.enabled&&room<1){const normal=catalog.groups.find(g=>g.id==='default');await call('saveFleetGroup',{id:'default',name:normal.name,slots:normal.slots-1});}
       if(!catalog.enabled)await call('saveFleetGroup',{id:'default',name:'普通轮换',slots:catalog.capacity.max-catalog.capacity.reserved-1});
       await call('saveFleetGroup',{id:INDEPENDENT_GROUP,name:'独立小号轮换',slots:1});await enter();
     }catch(e){status.textContent=e.message+'。创建不会停止正在运行的普通轮换；首次分配名额需等原单组收队完成。';open.disabled=false;}};
@@ -25,6 +26,27 @@ export function installIndependent(){
   document.body.classList.add('independent-workspace');
   const heading=document.querySelector('#tab-fleet .desktop-page-heading');
   if(heading){heading.querySelector('h1').textContent='独立小号轮换';heading.querySelector('p').textContent='本页单独保存、单独启动；普通轮换和固定大号继续运行。';}
+  const management=document.createElement('section');management.className='workbench-card';management.innerHTML='<h3>独立轮换管理</h3><p data-capacity>正在读取名额…</p><button type="button" class="btn danger">关闭独立轮换并释放名额</button><p role="status">关闭会停止本组并等待下线，保留选号与预设；名额归还普通组，下次启动普通组时生效。</p>';
+  heading?.after(management);
+  const button=management.querySelector('button'),status=management.querySelector('[role=status]');
+  call('listFleetGroups').then(data=>{const group=data.groups.find(g=>g.id===INDEPENDENT_GROUP);management.querySelector('[data-capacity]').textContent=`当前预留 ${group?.slots??0} 个名额`;}).catch(e=>{status.textContent=e.message;});
+  button.onclick=async()=>{
+    button.disabled=true;status.textContent='正在停止独立小号，等待确认下线；其他组继续运行…';
+    try{
+      await call('stopFleetGroup',{id:INDEPENDENT_GROUP});
+      for(let attempt=0;attempt<120;attempt++){
+        const data=await call('listFleetGroups');const group=data.groups.find(g=>g.id===INDEPENDENT_GROUP),f=group?.fleet;
+        if(!group||!f||f.state==='done'||f.state==='stopped'&&f.stopCleanup?.done===true){
+          if(group)await call('removeFleetGroup',{id:INDEPENDENT_GROUP});
+          status.textContent='已关闭，名额已归还普通组；选号与预设已保留。';
+          await pfDesktop.call('groups.select',{id:'default'});return;
+        }
+        status.textContent='正在收队，仍保留名额直到确认下线。请稍候…';
+        await new Promise(resolve=>setTimeout(resolve,1500));
+      }
+      throw Error('下线尚未确认，未释放名额。可检查本组运行状态后再次点击关闭');
+    }catch(e){status.textContent=e.message;button.disabled=false;}
+  };
   const runHeading=document.querySelector('#tab-run h1');if(runHeading)runHeading.textContent='独立小号 · 运行状态';
   const mode=document.getElementById('fleet-refill-mode');mode.value='independent';
   for(const id of ['fleet-tether','fleet-anchor-own','fleet-solo-on'])document.getElementById(id).checked=false;

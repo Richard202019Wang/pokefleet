@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import {FleetGroups} from '../extension/lib/fleet_groups.js';
+const id='g_00000000000000000000000000000094',removed=[],saved={};
+globalThis.chrome={storage:{local:{set:async v=>Object.assign(saved,v),remove:async keys=>removed.push(...keys)}},alarms:{clear:async()=>{}}};
+const g=Object.create(FleetGroups.prototype);g.ready=Promise.resolve();g.change=fn=>fn();g.admissions=new Map();g.catalog=[{id:'default',slots:16},{id,slots:3}];
+const instance={getRawFleet:async()=>({state:'running'}),FLEET_ALARM:'a',FLEET_WATCHDOG_ALARM:'b'};g.instances=new Map([[id,instance]]);
+await assert.rejects(()=>g.remove(id));assert.equal(g.catalog[0].slots,16);
+instance.getRawFleet=async()=>({state:'stopped',teardownDone:true});
+await g.remove(id);assert.equal(g.catalog.length,1);assert.equal(g.catalog[0].slots,19);assert.deepEqual(removed,[`pokefleet_fleet_group_${id}`]);assert.ok(!g.instances.has(id));
+console.log('Busy closure rejected; slots returned; saved selection and presets preserved');

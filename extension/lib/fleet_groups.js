@@ -129,12 +129,14 @@ export class FleetGroups {
     return this.change(async () => {
       if (this.admissions.has(id) || needsCleanup(await this.instance(id).getRawFleet())) throw new Error('本组仍在运行或收队，不能删除');
       if (id === 'default' && this.catalog.length > 1) throw new Error('请先删除其他分组，再恢复单组模式');
-      const next = this.catalog.filter(g => g.id !== id);
+      const independent=id==='g_00000000000000000000000000000094';
+      const released=independent?(this.catalog.find(g=>g.id===id)?.slots??0):0;
+      const next = this.catalog.filter(g => g.id !== id).map(g=>independent&&g.id==='default'?{...g,slots:g.slots+released}:g);
       await chrome.storage.local.set({ [GROUPS_KEY]: next }); this.catalog = next;
       if (id !== 'default') {
         const instance = this.instance(id);
         await chrome.alarms.clear(instance.FLEET_ALARM); await chrome.alarms.clear(instance.FLEET_WATCHDOG_ALARM);
-        await chrome.storage.local.remove([`pokefleet_fleet_group_${id}`, `pokefleet_fleet_form_group_${id}`, `pokefleet_symbiosis_pages_v1_group_${id}`]);
+        await chrome.storage.local.remove(independent?[`pokefleet_fleet_group_${id}`]:[`pokefleet_fleet_group_${id}`, `pokefleet_fleet_form_group_${id}`, `pokefleet_symbiosis_pages_v1_group_${id}`]);
         this.instances.delete(id);
       }
       return { removed: true };
@@ -171,3 +173,4 @@ export class FleetGroups {
     return false;
   }
 }
+
