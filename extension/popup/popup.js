@@ -4684,17 +4684,20 @@ function renderCandyControls() {
 }
 
 function collectRefill() {
-  return {pollMs:Number($('fleet-refill-poll').value)*1000,confirmMs:Number($('fleet-refill-confirm').value)*1000,enabled:$('fleet-refill-mode').value==='individual',concurrency:Number($('fleet-refill-concurrency').value),
+  return {independent:$('fleet-refill-mode').value==='independent',targetBattles:Number($('fleet-refill-target').value),startPoint:$('fleet-refill-start').value,pollMs:Number($('fleet-refill-poll').value)*1000,confirmMs:Number($('fleet-refill-confirm').value)*1000,enabled:['individual','independent'].includes($('fleet-refill-mode').value),concurrency:Number($($('fleet-refill-mode').value==='independent'?'fleet-refill-independent-slots':'fleet-refill-concurrency').value),
     onboardMs:Number($('fleet-refill-onboard').value)*60000,maxMs:Number($('fleet-refill-max').value)*60000,idleMs:Number($('fleet-refill-idle').value)*60000,
     protectMs:Number($('fleet-refill-protect').value)*60000,protectAction:$('fleet-refill-action').value,
     retryStartup:Number($('fleet-refill-retry-startup').value),retryTimeout:Number($('fleet-refill-retry-timeout').value),retryIdle:Number($('fleet-refill-retry-idle').value),
-    retries:Number($('fleet-refill-retries').value),gapMs:Number($('fleet-refill-gap').value)*1000,completion:$('fleet-refill-completion').value};
+    retries:Number($('fleet-refill-retries').value),gapMs:Number($('fleet-refill-gap').value)*1000,completion:$('fleet-refill-mode').value==='independent'?'task':$('fleet-refill-completion').value};
 }
 function renderRefillControls() {
   const available=!$('fleet-tether').checked&&!$('fleet-anchor-own').checked&&!$('fleet-solo-on').checked;
   $('fleet-refill-mode').querySelector('[value=individual]').disabled=!available;
-  const enabled=$('fleet-refill-mode').value==='individual';
-  $('fleet-refill-settings').hidden=!enabled;
+  const independent=$('fleet-refill-mode').value==='independent';
+  const enabled=['individual','independent'].includes($('fleet-refill-mode').value);
+  $('fleet-independent-settings').hidden=!independent;
+  $('fleet-refill-mode').querySelector('[value=independent]').disabled=!available;
+  $('fleet-refill-settings').hidden=!enabled||independent;
   $('fleet-refill-onboard').closest('label').hidden=!$('fleet-onboard').checked;
   $('fleet-refill-onboard').disabled=!$('fleet-onboard').checked;
   $('fleet-refill-preview').textContent=refillRuleText({...collectRefill(),onboardEnabled:$('fleet-onboard').checked});
@@ -5881,3 +5884,6 @@ installPagePresetReplacement({send,getPages:()=>symState.pages,saveCurrent:saveA
 
 $('preset-task').addEventListener('change',syncAdventurePresetEditor);
 installAdventureConfig({call:async(cmd,args={})=>{const r=await send({cmd,...args});if(!r?.ok)throw Error(r?.error||'后台无响应');return r.data;},toast,onSaved:hydratePresets});
+
+
+for(const button of document.querySelectorAll('[data-independent-jump]'))button.addEventListener('click',()=>{const target=$(button.dataset.independentJump);for(let node=target?.parentElement;node;node=node.parentElement)if(node.tagName==='DETAILS')node.open=true;target?.scrollIntoView({behavior:'smooth',block:'center'});target?.focus();});

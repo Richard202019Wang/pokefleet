@@ -1114,6 +1114,7 @@ async function beginFleet(rawCfg, epoch) {
   }
 
   const group = await deps.prepareGroup?.({ cfg, symbiosis });
+  if((symbiosis?.pages??[{cfg}]).some(p=>p.cfg.refill.independent)&&!group)throw Error('独立小号轮换需要单独分组：请先在多车头分组中分配名额，再启动本组');
   if (epoch !== stopEpoch) throw new Error('启动期间已收到停止请求，本次启动已取消');
 
   const scheduleName = String(rawCfg?._scheduleName ?? '') || null;
@@ -1986,7 +1987,7 @@ async function phaseRefill(fleet) {
     onboard:mutate((cid,team,nickname)=>deps.api.onboard(cid,team,nickname,{timeoutMs:10000})),
     read:async()=>{await deps.checkGroupCapacity?.(fleet);const [sessions,tasks]=await Promise.all([deps.api.sessionStatus({timeoutMs:10000}),deps.api.listTasks({timeoutMs:10000})]);return {sessions,tasks};},
     protectedIds:()=>keep.protectedIds(),allowed:()=>timewin.checkWindow(cfg).allowed,config,
-    activate:mutate(cid=>deps.api.activate(cid)),create:mutate((cid,type,config)=>deps.api.createTask(cid,type,config)),
+    teleport:mutate((cid,lat,lon)=>deps.api.teleport(cid,lat,lon,false)),activate:mutate(cid=>deps.api.activate(cid)),create:mutate((cid,type,config)=>deps.api.createTask(cid,type,config)),
     stopTask:mutate(tid=>deps.api.stopTask(tid,{timeoutMs:10000})),untether:mutate(cid=>deps.api.untether(cid,{timeoutMs:10000})),deactivate:mutate(cid=>deps.api.deactivate(cid,{timeoutMs:10000})),
     auth:error=>{if(error instanceof StopRequested||error instanceof AuthHalt)throw error;if(deps.classifyFailure(error).kind==='auth')throw new AuthHalt(error.message);},
     uncertain:error=>{const info=deps.classifyFailure(error);return !!(info.infra||info.temporary||error.transport);},
@@ -2136,6 +2137,12 @@ async function phaseConnect(fleet) {
   // 打团大号常驻在线、不参与上下线，和保留账号一样要从候选里剔除
   //（区别只在 dispatch/teardown：大号要跟着车头启动、并先于车头停）
   const offLimits = new Set([...protectedSet, ...cfg.anchorIds]);
+
+  if(cfg.refill.independent){
+    const refill=fleet.refill??createRefill(cfg);
+    await transition(fleet.id,{...fleet,refill,batch:emptyBatch(),batchNo:fleet.batchNo+1,phase:'refill',state:'running',message:'独立小号轮换：只管理本组账号'});
+    return;
+  }
 
   // ——— ① 严格清场门禁：所有在线、但不受保护的号都必须先退出 ———
   // 与 3.16.21 一样，每批前清掉全部未保留账号，而不只清当前账号池。
@@ -5282,4 +5289,5 @@ return { FLEET_ALARM, FLEET_WATCHDOG_ALARM, initFleet, publicFleet, getPublicFle
 
 const singleton = createFleet();
 export const { FLEET_ALARM, FLEET_WATCHDOG_ALARM, initFleet, publicFleet, getPublicFleet, controlRun, getAccountDiagnostic, getRunReports, getReplayPlan, controlRefill, resetFleetCacheForTests, listKeepIds, setKeepIds, listAnchorIds, resolveRelayConfig, startFleet, resumeFleet, getRawFleet, stopFleet, confirmOfflineStop, advanceFleet, handleFleetError, rehydrateFleet } = singleton;
+
 

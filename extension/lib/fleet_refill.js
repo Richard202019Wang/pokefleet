@@ -4,7 +4,7 @@ import { initializeRefillAccount } from './fleet_onboard.js';
 const number = (v,lo,hi,fallback) => Number.isFinite(Number(v)) ? Math.max(lo,Math.min(hi,Number(v))) : fallback;
 export function normalizeRefill(raw={}) {
   raw=raw??{};
-  return {pollMs:number(raw.pollMs,100,300000,15000),confirmMs:number(raw.confirmMs,100,60000,3000),enabled:raw.enabled===true, concurrency:Math.floor(number(raw.concurrency,1,Number.MAX_SAFE_INTEGER,20)),
+  return {independent:raw.independent===true, targetBattles:Number(raw.targetBattles)||0, startPoint:String(raw.startPoint??'').trim(), pollMs:number(raw.pollMs,100,300000,15000),confirmMs:number(raw.confirmMs,100,60000,3000),enabled:raw.enabled===true, concurrency:Math.floor(number(raw.concurrency,1,Number.MAX_SAFE_INTEGER,20)),
     maxMs:number(raw.maxMs,6000,86400000,900000), idleMs:number(raw.idleMs,6000,86400000,300000),
     onboardMs:number(raw.onboardMs,6000,600000,180000),
     protectMs:number(raw.protectMs,0,3600000,300000), protectAction:raw.protectAction==='pause'?'pause':'force',
@@ -16,6 +16,11 @@ export function normalizeRefill(raw={}) {
 }
 export function validateRefill(cfg) {
   if(!cfg.refill?.enabled)return;
+  if(cfg.refill.independent){
+    if(cfg.configSource!=='preset')throw Error('独立小号轮换：请在任务与预设中选择已保存预设');
+    if(!Number.isSafeInteger(cfg.refill.targetBattles)||cfg.refill.targetBattles<0)throw Error('换号场次必须是非负整数');
+    if(cfg.refill.startPoint){const a=cfg.refill.startPoint.split(/[,，]/).map(x=>x.trim());const [lat,lon]=a.map(Number);if(a.length!==2||a.some(x=>!x)||!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)throw Error('起点请填写有效纬度,经度');}
+  }
   if(cfg.tether||cfg.anchorIds?.length||cfg.anchorPlans?.length||cfg.soloEnabled||cfg.leaderPlanEnabled)
     throw Error('单号补位只用于独立账号，请关闭车头、主副大号互动及独立小号角色配置');
   if(cfg.taskTypes?.length!==1||!BATTLE_TYPES.has(cfg.taskTypes[0]))
@@ -83,13 +88,27 @@ export function observeRefillJob(job,tasks,cfg,now,readError='') {
   const increased=counters.some((value,index)=>value!=null&&job.counters?.[index]!=null&&Number(value)>Number(job.counters[index]));
   const message=String(task?.progress?.message??'').trim();
   const explicitBattle=/^(battle in progress\.{0,3}|rejoining battle \(\d+\)\.{0,3})$/i.test(message);
-  const explicitCatch=job.monitor.type==='raider'&&/^catching raid boss\.{0,3}$/i.test(message);
+  const explicitCatch=(job.monitor.type==='raider'&&/^catching raid boss\.{0,3}$/i.test(message))||(cfg.refill.independent&&/catch|encounter/i.test(message));
   if(!readError&&(explicitBattle||explicitCatch)){
     row.activity=explicitBattle?'battle':'catching';monitor.summary.confirmed=false;monitor.summary.ready=false;monitor.candidateSince=null;
   }
   const activity=row.activity;
   if(!readError&&row.state!=='unknown'&&((['battle','catching'].includes(activity)&&activity!==job.activity)||increased))job.progressAt=now;
   if(!readError){job.activity=activity;job.counters=counters;}
+  if(cfg.refill.independent){
+    if(readError||!task){job.independentClear=null;return;}
+    const d=task.progress?.details??{};
+    const count=Number.isSafeInteger(d.battles_won)&&Number.isSafeInteger(d.battles_lost)?d.battles_won+d.battles_lost:null;
+    if(cfg.refill.targetBattles>0&&count!==null&&count>=cfg.refill.targetBattles)job.targetReached=true;
+    const safe=activity==='settled'&&!explicitBattle&&!explicitCatch;
+    const done=monitor.summary.confirmed||(job.targetReached&&safe);
+    job.independentClear=done&&safe?(job.independentClear??now):null;
+    if(job.independentClear!=null&&now-job.independentClear>=cfg.refill.confirmMs)return outcome(job,'done',job.targetReached?'达到场次，已结束战斗与捕捉':row.reason,now);
+    if(job.targetReached)job.reason='已达到场次，等待本场捕捉结束';
+    // No timer or idle deadline may interrupt a battle/catch in this mode.
+    if(row.state==='error'){job.stage='paused';job.pauseKind='task';job.reason='任务异常，保留此位置等待处理：'+row.reason;}
+    return;
+  }
   if(monitor.summary.confirmed)return outcome(job,'done',row.reason,now);
   if(job.stage==='protect'){
     // An expired/failed task is not a fresh completion result.
@@ -179,6 +198,9 @@ export async function tickRefill(fleet,io) {
     while(!relayNoAdmission(fleet,io.now())&&free>0&&(r.pending.length||r.retry.length)&&admitted<cfg.activateConcurrency){
       const cid=r.pending.length?r.pending.shift():r.retry.shift();
       if(protectedIds.has(cid))continue;
+      if(cfg.refill.independent&&sessions.sessions.some(s=>Number(s.credential_id)===cid)){
+        r.results[cid]={cid,outcome:'skipped',reason:'账号已在线，避免干扰现有任务',at:now};continue;
+      }
       const attempt=(r.attempts[cid]??0)+1;r.attempts[cid]=attempt;delete r.results[cid];
       r.active[cid]={cid,attempt,stage:'connecting',admittedAt:now,nextAt:now,online:false,reason:'等待上号'};admitted++;free--;r.admissions++;
       if(cfg.dispatchGroupSize>0&&r.admissions%cfg.dispatchGroupSize===0){r.nextAdmission=now+cfg.dispatchGapMs;break;}
@@ -209,6 +231,12 @@ export async function tickRefill(fleet,io) {
       }else if(job.stage==='initializing'){
         await initializeRefillAccount(job,cfg,io,save);
       }else if(job.stage==='dispatch'){
+        if(cfg.refill.independent&&cfg.refill.startPoint&&!job.positioned){
+          if(job.positionSent){job.stage='paused';job.pauseKind='position';job.reason='移动结果待核对，未启动任务';return;}
+          job.positionSent=true;await save();
+          const [lat,lon]=cfg.refill.startPoint.split(/[,，]/).map(Number);
+          await io.teleport(job.cid,lat,lon);job.positioned=true;await save();
+        }
         if(job.intent){
           const matches=tasks.filter(t=>Number(t.credential_id)===job.cid&&(t.type??t.task_type)===type&&(job.taskId!=null?String(t.id)===String(job.taskId):!job.intent.baseline.includes(String(t.id))));
           if(matches.length!==1){job.reason='派发结果待确认，不重复提交';return;}
@@ -280,3 +308,4 @@ export async function tickRefill(fleet,io) {
     j.monitor?.candidateSince!=null?j.monitor.candidateSince+cfg.refill.confirmMs:null]).filter(t=>t>now);
   return {wait:urgent?100:Math.max(100,Math.min(cfg.refill.pollMs,...deadlines.map(t=>t-io.now())))};
 }
+
