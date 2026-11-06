@@ -579,18 +579,18 @@
 
         <section id="fleet-refill-options" class="window-box">
           <h3>轮换模式</h3>
-          <label>换号方式 <select id="fleet-refill-mode"><option value="batch">整批完成后换号</option><option value="individual">单号完成即补位</option><option value="independent">独立小号轮换 · 与大号同时运行</option></select></label>
+          <label>换号方式 <select id="fleet-refill-mode"><option value="batch">整批完成后换号</option><option value="individual">单号完成即补位</option><option value="independent" hidden>独立小号轮换</option></select></label>
           <p id="fleet-refill-hint" class="muted">每个共生任务页单独保存；车头与主副大号互动使用整组换号。</p>
         </section>
         <section id="fleet-independent-settings" class="window-box" hidden style="border:1px solid #6694d5;padding:20px;border-radius:14px">
           <h3>独立小号轮换</h3>
           <p class="muted">每个位置自动执行：上线 → 指定预设 → 战斗与捕捉结束 → 下号补位。固定大号和其他分组照常运行。</p>
-          <div class="dp-row"><button type="button" data-independent-jump="fleet-name-text">① 选择小号</button><button type="button" data-independent-jump="fleet-tasks">② 任务与预设</button></div>
+          
           <div class="dp-row">
-            <label>③ 同时运行位置数<input id="fleet-refill-independent-slots" type="number" min="1" value="1"></label>
-            <label>④ 每号场次（0 = 按预设结束／没粒子）<input id="fleet-refill-target" type="number" min="0" value="0"></label>
+            <label>同时运行位置数<input id="fleet-refill-independent-slots" type="number" min="1" value="1"></label>
+            <label>每号场次（0 = 按预设结束／没粒子）<input id="fleet-refill-target" type="number" min="0" value="0"></label>
           </div>
-          <label>⑤ 上线起点（可选）<input id="fleet-refill-start" type="text" placeholder="纬度,经度；留空使用预设" style="width:100%"></label>
+          <label>上线起点（可选）<input id="fleet-refill-start" type="text" placeholder="纬度,经度；留空使用预设" style="width:100%"></label>
           <p class="muted">打哪些地点、到哪里结束由所选预设控制；起点仅在小号上线后应用一次。场次统计本次任务的胜负总数。请在多车头分组中给本组分配名额，账号池不要与其他组重叠。</p>
           <p class="refill-rule-preview">达到场次或粒子不足后等本场收尾；状态未知不会按超时踢号。每个位置独立换号。</p>
         </section>

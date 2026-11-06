@@ -4684,18 +4684,21 @@ function renderCandyControls() {
 }
 
 function collectRefill() {
-  return {independent:$('fleet-refill-mode').value==='independent',targetBattles:Number($('fleet-refill-target').value),startPoint:$('fleet-refill-start').value,pollMs:Number($('fleet-refill-poll').value)*1000,confirmMs:Number($('fleet-refill-confirm').value)*1000,enabled:['individual','independent'].includes($('fleet-refill-mode').value),concurrency:Number($($('fleet-refill-mode').value==='independent'?'fleet-refill-independent-slots':'fleet-refill-concurrency').value),
+  return {independent:new URL(location.href).searchParams.get('group')==='g_00000000000000000000000000000094',targetBattles:Number($('fleet-refill-target').value),startPoint:$('fleet-refill-start').value,pollMs:Number($('fleet-refill-poll').value)*1000,confirmMs:Number($('fleet-refill-confirm').value)*1000,enabled:new URL(location.href).searchParams.get('group')==='g_00000000000000000000000000000094'||$('fleet-refill-mode').value==='individual',concurrency:Number($(new URL(location.href).searchParams.get('group')==='g_00000000000000000000000000000094'?'fleet-refill-independent-slots':'fleet-refill-concurrency').value),
     onboardMs:Number($('fleet-refill-onboard').value)*60000,maxMs:Number($('fleet-refill-max').value)*60000,idleMs:Number($('fleet-refill-idle').value)*60000,
     protectMs:Number($('fleet-refill-protect').value)*60000,protectAction:$('fleet-refill-action').value,
     retryStartup:Number($('fleet-refill-retry-startup').value),retryTimeout:Number($('fleet-refill-retry-timeout').value),retryIdle:Number($('fleet-refill-retry-idle').value),
-    retries:Number($('fleet-refill-retries').value),gapMs:Number($('fleet-refill-gap').value)*1000,completion:$('fleet-refill-mode').value==='independent'?'task':$('fleet-refill-completion').value};
+    retries:Number($('fleet-refill-retries').value),gapMs:Number($('fleet-refill-gap').value)*1000,completion:new URL(location.href).searchParams.get('group')==='g_00000000000000000000000000000094'?'task':$('fleet-refill-completion').value};
 }
 function renderRefillControls() {
+  if(new URL(location.href).searchParams.get('group')==='g_00000000000000000000000000000094'){for(const id of ['fleet-tether','fleet-anchor-own','fleet-solo-on'])$(id).checked=false;}
   const available=!$('fleet-tether').checked&&!$('fleet-anchor-own').checked&&!$('fleet-solo-on').checked;
   $('fleet-refill-mode').querySelector('[value=individual]').disabled=!available;
-  const independent=$('fleet-refill-mode').value==='independent';
-  const enabled=['individual','independent'].includes($('fleet-refill-mode').value);
+  const independent=new URL(location.href).searchParams.get('group')==='g_00000000000000000000000000000094';
+  if(!independent&&$('fleet-refill-mode').value==='independent')$('fleet-refill-mode').value='batch';
+  const enabled=independent||$('fleet-refill-mode').value==='individual';
   $('fleet-independent-settings').hidden=!independent;
+  $('fleet-refill-options').hidden=independent;
   $('fleet-refill-mode').querySelector('[value=independent]').disabled=!available;
   $('fleet-refill-settings').hidden=!enabled||independent;
   $('fleet-refill-onboard').closest('label').hidden=!$('fleet-onboard').checked;
@@ -5026,6 +5029,7 @@ function applyFleetSnapshot(snapshot) {
   if(snapshot)snapshot={...snapshot,"fleet-name-field":"auto"};
   if(snapshot)snapshot={"fleet-pool=names":false,"fleet-name-text":"","fleet-name-field":"auto","fleet-name-skip":false,...snapshot};
   if (!snapshot) return;
+  if(new URL(location.href).searchParams.get('group')==='g_00000000000000000000000000000094')snapshot={...snapshot,'fleet-tether':false,'fleet-anchor-own':false,'fleet-solo-on':false,'fleet-refill-mode':'independent','fleet-cfg-src=server':false,'fleet-cfg-src=assigned':false,'fleet-cfg-src=preset':true,'fleet-reserve':0};
   snapshot = migrateLegacyTaskIds(snapshot);
   pendingSoloPresetIds = { ...snapshot._resolvedCfg?.soloPresetIds,
     ...Object.fromEntries(Object.entries(snapshot).filter(([key]) => key.startsWith('fleet-solo-preset=')).map(([key,value]) => [key.slice('fleet-solo-preset='.length),value])) };
@@ -5885,5 +5889,3 @@ installPagePresetReplacement({send,getPages:()=>symState.pages,saveCurrent:saveA
 $('preset-task').addEventListener('change',syncAdventurePresetEditor);
 installAdventureConfig({call:async(cmd,args={})=>{const r=await send({cmd,...args});if(!r?.ok)throw Error(r?.error||'后台无响应');return r.data;},toast,onSaved:hydratePresets});
 
-
-for(const button of document.querySelectorAll('[data-independent-jump]'))button.addEventListener('click',()=>{const target=$(button.dataset.independentJump);for(let node=target?.parentElement;node;node=node.parentElement)if(node.tagName==='DETAILS')node.open=true;target?.scrollIntoView({behavior:'smooth',block:'center'});target?.focus();});

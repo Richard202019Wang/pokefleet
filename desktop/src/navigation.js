@@ -1,3 +1,4 @@
+import {openIndependent,installIndependent,INDEPENDENT_GROUP} from './independent.js';
 import {installObservability} from './observability.js';
 import './renderer-adapter.js';
 import { installReferenceDesign } from './reference-design.js';
@@ -17,8 +18,8 @@ const icons = {
 };
 icons.plans='<path d="M6 3h12v18H6zM9 7h6M9 11h6M9 15h4"/>';icons.accounts='<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/>';
 icons.training='<path d="M12 3v18M3 12h18M6 6l12 12M18 6 6 18"/>';
-icons.rename=icons.accounts;
-const labels = { console: '运行', plans:'方案', accounts:'账号', rename:'批量改名', inventory: '仓库', training:'精灵培养', settings: '桌面设置' };
+icons.rename=icons.accounts;icons.independent=icons.plans;
+const labels = { console: '运行', plans:'方案', independent:'独立小号', accounts:'账号', rename:'批量改名', inventory: '仓库', training:'精灵培养', settings: '桌面设置' };
 const consoleTabs={console:'run',plans:'fleet',accounts:'accounts'};
 const sidebar = document.createElement('aside');
 sidebar.className = 'desktop-sidebar';
@@ -29,6 +30,8 @@ sidebar.innerHTML = `<div class="desktop-brand"><span class="desktop-brand-mark"
 document.body.prepend(sidebar);
 sidebar.querySelector('.desktop-brand-mark').innerHTML=icon('ball');
 document.querySelectorAll('[data-open]').forEach(button => button.addEventListener('click', () => {
+  if(button.dataset.open==='independent'){void openIndependent();return;}
+  if(['console','plans'].includes(button.dataset.open)&&new URL(location.href).searchParams.get('group')===INDEPENDENT_GROUP){sessionStorage.setItem('pf-desktop-console-tab',button.dataset.open==='plans'?'fleet':'run');pfDesktop.call('groups.select',{id:'default'}).catch(error=>alert(error.message));return;}
   if(button.dataset.open==='rename'){pfDesktop.call('open',{url:new URL('/core/rename/index.html',location.href).href}).catch(error=>{document.querySelector('#desktop-engine-state').textContent=error.message;});return;}
   if(button.dataset.open==='training'){
     if(page==='inventory'){document.querySelector('[data-view=training]')?.click();location.hash='training';}
@@ -73,7 +76,7 @@ const windowActions = windowHeading.querySelector('.heading-actions') || windowH
 separate.addEventListener('click', () => (detachedInventory ? pfDesktop.open('console') : pfDesktop.call('inventory.openWindow')).catch(error => { document.querySelector('#desktop-engine-state').textContent = error.message; }));
 }
 installWorkspaces(sidebar, page);
-if(page==='console')finishWorkbenchSetup();
+if(page==='console'){finishWorkbenchSetup();installIndependent();}
 if(page==='settings')organizeSettings();
 installReferenceDesign(page);
 compactExplanations();
@@ -117,3 +120,4 @@ if(page==='console'){
 }
 
 if(page==='inventory'){const syncTrainingNav=()=>{const training=!document.querySelector('#view-training')?.hidden;const title=document.querySelector('.topbar .subtitle');if(title)title.textContent=training?'批量精灵培养':'仓库中心';for(const key of ['training','inventory']){const b=sidebar.querySelector(`[data-open=${key}]`);if((key==='training')===training)b?.setAttribute('aria-current','page');else b?.removeAttribute('aria-current');}};document.querySelectorAll('.nav').forEach(b=>b.addEventListener('click',()=>queueMicrotask(syncTrainingNav)));new MutationObserver(syncTrainingNav).observe(document.querySelector('#view-training'),{attributes:true,attributeFilter:['hidden']});syncTrainingNav();}
+

@@ -68,6 +68,7 @@ export function installWorkbench() {
     else if(has(node,'fleet-tether')){target=roles;const early=$('fleet-early-exit').closest('label');timing.append(early);}
     else if(node.id==='fleet-refill-options')target=roles;
     else if(node.id==='fleet-refill-settings')target=battle;
+    else if(node.id==='fleet-independent-settings')target=pool;
     else if(has(node,'fleet-battle-controls'))target=battle;
     else if(has(node,'fleet-solo-on')||node.id==='fleet-solo-box')target=solo;
     else if(node.id==='fleet-leader-plan-wrap')target=leader;
@@ -221,3 +222,4 @@ function installPageLayouts(){
   for(const child of [...presetHost.children]){if(child.classList.contains('desktop-page-heading'))continue;if(child.classList.contains('section-head')){presetSection=el('section','preset-section');presetHost.insertBefore(presetSection,child);}if(presetSection)presetSection.append(child);}
   const jobs=$('tab-jobs');heading(jobs,'任务与日志','查看独立任务和运行记录，异常信息保留完整上下文。');
 }
+
