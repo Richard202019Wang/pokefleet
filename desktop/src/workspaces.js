@@ -129,6 +129,8 @@ function installGroups() {
   });
   action('#desktop-group-remove', async () => { await call('removeFleetGroup', { id: current }); await pfDesktop.call('groups.select', { id: 'default' }); initial = true; message('已移除分组设置'); });
   action('#desktop-group-stop-all', async () => { await call('stopAllFleets'); message('此 LPM 的所有组正在分别收队；其他 LPM 继续运行'); });
+  document.querySelector('#fleet-auto-size')?.addEventListener('change',()=>{if(!refreshing)void refresh().catch(error=>message(error.message));});
   void refresh().catch(error => message(error.message)); setInterval(() => refresh().catch(error => message(error.message)), 10000);
   chrome.runtime.onMessage.addListener(msg => { if (msg.evt === 'fleet') void refresh().catch(() => {}); });
 }
+

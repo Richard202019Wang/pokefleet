@@ -4,6 +4,14 @@ import { createNotifier } from './notify.js';
 export const GROUPS_KEY = 'pokefleet_groups_v1';
 export const GROUP_OWNER = 'fleet-groups';
 export const needsCleanup = f => !!f && f.state !== 'done' && !(f.state === 'stopped' && f.teardownDone === true);
+export function refreshDefaultBudget(catalog,max,reserved){
+  const normal=catalog.find(g=>g.id==='default');
+  if(!normal)return;
+  const automatic=normal.autoRemaining===true||(normal.autoRemaining==null&&(normal.name==='普通轮换'||catalog.length===1));
+  if(!automatic)return;
+  const other=catalog.filter(g=>g.id!=='default').reduce((sum,g)=>sum+g.slots,0);
+  normal.autoRemaining=true;normal.slots=Math.max(0,max-reserved-other);
+}
 const unique = ids => [...new Set(ids.map(Number))];
 const serial = () => { let tail = Promise.resolve(); return fn => { const next = tail.then(fn); tail = next.catch(() => {}); return next; }; };
 
@@ -37,7 +45,7 @@ export class FleetGroups {
       log: (level, text) => d.log(level, scoped() ? `【${name()}】${text}` : text),
       emit: payload => d.emit({ ...payload, groupId: id }),
       prepareGroup: data => this.prepare(id, data),
-      checkGroupCapacity: f => f.group ? this.checkCapacity() : undefined,
+      checkGroupCapacity: async f => {if(!f.group)return;const result=await this.checkCapacity();const current=this.catalog.find(g=>g.id===id);if(current?.autoRemaining)f.group.slots=current.slots;return result;},
       acquireOperation: async args => {
         try { return await d.lock.acquireOperation(scoped() ? { owner: GROUP_OWNER, kind: 'fleetGroups', label: '多车头分组轮换' } : args); }
         catch (err) { this.admissions.delete(id); throw err; }
@@ -68,6 +76,7 @@ export class FleetGroups {
     const max = Math.floor(Number(snapshot?.max_sessions));
     if (!Number.isFinite(max) || max < 1) throw new Error('无法读取此 LPM 的实时 Apex 名额，分组尚未启动');
     const protectedIds = [...await this.deps.keep.protectedIds()];
+    refreshDefaultBudget(catalog,max,protectedIds.length);
     const allocated = catalog.reduce((sum, group) => sum + group.slots, 0);
     if (allocated + protectedIds.length > max) throw new Error(`固定分组 ${allocated} + 保留号 ${protectedIds.length} 超过此 LPM 的 Apex 上限 ${max}；请先调整名额`);
     return { max, allocated, reserved: protectedIds.length, available: max - allocated - protectedIds.length };
@@ -107,7 +116,7 @@ export class FleetGroups {
       this.admissions.set(id, claim); return claim;
     });
   }
-  async save({ id, name, slots }) {
+  async save({ id, name, slots, autoRemaining = false }) {
     await this.ready;
     return this.change(async () => {
       if (!id) id = `g_${crypto.randomUUID().replaceAll('-', '')}`;
@@ -117,7 +126,7 @@ export class FleetGroups {
       if (!Number.isInteger(slots) || slots < 1) throw new Error('固定名额必须是正整数');
       if (!this.catalog.length && id !== 'default') throw new Error('请先给默认组设置固定名额，再添加其他组');
       if (this.admissions.has(id) || needsCleanup(await this.instanceIfExists(id)?.getRawFleet())) throw new Error('请先停止本组并完成收队后修改');
-      const next = this.catalog.some(g => g.id === id) ? this.catalog.map(g => g.id === id ? { id, name, slots } : g) : [...this.catalog, { id, name, slots }];
+      const next = this.catalog.some(g => g.id === id) ? this.catalog.map(g => g.id === id ? { id, name, slots, autoRemaining } : g) : [...this.catalog, { id, name, slots, autoRemaining }];
       await this.checkCapacity(next);
       await chrome.storage.local.set({ [GROUPS_KEY]: next }); this.catalog = next; this.instance(id);
       return { id };

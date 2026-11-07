@@ -16,7 +16,7 @@ export async function openIndependent(){
     status.textContent=catalog.enabled?'启用后预留 1 个独立位置；没有空闲名额时从普通组划出 1 个（普通组需已收队）。已保存的选号和预设会保留。':'首次创建将为普通轮换保留 '+(catalog.capacity.max-catalog.capacity.reserved-1)+' 个名额，为独立小号预留 1 个名额。已有方案不变。';
     open.disabled=false;open.onclick=async()=>{open.disabled=true;status.textContent='正在创建独立工作组…';try{
       if(catalog.enabled&&room<1){const normal=catalog.groups.find(g=>g.id==='default');await call('saveFleetGroup',{id:'default',name:normal.name,slots:normal.slots-1});}
-      if(!catalog.enabled)await call('saveFleetGroup',{id:'default',name:'普通轮换',slots:catalog.capacity.max-catalog.capacity.reserved-1});
+      if(!catalog.enabled)await call('saveFleetGroup',{id:'default',name:'普通轮换',autoRemaining:true,slots:catalog.capacity.max-catalog.capacity.reserved-1});
       await call('saveFleetGroup',{id:INDEPENDENT_GROUP,name:'独立小号轮换',slots:1});await enter();
     }catch(e){status.textContent=e.message+'。创建不会停止正在运行的普通轮换；首次分配名额需等原单组收队完成。';open.disabled=false;}};
   }catch(e){status.textContent=e.message;}
