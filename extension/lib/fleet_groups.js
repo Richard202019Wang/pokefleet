@@ -7,7 +7,7 @@ export const needsCleanup = f => !!f && f.state !== 'done' && !(f.state === 'sto
 export function refreshDefaultBudget(catalog,max,reserved){
   const normal=catalog.find(g=>g.id==='default');
   if(!normal)return;
-  const automatic=normal.autoRemaining===true||(normal.autoRemaining==null&&(normal.name==='普通轮换'||catalog.length===1));
+  const automatic=normal.autoRemaining===true||(!normal.manualBudget&&(normal.name==='普通轮换'||(normal.autoRemaining==null&&catalog.length===1)));
   if(!automatic)return;
   const other=catalog.filter(g=>g.id!=='default').reduce((sum,g)=>sum+g.slots,0);
   normal.autoRemaining=true;normal.slots=Math.max(0,max-reserved-other);
@@ -116,7 +116,7 @@ export class FleetGroups {
       this.admissions.set(id, claim); return claim;
     });
   }
-  async save({ id, name, slots, autoRemaining = false }) {
+  async save({ id, name, slots, autoRemaining = false, manualBudget = false }) {
     await this.ready;
     return this.change(async () => {
       if (!id) id = `g_${crypto.randomUUID().replaceAll('-', '')}`;
@@ -126,7 +126,7 @@ export class FleetGroups {
       if (!Number.isInteger(slots) || slots < 1) throw new Error('固定名额必须是正整数');
       if (!this.catalog.length && id !== 'default') throw new Error('请先给默认组设置固定名额，再添加其他组');
       if (this.admissions.has(id) || needsCleanup(await this.instanceIfExists(id)?.getRawFleet())) throw new Error('请先停止本组并完成收队后修改');
-      const next = this.catalog.some(g => g.id === id) ? this.catalog.map(g => g.id === id ? { id, name, slots, autoRemaining } : g) : [...this.catalog, { id, name, slots, autoRemaining }];
+      const next = this.catalog.some(g => g.id === id) ? this.catalog.map(g => g.id === id ? { id, name, slots, autoRemaining, manualBudget } : g) : [...this.catalog, { id, name, slots, autoRemaining, manualBudget }];
       await this.checkCapacity(next);
       await chrome.storage.local.set({ [GROUPS_KEY]: next }); this.catalog = next; this.instance(id);
       return { id };

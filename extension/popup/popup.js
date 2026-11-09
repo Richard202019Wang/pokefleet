@@ -2289,6 +2289,16 @@ function renderKeepChip() {
     : '还没有保留账号。点这里设置，或在账号列表点行尾的图钉。';
 }
 
+async function refreshFleetBudget() {
+  const reply = await send({cmd:'listFleetGroups'});
+  if (!reply.ok || reply.data?.capacity?.error) throw Error(reply.error || reply.data?.capacity?.error || '无法更新名额');
+  const id = new URL(location.href).searchParams.get('group') || 'default';
+  const group = reply.data.groups.find(g=>g.id===id);
+  globalThis.pfDesktopGroupBudget = {id, slots:group?.slots ?? null};
+  if (S.user) S.user.max_sessions = reply.data.capacity.max;
+  renderFleetForm();
+}
+
 /** 图钉切换保留账号。乐观更新，失败回滚。 */
 async function toggleKeep(id) {
   // 按名字保护的号点图钉是无效的：刷新之后名字匹配又会把它拉回来。
@@ -2314,6 +2324,9 @@ async function toggleKeep(id) {
     updatePool();
     renderFleetForm();
     toast(`设置保留账号失败：${resp.error}`);
+  } else {
+    await refreshFleetBudget().catch(error=>toast('保留设置已保存，名额刷新失败：'+error.message));
+    document.dispatchEvent(new Event('pokefleet:keep-saved'));
   }
 }
 
@@ -4492,7 +4505,7 @@ function renderFleetForm() {
   // 自动模式允许只读显示 0（表示当前没有可用小号槽位）；切回手动时恢复合法下限。
   batchInput.min = auto ? '0' : '1';
   if (!auto && Number(batchInput.value) < 1) batchInput.value = '1';
-  $('fleet-reserve-row').hidden = !auto;
+  $('fleet-reserve-row').hidden = false;
   const infoEl = $('fleet-auto-info');
   if (!auto) {
     infoEl.textContent = '';
@@ -4906,6 +4919,7 @@ async function fleetStart() {
     return;
   }
 
+  try { await refreshFleetBudget(); } catch(error) { toast('启动前名额核对失败：'+error.message); return; }
   saveActiveSymPage();
   const setupIssues=planDiagnostics?.check()??[];if(setupIssues.some(r=>r.severity==='error')){planDiagnostics.show();return;}
   let cfg;
