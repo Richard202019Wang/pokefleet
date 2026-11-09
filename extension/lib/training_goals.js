@@ -7,12 +7,14 @@ export function normalizeTrainingGoals(inputs,selection,common,catalog,maxGoals=
   if(!Array.isArray(inputs)||!inputs.length||inputs.length>maxGoals)throw Error(`每账号目标清单需要 1–${maxGoals} 项`);
   const result=inputs.map((g,i)=>{
     const s=trainingSelection({...selection,...g.selection,accountIds:selection.accountIds,policy:g.selection?.policy==='all'?'attack':g.selection?.policy||selection.policy});
+    s.nonShinyOnly=!!(selection.nonShinyOnly||s.nonShinyOnly);s.maxOnly=!!(selection.maxOnly||s.maxOnly);
     const o=trainingOptions({...common,...g.options,execution:common.execution,unattended:common.unattended,partial:true});
-    const maxType=g.maxType||(s.maxOnly?'either':'any');
+    if(g.skillsEnabled===false)for(const k of ['fastTargets','chargedTargets','secondTargets'])o[k]=[];
+    let maxType=g.maxType||(s.maxOnly?'either':'any');if(s.maxOnly&&maxType==='any')maxType='either';
     if(!['any','either','dynamax','gigantamax'].includes(maxType))throw Error('极巨化类型无效');
     if(!catalog.pokemon?.[s.speciesId]||o.evolve==='target'&&!catalog.pokemon?.[o.targetDex])throw Error('目标精灵不在当前资料中');
     if(o.evolve==='target'&&s.speciesId!==o.targetDex&&!evolutionTargets(catalog,{speciesId:s.speciesId,form:s.form||0}).some(t=>t.dex===o.targetDex&&(!o.targetForm||t.form===o.targetForm)))throw Error('目标进化阶段不在所选精灵的进化链上');
-    return {id:'goal-'+(i+1),selection:s,options:o,maxType,quantity:s.perAccount,...Array.isArray(g.candidateKeys)?{candidateKeys:[...new Set(g.candidateKeys.map(String))]}:{}};
+    return {id:'goal-'+(i+1),selection:s,options:o,skillsEnabled:g.skillsEnabled!==false,maxType,quantity:s.perAccount,...Array.isArray(g.candidateKeys)?{candidateKeys:[...new Set(g.candidateKeys.map(String))]}:{}};
   });
   if(result.reduce((n,g)=>n+g.quantity,0)>100)throw Error('每账号目标数量合计最多 100 只');
   return result;
@@ -100,7 +102,7 @@ export function evolutionRequirement(catalog,mon,options,resources,spent=zero())
 export function goalDescription(catalog,goal){
   const o=goal.options,kind={any:'不限极巨化类型',either:'极巨化或超极巨化',dynamax:'仅极巨化',gigantamax:'仅超极巨化'}[goal.maxType];
   const target=o.evolve==='target'?speciesLabel(catalog,o.targetDex,o.targetForm):speciesLabel(catalog,goal.selection.speciesId,goal.selection.form)+(o.evolve==='highest'?' → 最高进化阶段':' · 当前阶段');
-  return `${target} · ${kind}${goal.selection.nonShinyOnly?' · 非闪光':''} · ${o.power==='keep'?'不强化':o.power==='max'?'最高等级':'Lv.'+o.targetLevel} × ${goal.quantity}`;
+  return `${target} · ${kind}${goal.selection.nonShinyOnly?' · 非闪光':''} · ${o.power==='keep'?'不强化':o.power==='max'?'最高等级':'Lv.'+o.targetLevel} · ${goal.skillsEnabled===false?'洗技能关闭':['fastTargets','chargedTargets','secondTargets'].filter(k=>o[k]?.length).map(k=>({fastTargets:'普通',chargedTargets:'蓄力1',secondTargets:'蓄力2'}[k])+': '+o[k].map(id=>moveLabel(catalog,id)).join('/')).join('；')||'技能保持不变'} × ${goal.quantity}`;
 }
 export function describeGoalSlot(catalog,slot,mon,resources,playerLevel,record=null){
   const goal=slot.goal,o=goal.options,level=requestedGoalLevel(catalog,o,playerLevel),reasons=[],evolved=!!mon&&evolutionGoalReached(catalog,mon,o);

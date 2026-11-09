@@ -29,11 +29,11 @@ export function allocateBatchCandy(targets,stock,reserve=0) {
 }
 
 export function planBatchCandy({catalog,rows,inventory,batch,limits}) {
-  const targets=parseBatchTargets(batch.text),actions=[],skipped=[],allocations=[],remaining={},stockAfterPlan={};
+  const targets=parseBatchTargets(batch.text),stockBefore={},actions=[],skipped=[],allocations=[],remaining={},stockAfterPlan={};
   const inv=inventory?.data??inventory;
   for(const [type,itemId] of [['regular',1301],['xl',1302]]) {
     const stock=Number(inv.items?.find(i=>Number(i.item_id??i.id)===itemId)?.count||0);
-    stockAfterPlan[type]=stock;remaining[type]=0;
+    stockBefore[type]=stock;stockAfterPlan[type]=stock;remaining[type]=0;
     if(!limits[type].enabled)continue;
     let assigned;
     try { assigned=allocateBatchCandy(targets,stock,limits[type].reserve); }
@@ -48,6 +48,6 @@ export function planBatchCandy({catalog,rows,inventory,batch,limits}) {
       allocations.push({type,name,count:t.count,need:t.count,reason:'批量指定'});stockAfterPlan[type]-=t.count;
     }
   }
-  return {actions,candidates:[],explicitGoals:batch.goals||[],skipped,diagnostics:{allocations,remaining,stockAfterPlan},typeOrder:[],priorityLabel:'批量指定',referenceVersion:'explicit-v1'};
+  return {actions,candidates:[],explicitGoals:batch.goals||[],skipped,diagnostics:{stock:stockBefore,filtered:{},attributes:[],fallback:[],allocations,remaining,stockAfterPlan},typeOrder:[],priorityLabel:'批量指定',referenceVersion:'explicit-v1'};
 }
 

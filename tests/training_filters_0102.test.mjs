@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import {normalizeTrainingGoals,goalCandidates} from '../extension/lib/training_goals.js';
+import {trainingOptions} from '../extension/lib/training_plan.js';
+import fs from 'node:fs';
+const catalog=JSON.parse(fs.readFileSync(new URL('../extension/inventory/catalogs/training.json',import.meta.url)));
+const selection={accountIds:[1],speciesId:884,form:null,policy:'iv',perAccount:1,maxOnly:true,nonShinyOnly:true};
+const goals=normalizeTrainingGoals([{selection:{...selection,maxOnly:false,nonShinyOnly:false},maxType:'any',skillsEnabled:false,options:{fastTargets:[228]}}],selection,trainingOptions({execution:'rotation',evolve:'keep',power:'keep'}),catalog);
+assert.equal(goals[0].maxType,'either');assert.equal(goals[0].selection.nonShinyOnly,true);assert.deepEqual(goals[0].options.fastTargets,[]);
+const rows=[{key:'normal',dynamax:0,shiny:0},{key:'shiny',dynamax:1,shiny:1},{key:'valid',dynamax:1,shiny:0}].map(r=>({...r,speciesId:884,credentialId:1,iv:100}));
+assert.deepEqual(goalCandidates(catalog,rows,goals[0]).map(r=>r.key),['valid']);
+console.log('Stale per-goal settings cannot relax global filters; disabled skills stay disabled');

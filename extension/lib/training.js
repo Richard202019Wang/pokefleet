@@ -267,7 +267,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
         if(job.goals.some(g=>g.options.power!=='keep')&&(!Number.isFinite(data.snapshot.account.level)||data.snapshot.account.level<1))throw readIssue('未读到训练师等级，保留目标并等待重新读取');
         const history=job.rows.filter(r=>String(r.credentialId)===cid),allocation=allocateGoalSlots(job.catalog,data.snapshot.pokemon,job.goals,data.snapshot.account.level,history);
         goalReport(job,cid,data,allocation);
-        const open=allocation.slots.filter(slot=>!slot.mon),eligible=new Map(),byGoal=new Map();
+        const open=allocation.slots.filter(slot=>!slot.mon).sort((a,b)=>job.goals.findIndex(g=>g.id===a.goal.id)-job.goals.findIndex(g=>g.id===b.goal.id)||a.ordinal-b.ordinal),eligible=new Map(),byGoal=new Map();
         for(const slot of open){
           if(!byGoal.has(slot.goal.id)){
             const attempted=new Set(history.filter(r=>r.goalId===slot.goal.id).flatMap(r=>[r.key,r.current?.key,...r.aliases||[]]));
