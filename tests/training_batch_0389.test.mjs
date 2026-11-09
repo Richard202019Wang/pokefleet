@@ -6,7 +6,7 @@ import {createTraining} from '../extension/lib/training.js';import {normalizeInv
 import {applyTrainingSnapshot,replaceAccountSnapshot,getAccountSnapshot,getStoredPokemon,clearInventoryIndex} from '../extension/lib/inventory_db.js';
 import {planPokemon,trainingOptions} from '../extension/lib/training_plan.js';import {rankedTrainingCandidates} from '../extension/lib/training_selection.js';
 const catalog=JSON.parse(fs.readFileSync(new URL('../extension/inventory/catalogs/training.json',import.meta.url)));
-test('mixed allocations use remaining pool and never multiply quantity',()=>{assert.deepEqual(allocateBatchCandy(parseBatchTargets('888,1,350\n889，2，350\n900 3 10%'),1000).map(t=>t.count),[350,350,30]);assert.throws(()=>parseBatchTargets('888,1,60%\n889,1,50%'));assert.throws(()=>parseBatchTargets('888,1,3\n888,1,4'));assert.throws(()=>allocateBatchCandy(parseBatchTargets('888,1,350'),400,100));});
+test('mixed allocations use remaining pool and never multiply quantity',()=>{assert.deepEqual(allocateBatchCandy(parseBatchTargets('888,1,350\n889，2，350\n900 3 10%'),1000).map(t=>t.count),[350,350,30]);assert.throws(()=>parseBatchTargets('888,1,60%\n889,1,50%'));assert.throws(()=>parseBatchTargets('888,1,3\n888,1,4'));assert.deepEqual(allocateBatchCandy(parseBatchTargets('888,1,350'),400,100).map(t=>t.count),[300]);});
 const mon=(n,{dex=112,form=849,attack=15,level=20,cp=1000,...rest}={})=>({pokemon_id:String(2422050721214595924n+BigInt(n)),pokedex_id:dex,form,family_id:111,pokemon_name:dex===111?'Rhyhorn':dex===112?'Rhydon':'Rhyperior',level,cp,individual_attack:attack,individual_defense:14,individual_stamina:13,move_fast:233,move_charged_1:95,...rest});
 const selection={accountIds:['1'],speciesId:111,form:null,policy:'attack',perAccount:2,preferAdvanced:true,excludedKeys:[]};
 const goal={execution:'rotation',evolve:'target',targetDex:464,targetForm:852,power:'level',targetLevel:22,fastTargets:[297],secondUnlockedOnly:true};
@@ -36,4 +36,22 @@ const explicit=(goals=[])=>({smart:{continueTraining:goals.length>0,batch:{text:
 test('explicit per-account allocation survives lost response without double giving',async()=>{const f=prep(),old=f.deps.api.useRareCandy;f.deps.api.useRareCandy=async(...a)=>{await old(...a);throw Error('response lost');};const j=await go(f,explicit());assert.equal(j.state,'done');assert.deepEqual(f.calls.filter(c=>c[0]==='candy').map(c=>c[3]),[100,100]);});
 test('explicit gift then evolve and power; blocked evolution never powers',async()=>{const f=prep();f.invs.get(2).items.find(i=>i.item_id===1106).count=0;const goals=[{selection:{...selection,speciesId:112,perAccount:1},options:{...goal,fastTargets:[233]}}];const config=explicit(goals);config.smart.batch.text='112, 1, 200';const j=await go(f,config);assert.equal(j.state,'done',JSON.stringify({pending:j.pending,log:j.log,calls:f.calls}));assert.ok(f.calls.some(c=>c[0]==='power'&&c[1]===1));assert.ok(!f.calls.some(c=>c[0]==='power'&&c[1]===2));assert.equal(f.calls.filter(c=>c[0]==='candy').length,2);});
 
-test('insufficient fixed allocation does not falsely report account completed',async()=>{const f=prep(),config=explicit();config.smart.batch.text='112, 1, 999';const j=await go(f,config);assert.equal(f.calls.filter(c=>c[0]==='candy').length,0);assert.equal(j.accountResults.length,2);assert.ok(j.accountResults.every(r=>r.outcome==='partial'&&r.reason.includes('缺少')));});
+test('insufficient fixed allocation gives available stock after reserve',async()=>{const f=prep(),config=explicit();config.smart.batch.text='112, 1, 999';await go(f,config);assert.deepEqual(f.calls.filter(c=>c[0]==='candy').map(c=>c[3]),[290,290]);});
+
+
+test('short stock goes to earlier rows after reserve',()=>{
+ const rows=parseBatchTargets('888,1,250\n889,2,250\n900,1,100');
+ assert.deepEqual(allocateBatchCandy(rows,320,20).map(r=>r.count),[250,50,0]);
+ assert.deepEqual(allocateBatchCandy(rows,200).map(r=>r.count),[200,0,0]);
+ assert.deepEqual(allocateBatchCandy(rows,20,20).map(r=>r.count),[0,0,0]);
+});
+test('pause acknowledges a pending candy request and prevents the next account',async()=>{
+ const f=prep(),original=f.deps.api.useRareCandy;let release,entered;
+ const ready=new Promise(r=>entered=r),gate=new Promise(r=>release=r);
+ f.deps.api.useRareCandy=async(...a)=>{entered();await gate;return original(...a);};
+ await f.runner.queue({selection:{...selection,accountIds:['1','2']},options:{execution:'rotation',power:'keep'},smart:explicit()});
+ const running=f.runner.tick();await ready;
+ const stopped=await f.runner.stop();assert.equal(stopped.pausePending,true);assert.match(stopped.message,/暂停已收到/);
+ release();await running;const final=await f.runner.status();assert.equal(final.state,'paused');assert.equal(final.pausePending,false);
+ assert.equal(f.calls.filter(c=>c[0]==='candy').length,1);
+});

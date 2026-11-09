@@ -19,8 +19,13 @@ export function allocateBatchCandy(targets,stock,reserve=0) {
   if(!Number.isSafeInteger(stock)||stock<0||!Number.isSafeInteger(reserve)||reserve<0)throw Error('糖果库存或保留量无效');
   const available=Math.max(0,stock-reserve),fixed=targets.filter(r=>r.mode==='fixed').reduce((s,r)=>s+r.amount,0);
   if(!Number.isSafeInteger(fixed))throw Error('固定分配总额超出有效范围');
-  if(fixed>available)throw Error(`固定分配缺少 ${fixed-available} 颗，跳过该账号给糖`);
-  return targets.map(r=>({...r,count:r.mode==='fixed'?r.amount:Math.floor((available-fixed)*r.amount/100)}));
+  let remaining=available;
+  const percentPool=Math.max(0,available-fixed);
+  return targets.map(r=>{
+    const requested=r.mode==='fixed'?r.amount:Math.floor(percentPool*r.amount/100);
+    const count=Math.min(remaining,requested);remaining-=count;
+    return {...r,count};
+  });
 }
 
 export function planBatchCandy({catalog,rows,inventory,batch,limits}) {
@@ -45,3 +50,4 @@ export function planBatchCandy({catalog,rows,inventory,batch,limits}) {
   }
   return {actions,candidates:[],explicitGoals:batch.goals||[],skipped,diagnostics:{allocations,remaining,stockAfterPlan},typeOrder:[],priorityLabel:'批量指定',referenceVersion:'explicit-v1'};
 }
+
