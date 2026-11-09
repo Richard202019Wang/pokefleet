@@ -105,7 +105,7 @@ function restartEngine(profile,entry,reason){
  // The old renderer cannot write anymore. Preserve all task intents and manual stops.
  const data=store.get(profile,'local');
  for(const [key,fleet] of Object.entries(data)){
-  if((key==='pokefleet_fleet'||key.startsWith('pokefleet_fleet_group_'))&&fleet&&!['done','error','stopped'].includes(fleet.state)){
+  if((key==='pokefleet_fleet'||/^pokefleet_fleet_group_g_[a-f0-9]{32}$/.test(key))&&fleet&&!['done','error','stopped'].includes(fleet.state)){
    store.set(profile,'local',{[key]:{...fleet,sessionCheckedAt:0,sessionRecovery:fleet.sessionRecovery??{startedAt:Date.now(),lastProgressAt:Date.now(),seen:[],attempts:{}},message:'任务引擎已重启：'+reason+'；复核原批账号与任务后继续'}});
   }
  }
@@ -170,7 +170,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
    // Check every saved worker before incidental UI reads or capture polling.
    for(const profile of engines.keys()){
     const data=store.get(profile,'local');
-    const fleets=Object.entries(data).filter(([key])=>key==='pokefleet_fleet'||key.startsWith('pokefleet_fleet_group_')).map(([,value])=>value);
+    const fleets=Object.entries(data).filter(([key])=>key==='pokefleet_fleet'||/^pokefleet_fleet_group_g_[a-f0-9]{32}$/.test(key)).map(([,value])=>value);
     for(const fleet of fleets.length?fleets:[null])idleForUpdate({fleet,jobs:data.pokefleet_jobs,training:data.pokefleet_training_v1,trainingSession:data.pokefleet_training_session_v1,rename:data.pokefleet_trainer_rename_v1,renameSession:data.pokefleet_rename_session_v1,adventureTasks:data.pokefleet_adventure_tasks_v1,dailyGifts:data.pokefleet_daily_gifts_v1,dailyGiftSessions:data.pokefleet_daily_gift_sessions_v1,dailyNameJob:data.pokefleet_daily_names_job_v1,dailySession:data.pokefleet_daily_session_v1,dailyNameSessions:data.pokefleet_daily_name_sessions_v1,dailyLists:data.pokefleet_daily_interaction_v1,relayPlans:data.pokefleet_region_relay_v1});
    }
    for(const profile of engines.keys()){
@@ -407,7 +407,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
     if(method==='settings.export'){const value=portable.exportPortableSettings(store.get(p,'local'));
      const r=await dialog.showSaveDialog({title:'导出桌面配置',defaultPath:'PokeFleetSettings.json',filters:[{name:'PokeFleet 配置',extensions:['json']}]});
      if(r.canceled)return false;await atomicJSON(r.filePath,value);return true;}
-    const data=store.get(p,'local'),fleets=Object.entries(data).filter(([key])=>key==='pokefleet_fleet'||key.startsWith('pokefleet_fleet_group_')).map(([,value])=>value),jobs=data.pokefleet_jobs??[];
+    const data=store.get(p,'local'),fleets=Object.entries(data).filter(([key])=>key==='pokefleet_fleet'||/^pokefleet_fleet_group_g_[a-f0-9]{32}$/.test(key)).map(([,value])=>value),jobs=data.pokefleet_jobs??[];
     if(fleets.some(f=>f&&f.state!=='done'&&!(f.state==='stopped'&&f.teardownDone))||Object.values(jobs).some(j=>['running','waiting'].includes(j.state))||['running','waiting','queued'].includes(data.pokefleet_training_v1?.state)||data.pokefleet_training_v1?.pending||data.pokefleet_training_session_v1||['running','review'].includes(data.pokefleet_trainer_rename_v1?.state)||data.pokefleet_trainer_rename_v1?.pending||data.pokefleet_rename_session_v1)throw new Error('请先停止所有轮换、培养和作业后导入配置');
     const r=await dialog.showOpenDialog({title:'导入插件/桌面配置',properties:['openFile'],filters:[{name:'PokeFleet 配置',extensions:['json']}]});if(r.canceled)return false;
     const st=await fs.promises.stat(r.filePaths[0]);if(st.size>32*1024*1024)throw new Error('配置文件超过 32MB；库存请从仓库恢复 ZIP');
