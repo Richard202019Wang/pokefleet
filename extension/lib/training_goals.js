@@ -1,5 +1,5 @@
 import {trainingOptions,evolutionGoalReached,evolutionBranches,evolutionTargets,evolutionBlock,evolutionCost,addCost,candyResources,moveLabel,speciesLabel} from './training_plan.js';
-import {trainingSelection,selectTrainingPokemon,trainingGoalReached} from './training_selection.js';
+import {maxPriorityRank,trainingSelection,selectTrainingPokemon,trainingGoalReached} from './training_selection.js';
 
 const zero=()=>({dust:0,candy:0,xl:0,items:{}});
 export const maxTypeMatches=(row,type='any')=>type==='any'||type==='either'&&(Number(row.dynamax)===1||Number(row.gigantamax)===1)||type==='dynamax'&&Number(row.dynamax)===1&&Number(row.gigantamax)!==1||type==='gigantamax'&&Number(row.gigantamax)===1;
@@ -30,7 +30,7 @@ export function goalCandidates(catalog,rows,goal,history=[]){
   const s=goal.selection,excluded=new Set(s.excludedKeys);
   const pinned=goal.candidateKeys&&new Set([...goal.candidateKeys,...history.filter(r=>r.goalId===goal.id).flatMap(r=>[r.current?.key,...(r.aliases||[])])]);
   const list=selectTrainingPokemon(rows,{...s,policy:'all',preferAdvanced:true,catalog,goal:goal.options,includeFinal:true}).chosen.filter(r=>!excluded.has(r.key)&&(!pinned||pinned.has(r.key))&&maxTypeMatches(r,goal.maxType));
-  if(!s.preferAdvanced){const value=(r,k)=>Number.isFinite(r[k])?r[k]:-1,key=s.policy==='cp'?'cp':s.policy==='iv'?'iv':'attackIv';list.sort((a,b)=>value(b,key)-value(a,key)||value(b,'cp')-value(a,'cp')||a.key.localeCompare(b.key));}
+  if(!s.preferAdvanced){const value=(r,k)=>Number.isFinite(r[k])?r[k]:-1,key=s.policy==='cp'?'cp':s.policy==='iv'?'iv':'attackIv';list.sort((a,b)=>maxPriorityRank(a,s.maxPriority||'none')-maxPriorityRank(b,s.maxPriority||'none')||value(b,key)-value(a,key)||value(b,'cp')-value(a,'cp')||a.key.localeCompare(b.key));}
   return list;
 }
 export function goalSlots(catalog,goals,playerLevel){
@@ -124,3 +124,4 @@ export function describeGoalSlot(catalog,slot,mon,resources,playerLevel,record=n
   const attained=!!mon&&goalReached(catalog,mon,goal,playerLevel);
   return {id:slot.id,goalId:goal.id,ordinal:slot.ordinal,attained,evolutionReached:evolved,targetLevel:level,current:mon?{key:mon.key,instanceId:mon.instanceId,speciesId:mon.speciesId,form:mon.form,name:mon.name,level:mon.level,cp:mon.cp,moveFast:mon.moveFast,moveCharged1:mon.moveCharged1,moveCharged2:mon.moveCharged2,dynamax:mon.dynamax,gigantamax:mon.gigantamax}:null,trained:!!record?.confirmedActions,reasons:attained?[]:reasons};
 }
+

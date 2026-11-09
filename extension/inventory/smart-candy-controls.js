@@ -30,6 +30,7 @@ export function smartCandyControls(host,{prefix='smart',onChange=()=>{},includeA
   summary.textContent=types.length?'执行顺序：'+types.map(t=>MAX_TYPES[t]).join(' → ')+'。普通彩糖与 XL 各自按这个顺序分配，全部目标补足后才处理剩余储备。':'请至少勾选一个输出属性。';
  }
  controls.type.addEventListener('change',refreshTypes);typesInput.addEventListener('change',refreshTypes);
+ add('maxPriority','极巨化类型优先顺序',[['none','不区分，按原排序'],['gigantamax','超极巨化优先'],['dynamax','极巨化优先']],'none');
  add('maxType','精灵类型',[['either','极巨化与超极巨化'],['dynamax','仅极巨化'],['gigantamax','仅超极巨化']],'either');
  add('nonShiny','只选非闪光','bool',false);add('targetLevel','规划到多少级','number',40);controls.targetLevel.min=1;controls.targetLevel.max=50;
  add('quantity','每属性规划主力数量','number',1);controls.quantity.min=1;controls.quantity.max=3;
@@ -51,3 +52,4 @@ export function smartCandyControls(host,{prefix='smart',onChange=()=>{},includeA
  const read=()=>Object.fromEntries(Object.entries(controls).map(([k,n])=>[k,k==='types'?readTypes():n.type==='checkbox'?n.checked:n.type==='number'?Number(n.value):n.value]));
  return {root,read,refresh,set:v=>{if(allowTraining)controls.concurrency.value=String(v?.concurrency??1);controls.fallbackSpecies.value=Array.isArray(v?.fallbackSpecies)?v.fallbackSpecies.join(', '):v?.fallbackSpecies||'';controls.preferStronger.checked=v?.preferStronger!==false;typesInput.value=JSON.stringify(Array.isArray(v?.types)?v.types:[]);for(const[k,n]of Object.entries(controls))if(k!=='types'&&v?.[k]!=null)n.type==='checkbox'?n.checked=!!v[k]:n.value=v[k];refresh();},config:()=>{const v=read();return {enabled:true,strategy:'smart',smart:v,...Object.fromEntries(['regular','xl'].map(t=>[t,{enabled:!!v[t+'Enabled'],mode:v[t+'Mode'],amount:v[t+'Amount'],reserve:v[t+'Reserve'],accountCap:1000000,budget:1000000}]))};}};
 }
+

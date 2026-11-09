@@ -61,7 +61,10 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
   function populateMoves(){
     const options=controls(),first=sourceAnchor||rows[0];if(!first)return;let r=options.evolve==='target'?{...first,speciesId:options.targetDex,form:options.targetForm}:first;
     if(options.evolve==='highest')for(let i=0;i<4;i++){const branches=evolutionBranches(catalog,r);if(branches.length!==1)break;r={...r,speciesId:branches[0].target_dex_id,form:branches[0].target_form||0};}
-    const pool=movePools(catalog,r); const elite=form.elements.elite.checked;
+    const sources=options.evolve==='keep'&&selectionRule?.form==null
+      ? [...new Set([0,...Object.keys(catalog.pokemon?.[r.speciesId]?.forms||{}).map(Number)])].map(form=>({...r,form})) : [r];
+    const pools=sources.map(mon=>movePools(catalog,mon)).filter(Boolean);
+    const pool=Object.fromEntries(['fast','charged','eliteFast','eliteCharged'].map(k=>[k,[...new Set(pools.flatMap(p=>p[k]||[]))]])); const elite=form.elements.elite.checked;
     for(const [name,ids,extras]of [['fastTargets',pool?.fast,pool?.eliteFast],['chargedTargets',pool?.charged,pool?.eliteCharged],['secondTargets',pool?.charged,pool?.eliteCharged]]){
       const select=form.elements[name],chosen=new Set([...select.selectedOptions].map(x=>Number(x.value)));select.replaceChildren();
       for(const id of [...new Set([...(ids??[]),...(extras??[])])]){const o=el('option','',`${moveLabel(catalog,id)}${!ids?.includes(id)?' · 厉害学习器限定':''}`);o.value=id;o.disabled=!elite&&!ids?.includes(id);o.selected=chosen.has(id)&&!o.disabled;select.append(o);}
@@ -99,6 +102,7 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
     budget.append(toggle('allowCandy','使用现有同族糖果（强化、进化通常需要）',true),toggle('allowXL','允许使用 XL 糖果（高等级强化需要）'),toggle('useRareCandy','同族糖果不足时，使用神奇糖果补足'),toggle('useRareXL','XL 糖果不足时，使用神奇糖果 XL 补足'),budgetDetails);
     const rare=el('div','training-grid');for(const[k,label]of [['rare','神奇糖果'],['rareXL','神奇糖果 XL']])rare.append(field(`${label}每只最多使用`,number(k+'Budget',null)),field(`${label}账号至少保留`,number(k+'Reserve',0)));budgetDetails.append(rare);budget.append(el('p','muted','神奇糖果默认关闭，开启后只补足计划所需的差额；预览不消耗资源。预算按每只精灵计算，账号资源共享。'));
     const moves=section('4. 统一目标技能'),moveGrid=el('div','training-grid');
+    moves.append(button('仅替换技能（不进化、不强化）',()=>{target.value='keep';power.value='keep';syncTarget();syncPower();dirty();}),el('p','muted','支持当前精灵及其形态，无需进化。选择全部形态时列出各形态技能，执行时逐只校验可学技能；不可学习的目标会说明原因。'));
     const unlocked=rows.filter(r=>Number(r.moveCharged2)>0).length;
     const secondToggle=toggle('trainSecond',`同时培养已解锁的第二 Charge（执行时检查）`);secondToggle.firstChild.disabled=false;
     for(const [name,label]of [['fastTargets','Fast · 普通招式'],['chargedTargets','Charge · 第一蓄力槽'],['secondTargets','Charge · 第二蓄力槽']]){
