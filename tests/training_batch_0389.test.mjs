@@ -55,3 +55,13 @@ test('pause acknowledges a pending candy request and prevents the next account',
  release();await running;const final=await f.runner.status();assert.equal(final.state,'paused');assert.equal(final.pausePending,false);
  assert.equal(f.calls.filter(c=>c[0]==='candy').length,1);
 });
+
+test('both candy kinds exhaust actual stock and are confirmed separately',async()=>{
+ const f=prep(),config=explicit();config.regular.reserve=0;config.xl={...config.regular};config.smart.batch.useAll=true;
+ const j=await go(f,config);assert.equal(j.state,'done');
+ for(const cid of [1,2]){assert.deepEqual(f.calls.filter(c=>c[0]==='candy'&&c[1]===cid).map(c=>[c[4],c[3]]),[[1301,300],[1302,50]]);assert.equal(f.invs.get(cid).items.find(i=>i.item_id===1301).count,0);assert.equal(f.invs.get(cid).items.find(i=>i.item_id===1302).count,0);}
+});
+test('use all keeps the reserve for each candy kind',async()=>{
+ const f=prep(),config=explicit();config.xl={...config.regular};config.smart.batch.useAll=true;
+ await go(f,config);for(const inv of f.invs.values())for(const id of [1301,1302])assert.equal(inv.items.find(i=>i.item_id===id).count,10);
+});

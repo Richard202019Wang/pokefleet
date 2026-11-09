@@ -15,17 +15,19 @@ export function parseBatchTargets(text) {
   if(percent>100)throw Error('百分比合计不能超过 100%');
   return rows;
 }
-export function allocateBatchCandy(targets,stock,reserve=0) {
+export function allocateBatchCandy(targets,stock,reserve=0,useAll=false) {
   if(!Number.isSafeInteger(stock)||stock<0||!Number.isSafeInteger(reserve)||reserve<0)throw Error('糖果库存或保留量无效');
   const available=Math.max(0,stock-reserve),fixed=targets.filter(r=>r.mode==='fixed').reduce((s,r)=>s+r.amount,0);
   if(!Number.isSafeInteger(fixed))throw Error('固定分配总额超出有效范围');
   let remaining=available;
   const percentPool=Math.max(0,available-fixed);
-  return targets.map(r=>{
+  const assigned=targets.map(r=>{
     const requested=r.mode==='fixed'?r.amount:Math.floor(percentPool*r.amount/100);
     const count=Math.min(remaining,requested);remaining-=count;
     return {...r,count};
   });
+  if(useAll&&assigned.length)assigned[0].count+=remaining;
+  return assigned;
 }
 
 export function planBatchCandy({catalog,rows,inventory,batch,limits}) {
@@ -42,10 +44,21 @@ export function planBatchCandy({catalog,rows,inventory,batch,limits}) {
       if(!catalog.pokemon[t.speciesId])throw Error(`未知精灵编号 ${t.speciesId}`);
       if(!t.count)continue;
       const mon=rows.find(r=>r.speciesId===t.speciesId&&r.familyId>0&&r.familyId===Number(catalog.pokemon[t.speciesId].family));
-      if(!mon){skipped.push(`#${t.speciesId}：没有可接收糖果的精灵，保留 ${t.count} 颗`);continue;}
+      if(!mon){skipped.push(`#${t.speciesId}：没有可接收糖果的精灵，${batch.useAll?'尝试分配给其他目标':`保留 ${t.count} 颗`}`);continue;}
       const name=mon.name||`#${t.speciesId}`;
       actions.push({type,itemId,count:t.count,speciesId:t.speciesId,instanceId:mon.instanceId,familyId:mon.familyId,name,reserve:true,reason:'按种类总额分配；不乘以精灵数量'});
-      allocations.push({type,name,count:t.count,need:t.count,reason:'批量指定'});stockAfterPlan[type]-=t.count;
+      allocations.push({type,name,speciesId:t.speciesId,count:t.count,need:t.count,reason:'批量指定'});stockAfterPlan[type]-=t.count;
+    }
+    if(batch.useAll){
+      const surplus=Math.max(0,stockAfterPlan[type]-limits[type].reserve);
+      const first=targets.map(t=>rows.find(r=>r.speciesId===t.speciesId&&r.familyId>0&&r.familyId===Number(catalog.pokemon[t.speciesId]?.family))).find(Boolean);
+      if(surplus&&first){
+        const existing=actions.find(a=>a.type===type&&a.speciesId===first.speciesId),name=first.name||`#${first.speciesId}`;
+        if(existing){existing.count+=surplus;existing.reason+='；包含剩余可用糖果';const allocation=allocations.find(a=>a.type===type&&a.speciesId===first.speciesId);allocation.count+=surplus;allocation.need+=surplus;allocation.reason='批量指定 + 用完剩余';}
+        else{actions.push({type,itemId,count:surplus,speciesId:first.speciesId,instanceId:first.instanceId,familyId:first.familyId,name,reserve:true,reason:'剩余可用糖果补给首个可接收目标'});allocations.push({type,name,speciesId:first.speciesId,count:surplus,need:surplus,reason:'用完剩余'});}
+        stockAfterPlan[type]-=surplus;
+      }else if(surplus){skipped.push(`${type==='xl'?'XL':'普通'}：没有可接收目标，保留 ${surplus} 颗可用糖果`);}
+      remaining[type]=Math.max(0,stockAfterPlan[type]-limits[type].reserve);
     }
   }
   return {actions,candidates:[],explicitGoals:batch.goals||[],skipped,diagnostics:{stock:stockBefore,filtered:{},attributes:[],fallback:[],allocations,remaining,stockAfterPlan},typeOrder:[],priorityLabel:'批量指定',referenceVersion:'explicit-v1'};
