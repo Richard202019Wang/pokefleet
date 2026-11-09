@@ -258,6 +258,18 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
       });
       if((store.get(id,'local','pokefleet_reservations_v2').pokefleet_reservations_v2?.items??[]).some(r=>['running','launching','preempting'].includes(r.status)))throw Error('请先停止正在执行的预约并完成收队');
      };
+     // Retry cleanup only for rotations the user already stopped.
+     const stoppedRows=Object.entries(store.get(id,'local')).filter(([key,f])=>(key==='pokefleet_fleet'||/^pokefleet_fleet_group_g_[a-f0-9]{32}$/.test(key))&&f?.state==='stopped'&&!f.teardownDone&&!f.stopCleanup?.done);
+     for(const [key] of stoppedRows){
+      const groupId=key==='pokefleet_fleet'?'default':key.slice('pokefleet_fleet_group_'.length);
+      const result=await sendEngine({cmd:'stopFleetGroup',id:groupId},undefined,id);
+      if(!result.ok)throw Error('退出登录前重试收队失败：'+result.error);
+     }
+     for(let attempt=0;attempt<20&&stoppedRows.length;attempt++){
+      const latest=store.get(id,'local');
+      if(stoppedRows.every(([key])=>!latest[key]||latest[key].state==='done'||latest[key].teardownDone||latest[key].stopCleanup?.done))break;
+      await new Promise(resolve=>setTimeout(resolve,500));
+     }
      assertIdle();
      const answer=await dialog.showMessageBox(consoleWindow,{type:'question',buttons:['取消','Logout'],defaultId:0,cancelId:0,
       message:'退出当前 LPM 登录？',detail:'清除本机登录及自动登录凭据，同时退出内嵌 LPM 网页。保留此空间的账号绑定、配置、预设和仓库；预约将暂停。此操作不会给服务端游戏账号下号。'});
@@ -421,3 +433,4 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
  app.on('before-quit',e=>{if(!quitting){e.preventDefault();void quitSafely();}});
  app.on('will-quit',()=>{lpm?.close();updates?.stop();scheduler?.stop();if(blocker!=null)powerSaveBlocker.stop(blocker);store?.close();});
 }
+
