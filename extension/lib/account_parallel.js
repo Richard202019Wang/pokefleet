@@ -13,7 +13,7 @@ export function createAccountParallel({kind,makeWorker,options}){
  const localKeys=new Set([key,sessionKey,previewKey,...(rename?[]:[stopKey])]);
  let writes=Promise.resolve(),smartPlans=Promise.resolve(),working=false,starting=false,controlling=0,cancelled=false,workers=new Map(),identity=null;
  const clone=structuredClone,read=async()=>(await storage.get(key))[key];
- const transact=(fn,optional=false)=>{const task=writes.then(async()=>{const p=await read();if(!p?.parallel){if(optional)return;throw Error('并发批次已变化');}const result=await fn(p);project(p);await storage.set({[key]:p,[sessionKey]:p.parallel.lanes.some(l=>l.values[sessionKey])?{parallel:true,owned:p.parallel.lanes.map(l=>l.values[sessionKey]).filter(Boolean)}:null});return result;});writes=task.catch(()=>{});return task;};
+ const transact=(fn,optional=false)=>{const task=writes.then(async()=>{const p=await read();if(!p?.parallel){if(optional||(!rename&&cancelled))return;throw Error('并发批次已变化');}const result=await fn(p);project(p);await storage.set({[key]:p,[sessionKey]:p.parallel.lanes.some(l=>l.values[sessionKey])?{parallel:true,owned:p.parallel.lanes.map(l=>l.values[sessionKey]).filter(Boolean)}:null});return result;});writes=task.catch(()=>{});return task;};
  function project(p){
   const jobs=p.parallel.lanes.map(l=>l.values[key]).filter(Boolean),states=jobs.map(j=>j.state),active=states.some(s=>['running','queued','waiting','stopping'].includes(s));
   p.pending=jobs.find(j=>j.pending)?.pending||null;
@@ -219,9 +219,12 @@ export function createAccountParallel({kind,makeWorker,options}){
   })().catch(async e=>{await transact(v=>{if(v.id===p.id)v.cleanup={...v.cleanup,finishedAt:Date.now(),error:e.message};},true);await publish();}).finally(()=>{cleanupWork=null;});
   return cleanupWork;
  }
- function stopTraining(){
-  // Synchronous dispatch gate is set before any await/storage/lane coordination.
+ function cancelParallelNow(){
+  // Kill dispatch synchronously, including all lanes, before any persisted cleanup.
   cancelled=true;cancellation.cancel();for(const worker of workers.values())worker.cancelNow?.();base.cancelNow?.();
+ }
+ function stopTraining(){
+  cancelParallelNow();
   if(stopPromise)return stopPromise;
   stopPromise=(async()=>{
    let p=await read();if(!p){await lock.releaseOperation(owner);return null;}
@@ -232,6 +235,7 @@ export function createAccountParallel({kind,makeWorker,options}){
  }
  if(!rename){
   result.stop=stopTraining;
+  result.cancelNow=cancelParallelNow;
   result.guard=journal.guard;
   result.cleanup=async()=>{const p=await read();if(!p?.stoppedAt)return control('cleanup');void finishStop(p);return publish();};
   result.resume=async()=>{const p=await read();if(p?.stoppedAt)throw Error('本批次已停止并结束，请从设置建立新批次');return control('resume');};
