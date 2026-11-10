@@ -125,7 +125,7 @@ export function createAccountParallel({kind,makeWorker,options}){
    if(rename){ids=draft.rows.filter(r=>r.status==='queued').map(r=>String(r.cid));}
    else if(args.selection){ids=[...new Set(args.selection.accountIds.map(String))];}
    else {const rows=await Promise.all(args.keys.map(options.getPokemon));ids=[...new Set(rows.filter(Boolean).map(r=>String(r.credentialId)))];groups=new Map(ids.map(id=>[id,rows.filter(r=>String(r?.credentialId)===id).map(r=>r.key)]));}
-   if(!rename){const risks=await journal.risks();excluded=ids.filter(id=>risks[id]);ids=ids.filter(id=>!risks[id]);}
+   if(!rename)await journal.guard('/api/session/activate','POST',{credential_ids:ids});
    if(!ids.length)throw Error('没有可执行账号');
    let capacity=requested,freeSlots=null,onlineIds=new Set();
    if(rename||args.options?.execution==='rotation'){
@@ -147,7 +147,6 @@ export function createAccountParallel({kind,makeWorker,options}){
    if(!rename)cancellation.check();
    await lock.acquireOperation({owner,kind,label:'并发'+(rename?'改名':'培养')});acquired=true;await options.interruptCapture?.();
    const p={id:crypto.randomUUID(),state:rename?'running':'queued',createdAt:Date.now(),options:args.options||draft.options,pending:null,selection:args.selection||draft?.selection,log:[],parallel:{excluded,limit:count,accountIds:rename?draft.rows.map(r=>String(r.cid)):ids,initializing:true,lanes:buckets.map(()=>({values:{}}))}};
-   if(excluded.length)p.log.push({at:Date.now(),sequence:1,text:'已隔离 '+excluded.length+' 个有未确认操作的账号，其余账号正常执行：'+excluded.join('、')});
    if(!rename)cancellation.check();await storage.set({[key]:p,[sessionKey]:null});created=true;const children=instances(p);
    try{
     for(let i=0;i<count;i++){

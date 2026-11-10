@@ -20,7 +20,7 @@ for(const mode of ['candy','tm'])test(`2836 accounts / 54 lanes: hung ${mode} re
  assert.equal(f.calls.filter(c=>c[0]!=='logout').length,count);assert.equal(Object.keys(f.data[TRAINING_RISK_KEY]).length,54);assert.ok(Object.values(f.data[TRAINING_RISK_KEY]).every(r=>r.intents.length===1));
  await f.runner.stop();assert.equal((await f.runner.status()).log.filter(e=>e.text.includes('停止信号已生效')).length,1);
  const restarted=f.create();await restarted.recover();await restarted.tick();assert.equal(f.calls.filter(c=>c[0]!=='logout').length,count);assert.equal((await restarted.status()).state,'stopped');
- await restarted.guard('/api/session/activate','POST',{credential_id:100});await assert.rejects(restarted.guard('/api/session/activate','POST',{credential_id:1}),/仅隔离/);
+ await restarted.guard('/api/session/activate','POST',{credential_id:100});await restarted.guard('/api/session/activate','POST',{credential_id:1});
  const job=await restarted.status();await restarted.clearRecords({jobId:job.id});assert.ok(f.data[TRAINING_HISTORY_KEY][job.id]);assert.equal(Object.keys(f.data[TRAINING_RISK_KEY]).length,54);
 });
 test('cleanup times out per CID, keeps isolation, and reports completion',async()=>{
@@ -63,4 +63,25 @@ test('acknowledged normal and XL candy reuse stock and refresh once at account c
  f.api.syncInventory=async()=>structuredClone(inv);const original=f.api.syncPokemon;f.api.syncPokemon=async cid=>{events.push('read');return original(cid);};
  f.api.useRareCandy=async(_cid,_dex,count,item)=>{events.push(item);inv.items.find(i=>i.item_id===item).count-=count;inv.candy[0][item===1302?'xl_candy':'candy']+=count;return {status:'SUCCESS'};};
  await f.runner.queue(f.config);await f.runner.tick();assert.deepEqual(events,['read',1301,1302,'read']);assert.equal((await f.runner.status()).state,'done');
+});
+
+
+test('old cultivation audit does not block login, ordinary tasks or a new cultivation batch',async()=>{
+ const f=fixture();f.data[TRAINING_RISK_KEY]={'1':{cid:'1',jobId:'old',session:true,activationUnknown:true,intents:[{id:'old-intent',outcome:'unknown'}]}};
+ await f.runner.guard('/api/session/activate','POST',{credential_id:1});
+ await f.runner.guard('/api/automation/tasks','POST',{credential_id:1});
+ assert.equal(f.data[TRAINING_RISK_KEY]['1'].session,false);assert.equal(f.data[TRAINING_RISK_KEY]['1'].intents[0].id,'old-intent');
+ f.config.selection.accountIds=['1'];await f.runner.queue(f.config);assert.deepEqual((await f.runner.status()).selection.accountIds,['1']);await f.runner.stop();
+});
+test('late old cleanup cannot log out an account that has been handed to a new task',async()=>{
+ const f=fixture();let resolve,entered=false;f.api.listTasks=()=>{entered=true;return new Promise(r=>resolve=r);};
+ const journal=trainingStopJournal({...f.options,timeoutMs:1000});await journal.capture({id:'old',session:{cid:'1'}},'session','job');
+ const work=journal.cleanup([{cid:'1'}],async()=>{});await until(()=>entered);
+ await journal.guard('/api/session/activate','POST',{credential_id:1});resolve([]);const rows=await work;
+ assert.equal(rows[0].state,'released');assert.ok(!f.calls.some(c=>c[0]==='logout'));assert.equal((await journal.risks())['1'].session,false);
+});
+test('late capture after account reuse remains retired across restart',async()=>{
+ const f=fixture(),journal=trainingStopJournal(f.options);await journal.guard('/api/session/activate','POST',{credential_id:1});
+ await journal.capture({id:'old',stoppedAt:1,session:{cid:'1',phase:'activating'}},'session','job');
+ const restarted=trainingStopJournal(f.options),risk=(await restarted.risks())['1'];assert.equal(risk.session,false);assert.equal(risk.activationUnknown,false);assert.ok(risk.releasedAt);
 });

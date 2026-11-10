@@ -44,7 +44,7 @@ export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettin
     for(const [key,label]of [['done','成功'],['partial','部分完成'],['skipped','跳过'],['failed','失败']]){const s=node('div','training-stat');s.dataset.state=key;s.append(node('strong','',counts[key]),node('span','',label));stats.append(s);}overview.append(stats);
     const sum={dust:0,candy:0,xl:0,items:{}};for(const r of rows){const c=r.confirmedSpent;if(!c)continue;for(const k of ['dust','candy','xl'])sum[k]+=Number(c[k]||0);for(const [id,n]of Object.entries(c.items||{}))sum.items[id]=(sum.items[id]||0)+Number(n);}
     overview.append(node('p','muted',`已处理 ${total} ${job.smart?'项':'只'} · 已核对消耗：${resources(sum)}`));
-    if(job.pending)overview.append(node('p','muted',job.stoppedAt?'未确认操作已保留审计，旧操作不会重发；仅隔离涉及的账号，不影响停止或其他账号。':'有尚未确认的请求，不会重发；可随时停止整个批次。'));
+    if(job.pending)overview.append(node('p','muted',job.stoppedAt?'未确认操作已保留审计，旧操作不会重发；记录不再拦截账号上号或新任务。':'有尚未确认的请求，不会重发；可随时停止整个批次。'));
     if(job.stoppedAt){const c=job.cleanup||{},rs=c.rows||[],offline=rs.filter(r=>r.state==='offline').length;overview.append(node('p','training-live-step',`停止信号 ${time(job.stoppedAt)} · 正在下线 ${rs.filter(r=>r.state==='pending').length}/${rs.length} · 已确认离线 ${offline} · 更新 ${time(c.updatedAt)}${c.finishedAt?' · 批次已停止并释放':''}`));for(const r of rs.filter(r=>r.state==='failed'))overview.append(node('p','error',`CID ${r.cid}：${r.error}`));if(c.error)overview.append(node('p','error',c.error));}
     if(rows.some(r=>r.spent&&!r.confirmedSpent&&r.confirmedActions))overview.append(node('p','muted','旧版记录未保存逐步已核对消耗，明细保留原提交预算。'));
     host.append(overview);
@@ -111,4 +111,3 @@ export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettin
   }
   return {render};
 }
-
