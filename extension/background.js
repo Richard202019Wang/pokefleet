@@ -1872,7 +1872,7 @@ const handlers = {
 
   async disconnectAllStart(args) {return disconnectAll.start(args);},
   async disconnectAllStatus(){return disconnectAll.status();},
-  async disconnectAllRelease(){return disconnectAll.release();},
+  async disconnectAllRelease(args){return disconnectAll.release(args);},
 
   async batchActivate({ credentialIds, concurrency }) {
     if (!Array.isArray(credentialIds) || !credentialIds.length) throw new Error('没有选中任何账号');
