@@ -21,7 +21,7 @@ class EmergencyStop {
   if(this.delivering.has(id)||!this.state().held)return;this.delivering.add(id);
   try{const r=await this.io.send(id,{cmd:'disconnectAllStart',acknowledge:true,emergency:true});if(!r?.ok)throw Error(r?.error||'引擎未响应');this.errors.delete(id);}catch(e){this.errors.set(id,e.message);}finally{this.delivering.delete(id);}
  }
- engineReady(id){if(!this.state().held){if(this.state().forcedRelease)void this.io.send(id,{cmd:'disconnectAllRelease',force:true}).catch(()=>{});return;}if(this.state().held){const s=this.state();if(!s.targets.some(t=>t.id===id)){const t=this.io.targets().find(t=>t.id===id);if(t){s.targets.push(t);this.save(s);}}if(this.state().targets.some(t=>t.id===id))void this.deliver(id);}}
+ engineReady(id){if(this.state().held){const s=this.state();if(!s.targets.some(t=>t.id===id)){const t=this.io.targets().find(t=>t.id===id);if(t){s.targets.push(t);this.save(s);}}if(this.state().targets.some(t=>t.id===id))void this.deliver(id);}}
  status(){const s=this.state();return {...s,profiles:(s.targets||[]).map(t=>({...t,result:this.io.store.get(t.id,'local',LOCAL)[LOCAL]||null,error:this.errors.get(t.id)||'',delivering:this.delivering.has(t.id)}))};}
  guardCommand(args){
   if(!this.state().held)return;const cmd=args.cmd||'';
@@ -29,15 +29,7 @@ class EmergencyStop {
   const resumes=(cmd==='controlRun'||cmd==='controlRefill')&&!['pauseAdmissions','pause','stop','skip'].includes(args.action)||cmd==='relayControl'&&args.action==='start'||cmd==='toggleSchedule'&&args.enabled||cmd==='scheduleQueueControl'&&!(args.action==='pause'&&args.value===true)&&args.action!=='delete';
   if(starts||resumes||cmd==='disconnectAllRelease')throw Error('紧急停止保护中，请先在运行中心手动解除保护');
  }
- async release({force=false}={}){
-  if(force){const s=this.state();if(!s.held)return this.status();if(this.releasing)throw Error('正在解除限制');
-   this.releasing=true;try{
-    this.save({...s,held:false,forcedRelease:true,releasedAt:Date.now()});
-    const work=s.targets.map(async t=>{try{const r=await this.io.send(t.id,{cmd:'disconnectAllRelease',force:true});if(!r?.ok)throw Error(r?.error||'引擎无响应');this.errors.delete(t.id);}catch(e){this.errors.set(t.id,e.message);}});
-    await Promise.race([Promise.allSettled(work),new Promise(resolve=>setTimeout(resolve,1500))]);
-    return this.status();
-   }finally{this.releasing=false;}
-  }
+ async release(){
   const s=this.state();if(!s.held)return this.status();if(this.releasing)throw Error('正在解除保护');
   if(s.targets.some(t=>this.delivering.has(t.id)))throw Error('正在通知引擎停止，请稍后核对');
   for(const t of s.targets){const r=this.io.store.get(t.id,'local',LOCAL)[LOCAL];if(!r?.emergency||r.state!=='done'||!r.sourcesStopped)throw Error(t.name+' 尚未确认停止，请先重试清理');}

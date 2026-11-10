@@ -5,10 +5,10 @@ export const DISCONNECT_KEY='pokefleet_disconnect_all_v1';
 export const DISCONNECT_ALARM='pokefleet_disconnect_all';
 const cleanupPath=p=>/^\/api\/session\/(deactivate|untether)$/.test(p)||/^\/api\/automation\/tasks\/[^/]+\/stop$/.test(p);
 export function createDisconnectAll(io){
- let running=false,starting=false,held=false,ready=false,authorized=new Set(),sourceWork=null,sourceResult=null,saveQueue=Promise.resolve(),releasedStart=null;
+ let running=false,starting=false,held=false,ready=false,authorized=new Set(),sourceWork=null,sourceResult=null;
  const now=()=>io.now?.()??Date.now();
  const read=async()=> (await io.storage.get(DISCONNECT_KEY))[DISCONNECT_KEY]??null;
- async function save(s){const work=saveQueue.then(async()=>{if(s?.held&&releasedStart===s.startedAt)return;await io.storage.set({[DISCONNECT_KEY]:s});io.emit?.({evt:'disconnectAllProgress',data:s});});saveQueue=work.catch(()=>{});return work;}
+ async function save(s){await io.storage.set({[DISCONNECT_KEY]:s});io.emit?.({evt:'disconnectAllProgress',data:s});}
  async function isHeld(){if(!ready){const saved=await read();if(!ready){held=!!saved?.held;ready=true;}}return held;}
  async function guard(path,method,body){if(!/^(GET|HEAD)$/i.test(method)&&await isHeld()&&!cleanupPath(path)&&!(path==='/api/game/adventure_effect/auto'&&method==='POST'&&body?.enabled===false)&&path!=='/api/auth/login')throw Error('全部断开保护中：请在账号页点击“解除断开保护”后再启动新操作');}
  const allow=(id,options)=>running&&options?.disconnectAll===true&&authorized.has(Number(id));
@@ -18,7 +18,7 @@ export function createDisconnectAll(io){
   starting=true;held=true;ready=true;
   try{const old=await read();if(old?.state==='running'){if(emergency&&!old.emergency){old.emergency=true;old.sourcesStopped=false;await save(old);}await io.wake(100);return old;}
    if(!sourceWork)sourceResult=null;
-   const s={held:true,emergency:!!emergency,state:'running',phase:'stopping',startedAt:Math.max(now(),Number(old?.startedAt||0)+1),attempt:0,rows:emergency&&old?.emergency?old.rows||[]:[],message:'正在停止自动任务，等待已发出的操作结束'};
+   const s={held:true,emergency:!!emergency,state:'running',phase:'stopping',startedAt:now(),attempt:0,rows:emergency&&old?.emergency?old.rows||[]:[],message:'正在停止自动任务，等待已发出的操作结束'};
    await save(s);await io.wake(100);return s;
   }finally{starting=false;}
  }
@@ -37,11 +37,11 @@ export function createDisconnectAll(io){
   authorized=new Set([...live.map(r=>Number(r.credential_id)),...active.map(t=>Number(t.credential_id)).filter(Number.isSafeInteger)]);
   if(!s.directory){try{const rows=await io.api.listCredentials({timeoutMs:10000});if(Array.isArray(rows))s.directory=Object.fromEntries(rows.map(r=>[String(r.id),{username:r.auth_username,label:r.label}]));}catch{}}
   for(const id of authorized)if(!s.rows.some(r=>r.id===id))s.rows.push({id,...s.directory?.[id],state:'pending'});
-  s.phase='disconnecting';s.attempt++;s.taskErrors=[];s.message='本机已禁止新操作，正在停止服务器任务并下线账号';await save(s);if(!held)return;
+  s.phase='disconnecting';s.attempt++;s.taskErrors=[];s.message='本机已禁止新操作，正在停止服务器任务并下线账号';await save(s);
   const options={disconnectAll:true,timeoutMs:10000,noAuthRetry:true};
   // Stop all remote tasks, including tasks without a currently visible session.
-  let cursor=0;await Promise.all(Array.from({length:Math.min(4,active.length)},async()=>{while(cursor<active.length&&held){const task=active[cursor++];try{await io.api.stopTask(task.id,options);}catch(e){s.taskErrors.push({id:task.id,credentialId:task.credential_id,error:e.message});}}}));
-  cursor=0;await Promise.all(Array.from({length:Math.min(4,live.length)},async()=>{while(cursor<live.length&&held){const row=live[cursor++],id=Number(row.credential_id),record=s.rows.find(r=>r.id===id);try{if(row.tethered_to!=null||row.leader_credential_id!=null){try{await io.api.untether(id,options);}catch(e){record.error='解除编队：'+e.message;}}await io.api.deactivate(id,options);record.state='submitted';delete record.error;}catch(e){record.state='unconfirmed';record.error=e.message;}}}));
+  let cursor=0;await Promise.all(Array.from({length:Math.min(4,active.length)},async()=>{while(cursor<active.length){const task=active[cursor++];try{await io.api.stopTask(task.id,options);}catch(e){s.taskErrors.push({id:task.id,credentialId:task.credential_id,error:e.message});}}}));
+  cursor=0;await Promise.all(Array.from({length:Math.min(4,live.length)},async()=>{while(cursor<live.length){const row=live[cursor++],id=Number(row.credential_id),record=s.rows.find(r=>r.id===id);try{if(row.tethered_to!=null||row.leader_credential_id!=null){try{await io.api.untether(id,options);}catch(e){record.error='解除编队：'+e.message;}}await io.api.deactivate(id,options);record.state='submitted';delete record.error;}catch(e){record.state='unconfirmed';record.error=e.message;}}}));
   const [after,afterTasks]=await Promise.all([io.api.sessionStatus({timeoutMs:10000}),io.api.listTasks({timeoutMs:10000})]);if(!Array.isArray(afterTasks))throw Error('停止后任务列表读取不完整');
   s.remaining=sessions(after).map(r=>Number(r.credential_id));for(const id of s.remaining)if(!s.rows.some(r=>r.id===id))s.rows.push({id,...s.directory?.[id],state:'pending'});s.remainingTasks=afterTasks.filter(t=>!TASK_TERMINAL_STATUSES.has(String(t.status).toLowerCase())).map(t=>({id:t.id,credentialId:t.credential_id}));
   for(const r of s.rows)if(!s.remaining.includes(r.id)){r.state='disconnected';delete r.error;}
@@ -62,7 +62,6 @@ export function createDisconnectAll(io){
    s=await read();if(!s?.held||s.state!=='running')return;held=true;ready=true;
    if(s.emergency){await emergencyTick(s);return;}
    if(!s.sourcesStopped){await io.pauseSources();s.sourcesStopped=true;await save(s);}
-   if(!held)return;
    if(await io.inFlight()){s.message='已停止后续操作，等待在途请求结束后全部断开';await save(s);await io.wake(2000);return;}
    await io.restoreToken();
    const live=sessions(await io.api.sessionStatus());
@@ -70,7 +69,7 @@ export function createDisconnectAll(io){
    for(const r of live)if(!s.rows.some(x=>x.id===Number(r.credential_id)))s.rows.push({id:Number(r.credential_id),state:'pending'});
    s.phase='disconnecting';s.attempt++;s.message=`正在断开 ${live.length} 个会话（第 ${s.attempt} 轮）`;await save(s);
    let cursor=0;
-   await Promise.all(Array.from({length:Math.min(4,live.length)},async()=>{while(cursor<live.length&&held){
+   await Promise.all(Array.from({length:Math.min(4,live.length)},async()=>{while(cursor<live.length){
     const row=live[cursor++],id=Number(row.credential_id),record=s.rows.find(x=>x.id===id),options={disconnectAll:true,timeoutMs:10000};
     try{
      // Same request as the recorded LPM button; handles tethered sessions too.
@@ -94,12 +93,7 @@ export function createDisconnectAll(io){
   }catch(error){if(s){s.state='review';s.message='断开结果待核对：'+error.message;await save(s);}}
   finally{authorized.clear();running=false;}
  }
- async function release({force=false}={}){
-  if(force){const s=await read();if(!s?.held)return s;
-   releasedStart=s.startedAt;held=false;ready=true;authorized.clear();
-   await save({...s,held:false,state:s.state==='done'?'done':'interrupted',releasedAt:now(),forcedRelease:true,message:'已解除本机操作限制；已提交的请求可能仍在执行，历史结果不会自动重发'});
-   return read();
-  }
+ async function release(){
   if(running||starting)throw Error('仍在断开，请等待结果');
   const s=await read();if(!s?.held)return s;
   if(s.state!=='done')throw Error('请先重试并确认全部断开，再解除保护');
