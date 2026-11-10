@@ -143,7 +143,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
   const crypto=TEST_MODE?{encryptString:s=>Buffer.from(s),decryptString:b=>b.toString()}:safeStorage;
   store=new ProfileStore(path.join(app.getPath('userData'),'pokefleet.sqlite'),crypto);
   profiles=new Profiles(store);
-  emergency=new EmergencyStop({store,targets:()=>profiles.rows.filter(r=>profiles.identity(r.id)).map(r=>({id:r.id,name:r.name})),abort:()=>{for(const [owner,c] of contexts)if(c.role==='engine')network.abortOwner(owner);},send:(id,message)=>sendEngine(message,undefined,id,message.cmd==='disconnectAllStart'?8000:45000)});
+  emergency=new EmergencyStop({store,targets:()=>profiles.rows.filter(r=>profiles.identity(r.id)).map(r=>({id:r.id,name:r.name})),abort:()=>{for(const [owner,c] of contexts)if(c.role==='engine')network.abortOwner(owner);},send:(id,message)=>sendEngine(message,undefined,id,message.cmd==='disconnectAllStart'?8000:message.force===true?2500:45000)});
   lpm=new LpmBrowser({electron:require('electron'),store,profiles,getWindow:()=>consoleWindow,
    notify:(profile,state)=>{if(consoleWindow&&!consoleWindow.isDestroyed()&&contexts.get(consoleWindow.webContents.id)?.profile===profile)consoleWindow.webContents.send('pf:event',{name:'desktop',args:[{type:'lpm',state}]});},
    testPage:TEST_MODE&&process.env.POKEFLEET_FAKE_LPM==='1'?require('../test/fake-lpm.cjs').page:undefined});
@@ -358,7 +358,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
     else if(typeof args.key==='string'&&args.key.startsWith('pokefleet_fleet'))entry.work.set(args.key,{busy:args.busy===true,at:Date.now()});
     return true;
    }
-   if(method.startsWith('emergency.')){if(c.role!=='ui')throw Error('请从运行中心操作紧急停止');if(method==='emergency.start')return emergency.start(args);if(method==='emergency.status')return emergency.refresh();if(method==='emergency.release')return emergency.release();throw Error('未知紧急停止操作');}
+   if(method.startsWith('emergency.')){if(c.role!=='ui')throw Error('请从运行中心操作紧急停止');if(method==='emergency.start')return emergency.start(args);if(method==='emergency.status')return emergency.refresh();if(method==='emergency.release')return emergency.release(args);throw Error('未知紧急停止操作');}
    if(method==='ready'){if(c.role!=='engine')throw new Error('Only engine');const entry=engines.get(p);entry.ready=true;scheduler.enable(p);entry.window.webContents.send('pf:event',{name:'startup'});emergency.engineReady(p);return true;}
    if(method==='message'){
     if(c.role==='engine'){for(const [id,ctx] of contexts)if(ctx.profile===p&&ctx.role==='ui'){const wc=require('electron').webContents.fromId(id);if(args.evt!=='fleet'||(args.groupId??'default')===(new URL(wc.getURL()).searchParams.get('group')??'default'))wc?.send('pf:event',{name:'message',args:[args]});}return;}
