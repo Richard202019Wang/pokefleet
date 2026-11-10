@@ -41,6 +41,14 @@ try{
  const originalBatch=copy(f.batch),originalCursor=f.cursor,stats=copy(f.stats);
  await restored.confirmOfflineStop({id:f.id,confirmed:true});f=await restored.getRawFleet();eq(f.teardownDone,true,'manual offline confirmation releases local state');eq(f.cursor,originalCursor,'progress retained');eq(f.stats,stats,'stats retained');eq(f.batch.taskIds,originalBatch.taskIds,'task evidence retained');eq(f.batch.cleanupSnapshot.source,'user-confirmed','manual evidence distinguished');eq(alarms.has(restored.FLEET_ALARM),false,'phase alarm cleared');eq(alarms.has(restored.FLEET_WATCHDOG_ALARM),false,'watchdog cleared');eq((await restored.getRunReports()).current.state,'stopped','report preserved');
  const reopened=createFleet();reopened.initFleet(h.deps);await reopened.rehydrateFleet();eq(alarms.has(reopened.FLEET_ALARM),false,'confirmed stop does not restart after relaunch');
+ await assert.rejects(reopened.resumeFleet(),/没有可恢复/);checks++;
+ eq((await reopened.getRawFleet()).state,'stopped','later token arrival cannot revive a manually ended run');
+
+ h=await setup();await h.f.handleFleetError(new ApiError('expired',{status:401}));f=await h.f.getRawFleet();
+ eq(f.authHalt,true,'real authentication failure retains a login checkpoint');
+ let finishLogin;h.authBlock(new Promise(resolve=>finishLogin=resolve));const authResume=h.f.resumeFleet();await flush();
+ await h.f.confirmOfflineStop({id:f.id,confirmed:true});finishLogin();await assert.rejects(authResume,/没有可恢复|停止/);checks++;
+ eq((await h.f.getRawFleet()).state,'stopped','manual end wins against in-flight login recovery');
 
  h=await setup();h.malformed(true);await h.f.stopFleet();f=await h.f.getRawFleet();eq(f.teardownDone,false,'malformed session response cannot confirm offline');h.malformed(false);await h.f.stopFleet();eq((await h.f.getRawFleet()).teardownDone,true,'retry cleanup after valid read');
  console.log(`0.3.60 fleet stop/recovery: ${checks} checks passed`);

@@ -301,8 +301,12 @@ const STAMP_SCOPES = new Set(['rewarded', 'all']);
 
 /** auth 失败的哨兵异常：handleFleetError 据此走"暂停可续跑"而非普通报错。 */
 class AuthHalt extends Error {
-  constructor(message) {
-    super(message);
+  constructor(error) {
+    super(String(error?.message ?? error));
+    if (error && typeof error === 'object') {
+      this.cause = error;
+      for (const key of ['status','code','credentialId','requestPath','requestMethod']) this[key] = error[key];
+    }
     this.name = 'AuthHalt';
     this.auth = true;
   }
@@ -1757,7 +1761,7 @@ async function handleFleetError(err) {
     if (!fleet || TERMINAL.has(fleet.state)) return;
     const info = deps.classifyFailure(err);
     const auth = err?.auth === true || info.kind === 'auth';
-    const msg = String(err?.message ?? err);
+    const msg = info.message || String(err?.message ?? err);
 
     if(err.unknownSince && Date.now()-err.unknownSince>=recoveryLimits(fleet.cfg).totalMs){await failCurrentBatch(fleet,msg,{retry:false});return;}
 
@@ -1790,11 +1794,11 @@ async function handleFleetError(err) {
       state: 'error',
       authHalt: auth,
       message: auth
-        ? '登录恢复中：轮换已冻结，自动登录成功后会从当前阶段继续。'
+        ? `LPM 登录失效，轮换等待重新登录：${msg}`
         : `轮换异常：${msg}`,
     });
     await deps.log(auth ? 'warn' : 'error', auth
-      ? `轮换因认证失效冻结，cursor 停在 ${fleet.cursor}；无人值守登录恢复后自动续跑`
+      ? `轮换因 LPM 登录失效暂停，phase=${fleet.phase}、cursor=${fleet.cursor}：${msg}；登录恢复后续跑，手动停止后不自动恢复`
       : `轮换异常（phase=${fleet.phase}）：${msg}`);
 
     // 非认证类的停摆是真的到头了：锁必须放掉。
@@ -1921,7 +1925,7 @@ function throwIfAuth(results) {
   for (const r of results) {
     if(!r.ok&&r.error?.relayBoundary)throw r.error;
     if (!r.ok && deps.classifyFailure(r.error).kind === 'auth') {
-      throw new AuthHalt(String(r.error?.message ?? r.error));
+      throw new AuthHalt(r.error);
     }
   }
 }
@@ -1989,7 +1993,7 @@ async function phaseRefill(fleet) {
     protectedIds:()=>keep.protectedIds(),allowed:()=>timewin.checkWindow(cfg).allowed,config,
     teleport:mutate((cid,lat,lon)=>deps.api.teleport(cid,lat,lon,false)),activate:mutate(cid=>deps.api.activate(cid)),create:mutate((cid,type,config)=>deps.api.createTask(cid,type,config)),
     stopTask:mutate(tid=>deps.api.stopTask(tid,{timeoutMs:10000})),untether:mutate(cid=>deps.api.untether(cid,{timeoutMs:10000})),deactivate:mutate(cid=>deps.api.deactivate(cid,{timeoutMs:10000})),
-    auth:error=>{if(error instanceof StopRequested||error instanceof AuthHalt)throw error;if(deps.classifyFailure(error).kind==='auth')throw new AuthHalt(error.message);},
+    auth:error=>{if(error instanceof StopRequested||error instanceof AuthHalt)throw error;if(deps.classifyFailure(error).kind==='auth')throw new AuthHalt(error);},
     uncertain:error=>{const info=deps.classifyFailure(error);return !!(info.infra||info.temporary||error.transport);},
     capture:cid=>{const ref=accountRef(fleet,cid);void deps.queueInventoryCapture?.([{id:cid,label:ref.label,auth_username:ref.username}], 'fleet-running',{fleetId:fleet.id,batchNo:fleet.batchNo}).catch(()=>{});},
     log:deps.log,name:cid=>formatAccount(fleet,cid)});
@@ -2615,7 +2619,7 @@ async function phaseOnboard(fleet) {
     try {
       player = await deps.api.getPlayer(credId);
     } catch (err) {
-      if (deps.classifyFailure(err).kind === 'auth') throw new AuthHalt(String(err?.message ?? err));
+      if (deps.classifyFailure(err).kind === 'auth') throw new AuthHalt(err);
       failures.push(credId);
       await deps.log('warn', `✗ 初始化：${credId} 读取档案失败：${err?.message ?? err}`);
       doneSet.add(credId);
@@ -2678,7 +2682,7 @@ async function phaseOnboard(fleet) {
           else await deps.log('warn', `✗ 初始化 ${credId}：队伍没设上（服务端返回 team=${res?.team}）`);
         }
       } catch (err) {
-        if (deps.classifyFailure(err).kind === 'auth') throw new AuthHalt(String(err?.message ?? err));
+        if (deps.classifyFailure(err).kind === 'auth') throw new AuthHalt(err);
         await deps.log('warn', `✗ 初始化 ${credId} 失败：${err?.message ?? err}`);
         break;
       }
@@ -3145,7 +3149,7 @@ async function phaseCandy(fleet) {
     // Infrastructure/read failures use the existing freeze/backoff path.
     if (Number(error?.status) === 408) error.transport = true;
     const failure = deps.classifyFailure(error);
-    if (failure.kind === 'auth') throw new AuthHalt(String(error?.message ?? error));
+    if (failure.kind === 'auth') throw new AuthHalt(error);
     if (failure.infra || failure.temporary) throw error;
     result = { state: error.candyUncertain ? 'unknown' : 'skipped', reason: String(error?.message ?? error), actions: [] };
   }
@@ -3266,7 +3270,7 @@ async function resolveStampConfig(credId, cfg, deadline = Infinity, excluded = [
       return decision;
     } catch (err) {
       const info = deps.classifyFailure(err);
-      if (info.kind === 'auth') throw new AuthHalt(String(err?.message ?? err));
+      if (info.kind === 'auth') throw new AuthHalt(err);
       if (attempt === 2) { if(info.temporary){err.recoveryTemporary=true;throw err;} return { temporary: true, error: `拉集章列表失败（已重查 3 次）：${err?.message ?? err}` }; }
       abortIfStopping();
       await delay(1000 * (attempt + 1));
@@ -3354,7 +3358,7 @@ async function probeDeferredStamps(fleet, deadline) {
           const list=await deps.api.listStampRallies(members[cursor],{timeoutMs:Math.max(1,Math.min(4000,deadline-Date.now()))});
           decision=chooseStampRally(list,{...policy,stampRallyId:id});
         } catch(error) {
-          if(deps.classifyFailure(error).kind==='auth')throw new AuthHalt(error.message);
+          if(deps.classifyFailure(error).kind==='auth')throw new AuthHalt(error);
           decision={error:String(error.message??error),temporary:true};
         }
         if(decision.error) {
@@ -3644,7 +3648,7 @@ async function phaseDispatch(fleet) {
           await deps.log('info', `📍 [${i + 1}/${stops.length}] ${formatAccount(fleet, id)} → 「${label}」，停留 ${(cfg.coordDwellMs / 1000).toFixed(1)}s`);
         } catch (err) {
           // 登录态失效不能当成"这个号飞不了"——必须整体停下，否则会把全部行程走完再报错
-          if (deps.classifyFailure(err).kind === 'auth') throw new AuthHalt(String(err?.message ?? err));
+          if (deps.classifyFailure(err).kind === 'auth') throw new AuthHalt(err);
           failed += 1;
           await deps.log('warn', `✗ [${i + 1}/${stops.length}] ${formatAccount(fleet, id)} 飞往「${label}」失败：${err?.message ?? err}`);
           if (cfg.coordResearcher) return;
@@ -4201,7 +4205,7 @@ async function observeRunningFollowers(fleet,tasks,leaderTask,rallyId,policy,dea
         if(stampFailed(task)){fields.state='error';fields.reason=String(task.progress?.message||task.error||task.status);}
         else if(TASK_TERMINAL_STATUSES.has(String(task.status).toLowerCase())&&!d.done){fields.state='unknown';fields.reason='任务已结束，目标进度待复核 · '+fields.reason;}
       }catch(error){
-        if(deps.classifyFailure(error).kind==='auth')throw new AuthHalt(error.message);
+        if(deps.classifyFailure(error).kind==='auth')throw new AuthHalt(error);
         if(error.status===429||error.code==='RATE_LIMITED') {
           stampReadBackoffUntil=Math.max(stampReadBackoffUntil,Date.now()+Math.max(30000,Number(error.retryAfterMs)||0));
           fields.reason='LPM 限速，已暂停本轮后续读取';
@@ -4408,7 +4412,7 @@ async function tickStampTasks(fleet, tasks, remain) {
     let created;
     try { const result=await createJournaledTask(fleet,cid,'stamp_rally',picked.config,'stamp-refill:'+tid);fleet=result.fleet;created=result.task; }
     catch (error) {
-      if (deps.classifyFailure(error).kind === 'auth') throw new AuthHalt(error.message);
+      if (deps.classifyFailure(error).kind === 'auth') throw new AuthHalt(error);
       if(error.recoveryTemporary||deps.classifyFailure(error).temporary)throw error;
       // An ambiguous write is never blindly replayed as another activity.
       fleet = await recordStampIssue(fleet, cid, `集章续跑失败：${error?.message ?? error}`, picked.pick.id, true);
@@ -4489,7 +4493,7 @@ async function phaseSoak(fleet) {
       }
       allDone = (fleet.cfg.earlyExit || stampWork) && stampsDone && othersDone && (!stampWork || fleet.cfg.stampEndMode !== 'timer');
     } catch (err) {
-      if (deps.classifyFailure(err).kind === 'auth') throw new AuthHalt(err?.message ?? String(err));
+      if (deps.classifyFailure(err).kind === 'auth') throw new AuthHalt(err);
       if(err.recoveryTemporary||deps.classifyFailure(err).temporary)throw err;
       const attempts = (fleet.batch.stampReadFailures ?? 0) + 1;
       fleet = { ...fleet, batch: { ...fleet.batch, stampReadFailures: attempts } };
@@ -4698,7 +4702,7 @@ async function runTeardown(fleet, { dedicatedStop = false } = {}) {
     try {
       tasks = await readCleanupTasks();
     } catch (err) {
-      if (deps.classifyFailure(err).kind === 'auth') throw new AuthHalt(err?.message ?? String(err));
+      if (deps.classifyFailure(err).kind === 'auth') throw new AuthHalt(err);
       await deps.log('warn', `收队：拉任务列表失败，退回按本批 taskIds 停：${err?.message ?? err}`);
       return mapConcurrent([...new Set(b.taskIds ?? [])], 6, (tid) => deps.api.stopTask(tid));
     }

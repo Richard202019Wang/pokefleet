@@ -1,4 +1,5 @@
 import {installAdventureTasks} from './lib/adventure_effect.js';
+import {authFailureKind, apiErrorDetails} from './lib/auth_failure.js';
 import {renameBlockers,renameDiagnostic,RENAME_ARCHIVES} from './lib/rename_recovery.js';
 import { planPagePresetReplacement } from './lib/page_presets.js';
 import {createRegionRelay,RELAY_ALARM} from './lib/region_relay.js';
@@ -132,7 +133,7 @@ const FAILURE_KINDS = [
 ];
 
 function classifyFailure(err) {
-  const message = err instanceof ApiError ? err.message : String(err?.message ?? err);
+  const message = apiErrorDetails(err);
   const name = err?.name;
   const status = err?.status;
 
@@ -153,8 +154,14 @@ function classifyFailure(err) {
   if (name === 'TimeoutError' || name === 'AbortError') {
     return { kind: 'unknown-outcome', retryable: false, temporary: true, reasonLabel: '结果未知（请求超时）', message };
   }
-  // F5：token 过期 / 无权限先按 status 归 auth，绝不落进 invalid 被当密码错丢弃。
-  if (status === 401 || status === 403) {
+  const authKind = authFailureKind(err);
+  if (authKind === 'credential') {
+    return {kind:'credential-session',retryable:false,reasonLabel:'该账号会话被拒绝，LPM 登录仍有效',message};
+  }
+  if (authKind === 'permission') {
+    return {kind:'permission',retryable:false,reasonLabel:'接口拒绝访问（非登录过期）',message};
+  }
+  if (authKind === 'auth') {
     return { kind: 'auth', retryable: false, reasonLabel: '登录态失效', message, auth: true };
   }
   // 站点错误模型有显式 RATE_LIMITED 码（api-core.js LPMAPIError.isRateLimited），按 code 判优先于 message 正则。
@@ -399,7 +406,7 @@ async function recoverAuth({ failedToken = null, reason = 'API 返回 401' } = {
         lastSuccessAt: Date.now(), notified: false,
       });
       await ensureAuthWatchdog();
-      await log('info', '登录自愈：已从 LPM 页面取得有效 Token，原请求将重试一次');
+      await log('info', '登录自愈：已从 LPM 页面取得更新 Token，原请求将重试一次');
       void resumeAuthPausedWork();
       return true;
     }
@@ -536,8 +543,15 @@ async function resumeAuthPausedWork() {
   if (authResumePromise) return authResumePromise;
   authResumePromise = (async () => {
     let resumed = 0;
+    const resumable = (await groups.raw()).some(row => row.fleet?.state === 'error' && row.fleet.authHalt);
+    const jobs = (await listJobs()).filter(job => job.state === 'error'
+      && /登录态失效|登录恢复中/.test(String(job.message ?? '')));
+    if (!resumable && !jobs.length) return 0;
+    // Merely finding a token in storage is not proof of a recovered login.
+    // This read never activates an account or replays an old cultivation write.
+    try { await api.request('/api/auth/me', {noAuthRetry:true,timeoutMs:10000}); }
+    catch (err) { await log('warn', `登录尚未恢复，未自动重启任务：${apiErrorDetails(err)}`); return 0; }
     try {
-      const resumable = (await groups.raw()).some(row => row.fleet?.state === 'error' && row.fleet.authHalt);
       if (resumable) {
         await groups.resumeAuth();
         resumed += 1;
@@ -547,9 +561,10 @@ async function resumeAuthPausedWork() {
       await log('warn', `登录自愈：轮换断点自动继续失败：${err?.message ?? err}`);
     }
 
-    const jobs = await listJobs();
     for (const job of jobs) {
-      if (job.state !== 'error' || !/登录态失效|登录恢复中/.test(String(job.message ?? ''))) continue;
+      // A stop may have arrived while the user-session read was in flight.
+      const current = await getJob(job.id);
+      if (current?.state !== 'error' || !/登录态失效|登录恢复中/.test(String(current.message ?? ''))) continue;
       try {
         await operationLock.acquireOperation({
           owner: `job:${job.id}`, kind: 'job', label: job.label ?? '后台作业',
@@ -560,6 +575,11 @@ async function resumeAuthPausedWork() {
         continue;
       }
       try {
+        const latest = await getJob(job.id);
+        if (latest?.state !== 'error' || !/登录态失效|登录恢复中/.test(String(latest.message ?? ''))) {
+          await operationLock.releaseOperation(`job:${job.id}`);
+          continue;
+        }
         await updateJob(job.id, { state: 'waiting', message: '登录已恢复，准备从原进度自动续跑' });
         await chrome.alarms.create(JOB_ALARM_PREFIX + job.id, {
           when: Date.now() + 1_000,
@@ -573,7 +593,10 @@ async function resumeAuthPausedWork() {
       }
     }
     return resumed;
-  })().finally(() => { authResumePromise = null; });
+  })().catch(async err => {
+    await log('warn', `登录恢复检查未完成，未自动重启任务：${apiErrorDetails(err)}`);
+    return 0;
+  }).finally(() => { authResumePromise = null; });
   return authResumePromise;
 }
 

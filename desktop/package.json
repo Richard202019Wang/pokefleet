@@ -1,7 +1,7 @@
 {
   "name": "pokefleet-desktop",
   "productName": "PokeFleet Desktop",
-  "version": "0.3.113",
+  "version": "0.3.114",
   "private": true,
   "description": "PokeFleet Desktop: batch cultivation and configurable concurrency; core v1.13.87",
   "author": "Richard",
@@ -19,7 +19,7 @@
     "test:training-ui": "npm run prepare:core && node test/training-0343.mjs",
     "test:disconnect-ui": "npm run prepare:core && node test/disconnect-0344.mjs",
     "test:goals-ui": "npm run prepare:core && node test/training-0345.mjs",
-    "test:training-contract": "node --test ../tests/training_stop_0109.test.mjs ../tests/training_ui_0109.test.mjs ../tests/training_sync_0102.test.mjs ../tests/training_batch_ui_0389.test.mjs ../tests/training_batch_0389.test.mjs ../tests/training_candy_0103.test.mjs ../tests/training_filters_0102.test.mjs ../tests/training_concurrency_0387.test.mjs test/emergency-0374.test.cjs"
+    "test:training-contract": "node --test ../tests/auth_scope_0114.test.mjs ../tests/api_resilience.test.mjs ../tests/fleet_stop_0360.test.mjs ../tests/training_stop_0109.test.mjs ../tests/training_ui_0109.test.mjs ../tests/training_sync_0102.test.mjs ../tests/training_batch_ui_0389.test.mjs ../tests/training_batch_0389.test.mjs ../tests/training_candy_0103.test.mjs ../tests/training_filters_0102.test.mjs ../tests/training_concurrency_0387.test.mjs test/emergency-0374.test.cjs"
   },
   "devDependencies": {
     "electron": "44.2.0",

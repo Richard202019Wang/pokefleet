@@ -68,6 +68,8 @@ export class ApiError extends Error {
 
 export class LpmApi {
   #token = null;
+  #authProbe = null;
+  #failedTokens = new WeakMap();
   #requestGuard = null;
   #activeWrites = 0;
   setRequestGuard(fn) { this.#requestGuard = fn; }
@@ -123,17 +125,44 @@ export class LpmApi {
       // 只认 401。403 很可能是真权限不足，刷新 token 也不会变，不能把页面白刷一遍。
       // 登录接口自身也不走恢复，否则密码错误时会错误刷新站点页面。
       if (options.noAuthRetry || !(err instanceof ApiError) || err.status !== 401
-          || path === '/api/auth/login' || !this.#authRecoverer) throw err;
+          || path === '/api/auth/login') throw err;
+      // An individual game session can reject a request while the LPM login
+      // remains valid. Probe only on such failures, without replaying a write.
+      if (await this.#credentialAuthFailure(err, options)) throw err;
+      if (!this.#authRecoverer) throw err;
       const recovered = await this.#authRecoverer({
         path,
         status: err.status,
         code: err.code,
-        failedToken: this.#token,
+        failedToken: this.#failedTokens.get(err) ?? this.#token,
       });
       if (!recovered) throw err;
       // 严格只重放一次。新 token 仍 401 就把真实错误交给上层暂停断点，避免刷新循环。
-      return this.#requestOnce(path, options);
+      try { return await this.#requestOnce(path, options); }
+      catch (retryError) {
+        await this.#credentialAuthFailure(retryError, options);
+        throw retryError;
+      }
     }
+  }
+
+  async #credentialAuthFailure(error, options) {
+    if (!(error instanceof ApiError) || error.status !== 401 || error.credentialId == null) return false;
+    const token = this.#token;
+    let probe = this.#authProbe;
+    if (!probe || probe.token !== token) {
+      probe = {token};
+      // Share only in-flight reads. No healthy-path reads, no cached verdict
+      // after completion, and no auth recovery recursion inside the probe.
+      probe.promise = this.#requestOnce('/api/auth/me', {timeoutMs: 10000}).then(
+        () => true, e => { if (e.status === 401) return false; throw e; });
+      this.#authProbe = probe;
+      probe.promise.finally(() => { if (this.#authProbe === probe) this.#authProbe = null; }).catch(() => {});
+    }
+    const healthy = await withRequestDeadline(() => probe.promise,
+      {signal: options.signal, timeoutMs: 10000, label: 'LPM 登录状态读取'});
+    if (healthy) error.authScope = 'credential';
+    return healthy;
   }
 
   async #requestOnce(path, { method = 'GET', body, credentialId, signal, skipAuth = false, timeoutMs, cache, beforeSend } = {}) {
@@ -152,7 +181,8 @@ export class LpmApi {
 
   async #fetchResponse(path, { method, body, credentialId, signal, skipAuth, cache }) {
     const headers = {};
-    if (this.#token && !skipAuth) headers['Authorization'] = `Bearer ${this.#token}`;
+    const sentToken = this.#token;
+    if (sentToken && !skipAuth) headers['Authorization'] = `Bearer ${sentToken}`;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (credentialId != null) headers['X-Credential-ID'] = String(credentialId);
 
@@ -201,6 +231,9 @@ export class LpmApi {
       const err = json?.error;
       const message = (typeof err === 'string' ? err : err?.message) || `HTTP ${res.status}`;
       const failure = new ApiError(message, { status: res.status, code: err?.code });
+      Object.assign(failure, {requestPath:path.split('?')[0], requestMethod:method,
+        credentialId:credentialId ?? body?.credential_id ?? null});
+      this.#failedTokens.set(failure, sentToken);
       failure.retryAfterMs = Math.max(retryAfterMs(res.headers?.get?.('retry-after')), retryAfterMs(err?.retry_after));
       throw failure;
     }
