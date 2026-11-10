@@ -51,7 +51,12 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
   function toggle(name,label,checked=false){const n=el('input');n.type='checkbox';n.name=name;n.checked=checked;const l=el('label','training-toggle');l.append(n,el('span','',label));return l;}
   function section(title){const s=el('section','training-section');s.append(el('h3','',title));form.append(s);return s;}
   function controls(){const data=new FormData(form),o={...TRAINING_DEFAULTS};for(const k of Object.keys(o)){
-    if(['fastTargets','chargedTargets','secondTargets'].includes(k))o[k]=[...form.querySelector(`[name=${k}]`).selectedOptions].map(x=>Number(x.value));
+    if(['fastTargets','chargedTargets','secondTargets'].includes(k)){
+      const control=form.querySelector(`[name=${k}]`);
+      // A picker callback can run during a form rebuild, before all move selects exist.
+      // Preserve the current goal instead of throwing and leaving training unusable.
+      o[k]=control?.selectedOptions?[...control.selectedOptions].map(x=>Number(x.value)):[...(Array.isArray(draft?.[k])?draft[k]:[])];
+    }
     else if(typeof o[k]==='boolean')o[k]=data.has(k);
     else if(data.has(k))o[k]=data.get(k);
   }
@@ -64,9 +69,10 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
     const sources=options.evolve==='keep'&&selectionRule?.form==null
       ? [...new Set([0,...Object.keys(catalog.pokemon?.[r.speciesId]?.forms||{}).map(Number)])].map(form=>({...r,form})) : [r];
     const pools=sources.map(mon=>movePools(catalog,mon)).filter(Boolean);
-    const pool=Object.fromEntries(['fast','charged','eliteFast','eliteCharged'].map(k=>[k,[...new Set(pools.flatMap(p=>p[k]||[]))]])); const elite=form.elements.elite.checked;
+    const pool=Object.fromEntries(['fast','charged','eliteFast','eliteCharged'].map(k=>[k,[...new Set(pools.flatMap(p=>p[k]||[]))]])); const elite=!!form.elements.elite?.checked;
     for(const [name,ids,extras]of [['fastTargets',pool?.fast,pool?.eliteFast],['chargedTargets',pool?.charged,pool?.eliteCharged],['secondTargets',pool?.charged,pool?.eliteCharged]]){
-      const select=form.elements[name],chosen=new Set([...select.selectedOptions].map(x=>Number(x.value)));select.replaceChildren();
+      const select=form.elements[name];if(!select?.selectedOptions)continue;
+      const chosen=new Set([...select.selectedOptions].map(x=>Number(x.value)));select.replaceChildren();
       for(const id of [...new Set([...(ids??[]),...(extras??[])])]){const o=el('option','',`${moveLabel(catalog,id)}${!ids?.includes(id)?' · 厉害学习器限定':''}`);o.value=id;o.disabled=!elite&&!ids?.includes(id);o.selected=chosen.has(id)&&!o.disabled;select.append(o);}
     }
   }
