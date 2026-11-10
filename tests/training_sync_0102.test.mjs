@@ -22,6 +22,14 @@ test('goal skill toggles and unsaved edits reach the submitted plan',async()=>{
  button('具体设置').click();const power=document.querySelector('[name=power]');power.value='level';power.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('[name=targetLevel]').value='22';button('保存这条目标的修改').click();
  const input=[...document.querySelectorAll('section')].find(s=>s.querySelector('h3')?.textContent==='批量目标').querySelector('textarea');input.value='888, 1, 150\n889, 2, 350\n900, 3, 10%';button('解析并替换清单').click();button('按规则开始培养').click();await new Promise(r=>setTimeout(r,20));assert.equal(Number(request.smart.smart.batch.goals[0].options.targetLevel),22);assert.equal(request.smart.smart.batch.goals[0].options.power,'level');assert.equal(request.smart.smart.batch.goals[1].options.power,'level');assert.equal(Number(request.smart.smart.batch.goals[1].options.targetLevel),40);assert.match(request.smart.smart.batch.text,/888, 1, 150/);assert.equal(reads,0);
 
+ const rowButtons=[...document.querySelectorAll('button')].filter(x=>x.textContent==='具体设置');rowButtons[1].click();
+ const inheritedFast=document.querySelector('[name=fastTargets]');if(inheritedFast.options.length){inheritedFast.options[0].selected=true;inheritedFast.dispatchEvent(new Event('change',{bubbles:true}));}
+ button('保存这条目标的修改').click();
+ const newCommonLevel=document.querySelector('[name=targetLevel]');newCommonLevel.value='45';newCommonLevel.dispatchEvent(new Event('change',{bubbles:true}));
+ button('按规则开始培养').click();await new Promise(r=>setTimeout(r,20));
+ assert.equal(Number(request.smart.smart.batch.goals[0].options.targetLevel),22,'explicit first-row power is retained');
+ assert.equal(Number(request.smart.smart.batch.goals[1].options.targetLevel),45,'skill-only edits still inherit global power changes');
+
  button('具体设置').click();
  const fast=document.querySelector('[name=fastTargets]');assert.ok(fast.options.length);const target=Number(fast.options[0].value);fast.options[0].selected=true;fast.dispatchEvent(new Event('change',{bubbles:true}));
  const only=document.querySelector('[name=maxOnly]');only.checked=true;only.dispatchEvent(new Event('change',{bubbles:true}));
