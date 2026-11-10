@@ -39,8 +39,7 @@ export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettin
     for(const [key,label]of [['done','成功'],['partial','部分完成'],['skipped','跳过'],['failed','失败']]){const s=node('div','training-stat');s.dataset.state=key;s.append(node('strong','',counts[key]),node('span','',label));stats.append(s);}overview.append(stats);
     const sum={dust:0,candy:0,xl:0,items:{}};for(const r of rows){const c=r.confirmedSpent;if(!c)continue;for(const k of ['dust','candy','xl'])sum[k]+=Number(c[k]||0);for(const [id,n]of Object.entries(c.items||{}))sum.items[id]=(sum.items[id]||0)+Number(n);}
     overview.append(node('p','muted',`已处理 ${total} ${job.smart?'项':'只'} · 已核对消耗：${resources(sum)}`));
-    if(job.pending)overview.append(node('p','muted',job.stopRequested?'已暂停；未确认消耗请求保留在记录中，不会自动重发。不需要手动核对才能使用其他功能。':'有请求结果尚未确认；系统不会自动重发，培养过程中会尝试读取确认。'));
-    if(job.stopSettling)overview.append(node('p','muted','已停止派发新的培养操作；后台正在处理已发请求和下线。'));
+    if(job.pending)overview.append(node('p',job.stopRequested?'muted':'error',job.stopRequested?'已暂停；结果不确定的请求只保留记录，不会重发；不影响暂停完成。':'有尚未核对的请求，不会重发；自动确认失败时可手动核对。'));
     if(rows.some(r=>r.spent&&!r.confirmedSpent&&r.confirmedActions))overview.append(node('p','muted','旧版记录未保存逐步已核对消耗，明细保留原提交预算。'));
     host.append(overview);
     if(job.concurrentAccounts>1)for(const r of job.recoveries||[])overview.append(node('p','training-recovery',`CID ${r.credentialId} · 值守恢复第 ${r.attempt} 次 · 下次 ${time(r.nextAt)} · ${r.reason}`));
@@ -48,12 +47,12 @@ export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettin
     const actions=node('div','training-actions');
     if(active){const stop=button(job.pausePending?'正在暂停…':'暂停培养',async()=>{
       stop.disabled=true;stop.textContent='正在暂停…';
-      const hint=host.querySelector('.training-live-step');if(hint)hint.textContent='暂停已下达：不再派发新操作；已发请求会后台收尾，不需要你逐个核对。';
+      const hint=host.querySelector('.training-live-step');if(hint)hint.textContent='停止信号已发送；不再发起新操作。后台会自行处理已发请求，不需要手动核对才能暂停。';
       try{await onAction('trainingStop');}finally{if(stop.isConnected){stop.disabled=false;stop.textContent='暂停培养';}}
     });stop.disabled=!!job.pausePending;actions.append(stop);} 
     if(job.id&&!job.pausePending&&['paused','waiting'].includes(job.state)&&!job.pending)actions.append(button('继续剩余计划',()=>onAction('trainingResume')));
-    if(job.pending&&!job.stopRequested)actions.append(button('重新读取并核对结果',()=>onAction('trainingReconcile')));
-    if(job.pending?.checkedAt&&!job.stopRequested){const ack=node('label','training-toggle'),input=node('input');input.type='checkbox';const close=button('结束此计划',()=>onAction('trainingCloseReviewed',{acknowledge:true}));close.disabled=true;input.onchange=()=>close.disabled=!input.checked;ack.append(input,node('span','','我已在 LPM 核对本次结果'));actions.append(ack,close);}
+    if(job.pending)actions.append(button('重新读取并核对结果',()=>onAction('trainingReconcile')));
+    if(job.pending?.checkedAt){const ack=node('label','training-toggle'),input=node('input');input.type='checkbox';const close=button('结束此计划',()=>onAction('trainingCloseReviewed',{acknowledge:true}));close.disabled=true;input.onchange=()=>close.disabled=!input.checked;ack.append(input,node('span','','我已在 LPM 核对本次结果'));actions.append(ack,close);}
     if(job.session){actions.append(button('清理培养会话',()=>onAction('trainingCleanup')));if(job.session.phase==='activating'){const ack=node('label','training-toggle'),input=node('input');input.type='checkbox';const clear=button('解除会话待核对',()=>onAction('trainingCleanup',{acknowledge:true}));clear.disabled=true;input.onchange=()=>clear.disabled=!input.checked;ack.append(input,node('span','','我已在 LPM 确认该账号离线'));actions.append(ack,clear);}}
     const clear=button(job.state==='paused'?'结束暂停计划并清空记录':'清空本次记录',()=>onClear({jobId:job.id,endPaused:job.state==='paused'}));clear.disabled=!job.id||!!job.pending||!!job.session||!['done','closed','paused'].includes(job.state);actions.append(clear);
     if(active||job.state==='paused'||job.state==='review')actions.append(button('只看后续记录',()=>{for(const r of rows)if(finished.has(r.state))hiddenKeys.add(r.key);const last=job.log?.at(-1);afterLog=last?{at:last.at,sequence:last.sequence}:null;draw();}));

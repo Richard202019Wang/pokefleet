@@ -51,7 +51,7 @@ test('pause acknowledges a pending candy request and prevents the next account',
  f.deps.api.useRareCandy=async(...a)=>{entered();await gate;return original(...a);};
  await f.runner.queue({selection:{...selection,accountIds:['1','2']},options:{execution:'rotation',power:'keep'},smart:explicit()});
  const running=f.runner.tick();await ready;
- const stopped=await f.runner.stop();assert.equal(stopped.pausePending,true);assert.match(stopped.message,/暂停已收到/);
+ const stopped=await f.runner.stop();assert.equal(stopped.state,'paused');assert.equal(stopped.pausePending,false);assert.equal(stopped.stopSettling,true);assert.match(stopped.message,/暂停已收到/);
  release();await running;const final=await f.runner.status();assert.equal(final.state,'paused');assert.equal(final.pausePending,false);
  assert.equal(f.calls.filter(c=>c[0]==='candy').length,1);
 });
