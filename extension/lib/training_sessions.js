@@ -29,11 +29,12 @@ export function createTrainingSessions({api,storage,isProtected=async()=>false,
     }
     throw issue(`CID ${cid} 会话结果尚未确认；继续核对状态，不会重复上线`,'TRAINING_SESSION_PENDING');
   }
-  async function release({acknowledge=false}={}){
+  async function release({acknowledge=false,allowObservedOffline=false}={}){
     let owned=await read();if(!owned)return;
     let current=find(await status(),owned.cid);
     if(!current){
-      if(owned.phase==='activating'&&!acknowledge)throw issue(`CID ${owned.cid} 上线结果不确定，请在 LPM 确认离线后解除待核对`,'TRAINING_SESSION_PENDING');
+      if(owned.phase==='activating'&&!acknowledge&&!allowObservedOffline)throw issue(`CID ${owned.cid} 上线结果不确定，请在 LPM 确认离线后解除待核对`,'TRAINING_SESSION_PENDING');
+      if(owned.phase==='activating'&&allowObservedOffline){await delay(1500);current=find(await status(),owned.cid);if(current)return release({acknowledge,allowObservedOffline:false});}
       await save(null);return;
     }
     if(await isProtected(owned.cid))throw issue(`CID ${owned.cid} 已设为保留账号，请在 LPM 处理会话后再清理`);

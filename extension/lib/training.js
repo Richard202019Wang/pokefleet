@@ -38,7 +38,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
   async function save(job){if(stopRequested&&active){job.stopRequested=true;job.recovery=null;}if(preemptedJob?.id===job.id&&!job.preempted){job.preempted={by:preemptedJob.by,at:preemptedJob.at};log(job,'被预约「'+preemptedJob.by+'」抢断：未完成部分保留记录，不自动续跑');}job.updatedAt=now();if(['done','closed'].includes(job.state))job.finishedAt??=job.updatedAt;await storage.set({[TRAINING_KEY]:job});emit({evt:'trainingProgress',job:publicJob(job)});if(ACTIVE.has(job.state))await wake(job.recovery?Math.max(500,job.recovery.nextAt-now()):30000);}
   function publicJob(job){if(!job)return null;const {catalog,maxReference,...rest}=job;
     const stopping=!!(stopRequested||job.stopRequested)&&active;
-    return {...rest,pausePending:stopping,...(stopping?{stopRequested:true,message:job.pending?'暂停已收到：不再提交新步骤；正在等待已提交请求返回并核对结果，请勿重复点击。':'暂停已收到：不再开始新步骤；正在等待当前读取／上下线请求结束并清理培养会话。'}:{})};}
+    return {...rest,state:stopping?'paused':rest.state,pausePending:stopping,stopSettling:stopping,...(stopping?{stopRequested:true,message:job.pending?'暂停已收到：后续步骤已停止；已发请求在后台处理，不需要手动核对。':'暂停已收到：后续步骤已停止；账号下线在后台进行。'}:{})};}
   const readIssue=message=>Object.assign(Error(message),{code:'TRAINING_READ_STATE'});
   const recoverable=e=>!!e?.transport||e?.name==='TimeoutError'||Number(e?.status)===429||Number(e?.status)>=500||['TRAINING_READ_STATE','TRAINING_SESSION_PENDING','TRAINING_OFFLINE','TRAINING_BUSY'].includes(e?.code);
   async function retryLater(job,error,phase='read'){
@@ -553,16 +553,16 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
           await finishRow(job,row,row.deferred?'skipped':'failed',e.message);
         }
       }
-      if(stopRequested){job.state=job.pending?'review':'paused';job.stopRequested=true;job.recovery=null;log(job,job.pending?'已停止自动恢复，保留待核对请求':'已停止后续操作；已发出的请求已完成核对');}
+      if(stopRequested){job.state='paused';job.stopRequested=true;job.recovery=null;log(job,job.pending?'已暂停后续操作，未确认请求保留审计记录且不会重发':'已暂停后续操作；已发请求已处理');}
       else if(job.state==='running'&&!job.pending&&job.index>=job.rows.length&&(!job.selection||job.accountIndex>=job.selection.accountIds.length)){job.recovery=null;job.state='done';log(job,'培养队列已结束');}
       await save(job);
     }catch(e){if(job&&!await retryLater(job,e,job.pending&&recoverable(e)?'verify':job.recovery?.phase==='cleanup'?'cleanup':'read')){job.state=job.pending?'review':e.code==='TRAINING_BUSY'?'waiting':'paused';job.recovery=null;log(job,e.message);await save(job);if(job.state==='waiting')await wake(15000);}}
     finally{try{if(owner&&locked){const retain=job?.state==='waiting'&&job.recovery&&job.recovery.phase!=='cleanup'&&!stopRequested&&!job.stopRequested;
-      if(!retain)try{await sessions.release();}catch(e){if(job&&!await retryLater(job,e,'cleanup')){job.state=job.pending?'review':'paused';job.recovery=null;log(job,'轮换会话待清理：'+e.message);await save(job);}}
+      if(!retain)try{await sessions.release({allowObservedOffline:!!(stopRequested||job?.stopRequested)});}catch(e){if(job&&!await retryLater(job,e,'cleanup')){job.state=job.pending?'review':'paused';job.recovery=null;log(job,'轮换会话待清理：'+e.message);await save(job);}}
       if(!await sessions.status())await lock.releaseOperation(owner);}}finally{heartbeat(false);active=false;if(job)emit({evt:'trainingProgress',job:publicJob(job)});}}
   }
-  async function stop({preemptName}={}){stopRequested=true;return serial(async()=>{const job=await read(TRAINING_KEY);if(!job)return null;if(preemptName)preemptedJob={id:job.id,by:preemptName,at:now()};await storage.set({[STOP_KEY]:job.id});const firstStop=!job.stopRequested;job.stopRequested=true;job.recovery=null;if(!active&&ACTIVE.has(job.state))job.state=job.pending?'review':'paused';if(firstStop)log(job,active?'停止后续操作，正在核对已提交请求':'培养已暂停，值守不会自动重启');await save(job);
-    if(!active&&await sessions.status()&&!active){previewing=true;try{await lock.acquireOperation({owner:TRAINING_OWNER,kind:'training',label:'停止培养会话'});try{await sessions.release();}finally{if(!await sessions.status())await lock.releaseOperation(TRAINING_OWNER);}}catch(e){log(job,'已停止培养，会话待清理：'+e.message);await save(job);}finally{previewing=false;}}
+  async function stop({preemptName}={}){stopRequested=true;return serial(async()=>{const job=await read(TRAINING_KEY);if(!job)return null;if(preemptName)preemptedJob={id:job.id,by:preemptName,at:now()};await storage.set({[STOP_KEY]:job.id});const firstStop=!job.stopRequested;job.stopRequested=true;job.recovery=null;if(!active&&ACTIVE.has(job.state))job.state='paused';if(firstStop)log(job,active?'停止后续操作，正在核对已提交请求':'培养已暂停，值守不会自动重启');await save(job);
+    if(!active&&await sessions.status()&&!active){previewing=true;void (async()=>{try{await lock.acquireOperation({owner:TRAINING_OWNER,kind:'training',label:'停止培养会话'});try{await sessions.release({allowObservedOffline:true});}finally{if(!await sessions.status())await lock.releaseOperation(TRAINING_OWNER);}}catch(e){log(job,'后台会话清理：'+e.message);await save(job);}finally{previewing=false;emit({evt:'trainingProgress',job:publicJob(job)});}})();}
     return publicJob(job);});}
   async function reconcile(){return serial(async()=>{
     if(active||previewing)throw Error('仍在处理当前请求，请等待');previewing=true;try{const job=await read(TRAINING_KEY);if(!job?.pending)return publicJob(job);

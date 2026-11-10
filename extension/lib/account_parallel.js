@@ -15,7 +15,7 @@ export function createAccountParallel({kind,makeWorker,options}){
  function project(p){
   const jobs=p.parallel.lanes.map(l=>l.values[key]).filter(Boolean),states=jobs.map(j=>j.state),active=states.some(s=>['running','queued','waiting','stopping'].includes(s));
   p.pending=jobs.find(j=>j.pending)?.pending||null;
-  p.state=p.parallel.initializing?(rename?'running':'queued'):active?'running':states.includes('review')?'review':states.includes('paused')?'paused':p.parallel.lanes.some(l=>l.error)?'paused':'done';
+  p.state=!rename&&p.parallel.stopSignalAt?'paused':p.parallel.initializing?(rename?'running':'queued'):active?'running':states.includes('review')?'review':states.includes('paused')?'paused':p.parallel.lanes.some(l=>l.error)?'paused':'done';
   p.updatedAt=Date.now();p.message=p.parallel.message||`并发上限 ${p.parallel.limit} · ${states.filter(s=>['running','queued','waiting'].includes(s)).length} 个账号处理中 · ${jobs.filter(j=>j.pending).length} 个请求待核对`;
   const owned=new Set(p.parallel.lanes.map(l=>l.values[sessionKey]?.cid).filter(Boolean).map(String));
   for(const cid of Object.keys(p.parallel.activations||{}))if(!owned.has(cid))delete p.parallel.activations[cid];
@@ -23,10 +23,10 @@ export function createAccountParallel({kind,makeWorker,options}){
  function aggregate(p){
   if(!p?.parallel)return p;const jobs=p.parallel.lanes.map(l=>l.values[key]).filter(Boolean),first=jobs[0]||{},result={...first,...p};delete result.parallel;delete result.catalog;delete result.maxReference;
   const order=new Map((p.parallel.accountIds||[]).map((id,i)=>[String(id),i]));
-  result.rows=jobs.flatMap(j=>j.rows||[]).sort((a,b)=>(order.get(String(a.credentialId??a.cid))??0)-(order.get(String(b.credentialId??b.cid))??0));
+  result.rows=jobs.flatMap(j=>j.rows||[]).sort((a,b)=>(order.get(String(a.credentialId??a.cid))??0)-(order.get(String(b.credentialId??b.cid))??0));if(!rename&&p.parallel.stopSignalAt){result.stopRequested=true;result.pausePending=false;result.stopSettling=!p.parallel.stopFinishedAt;result.message=p.parallel.message||'已暂停，后台正在清理会话；未确认请求不会重发';}
   result.pendingRequests=jobs.filter(j=>j.pending).map(j=>j.pending);
   result.recoveries=jobs.filter(j=>j.recovery).map(j=>({...j.recovery,credentialId:j.rows[j.index]?.credentialId||j.selection?.accountIds[j.accountIndex]}));
-  result.concurrentAccounts=p.parallel.limit;result.activeAccounts=jobs.filter(j=>['running','queued','waiting'].includes(j.state)).map(j=>rename?j.rows.find(r=>!['success','failed','skipped'].includes(r.status))?.cid:j.rows[j.index]?.credentialId||j.selection?.accountIds[j.accountIndex]).filter(Boolean);
+  result.concurrentAccounts=p.parallel.limit;result.activeAccounts=(!rename&&p.parallel.stopSignalAt?[]:jobs.filter(j=>['running','queued','waiting'].includes(j.state)).map(j=>rename?j.rows.find(r=>!['success','failed','skipped'].includes(r.status))?.cid:j.rows[j.index]?.credentialId||j.selection?.accountIds[j.accountIndex]).filter(Boolean));
   result.session=p.parallel.lanes.some(l=>l.values[sessionKey])?{parallel:true,phase:p.parallel.lanes.some(l=>l.values[sessionKey]?.phase==='activating')?'activating':'online',owned:p.parallel.lanes.map(l=>l.values[sessionKey]).filter(Boolean)}:null;
   if(rename)result.reviewLanes=jobs.filter(j=>j.state==='review').map(j=>({cid:j.pending?.cid||j.rows?.find(r=>r.status==='checking')?.cid||j.rows?.find(r=>!['success','skipped','failed'].includes(r.status))?.cid||j.rows?.at(-1)?.cid,message:j.message}));
   if(rename)result.events=jobs.flatMap(j=>j.events||[]).sort((a,b)=>b.at-a.at).slice(0,200);
@@ -92,7 +92,7 @@ export function createAccountParallel({kind,makeWorker,options}){
    }
   });
   p=await read();
-  if(inFlight()||p.parallel.initializing||p.pending||p.parallel.lanes.some(l=>l.values[sessionKey])||['running','queued','waiting','stopping'].includes(p.state))return false;
+  if(inFlight()||p.parallel.initializing||(p.pending&&!p.parallel.stopSignalAt)||p.parallel.lanes.some(l=>l.values[sessionKey])||['running','queued','waiting','stopping'].includes(p.state))return false;
   await lock.releaseOperation(owner);return true;
  }
  async function launch(args,draft=null){
@@ -150,13 +150,13 @@ export function createAccountParallel({kind,makeWorker,options}){
    if(method==='resume'&&rename&&job.rows.every(r=>['success','skipped'].includes(r.status))){await transact(v=>{v.parallel.lanes[i].values[key].state='done';});return;}
    return c[method](args);
   }));
-  await publish();await releaseIfIdle();const errors=outcomes.filter(r=>r.status==='rejected');if(errors.length)throw Error(errors.map(r=>r.reason.message).join('；'));if(method==='resume'&&!rename)await transact(v=>{delete v.parallel.stopSignalAt;delete v.parallel.message;});return publish();
+  await publish();await releaseIfIdle();const errors=outcomes.filter(r=>r.status==='rejected');if(errors.length)throw Error(errors.map(r=>r.reason.message).join('；'));if(method==='resume'&&!rename)await transact(v=>{delete v.parallel.stopSignalAt;delete v.parallel.stopFinishedAt;delete v.parallel.message;});return publish();
  }
  const result={...base,
   status:async()=>{const p=await read();return p?.parallel?aggregate(p):base.status();},
   releaseIdle:releaseIfIdle,
   inFlight:()=>working||starting||controlling>0||base.inFlight()||[...workers.values()].some(c=>c.inFlight()),
-  busy:async()=>{const p=await read();return p?.parallel?working||starting||controlling>0||!!p.pending||p.parallel.lanes.some(l=>l.values[sessionKey])||['running','queued','waiting'].includes(p.state):base.busy();},
+  busy:async()=>{const p=await read();return p?.parallel?working||starting||controlling>0||(!!p.pending&&!p.parallel.stopSignalAt)||p.parallel.lanes.some(l=>l.values[sessionKey])||['running','queued','waiting'].includes(p.state):base.busy();},
   start:async args=>{const d=(await storage.get(previewKey))[previewKey];if(!d)return base.start(args);if(rename&&d.nameGeneratorVersion!==RENAME_GENERATOR_VERSION)throw Error('取名规则已更新，请重新生成预览');if(parallelCount(d.options)===1)return base.start(args);if((rename?d.id!==args.draftId:d.token!==args.token)||d.consumed||Date.now()-d.createdAt>300000)throw Error('预览已失效，请重新预览');return launch({selection:d.selection,options:d.options,goals:d.goals,keys:d.rows.filter(r=>!r.error).map(r=>r.key)},d);},
   tick:async()=>{const p=await read();if(!p?.parallel)return base.tick();if(working||starting||controlling||p.parallel.stopSignalAt||!['running','queued','waiting'].includes(p.state))return;working=true;options.heartbeat?.(true);try{await lock.acquireOperation({owner,kind,label:'并发'+(rename?'改名':'培养')});await Promise.all(instances(p).map(async(c,i)=>{try{await c.tick();}catch(e){await transact(v=>{v.parallel.lanes[i].error=e.message;const j=v.parallel.lanes[i].values[key];if(j){j.state=j.pending?'review':'paused';j.message=e.message;}});}}));}finally{working=false;options.heartbeat?.(false);await publish();await releaseIfIdle();const next=await read();if(['running','queued','waiting'].includes(next?.state))await options.wake?.(1000);}},
   recover:async()=>{const p=await read();if(!p?.parallel)return base.recover();
@@ -172,8 +172,8 @@ export function createAccountParallel({kind,makeWorker,options}){
  if(!rename){result.stop=async args=>{
   cancelled=true;const p=await read();if(!p?.parallel)return base.stop(args);if(p.parallel.stopSignalAt)return publish();
   const children=instances(p),settling=Promise.allSettled(children.map((c,i)=>p.parallel.lanes[i].values[key]?c.stop(args):Promise.resolve()));
-  await transact(v=>{v.parallel.stopSignalAt=Date.now();v.parallel.message='已立即收到停止信号；不再启动新培养步骤，已提交请求后台收尾';});
-  void settling.then(async results=>{await transact(v=>{const errors=results.filter(r=>r.status==='rejected');v.parallel.message=errors.length?'停止后部分会话清理失败：'+errors.map(r=>r.reason.message).slice(0,3).join('；'):'停止已处理；未核对请求保留记录且不会重发';});await publish();await releaseIfIdle();}).catch(()=>{});
+  await transact(v=>{v.parallel.stopSignalAt=Date.now();v.parallel.message='已暂停：不再启动新的培养或给糖操作；后台收尾中，未确认请求不会重发';});
+  void settling.then(async results=>{await transact(v=>{v.parallel.stopFinishedAt=Date.now();const errors=results.filter(r=>r.status==='rejected');v.parallel.message=errors.length?'已暂停，部分会话仍需后台清理：'+errors.map(r=>r.reason.message).slice(0,3).join('；'):'已暂停，后台停止信号处理完毕；未确认请求已隔离，不会重发';});await publish();await releaseIfIdle();}).catch(()=>{});
   return publish();
  };result.queue=async args=>parallelCount(args.options)>1?launch(args):base.queue(args);result.preempt=async name=>{const p=await read();if(!p?.parallel)return base.preempt(name);const results=await Promise.all(instances(p).map(c=>c.preempt(name)));await publish();await releaseIfIdle();return working||results.some(Boolean);};result.clearRecords=async args=>{const p=await read();if(!p?.parallel)return base.clearRecords(args);if(working||starting||p.pending||p.parallel.lanes.some(l=>l.values[sessionKey])||args.jobId!==p.id||!(['done','closed'].includes(p.state)||p.state==='paused'&&args.endPaused))throw Error('请先停止并核对所有账号、清理会话后再清空');await storage.set({[key]:null,[previewKey]:null,[sessionKey]:null});await lock.releaseOperation(owner);options.emit?.({evt:'trainingProgress',job:null});return null;};}
  for(const method of ['preview','readAccounts','refreshMetadata','previewGoals','previewRules','estimate'])if(base[method])result[method]=async args=>{
