@@ -31,12 +31,14 @@ export function createDisconnectAll(io){
   const rows=value.sessions.filter(s=>!['offline','disconnected','inactive'].includes(String(s.status).toLowerCase()));
   if(rows.some(s=>!Number.isSafeInteger(Number(s.credential_id))||Number(s.credential_id)<=0))throw Error('会话编号无效，无法核对');return rows;}
  async function emergencyTick(s){
+  if(forceReleased)return;
   if(!s.sourcesStopped&&!sourceWork&&!sourceResult){
    sourceWork=Promise.resolve().then(()=>io.pauseSources(true)).then(value=>{sourceResult=value||[];},e=>{sourceResult=[{source:'后台停止',error:e.message}];}).finally(()=>{sourceWork=null;});
   }
   s.sourceErrors=sourceResult?.filter(r=>r.error)||[];s.sourcesStopped=!!sourceResult&&!s.sourceErrors.length;
   await io.restoreToken();
   const [state,tasks]=await Promise.all([io.api.sessionStatus({timeoutMs:10000}),io.api.listTasks({timeoutMs:10000})]);
+  if(forceReleased)return;
   const live=sessions(state);if(!Array.isArray(tasks))throw Error('任务列表读取不完整，紧急停止保护继续保持');
   const active=tasks.filter(t=>!TASK_TERMINAL_STATUSES.has(String(t.status).toLowerCase()));
   authorized=new Set([...live.map(r=>Number(r.credential_id)),...active.map(t=>Number(t.credential_id)).filter(Number.isSafeInteger)]);
@@ -45,9 +47,11 @@ export function createDisconnectAll(io){
   s.phase='disconnecting';s.attempt++;s.taskErrors=[];s.message='本机已禁止新操作，正在停止服务器任务并下线账号';await save(s);
   const options={disconnectAll:true,timeoutMs:10000,noAuthRetry:true};
   // Stop all remote tasks, including tasks without a currently visible session.
-  let cursor=0;await Promise.all(Array.from({length:Math.min(4,active.length)},async()=>{while(cursor<active.length){const task=active[cursor++];try{await io.api.stopTask(task.id,options);}catch(e){s.taskErrors.push({id:task.id,credentialId:task.credential_id,error:e.message});}}}));
-  cursor=0;await Promise.all(Array.from({length:Math.min(4,live.length)},async()=>{while(cursor<live.length){const row=live[cursor++],id=Number(row.credential_id),record=s.rows.find(r=>r.id===id);try{if(row.tethered_to!=null||row.leader_credential_id!=null){try{await io.api.untether(id,options);}catch(e){record.error='解除编队：'+e.message;}}await io.api.deactivate(id,options);record.state='submitted';delete record.error;}catch(e){record.state='unconfirmed';record.error=e.message;}}}));
+  let cursor=0;await Promise.all(Array.from({length:Math.min(4,active.length)},async()=>{while(cursor<active.length&&!forceReleased){const task=active[cursor++];try{await io.api.stopTask(task.id,options);}catch(e){s.taskErrors.push({id:task.id,credentialId:task.credential_id,error:e.message});}}}));
+  cursor=0;await Promise.all(Array.from({length:Math.min(4,live.length)},async()=>{while(cursor<live.length&&!forceReleased){const row=live[cursor++],id=Number(row.credential_id),record=s.rows.find(r=>r.id===id);try{if(row.tethered_to!=null||row.leader_credential_id!=null){try{await io.api.untether(id,options);}catch(e){record.error='解除编队：'+e.message;}}await io.api.deactivate(id,options);record.state='submitted';delete record.error;}catch(e){record.state='unconfirmed';record.error=e.message;}}}));
+  if(forceReleased)return;
   const [after,afterTasks]=await Promise.all([io.api.sessionStatus({timeoutMs:10000}),io.api.listTasks({timeoutMs:10000})]);if(!Array.isArray(afterTasks))throw Error('停止后任务列表读取不完整');
+  if(forceReleased)return;
   s.remaining=sessions(after).map(r=>Number(r.credential_id));for(const id of s.remaining)if(!s.rows.some(r=>r.id===id))s.rows.push({id,...s.directory?.[id],state:'pending'});s.remainingTasks=afterTasks.filter(t=>!TASK_TERMINAL_STATUSES.has(String(t.status).toLowerCase())).map(t=>({id:t.id,credentialId:t.credential_id}));
   for(const r of s.rows)if(!s.remaining.includes(r.id)){r.state='disconnected';delete r.error;}
   s.sourceErrors=sourceResult?.filter(r=>r.error)||[];s.sourcesStopped=!!sourceResult&&!s.sourceErrors.length;
