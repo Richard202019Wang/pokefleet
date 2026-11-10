@@ -172,3 +172,10 @@ test('0373 recent uncertain activation cannot be acknowledged away',async()=>{
  const h=renamer(2,2);await h.start(2);await h.worker.stop();const lane=h.data[RENAME_KEY].parallel.lanes[0];lane.values.pokefleet_rename_session_v1={cid:'1',phase:'activating',at:Date.now()};h.data.pokefleet_rename_session_v1={parallel:true,owned:[lane.values.pokefleet_rename_session_v1]};await h.lock.acquireOperation({owner:'trainer-rename'});
  await assert.rejects(h.worker.archive({acknowledgeOffline:true}),/一分钟|上线结果/);assert.equal(h.owner,'trainer-rename');assert.ok(h.data[RENAME_KEY]);
 });
+
+test('parallel training pause is acknowledged while a debit is still in flight and does not start more writes',async()=>{
+ const h=trainer(4,3),gateResult=gate();h.api.useTrainingTM=async(cid,id)=>{h.calls.push(['tm',cid,id]);await gateResult.promise;h.mons.get(cid).find(p=>p.pokemon_id===id).move_fast=241;return {status:'SUCCESS'};};
+ await h.start();const running=h.worker.tick();await until(()=>h.calls.filter(c=>c[0]==='tm').length===2);
+ const stopped=await h.worker.stop();assert.equal(stopped.state,'paused');assert.equal(stopped.stopRequested,true);assert.equal((await h.worker.status()).state,'paused');
+ gateResult.release();await running;assert.equal(h.calls.filter(c=>c[0]==='tm').length,2);
+});
