@@ -5,17 +5,22 @@ export const DISCONNECT_KEY='pokefleet_disconnect_all_v1';
 export const DISCONNECT_ALARM='pokefleet_disconnect_all';
 const cleanupPath=p=>/^\/api\/session\/(deactivate|untether)$/.test(p)||/^\/api\/automation\/tasks\/[^/]+\/stop$/.test(p);
 export function createDisconnectAll(io){
- let running=false,starting=false,held=false,ready=false,authorized=new Set(),sourceWork=null,sourceResult=null;
+ let running=false,starting=false,held=false,ready=false,forceReleased=false,authorized=new Set(),sourceWork=null,sourceResult=null;
  const now=()=>io.now?.()??Date.now();
  const read=async()=> (await io.storage.get(DISCONNECT_KEY))[DISCONNECT_KEY]??null;
- async function save(s){await io.storage.set({[DISCONNECT_KEY]:s});io.emit?.({evt:'disconnectAllProgress',data:s});}
+ async function save(s){
+  // Do not let an old cleanup tick restore a hold after explicit force release.
+  if(s.held&&forceReleased)return;
+  if(s.held){const current=await read();if(current?.forcedReleaseAt&&current.startedAt===s.startedAt)return;}
+  await io.storage.set({[DISCONNECT_KEY]:s});io.emit?.({evt:'disconnectAllProgress',data:s});
+ }
  async function isHeld(){if(!ready){const saved=await read();if(!ready){held=!!saved?.held;ready=true;}}return held;}
  async function guard(path,method,body){if(!/^(GET|HEAD)$/i.test(method)&&await isHeld()&&!cleanupPath(path)&&!(path==='/api/game/adventure_effect/auto'&&method==='POST'&&body?.enabled===false)&&path!=='/api/auth/login')throw Error('全部断开保护中：请在账号页点击“解除断开保护”后再启动新操作');}
  const allow=(id,options)=>running&&options?.disconnectAll===true&&authorized.has(Number(id));
  async function start({acknowledge=false,emergency=false}={}){
   if(!acknowledge)throw Error('请确认断开当前 LPM 空间的全部账号（含保留账号）');
   if(starting||running){const current=await read();if(emergency&&current?.emergency)return current;throw Error('全部断开正在处理，请查看进度');}
-  starting=true;held=true;ready=true;
+  starting=true;held=true;ready=true;forceReleased=false;
   try{const old=await read();if(old?.state==='running'){if(emergency&&!old.emergency){old.emergency=true;old.sourcesStopped=false;await save(old);}await io.wake(100);return old;}
    if(!sourceWork)sourceResult=null;
    const s={held:true,emergency:!!emergency,state:'running',phase:'stopping',startedAt:now(),attempt:0,rows:emergency&&old?.emergency?old.rows||[]:[],message:'正在停止自动任务，等待已发出的操作结束'};
@@ -93,7 +98,15 @@ export function createDisconnectAll(io){
   }catch(error){if(s){s.state='review';s.message='断开结果待核对：'+error.message;await save(s);}}
   finally{authorized.clear();running=false;}
  }
- async function release(){
+ async function release({force=false}={}){
+  // Explicit escape hatch, never a claim that already submitted LPM operations were rolled back.
+  if(force){
+   const s=await read();if(!s?.held)return s;
+   if(!s.emergency)throw Error('仅紧急停止支持强制解除');
+   forceReleased=true;held=false;ready=true;
+   const next={...s,held:false,state:'forced',releasedAt:now(),forcedReleaseAt:now(),message:'已解除本地保护；服务器未确认的操作可能仍在执行，请避免重复扣糖'};
+   await save(next);return next;
+  }
   if(running||starting)throw Error('仍在断开，请等待结果');
   const s=await read();if(!s?.held)return s;
   if(s.state!=='done')throw Error('请先重试并确认全部断开，再解除保护');
