@@ -37,6 +37,8 @@ export function createAccountParallel({kind,makeWorker,options}){
   if(!rename&&p.stoppedAt){result.state='stopped';result.stopRequested=true;result.pausePending=false;result.activeAccounts=[];result.recovery=null;result.recoveries=[];}
   return result;
  }
+ const sharedReads=new Map();
+ const sharedRead=(name,args)=>{if(sharedReads.has(name))return sharedReads.get(name);const task=Promise.resolve().then(()=>api[name](...args)).finally(()=>{if(sharedReads.get(name)===task)sharedReads.delete(name);});sharedReads.set(name,task);return task;};
  const base=makeWorker(options);
  function instances(p){
   if(identity!==p.id){workers=new Map();identity=p.id;}
@@ -79,7 +81,7 @@ export function createAccountParallel({kind,makeWorker,options}){
       const optionIndex={activate:1,deactivate:1,sessionStatus:0,listTasks:0,syncInventory:1,syncPokemon:1,getPlayer:1,useRareCandy:4,powerUpPokemon:4,evolvePokemon:3,useTrainingTM:3,powerUpPreview:3}[property];
       if(optionIndex!=null)args[optionIndex]={...args[optionIndex],signal:token.signal,beforeSend:()=>token.check()};
       if(property==='useTrainingTM'&&p.options.skillParallel===false){const task=skillQueue.then(()=>token.run(()=>fn.apply(target,args)));skillQueue=task.catch(()=>{});return task;}
-      return token.run(()=>fn.apply(target,args));
+      return token.run(()=>['sessionStatus','listTasks'].includes(property)?sharedRead(property,args):fn.apply(target,args));
      };
     }});
     workers.set(i,makeWorker({...options,api:workerApi,storage:virtual,

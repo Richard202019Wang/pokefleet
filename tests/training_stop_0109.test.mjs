@@ -56,3 +56,11 @@ test('three requested specimens with only two eligible still trains both and rep
  await f.runner.queue(f.config);await f.runner.tick();assert.equal(learned.size,2);
  const job=await f.runner.status();assert.equal(job.goalReports[0].attained,2);assert.equal(job.goalReports[0].missing,1);assert.equal(job.accountResults[0].outcome,'partial');
 });
+
+test('acknowledged normal and XL candy reuse stock and refresh once at account completion',async()=>{
+ const f=fixture(),events=[];f.config.selection.accountIds=['1'];f.config.smart.xl={enabled:true,mode:'fixed',amount:10,reserve:0,budget:10000,accountCap:100};
+ const inv={stardust:10000,player_level:40,candy:[{family_id:111,candy:0,xl_candy:0}],items:[{item_id:1301,count:100},{item_id:1302,count:100}]};
+ f.api.syncInventory=async()=>structuredClone(inv);const original=f.api.syncPokemon;f.api.syncPokemon=async cid=>{events.push('read');return original(cid);};
+ f.api.useRareCandy=async(_cid,_dex,count,item)=>{events.push(item);inv.items.find(i=>i.item_id===item).count-=count;inv.candy[0][item===1302?'xl_candy':'candy']+=count;return {status:'SUCCESS'};};
+ await f.runner.queue(f.config);await f.runner.tick();assert.deepEqual(events,['read',1301,1302,'read']);assert.equal((await f.runner.status()).state,'done');
+});

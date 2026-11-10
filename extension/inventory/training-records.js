@@ -33,7 +33,12 @@ export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettin
     const overview=node('section','training-record-overview');
     const heading=node('div','training-record-top');heading.append(node('strong','',stateNames[job.state]||job.state),node('span','muted',`开始 ${time(job.createdAt)}${job.finishedAt&&['done','closed'].includes(job.state)?' · 结束 '+time(job.finishedAt):''}`));overview.append(heading);
     if(job.selection){overview.append(node('p','muted',`账号 ${job.accountIndex||0} / ${job.selection.accountIds.length} 已处理 · 跳过账号 ${(job.accountResults||[]).filter(a=>a.outcome==='skipped').length} 个 · ${job.smart?'智能分配 · 规划每属性 '+job.smart.smart.quantity+' 只':'每号'} ${job.smart?'':job.selection.policy==='all'?'全部匹配精灵':job.selection.perAccount+' 只'} · ${(job.smart?job.smart.smart.nonShiny:job.selection.nonShinyOnly)?'仅非闪光 · ':''}${job.smart?({either:'极巨化 / 超极巨化',dynamax:'仅极巨化',gigantamax:'仅超极巨化'}[job.smart.smart.maxType]||''):job.selection.maxOnly?'仅极巨化 / 超极巨化':''}`));}
-    if(job.concurrentAccounts>1)overview.append(node('p','muted',`并发 ${job.concurrentAccounts} 个账号 · 当前处理 CID ${(job.activeAccounts||[]).join('、')||'无'} · 待核对 ${(job.pendingRequests||[]).length} 个请求`));
+    if(job.concurrentAccounts>1){
+      const ids=job.activeAccounts||[],waiting=job.recoveries?.length||0;
+      overview.append(node('p','training-concurrency-summary',`处理中 ${ids.length} / ${job.concurrentAccounts} 个账号 · 等待重试 ${waiting} · 结果未确认 ${(job.pendingRequests||[]).length}`));
+      const details=node('details','training-active-accounts');details.append(node('summary','',`查看当前 ${ids.length} 个账号`),node('p','muted',ids.join('、')||'无'));overview.append(details);
+    }
+    if(job.selection){const progress=node('progress','training-account-progress');progress.max=job.selection.accountIds.length||1;progress.value=job.accountIndex||0;progress.setAttribute('aria-label','账号处理进度');overview.append(progress);}
     overview.append(node('p','training-live-step',job.stoppedAt?job.message:job.pausePending?job.message:job.pending?`CID ${running?.credentialId||'?'} · ${running?.name||''} · 请求结果待核对`:active&&running?`正在处理 CID ${running.credentialId} · ${running.name||running.key} · ${running.phase||'读取与计划'}`:job.message||'等待处理'));
     const stats=node('div','training-result-stats');
     for(const [key,label]of [['done','成功'],['partial','部分完成'],['skipped','跳过'],['failed','失败']]){const s=node('div','training-stat');s.dataset.state=key;s.append(node('strong','',counts[key]),node('span','',label));stats.append(s);}overview.append(stats);
@@ -45,7 +50,7 @@ export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettin
     host.append(overview);
     if(job.concurrentAccounts>1)for(const r of job.recoveries||[])overview.append(node('p','training-recovery',`CID ${r.credentialId} · 值守恢复第 ${r.attempt} 次 · 下次 ${time(r.nextAt)} · ${r.reason}`));
     if(job.recovery&&!(job.concurrentAccounts>1))overview.append(node('p','training-recovery',`值守恢复 · 第 ${job.recovery.attempt} 次 · 下次 ${time(job.recovery.nextAt)} · ${job.recovery.reason}${job.pending?' · 仅核对，不重发消耗请求':''}`));
-    const actions=node('div','training-actions');
+    const actions=node('div','training-actions training-primary-actions');
     if(active||job.state==='review'){const stop=button(job.pausePending?'正在暂停…':'暂停培养',async()=>{
       stop.disabled=true;stop.textContent='已停止派发，正在收队…';const status=overview.querySelector('.training-record-top strong');if(status)status.textContent='已停止新操作，正在自动收队';
       const hint=host.querySelector('.training-live-step');if(hint)hint.textContent='停止请求已发出，正在自动收队；已发送的远端操作无法撤销，不再派发后续步骤。';
@@ -59,7 +64,7 @@ export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettin
     const clear=button(job.stoppedAt?'释放本次培养并返回设置':job.state==='paused'?'结束暂停计划并清空记录':'清空本次记录',()=>onClear({jobId:job.id,endPaused:job.state==='paused'}));clear.disabled=!job.id||!job.stoppedAt&&(!!job.pending||!!job.session||!['done','closed','paused'].includes(job.state));actions.append(clear);
     if(active||job.state==='paused'||job.state==='review')actions.append(button('只看后续记录',()=>{for(const r of rows)if(finished.has(r.state))hiddenKeys.add(r.key);const last=job.log?.at(-1);afterLog=last?{at:last.at,sequence:last.sequence}:null;draw();}));
     if(hiddenKeys.size||afterLog)actions.append(button('显示本批全部',()=>{hiddenKeys.clear();afterLog=null;draw();}));
-    host.append(actions,node('p','muted training-record-note',hiddenKeys.size||afterLog?`已隐藏 ${hiddenKeys.size} 条旧结果，只显示后续记录；本批统计仍完整保留。`:'开始新批次后，这里只显示新批次。清空仅删除培养记录，不删除背包或配置。'));
+    host.insertBefore(actions,overview);host.append(node('p','muted training-record-note',hiddenKeys.size||afterLog?`已隐藏 ${hiddenKeys.size} 条旧结果，只显示后续记录；本批统计仍完整保留。`:'开始新批次后，这里只显示新批次。清空仅删除培养记录，不删除背包或配置。'));
 
     if(job.goalReports?.length){host.append(reportHost);reportView.render(job.goalReports,{canRetry:!active&&!job.pending&&!job.session&&['done','closed'].includes(job.state)});}
     const journal=node('details','training-journal');journal.open=logOpen;journal.ontoggle=()=>{if(journal.isConnected)logOpen=journal.open;};
