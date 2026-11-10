@@ -277,6 +277,8 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
           eligible.set(slot.id,byGoal.get(slot.goal.id));
         }
         const assignments=assignGoalCandidates(open,eligible);
+        if(!history.length){for(const g of job.goals){const available=allocation.lists.get(g.id)?.length||0;if(available<g.quantity)log(job,`CID ${cid}：目标 ${g.quantity} 只，符合条件 ${available} 只；按现有数量尽可能培养，缺少 ${g.quantity-available} 只，不放宽筛选`);}}
+
         for(const slot of open){
           const mon=assignments.get(slot.id);if(!mon)continue;
           assertPokemonInstance(mon.instanceId);

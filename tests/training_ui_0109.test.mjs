@@ -15,3 +15,11 @@ test('uniform edits, per-row skills, exact preview, reopen and missing fields',a
  field('fastTargets').remove();button('按规则开始培养').click();assert.equal(submissions,1);assert.match(document.body.textContent,/表单不完整/);assert.ok(!button('确认执行以上配置'));
  }finally{await sleep(300);timers.forEach(clearInterval);globalThis.setInterval=old;dom.window.close();}
 });
+
+test('emergency stop and release require no confirmation and a hanging refresh cannot disable release',async()=>{
+ const dom=new JSDOM('<nav></nav>',{url:'https://local.test',runScripts:'outside-only'}),w=dom.window,calls=[];let held=false,hang=false;
+ w.confirm=()=>{throw Error('confirmation must not be requested');};w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+ w.pfDesktop={call:async(method,args)=>{calls.push([method,args]);if(method==='emergency.start'){held=true;hang=true;}if(method==='emergency.release'){assert.equal(args.force,true);held=false;hang=false;}if(method==='emergency.status'&&hang)return new Promise(()=>{});return {held,profiles:[]};}};
+ const code=fs.readFileSync(new URL('../desktop/src/emergency-ui.js',import.meta.url),'utf8').replace('export function','function');
+ try{w.eval(code+'\ninstallEmergencyStop(document.querySelector("nav"));');await sleep(0);w.document.querySelector('#run-emergency-stop').click();await sleep(0);const release=w.document.querySelector('[data-release]');assert.equal(release.disabled,false);release.click();await sleep(0);assert.equal(held,false);assert.ok(calls.some(([m])=>m==='emergency.release'));}finally{w.close();}
+});

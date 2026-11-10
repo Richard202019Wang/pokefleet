@@ -180,7 +180,24 @@ export function createAccountParallel({kind,makeWorker,options}){
   inFlight:()=>!rename&&cancellation.signal.aborted?false:working||starting||controlling>0||base.inFlight()||[...workers.values()].some(c=>c.inFlight()),
   busy:async()=>{const p=await read();if(!rename&&p?.stoppedAt)return false;return p?.parallel?working||starting||controlling>0||!!p.pending||p.parallel.lanes.some(l=>l.values[sessionKey])||['running','queued','waiting'].includes(p.state):base.busy();},
   start:async args=>{const d=(await storage.get(previewKey))[previewKey];if(!d)return base.start(args);if(rename&&d.nameGeneratorVersion!==RENAME_GENERATOR_VERSION)throw Error('取名规则已更新，请重新生成预览');if(rename&&parallelCount(d.options)===1)return base.start(args);if((rename?d.id!==args.draftId:d.token!==args.token)||d.consumed||Date.now()-d.createdAt>300000)throw Error('预览已失效，请重新预览');return launch({selection:d.selection,options:d.options,goals:d.goals,keys:d.rows.filter(r=>!r.error).map(r=>r.key)},d);},
-  tick:async()=>{const p=await read();if(!p?.parallel)return base.tick();if(working||starting||controlling||!['running','queued','waiting'].includes(p.state))return;working=true;options.heartbeat?.(true);try{await lock.acquireOperation({owner,kind,label:'并发'+(rename?'改名':'培养')});await Promise.all(instances(p).map(async(c,i)=>{try{await c.tick();}catch(e){await transact(v=>{v.parallel.lanes[i].error=e.message;const j=v.parallel.lanes[i].values[key];if(j){j.state=v.stoppedAt?'stopped':j.pending?'review':'paused';j.message=e.message;}});}}));}finally{working=false;options.heartbeat?.(false);await publish();await releaseIfIdle();const next=await read();if(['running','queued','waiting'].includes(next?.state))await options.wake?.(1000);}},
+  tick:async()=>{
+   const p=await read();if(!p?.parallel)return base.tick();if(working||starting||controlling||!['running','queued','waiting'].includes(p.state))return;
+   working=true;options.heartbeat?.(true);let timer,pumping=false;const active=new Set(),tasks=new Set(),children=instances(p);
+   const run=(c,i)=>{
+    if(active.has(i))return;active.add(i);
+    const task=(async()=>{try{await c.tick();}catch(e){await transact(v=>{if(v.id!==p.id)return;v.parallel.lanes[i].error=e.message;const j=v.parallel.lanes[i].values[key];if(j){j.state=v.stoppedAt?'stopped':j.pending?'review':'paused';j.message=e.message;}},true);}})().finally(()=>{active.delete(i);tasks.delete(task);});tasks.add(task);
+   };
+   const pump=async()=>{if(pumping||cancelled)return;pumping=true;try{
+    const current=await read();if(current?.id!==p.id||current.stoppedAt)return;
+    children.forEach((c,i)=>{const j=current.parallel.lanes[i].values[key];if(j&&['running','queued','waiting'].includes(j.state)&&(!j.recovery||j.recovery.nextAt<=Date.now()))run(c,i);});
+   }finally{pumping=false;}};
+   try{
+    await lock.acquireOperation({owner,kind,label:'并发'+(rename?'改名':'培养')});
+    // A long-running lane must not prevent another lane's due retry from running.
+    children.forEach(run);timer=setInterval(()=>{void pump().catch(()=>{});},500);
+    while(tasks.size)await Promise.race([...tasks]);
+   }finally{clearInterval(timer);working=false;options.heartbeat?.(false);await publish();await releaseIfIdle();const next=await read();if(['running','queued','waiting'].includes(next?.state))await options.wake?.(1000);}
+  },
   recover:async()=>{const p=await read();if(!rename&&p?.stoppedAt){cancellation.cancel();await lock.releaseOperation(owner);if(!p.cleanup?.finishedAt)return stopTraining();return publish();}if(!p?.parallel)return base.recover();
    if(rename&&duplicateRenameRows(aggregate(p).rows).length){await Promise.allSettled(instances(p).map(c=>c.stop()));await transact(v=>{v.parallel.initializing=false;v.parallel.message='旧批次存在重复登录账号，已暂停；请结束并归档后重新预览';});}
    else if(p.parallel.initializing){
@@ -245,4 +262,3 @@ export function createAccountParallel({kind,makeWorker,options}){
  }
  return result;
 }
-

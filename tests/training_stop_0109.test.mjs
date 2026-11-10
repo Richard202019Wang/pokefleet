@@ -36,3 +36,23 @@ test('disabled skill parallelism serializes TM requests across accounts',async()
  const f=fixture('tm');let active=0,peak=0;const learned=new Set();f.api.syncPokemon=async cid=>({pokemon:[{pokemon_id:String(2422050721214595924n+BigInt(cid)),pokedex_id:111,form:846,family_id:111,pokemon_name:'Rhyhorn',level:20,cp:1000,move_fast:learned.has(cid)?241:233,move_charged_1:95}]});f.api.useTrainingTM=async cid=>{active++;peak=Math.max(peak,active);await sleep(10);learned.add(cid);active--;return {status:'SUCCESS'};};
  f.config.selection.accountIds=['1','2','3'];f.config.options.skillParallel=false;await f.runner.queue(f.config);await f.runner.tick();assert.equal(peak,1);assert.equal(learned.size,3);assert.equal((await f.runner.status()).state,'done');
 });
+
+test('a due retry resumes while another lane is still awaiting a remote request',async()=>{
+ const f=fixture();f.config.selection.accountIds=['1','2'];f.config.options.unattended=true;
+ const original=f.api.syncInventory;let reads=0;
+ f.api.syncInventory=async cid=>{if(Number(cid)===1&&reads++===0)throw Object.assign(Error('Rate limit exceeded'),{status:429});return original(cid);};
+ await f.runner.queue(f.config);const running=f.runner.tick();
+ await until(()=>f.calls.some(c=>c[0]==='consume'&&c[1]===2));
+ await sleep(5700);
+ try{assert.ok(f.calls.some(c=>c[0]==='consume'&&c[1]===1),'lane 1 retries before lane 2 completes');}
+ finally{await f.runner.stop();await running;}
+});
+
+test('three requested specimens with only two eligible still trains both and reports one missing',async()=>{
+ const f=fixture('tm'),learned=new Set();f.config.selection.accountIds=['1'];f.config.selection.perAccount=3;
+ f.config.goals=[{selection:{speciesId:111,perAccount:3},options:{power:'keep',fastTargets:[241]}}];
+ f.api.syncPokemon=async()=>({pokemon:[1,2].map(id=>({pokemon_id:String(2422050721214595924n+BigInt(id)),pokedex_id:111,form:846,family_id:111,pokemon_name:'Rhyhorn',level:20,cp:1000,move_fast:learned.has(String(2422050721214595924n+BigInt(id)))?241:233,move_charged_1:95}))});
+ f.api.useTrainingTM=async(_cid,id)=>{learned.add(String(id));return {status:'SUCCESS'};};
+ await f.runner.queue(f.config);await f.runner.tick();assert.equal(learned.size,2);
+ const job=await f.runner.status();assert.equal(job.goalReports[0].attained,2);assert.equal(job.goalReports[0].missing,1);assert.equal(job.accountResults[0].outcome,'partial');
+});

@@ -32,7 +32,7 @@ class EmergencyStop {
   if(starts||resumes||cmd==='disconnectAllRelease')throw Error('紧急停止保护中，请先在运行中心手动解除保护');
  }
  async refresh(){
-  const s=this.state();if(s.held&&!this.releasing&&s.targets.length&&s.targets.every(t=>{const r=this.io.store.get(t.id,'local',LOCAL)[LOCAL];return !this.delivering.has(t.id)&&r?.emergency&&r.state==='done'&&r.sourcesStopped;})){try{await this.release();}catch(e){this.errors.set('release',e.message);}}
+  const s=this.state();if(s.held&&!this.releasing&&s.targets.length&&s.targets.every(t=>{const r=this.io.store.get(t.id,'local',LOCAL)[LOCAL];return !this.delivering.has(t.id)&&r?.emergency&&r.state==='done'&&r.sourcesStopped;})){try{await this.release({force:true});}catch(e){this.errors.set('release',e.message);}}
   return this.status();
  }
  async release({force=false}={}){
