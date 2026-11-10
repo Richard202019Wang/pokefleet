@@ -142,6 +142,7 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
     if(candyOnly)box.append(el('p','muted','只转换糖果，不执行进化、强化或洗技能。'));
   }
   const inheritedPowerKeys=['power','targetLevel','allowCandy','allowXL','useRareCandy','useRareXL','dustBudget','dustReserve','candyBudget','candyReserve','xlBudget','xlReserve','rareBudget','rareReserve','rareXLBudget','rareXLReserve'];
+  function rowPowerCustomized(next,previous){const baseline=effectiveGoal(previous,sharedOptions||draft||TRAINING_DEFAULTS);return inheritedPowerKeys.some(k=>String(next.options?.[k]??'')!==String(baseline.options?.[k]??''));}
   function effectiveGoal(g,common=sharedOptions||draft||TRAINING_DEFAULTS){
     const next=structuredClone(g),inherit=g.inheritPower===true||(g.inheritPower==null&&next.options?.power==='keep'&&common?.power!=='keep');
     if(inherit)for(const k of inheritedPowerKeys)if(Object.hasOwn(common||{},k))next.options[k]=common[k];
@@ -167,7 +168,7 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
     const i=goalEdit;
     if(i<0)return;
     const previous=goalDrafts[i],next=currentGoal();
-    goalDrafts[i]={...next,inheritPower:false,skillsEnabled:previous.skillsEnabled!==false};
+    goalDrafts[i]={...next,inheritPower:previous.inheritPower!==false&&!rowPowerCustomized(next,previous),skillsEnabled:previous.skillsEnabled!==false};
   }
   function finalGoals(){
     syncGoalEditor();
@@ -195,7 +196,7 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
     box.append(el('p','muted','数量不够也尽量完成可做的部分。必须先达到指定进化阶段，才强化和洗技能；等级不足就升到资源、预算及开关允许的最高等级，并报告原因。等级目标表示至少达到。'));
     box.append(field('本条目标的极巨化类型',select('goalMaxType',[['','沿用上方极巨化筛选'],['any','不限类型'],['either','极巨化或超极巨化均可'],['dynamax','仅极巨化（不含超极巨化）'],['gigantamax','仅超极巨化']],draft?.goalMaxType||'')));
     if(batchText){box.append(button('将当前强化与预算应用到全部目标',()=>{const common=controls();for(const g of goalDrafts){for(const key of inheritedPowerKeys)g.options[key]=common[key];g.inheritPower=true;}goalEdit=-1;sharedOptions=common;draft=common;drawForm(draft);dirty();}));}
-    const add=button(goalEdit<0?'把当前设置加入目标清单':'保存这条目标的修改',()=>{try{if(!form.reportValidity())return;const g=currentGoal();if(goalEdit<0){if(batchText)throw Error('批量模式请通过批量粘贴添加目标，或先选择编辑某一条');goalDrafts.push(g);}else goalDrafts[goalEdit]={...g,inheritPower:false,skillsEnabled:goalDrafts[goalEdit].skillsEnabled!==false};goalEdit=-1;draft=sharedOptions||controls();drawForm(draft);dirty();}catch(e){setMessage(e.message,true);}});add.hidden=!!batchText&&goalEdit<0;box.append(add);
+    const add=button(goalEdit<0?'把当前设置加入目标清单':'保存这条目标的修改',()=>{try{if(!form.reportValidity())return;const g=currentGoal();if(goalEdit<0){if(batchText)throw Error('批量模式请通过批量粘贴添加目标，或先选择编辑某一条');goalDrafts.push(g);}else goalDrafts[goalEdit]={...g,inheritPower:goalDrafts[goalEdit].inheritPower!==false&&!rowPowerCustomized(g,goalDrafts[goalEdit]),skillsEnabled:goalDrafts[goalEdit].skillsEnabled!==false};goalEdit=-1;draft=sharedOptions||controls();drawForm(draft);dirty();}catch(e){setMessage(e.message,true);}});add.hidden=!!batchText&&goalEdit<0;box.append(add);
     box.append(el('p','muted',goalDrafts.length?'每账号按清单顺序执行。每行可独立关闭洗技能；目标技能请点该行具体设置。正在编辑的设置会在开始时自动保存，非闪光与仅极巨化筛选作为全局限制。':'清单为空时，直接把当前设置作为一个目标。不同等级 / 种类可分别加入多条，总数每账号最多 100 只。'));
     for(const [i,g] of (batchText?[]:goalDrafts).entries()){
       const card=el('article','training-plan-card');card.append(el('strong','',`${i+1}. ${goalDescription(catalog,{...effectiveGoal(g),id:'goal-'+(i+1)})}`));
