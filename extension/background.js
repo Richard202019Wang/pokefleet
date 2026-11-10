@@ -632,7 +632,7 @@ const disconnectAll=createDisconnectAll({storage:chrome.storage.local,api,restor
  inFlight:async()=>api.activeWrites>0||activeJobs.size>0||training.inFlight()||trainerRename.inFlight()||daily.inFlight()||adventure.inFlight()||relay.inFlight(),
  unsettled:async()=> (await groups.raw()).some(row=>needsCleanup(row.fleet)),
 });
-api.setRequestGuard((path,method,body)=>disconnectAll.guard(path,method,body));
+api.setRequestGuard(async(path,method,body,cid)=>{await disconnectAll.guard(path,method,body);await training.guard(path,method,body,cid);});
 async function onFleetSettled(reason=''){if(await disconnectAll.isHeld())return;if(await readManualRestart())await legacyOnFleetSettled(reason);else await reservations.tick();void relay.tick().catch(e=>log('warn','地区接力检查：'+e.message));}
 
 /**

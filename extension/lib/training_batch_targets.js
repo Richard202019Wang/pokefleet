@@ -1,3 +1,4 @@
+import {maxTypeMatches} from './training_goals.js';
 // Explicit per-account allocations. Never multiply a species allocation by quantity.
 export function parseBatchTargets(text) {
   const seen=new Set();let percent=0;
@@ -31,34 +32,38 @@ export function allocateBatchCandy(targets,stock,reserve=0,useAll=false) {
 }
 
 export function planBatchCandy({catalog,rows,inventory,batch,limits}) {
-  const targets=parseBatchTargets(batch.text),stockBefore={},actions=[],skipped=[],allocations=[],remaining={},stockAfterPlan={};
+  const canonical=parseBatchTargets(batch.text),stockBefore={},actions=[],skipped=[],allocations=[],remaining={},stockAfterPlan={};
   const inv=inventory?.data??inventory;
+  const recipient=t=>rows.find(r=>{const g=batch.goals?.find(g=>g.selection.speciesId===t.speciesId);return r.speciesId===t.speciesId&&r.familyId>0&&r.familyId===Number(catalog.pokemon[t.speciesId]?.family)&&(!g||(!g.selection.nonShinyOnly||r.shiny===0||r.shiny===false)&&(!g.selection.maxOnly||Number(r.dynamax)===1||Number(r.gigantamax)===1)&&maxTypeMatches(r,g.maxType||'any'));});
   for(const [type,itemId] of [['regular',1301],['xl',1302]]) {
     const stock=Number(inv.items?.find(i=>Number(i.item_id??i.id)===itemId)?.count||0);
     stockBefore[type]=stock;stockAfterPlan[type]=stock;remaining[type]=0;
     if(!limits[type].enabled)continue;
-    let assigned;
-    try { assigned=allocateBatchCandy(targets,stock,limits[type].reserve); }
+    let assigned;const rules=batch.rules?.[type]?parseBatchTargets(batch.rules[type]):canonical;
+    if(rules.length!==canonical.length||canonical.some(t=>!rules.some(r=>r.speciesId===t.speciesId&&r.quantity===t.quantity)))throw Error('独立糖果规则必须包含同一目标清单与数量');
+    const targets=canonical.map(t=>rules.find(r=>r.speciesId===t.speciesId)).filter(t=>!batch.disabledSpecies?.includes(t.speciesId));
+    const reserve=Number(limits[type].reserve||0),available=Math.min(Math.max(0,stock-reserve),limits[type].budget??Infinity,limits[type].accountCap??Infinity);
+    try { assigned=allocateBatchCandy(targets,available,0); }
     catch(e){skipped.push(e.message);continue;}
     for(const t of assigned){
       if(!catalog.pokemon[t.speciesId])throw Error(`未知精灵编号 ${t.speciesId}`);
       if(!t.count)continue;
-      const mon=rows.find(r=>r.speciesId===t.speciesId&&r.familyId>0&&r.familyId===Number(catalog.pokemon[t.speciesId].family));
+      const mon=recipient(t);
       if(!mon){skipped.push(`#${t.speciesId}：没有可接收糖果的精灵，${batch.useAll?'尝试分配给其他目标':`保留 ${t.count} 颗`}`);continue;}
       const name=mon.name||`#${t.speciesId}`;
       actions.push({type,itemId,count:t.count,speciesId:t.speciesId,instanceId:mon.instanceId,familyId:mon.familyId,name,reserve:true,reason:'按种类总额分配；不乘以精灵数量'});
       allocations.push({type,name,speciesId:t.speciesId,count:t.count,need:t.count,reason:'批量指定'});stockAfterPlan[type]-=t.count;
     }
     if(batch.useAll){
-      const surplus=Math.max(0,stockAfterPlan[type]-limits[type].reserve);
-      const first=targets.map(t=>rows.find(r=>r.speciesId===t.speciesId&&r.familyId>0&&r.familyId===Number(catalog.pokemon[t.speciesId]?.family))).find(Boolean);
+      const surplus=Math.max(0,available-(stock-stockAfterPlan[type]));
+      const first=targets.map(recipient).find(Boolean);
       if(surplus&&first){
         const existing=actions.find(a=>a.type===type&&a.speciesId===first.speciesId),name=first.name||`#${first.speciesId}`;
         if(existing){existing.count+=surplus;existing.reason+='；包含剩余可用糖果';const allocation=allocations.find(a=>a.type===type&&a.speciesId===first.speciesId);allocation.count+=surplus;allocation.need+=surplus;allocation.reason='批量指定 + 用完剩余';}
         else{actions.push({type,itemId,count:surplus,speciesId:first.speciesId,instanceId:first.instanceId,familyId:first.familyId,name,reserve:true,reason:'剩余可用糖果补给首个可接收目标'});allocations.push({type,name,speciesId:first.speciesId,count:surplus,need:surplus,reason:'用完剩余'});}
         stockAfterPlan[type]-=surplus;
       }else if(surplus){skipped.push(`${type==='xl'?'XL':'普通'}：没有可接收目标，保留 ${surplus} 颗可用糖果`);}
-      remaining[type]=Math.max(0,stockAfterPlan[type]-limits[type].reserve);
+      remaining[type]=Math.max(0,available-(stock-stockAfterPlan[type]));
     }
   }
   return {actions,candidates:[],explicitGoals:batch.goals||[],skipped,diagnostics:{stock:stockBefore,filtered:{},attributes:[],fallback:[],allocations,remaining,stockAfterPlan},typeOrder:[],priorityLabel:'批量指定',referenceVersion:'explicit-v1'};

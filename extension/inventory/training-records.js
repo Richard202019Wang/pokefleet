@@ -4,7 +4,7 @@ import {moveLabel,speciesLabel} from '../lib/training_plan.js';
 const node=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n;};
 const button=(label,fn)=>{const b=node('button','ghost',label);b.type='button';b.onclick=fn;return b;};
 const finished=new Set(['done','partial','failed','skipped']);
-const stateNames={queued:'已排队',running:'培养中',waiting:'等待空闲',paused:'已暂停',review:'结果待核对',done:'已结束',closed:'已结束'};
+const stateNames={stopped:'批次已停止',queued:'已排队',running:'培养中',waiting:'等待空闲',paused:'已暂停',review:'结果待核对',done:'已结束',closed:'已结束'};
 const rowNames={done:'成功',partial:'部分完成',failed:'失败',skipped:'跳过',running:'培养中',queued:'待执行'};
 const time=value=>value?new Date(value).toLocaleString():'—';
 const resources=c=>`星尘 ${Number(c?.dust||0).toLocaleString()} · 糖果 ${c?.candy||0} · XL ${c?.xl||0}${Object.entries(c?.items||{}).map(([id,n])=>` · ${{1301:'普通彩糖',1302:'彩糖 XL'}[id]||'道具 #'+id} ×${n}`).join('')}`;
@@ -34,27 +34,29 @@ export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettin
     const heading=node('div','training-record-top');heading.append(node('strong','',stateNames[job.state]||job.state),node('span','muted',`开始 ${time(job.createdAt)}${job.finishedAt&&['done','closed'].includes(job.state)?' · 结束 '+time(job.finishedAt):''}`));overview.append(heading);
     if(job.selection){overview.append(node('p','muted',`账号 ${job.accountIndex||0} / ${job.selection.accountIds.length} 已处理 · 跳过账号 ${(job.accountResults||[]).filter(a=>a.outcome==='skipped').length} 个 · ${job.smart?'智能分配 · 规划每属性 '+job.smart.smart.quantity+' 只':'每号'} ${job.smart?'':job.selection.policy==='all'?'全部匹配精灵':job.selection.perAccount+' 只'} · ${(job.smart?job.smart.smart.nonShiny:job.selection.nonShinyOnly)?'仅非闪光 · ':''}${job.smart?({either:'极巨化 / 超极巨化',dynamax:'仅极巨化',gigantamax:'仅超极巨化'}[job.smart.smart.maxType]||''):job.selection.maxOnly?'仅极巨化 / 超极巨化':''}`));}
     if(job.concurrentAccounts>1)overview.append(node('p','muted',`并发 ${job.concurrentAccounts} 个账号 · 当前处理 CID ${(job.activeAccounts||[]).join('、')||'无'} · 待核对 ${(job.pendingRequests||[]).length} 个请求`));
-    overview.append(node('p','training-live-step',job.pausePending?job.message:job.pending?`CID ${running?.credentialId||'?'} · ${running?.name||''} · 请求结果待核对`:active&&running?`正在处理 CID ${running.credentialId} · ${running.name||running.key} · ${running.phase||'读取与计划'}`:job.message||'等待处理'));
+    overview.append(node('p','training-live-step',job.stoppedAt?job.message:job.pausePending?job.message:job.pending?`CID ${running?.credentialId||'?'} · ${running?.name||''} · 请求结果待核对`:active&&running?`正在处理 CID ${running.credentialId} · ${running.name||running.key} · ${running.phase||'读取与计划'}`:job.message||'等待处理'));
     const stats=node('div','training-result-stats');
     for(const [key,label]of [['done','成功'],['partial','部分完成'],['skipped','跳过'],['failed','失败']]){const s=node('div','training-stat');s.dataset.state=key;s.append(node('strong','',counts[key]),node('span','',label));stats.append(s);}overview.append(stats);
     const sum={dust:0,candy:0,xl:0,items:{}};for(const r of rows){const c=r.confirmedSpent;if(!c)continue;for(const k of ['dust','candy','xl'])sum[k]+=Number(c[k]||0);for(const [id,n]of Object.entries(c.items||{}))sum.items[id]=(sum.items[id]||0)+Number(n);}
     overview.append(node('p','muted',`已处理 ${total} ${job.smart?'项':'只'} · 已核对消耗：${resources(sum)}`));
-    if(job.pending)overview.append(node('p','error','有尚未核对的请求，不能清空或重发。请先核对结果。'));
+    if(job.pending)overview.append(node('p','muted',job.stoppedAt?'未确认操作已保留审计，旧操作不会重发；仅隔离涉及的账号，不影响停止或其他账号。':'有尚未确认的请求，不会重发；可随时停止整个批次。'));
+    if(job.stoppedAt){const c=job.cleanup||{},rs=c.rows||[],offline=rs.filter(r=>r.state==='offline').length;overview.append(node('p','training-live-step',`停止信号 ${time(job.stoppedAt)} · 正在下线 ${rs.filter(r=>r.state==='pending').length}/${rs.length} · 已确认离线 ${offline} · 更新 ${time(c.updatedAt)}${c.finishedAt?' · 批次已停止并释放':''}`));for(const r of rs.filter(r=>r.state==='failed'))overview.append(node('p','error',`CID ${r.cid}：${r.error}`));if(c.error)overview.append(node('p','error',c.error));}
     if(rows.some(r=>r.spent&&!r.confirmedSpent&&r.confirmedActions))overview.append(node('p','muted','旧版记录未保存逐步已核对消耗，明细保留原提交预算。'));
     host.append(overview);
     if(job.concurrentAccounts>1)for(const r of job.recoveries||[])overview.append(node('p','training-recovery',`CID ${r.credentialId} · 值守恢复第 ${r.attempt} 次 · 下次 ${time(r.nextAt)} · ${r.reason}`));
     if(job.recovery&&!(job.concurrentAccounts>1))overview.append(node('p','training-recovery',`值守恢复 · 第 ${job.recovery.attempt} 次 · 下次 ${time(job.recovery.nextAt)} · ${job.recovery.reason}${job.pending?' · 仅核对，不重发消耗请求':''}`));
     const actions=node('div','training-actions');
-    if(active){const stop=button(job.pausePending?'正在暂停…':'暂停培养',async()=>{
-      stop.disabled=true;stop.textContent='正在暂停…';
-      const hint=host.querySelector('.training-live-step');if(hint)hint.textContent='正在请求暂停。已发出的给糖、进化等请求需要等待返回并核对；请勿重复点击。';
+    if(active||job.state==='review'){const stop=button(job.pausePending?'正在暂停…':'暂停培养',async()=>{
+      stop.disabled=true;stop.textContent='已停止派发，正在收队…';const status=overview.querySelector('.training-record-top strong');if(status)status.textContent='已停止新操作，正在自动收队';
+      const hint=host.querySelector('.training-live-step');if(hint)hint.textContent='停止请求已发出，正在自动收队；已发送的远端操作无法撤销，不再派发后续步骤。';
       try{await onAction('trainingStop');}finally{if(stop.isConnected){stop.disabled=false;stop.textContent='暂停培养';}}
     });stop.disabled=!!job.pausePending;actions.append(stop);} 
     if(job.id&&!job.pausePending&&['paused','waiting'].includes(job.state)&&!job.pending)actions.append(button('继续剩余计划',()=>onAction('trainingResume')));
-    if(job.pending)actions.append(button('重新读取并核对结果',()=>onAction('trainingReconcile')));
-    if(job.pending?.checkedAt){const ack=node('label','training-toggle'),input=node('input');input.type='checkbox';const close=button('结束此计划',()=>onAction('trainingCloseReviewed',{acknowledge:true}));close.disabled=true;input.onchange=()=>close.disabled=!input.checked;ack.append(input,node('span','','我已在 LPM 核对本次结果'));actions.append(ack,close);}
-    if(job.session){actions.append(button('清理培养会话',()=>onAction('trainingCleanup')));if(job.session.phase==='activating'){const ack=node('label','training-toggle'),input=node('input');input.type='checkbox';const clear=button('解除会话待核对',()=>onAction('trainingCleanup',{acknowledge:true}));clear.disabled=true;input.onchange=()=>clear.disabled=!input.checked;ack.append(input,node('span','','我已在 LPM 确认该账号离线'));actions.append(ack,clear);}}
-    const clear=button(job.state==='paused'?'结束暂停计划并清空记录':'清空本次记录',()=>onClear({jobId:job.id,endPaused:job.state==='paused'}));clear.disabled=!job.id||!!job.pending||!!job.session||!['done','closed','paused'].includes(job.state);actions.append(clear);
+    if(job.pending&&!job.stoppedAt)actions.append(button('重新读取并核对结果',()=>onAction('trainingReconcile')));
+    if(job.pending?.checkedAt&&!job.stoppedAt){const ack=node('label','training-toggle'),input=node('input');input.type='checkbox';const close=button('结束此计划',()=>onAction('trainingCloseReviewed',{acknowledge:true}));close.disabled=true;input.onchange=()=>close.disabled=!input.checked;ack.append(input,node('span','','我已在 LPM 核对本次结果'));actions.append(ack,close);}
+    if(job.stoppedAt&&(job.cleanup?.error||job.cleanup?.rows?.some(r=>r.state==='failed')))actions.append(button('重试异常账号下线',()=>onAction('trainingCleanup')));
+    if(job.session&&!job.stoppedAt){actions.append(button('清理培养会话',()=>onAction('trainingCleanup')));if(job.session.phase==='activating'){const ack=node('label','training-toggle'),input=node('input');input.type='checkbox';const clear=button('解除会话待核对',()=>onAction('trainingCleanup',{acknowledge:true}));clear.disabled=true;input.onchange=()=>clear.disabled=!input.checked;ack.append(input,node('span','','我已在 LPM 确认该账号离线'));actions.append(ack,clear);}}
+    const clear=button(job.state==='paused'?'结束暂停计划并清空记录':'清空本次记录',()=>onClear({jobId:job.id,endPaused:job.state==='paused'}));clear.disabled=!job.id||!job.stoppedAt&&(!!job.pending||!!job.session||!['done','closed','paused'].includes(job.state));actions.append(clear);
     if(active||job.state==='paused'||job.state==='review')actions.append(button('只看后续记录',()=>{for(const r of rows)if(finished.has(r.state))hiddenKeys.add(r.key);const last=job.log?.at(-1);afterLog=last?{at:last.at,sequence:last.sequence}:null;draw();}));
     if(hiddenKeys.size||afterLog)actions.append(button('显示本批全部',()=>{hiddenKeys.clear();afterLog=null;draw();}));
     host.append(actions,node('p','muted training-record-note',hiddenKeys.size||afterLog?`已隐藏 ${hiddenKeys.size} 条旧结果，只显示后续记录；本批统计仍完整保留。`:'开始新批次后，这里只显示新批次。清空仅删除培养记录，不删除背包或配置。'));

@@ -65,3 +65,13 @@ test('use all keeps the reserve for each candy kind',async()=>{
  const f=prep(),config=explicit();config.xl={...config.regular};config.smart.batch.useAll=true;
  await go(f,config);for(const inv of f.invs.values())for(const id of [1301,1302])assert.equal(inv.items.find(i=>i.item_id===id).count,10);
 });
+
+test('combined candy + level 40 + fast and charged moves without evolution',async()=>{
+ const f=prep();const config=explicit([{selection:{...selection,speciesId:112,perAccount:1,preferAdvanced:false},options:{execution:'rotation',evolve:'keep',power:'level',targetLevel:40,fastTargets:[233],chargedTargets:[32],partial:true}}]);
+ const j=await go(f,config);assert.equal(j.state,'done');for(const cid of [1,2]){assert.equal(f.mons.get(cid)[0].level,40);assert.equal(f.mons.get(cid)[0].move_fast,233);assert.equal(f.mons.get(cid)[0].move_charged_1,32);const actions=f.calls.filter(c=>c[1]===cid&&['candy','power','tm','evolve'].includes(c[0])).map(c=>c[0]);assert.deepEqual(actions,['candy','power','tm']);}
+});
+test('a consumed TM that repeats the current move is a debit, not target attainment',async()=>{
+ const f=prep();f.deps.api.useTrainingTM=async(cid,id,item)=>{f.calls.push(['tm',cid,id,item]);f.invs.get(cid).items.find(i=>i.item_id===item).count--;return {status:'SUCCESS'};};
+ const config=explicit([{selection:{...selection,speciesId:112,perAccount:1,preferAdvanced:false},options:{execution:'rotation',evolve:'keep',power:'keep',chargedTargets:[32],maxCharged:2}}]);const j=await go(f,config);
+ assert.equal(j.state,'done');assert.equal(j.pending,null);assert.equal(f.calls.filter(c=>c[0]==='tm').length,4);assert.ok(j.goalReports.every(r=>r.attained===0));assert.ok(j.rows.filter(r=>!r.smartAction).every(r=>r.state==='partial'));
+});

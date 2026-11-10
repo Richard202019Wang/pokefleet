@@ -29,7 +29,7 @@ export function trainingResources(inventory,player,row) {
 export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()=>{},loadCatalog,loadMaxReference,
   withSmartBudget=async(job,fn)=>fn(Object.fromEntries([['regular',1301],['xl',1302]].map(([type,id])=>[type,job.rows.filter(r=>r.smartAction?.itemId===id).reduce((n,r)=>n+r.smartAction.count,0)]))),
   isProtected=async()=>false,interruptCapture=()=>{},emit=()=>{},wake=async()=>{},heartbeat=()=>{},delay=ms=>new Promise(r=>setTimeout(r,ms)),now=()=>Date.now()}) {
-  let preemptedJob=null;
+  let preemptedJob=null,hardCancelled=false;
   let active=false,previewing=false,stopRequested=false,catalogPromise=null,control=Promise.resolve();
   const inventoryIds=new Map(),seeded=new Map();
   const sessions=createTrainingSessions({api,storage,isProtected,delay,now});
@@ -163,7 +163,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
     if(!smart&&!goalInputs&&!hasGoal(options))throw Error('请设置进化、强化或目标技能');
     if(!cat.pokemon?.[selection.speciesId])throw Error('精灵种类不在当前资料中');
     const job={id:crypto.randomUUID(),state:'queued',createdAt:now(),options,catalog:cat,metadataVersion:cat.version,selection,accountIndex:0,completed:{},attempted:{},accountResults:[],index:0,rows:[],log:[],pending:null};
-    if(smart){job.smart=normalizeCandyConfig({...smart,strategy:'smart',enabled:true,preview:false});validateCandyConfig(job.smart);job.smart.smart=smartCandyOptions(smart.smart);if(smart.smart?.batch?.goals?.length)normalizeTrainingGoals(smart.smart.batch.goals,selection,options,cat);job.maxReference=smart.smart?.batch?null:await loadMaxReference();job.smartAccounts={};job.goalReports=[];}
+    if(smart){job.smart=normalizeCandyConfig({...smart,...smart.smart?.batch?Object.fromEntries(['regular','xl'].map(t=>[t,{...smart[t],budget:smart[t]?.budget??1000000}])):{},strategy:'smart',enabled:true,preview:false});if(smart.smart?.batch)for(const t of ['regular','xl'])if(smart[t]?.budget==null)job.smart[t].budget=Number.MAX_SAFE_INTEGER;validateCandyConfig(job.smart);job.smart.smart=smartCandyOptions(smart.smart);if(smart.smart?.batch?.goals?.length)normalizeTrainingGoals(smart.smart.batch.goals,selection,options,cat);job.maxReference=smart.smart?.batch?null:await loadMaxReference();job.smartAccounts={};job.goalReports=[];}
     if(goalInputs){job.goals=normalizeTrainingGoals(goalInputs,selection,options,cat);job.goalReports=[];}
     await storage.set({[STOP_KEY]:null});stopRequested=false;log(job,'按最新背包动态选择：跳过已达标或不适用精灵，自动补选下一只');await save(job);await wake(500);return publicJob(job);
   }
@@ -221,7 +221,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
         const amounts=Object.fromEntries(['regular','xl'].map((type,i)=>[type,candyAmount(Number(data.snapshot.items[1301+i]||0),job.smart[type],job.smart[type].budget)]));
         // Budget is reserved by persisted rows, including uncertain submissions.
         for(const [type,itemId]of [['regular',1301],['xl',1302]])amounts[type]=Math.min(amounts[type],Math.max(0,job.smart[type].budget-committed[type]));
-        const plan=planSmartCandy({catalog:job.catalog,reference:job.maxReference,rows:data.snapshot.pokemon,inventory:data.inventory,config:{...job.smart.smart,clearTypes:['regular','xl'].filter(t=>job.smart[t].enabled&&job.smart[t].mode==='all')},amounts,limits:job.smart});
+        const plan=planSmartCandy({catalog:job.catalog,reference:job.maxReference,rows:data.snapshot.pokemon,inventory:data.inventory,config:{...job.smart.smart,clearTypes:['regular','xl'].filter(t=>job.smart[t].enabled&&job.smart[t].mode==='all')},amounts,limits:Object.fromEntries(['regular','xl'].map(t=>[t,{...job.smart[t],budget:Math.max(0,job.smart[t].budget-committed[t])}]))});
         const goals=plan.explicitGoals||plan.candidates.map(c=>({candidateKeys:[c.mon.key],selection:{...job.selection,speciesId:c.mon.speciesId,form:c.mon.form,policy:'attack',perAccount:1,nonShinyOnly:job.smart.smart.nonShiny,maxOnly:true,preferAdvanced:true},quantity:1,maxType:c.kind,options:{...job.options,evolve:'target',targetDex:c.target.dex,targetForm:c.target.form,power:'level',targetLevel:job.smart.smart.targetLevel,partial:true,useRareCandy:false,useRareXL:false,allowCandy:true,allowXL:true,fastTargets:c.fastTargets,chargedTargets:[],secondTargets:[],secondUnlockedOnly:true}}));
         const grouped=new Map();for(const g of goals){const k=JSON.stringify([g.selection.speciesId,g.selection.form,g.options.targetDex,g.options.targetForm,g.maxType,g.options.fastTargets]);if(grouped.has(k)){grouped.get(k).selection.perAccount++;grouped.get(k).candidateKeys.push(...g.candidateKeys);}else grouped.set(k,g);}
         if(plan.explicitGoals){grouped.clear();plan.explicitGoals.forEach((g,i)=>grouped.set(i,g));}
@@ -382,7 +382,8 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
     if(action.kind==='power')return after.level===action.level;
     const field={fast:'moveFast',charged:'moveCharged1',second:'moveCharged2'}[action.slot];
     if(['moveFast','moveCharged1','moveCharged2'].some(k=>k!==field&&Number(before[k]||0)!==Number(after[k]||0)))return false;
-    return action.targetMove?Number(after[field])===action.targetMove:Number(after[field])!==Number(before[field]);
+    const consumed=Number(beforeResources?.items?.[action.itemId])-Number(afterResources?.items?.[action.itemId])===1;
+    return Number(after[field])>0&&(consumed||(action.targetMove?Number(after[field])===action.targetMove:Number(after[field])!==Number(before[field])));
   }
   async function readback(job,row){
     const data=seeded.get(row.key)??await fresh(row.credentialId,[row.key]);seeded.delete(row.key);
@@ -417,9 +418,10 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
     // Persist server acknowledgement before readback; a later read timeout cannot
     // cause this write to be replayed after restarting the application.
     await save(job);
+    if(hardCancelled){intent.phase='unknown';await save(job);return;}
     let current,changed=false;
     const explicitReject=(response?.status&&response.status!=='SUCCESS') || (error&&[400,401,403,404,409,412,422,429].includes(Number(error.status)));
-    for(let attempt=0;attempt<4;attempt++){
+    for(let attempt=0;attempt<4&&!hardCancelled;attempt++){
       if(attempt)await delay([0,500,1000,2000][attempt]);
       try{({current}=await readback(job,row));intent.readError=null;changed=succeeded(action,before,current,intent.beforeResources,row.resources,job.catalog);}catch(e){intent.readError=e.message;}
       if(changed||explicitReject)break;
@@ -615,7 +617,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
   });}
   async function status(){const job=publicJob(await read(TRAINING_KEY)),session=await sessions.status();return job?{...job,session}:session?{state:'paused',rows:[],createdAt:session.at,session,message:'培养会话待清理',log:[]}:null;}
   return {catalog,preview,start,queue,readAccounts,tick,stop,resume,reconcile,closeReviewed,recover,refreshMetadata,
-    status,cleanup,clearRecords,preempt,inFlight:()=>active||previewing,busy:async()=>active||previewing||!!await sessions.status()||!!(await read(TRAINING_KEY))?.pending||ACTIVE.has((await read(TRAINING_KEY))?.state)};
+    status,cleanup,clearRecords,preempt,cancelNow:()=>{stopRequested=true;hardCancelled=true;},inFlight:()=>active||previewing,busy:async()=>active||previewing||!!await sessions.status()||!!(await read(TRAINING_KEY))?.pending||ACTIVE.has((await read(TRAINING_KEY))?.state)};
 }
 
 

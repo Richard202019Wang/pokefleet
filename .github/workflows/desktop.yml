@@ -42,6 +42,8 @@ jobs:
           cache-dependency-path: desktop/package-lock.json
       - run: npm ci
       - run: npm test
+      - name: Required cultivation regression checks
+        run: npm run test:training-contract
       - run: npm run test:core
         continue-on-error: true
       - run: npm run test:desktop

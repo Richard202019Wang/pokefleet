@@ -136,8 +136,9 @@ export class LpmApi {
     }
   }
 
-  async #requestOnce(path, { method = 'GET', body, credentialId, signal, skipAuth = false, timeoutMs, cache } = {}) {
-    if (this.#requestGuard) await this.#requestGuard(path.split('?')[0], method, body);
+  async #requestOnce(path, { method = 'GET', body, credentialId, signal, skipAuth = false, timeoutMs, cache, beforeSend } = {}) {
+    if (this.#requestGuard) await this.#requestGuard(path.split('?')[0], method, body, credentialId);
+    beforeSend?.();
     const writing = !/^(GET|HEAD)$/i.test(method);
     if (writing) this.#activeWrites++;
     try {
@@ -366,10 +367,10 @@ export class LpmApi {
   }
 
   // Confirmed LPM payload: pokemon_id is a Pokédex species, not the 64-bit instance ID.
-  useRareCandy(credentialId, speciesId, count, itemId = 1301) {
+  useRareCandy(credentialId, speciesId, count, itemId = 1301, options = {}) {
     if (![1301, 1302].includes(itemId)) throw new Error('不支持的 Candy 道具');
     return this.request('/api/game/use_rare_candy', {
-      method: 'POST', credentialId, noAuthRetry: true,
+      ...options, method: 'POST', credentialId, noAuthRetry: true,
       body: { item_id: itemId, pokemon_id: speciesId, count },
     });
   }
@@ -377,31 +378,31 @@ export class LpmApi {
   // Payloads checked against LPM's public game API client (2026-09-19).
   // Instance IDs are uint64 strings. Debits must never use auth replay.
   trainingMetadata() { return this.request('/api/game_data', { skipAuth: true, noAuthRetry: true }); }
-  powerUpPreview(credentialId, pokemonId, currentCp) {
+  powerUpPreview(credentialId, pokemonId, currentCp, options = {}) {
     assertPokemonInstance(pokemonId);
-    return this.request('/api/game/power_up_preview', { method:'POST', credentialId, noAuthRetry:true,
+    return this.request('/api/game/power_up_preview', { ...options, method:'POST', credentialId, noAuthRetry:true,
       timeoutMs:25000, body:{pokemon_id:pokemonId, current_cp:currentCp} });
   }
-  powerUpPokemon(credentialId, pokemonId, upgrades, currentCp) {
+  powerUpPokemon(credentialId, pokemonId, upgrades, currentCp, options = {}) {
     assertPokemonInstance(pokemonId);
     if (!Number.isInteger(upgrades) || upgrades < 1 || upgrades > 100) throw new Error('强化次数无效');
-    return this.request('/api/game/power_up', { method:'POST', credentialId, noAuthRetry:true, timeoutMs:25000,
+    return this.request('/api/game/power_up', { ...options, method:'POST', credentialId, noAuthRetry:true, timeoutMs:25000,
       body:{pokemon_id:pokemonId, number_of_upgrades:upgrades, current_cp:currentCp} });
   }
-  evolvePokemon(credentialId, pokemonId, branch) {
+  evolvePokemon(credentialId, pokemonId, branch, options = {}) {
     assertPokemonInstance(pokemonId);
     if (!Number.isInteger(branch?.target_dex_id) || branch.target_dex_id <= 0) throw new Error('缺少进化目标');
-    return this.request('/api/game/evolve', { method:'POST', credentialId, noAuthRetry:true, timeoutMs:25000,
+    return this.request('/api/game/evolve', { ...options, method:'POST', credentialId, noAuthRetry:true, timeoutMs:25000,
       body:{pokemon_id:pokemonId, target_dex_id:branch.target_dex_id,
         ...(branch.target_form ? {target_form:branch.target_form} : {}),
         ...(branch.item_required ? {item_id:branch.item_required, item_count:branch.item_count || 1} : {})} });
   }
-  useTrainingTM(credentialId, pokemonId, itemId, {secondSlot=false, targetMove=null}={}) {
+  useTrainingTM(credentialId, pokemonId, itemId, {secondSlot=false, targetMove=null, ...options}={}) {
     assertPokemonInstance(pokemonId);
     if (![1201,1202,1203,1204].includes(itemId)) throw new Error('学习器类型无效');
     if (secondSlot && ![1202,1204].includes(itemId)) throw new Error('普通招式不能指定蓄力槽位');
     if (itemId >= 1203 && (!Number.isInteger(targetMove) || targetMove <= 0)) throw new Error('厉害学习器必须指定目标技能');
-    return this.request('/api/game/use_tm', { method:'POST', credentialId, noAuthRetry:true, timeoutMs:25000,
+    return this.request('/api/game/use_tm', { ...options, method:'POST', credentialId, noAuthRetry:true, timeoutMs:25000,
       body:{pokemon_id:pokemonId, item_id:itemId, ...(secondSlot ? {reroll_unlocked_move:true} : {}),
         ...(itemId >= 1203 ? {target_move:targetMove} : {})} });
   }

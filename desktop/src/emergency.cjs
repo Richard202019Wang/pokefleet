@@ -29,6 +29,10 @@ class EmergencyStop {
   const resumes=(cmd==='controlRun'||cmd==='controlRefill')&&!['pauseAdmissions','pause','stop','skip'].includes(args.action)||cmd==='relayControl'&&args.action==='start'||cmd==='toggleSchedule'&&args.enabled||cmd==='scheduleQueueControl'&&!(args.action==='pause'&&args.value===true)&&args.action!=='delete';
   if(starts||resumes||cmd==='disconnectAllRelease')throw Error('紧急停止保护中，请先在运行中心手动解除保护');
  }
+ async refresh(){
+  const s=this.state();if(s.held&&!this.releasing&&s.targets.length&&s.targets.every(t=>{const r=this.io.store.get(t.id,'local',LOCAL)[LOCAL];return !this.delivering.has(t.id)&&r?.emergency&&r.state==='done'&&r.sourcesStopped;})){try{await this.release();}catch(e){this.errors.set('release',e.message);}}
+  return this.status();
+ }
  async release(){
   const s=this.state();if(!s.held)return this.status();if(this.releasing)throw Error('正在解除保护');
   if(s.targets.some(t=>this.delivering.has(t.id)))throw Error('正在通知引擎停止，请稍后核对');

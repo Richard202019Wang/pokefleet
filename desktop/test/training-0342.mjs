@@ -24,7 +24,7 @@ try{
  await page.setViewportSize({width:620,height:820});await page.evaluate(()=>pfAppearance.set('dark'));await page.screenshot({path:path.join(qa,'training-dark-narrow.png')});
  assert.equal(await modal.evaluate(d=>d.scrollWidth<=d.clientWidth+1),true,'modal fits narrow width');assert.equal(await modal.locator('.training-footer').evaluate(d=>d.getBoundingClientRect().bottom<=innerHeight),true,'footer remains in viewport');
  await modal.getByRole('button',{name:'预览费用（可选）',exact:true}).click();await modal.locator('.training-preview .training-plan-card').first().waitFor();assert.match(await modal.locator('.training-preview').innerText(),/进化后/);
- async function runBatch(){await modal.locator('[data-training-tab=settings]').click();const before=await page.evaluate(()=>chrome.runtime.sendMessage({cmd:'trainingStatus'}));await modal.getByRole('button',{name:'按规则开始培养',exact:true}).click();const until=Date.now()+60000;let last;
+ async function runBatch(){await modal.locator('[data-training-tab=settings]').click();const before=await page.evaluate(()=>chrome.runtime.sendMessage({cmd:'trainingStatus'}));await modal.getByRole('button',{name:'按规则开始培养',exact:true}).click();await modal.getByRole('button',{name:'确认执行以上配置',exact:true}).click();const until=Date.now()+60000;let last;
   while(Date.now()<until){last=await page.evaluate(()=>chrome.runtime.sendMessage({cmd:'trainingStatus'}));if(last.ok&&last.data?.id!==before.data?.id&&last.data?.state==='done')return last.data;await new Promise(r=>setTimeout(r,100));}
   throw Error('Batch did not complete: '+JSON.stringify(last));}
 
