@@ -14,6 +14,7 @@ export function normalizeRefill(raw={}) {
     retryIdle:Math.floor(number(raw.retryIdle,0,5,0)), gapMs:number(raw.gapMs,0,300000,0),
     completion:['finished','wins'].includes(raw.completion)?raw.completion:'task'};
 }
+const serviceTasks = new Set(['researcher','item_cleanup','box_cleanup','friend_manager','buddy_manager','adventure_effect','incubator','mega_rotator']);
 export function validateRefill(cfg) {
   if(!cfg.refill?.enabled)return;
   if(cfg.refill.independent){
@@ -23,14 +24,14 @@ export function validateRefill(cfg) {
   }
   if(cfg.tether||cfg.anchorIds?.length||cfg.anchorPlans?.length||cfg.soloEnabled||cfg.leaderPlanEnabled)
     throw Error('单号补位只用于独立账号，请关闭车头、主副大号互动及独立小号角色配置');
-  if(cfg.taskTypes?.length!==1||!BATTLE_TYPES.has(cfg.taskTypes[0]))
-    throw Error('单号补位页请选择一种独立战斗任务：团战或 Max；其他任务放在整批模式的共生页');
-  if(cfg.taskTypes[0]!=='raider'&&cfg.refill.completion!=='task')throw Error('Max 补位使用任务完成状态，不使用 Raid 胜负场次');
+  if(cfg.taskTypes?.length!==1||!(BATTLE_TYPES.has(cfg.taskTypes[0]) || serviceTasks.has(cfg.taskTypes[0])))
+    throw Error('每页请选择一种支持独立补位的任务');
+  if(!serviceTasks.has(cfg.taskTypes[0])&&cfg.taskTypes[0]!=='raider'&&cfg.refill.completion!=='task')throw Error('Max 补位使用任务完成状态，不使用 Raid 胜负场次');
   if(cfg.candy?.enabled||cfg.coordEnabled||cfg.specialResearchEnabled||cfg.inventoryOnly||cfg.capacityCandy||cfg.capacityCleanup)
     throw Error('单号补位支持新号初始化后独立战斗；坐标、研究、糖果或仓库整理请放到其他共生页');
 }
 export function validateRefillTarget(cfg,config,cid='') {
-  if(!cfg.refill?.enabled||cfg.refill.completion==='task')return;
+  if(!cfg.refill?.enabled||serviceTasks.has(cfg.taskTypes?.[0])||cfg.refill.completion==='task')return;
   const target=config?.max_raids;
   if(typeof target==='number'&&Number.isSafeInteger(target)&&target>0)return;
   const reason=config==null?'当前配置来源未提供场次目标':target===0?'max_raids 为 0（无场次上限）':'max_raids 缺失或不是正整数';
@@ -66,7 +67,7 @@ export function refillSummary(r) {
       online:!!j.online,startedAt:j.startedAt??null,lastProgressAt:j.progressAt??null,deadline:j.stage==='initializing'?j.onboardDeadline:j.protectUntil??j.deadline??null,
       checkedAt:j.checkedAt??null,countProgress:j.row?.countProgress??j.displayCounts??null,attempt:j.attempt,activity:j.row?.activity,protectUntil:j.protectUntil??null,runDeadline:j.deadline??null,retryKind:j.retryKind,cleanupTries:j.cleanupTries??0}))};
 }
-const terminal = task=>['completed','done','finished','success','failed','error','stopped','cancelled','canceled','aborted','expired'].includes(String(task.status).toLowerCase());
+const terminal = task=>['completed','complete','done','finished','success','succeeded','failed','error','stopped','cancelled','canceled','aborted','expired'].includes(String(task.status).toLowerCase());
 const liveFor=(tasks,cid)=>tasks.filter(t=>Number(t.credential_id)===Number(cid)&&!terminal(t));
 // This exact LPM response is an idempotent stop, not a failed logout.
 const alreadyStopped=error=>![401,403].includes(error?.status)&&/^task not found or already completed[.!]?$/i.test(String(error?.message??'').trim());
@@ -76,6 +77,25 @@ const outcome=(job,name,reason,now)=>Object.assign(job,{stage:'stopping',outcome
 // Stable meaningful evidence only: changing waiting/countdown text never resets idle time.
 export function observeRefillJob(job,tasks,cfg,now,readError='') {
   if(readError){job.readOutageSince??=now;}else if(job.readOutageSince!=null){job.progressAt=(job.progressAt??job.startedAt)+Math.max(0,now-job.readOutageSince);delete job.readOutageSince;job.idleSuspect=null;}
+  if (serviceTasks.has(cfg.taskTypes?.[0])) {
+    const task = !readError && tasks.find(t => String(t.id) === String(job.taskId)
+      && Number(t.credential_id) === Number(job.cid));
+    const state = String(task?.status || 'unknown').toLowerCase();
+    const reason = readError || task?.error || task?.progress?.message || state;
+    job.checkedAt = now;
+    job.reason = String(reason);
+    job.row = {state, reason:job.reason};
+    if (['success','completed','complete','finished','done','succeeded'].includes(state))
+      return outcome(job,'done',job.reason,now);
+    if (terminal({status:state})) return outcome(job,'failed',job.reason,now);
+    if (now >= job.deadline) return outcome(job,'timeout','达到单号运行上限，收队后补位',now);
+    if (task) {
+      const progress = JSON.stringify([state,task.progress]);
+      if (job.lastTaskProgress !== progress) { job.progressAt = now; job.lastTaskProgress = progress; }
+      if (now-job.progressAt >= cfg.refill.idleMs) return outcome(job,'idle','任务达到无进展上限，收队后补位',now);
+    }
+    return;
+  }
   const policy={...cfg.battleFinish,confirmMs:cfg.refill.confirmMs,mode:'status',observeOnly:false,thresholdEnabled:false,waitForBattle:true,
     raidCountEnabled:cfg.refill.completion!=='task',raidCountMode:cfg.refill.completion==='wins'?'wins':'finished'};
   const monitor=evaluateBattleBatch({battleMonitor:job.monitor},tasks,policy,now,readError);
@@ -308,4 +328,3 @@ export async function tickRefill(fleet,io) {
     j.monitor?.candidateSince!=null?j.monitor.candidateSince+cfg.refill.confirmMs:null]).filter(t=>t>now);
   return {wait:urgent?100:Math.max(100,Math.min(cfg.refill.pollMs,...deadlines.map(t=>t-io.now())))};
 }
-

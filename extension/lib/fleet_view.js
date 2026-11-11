@@ -1,12 +1,7 @@
 // A read-only projection. UI state never controls execution or task ownership.
 const end = new Set(['completed','complete','done','success','succeeded','stopped','failed','error','cancelled','canceled']);
 export function taskProgressText(t) {
-  const message=String(t.progress?.message??t.error??'');
-  if((t.type??t.task_type)!=='trick_or_treat')return message;
-  if(['failed','error','cancelled','canceled'].includes(String(t.status).toLowerCase()))return String(t.error||message||t.status);
-  const d=t.progress?.details;
-  const counts=d&&Number.isFinite(d.taps)&&Number.isFinite(d.target)?`Trick or Treat · ${d.taps} / ${d.target} 次点击`:message;
-  return String(t.status).toLowerCase()==='stopping'?`正在停止 · ${counts}`:counts;
+  return String(t.progress?.message ?? t.error ?? '');
 }
 export function captureFleetTasks(fleet,tasks,now=Date.now()) {
   const members=new Set(fleet.batch.ids.map(Number));

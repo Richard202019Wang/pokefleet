@@ -584,19 +584,19 @@
         </section>
         <section id="fleet-independent-settings" class="window-box" hidden style="border:1px solid #6694d5;padding:20px;border-radius:14px">
           <h3>独立小号轮换</h3>
-          <p class="muted">每个位置自动执行：上线 → 指定预设 → 战斗与捕捉结束 → 下号补位。固定大号和其他分组照常运行。</p>
+          <p class="muted">每个位置自动执行：上线 → 指定预设 → 任务结束 → 下号补位。固定大号和其他分组照常运行。</p>
           
           <div class="dp-row">
             <label>同时运行位置数<input id="fleet-refill-independent-slots" type="number" min="1" value="1"></label>
-            <label>每号场次（0 = 按预设结束／没粒子）<input id="fleet-refill-target" type="number" min="0" value="0"></label>
+            <label>每号战斗场次（仅团战／Max）<input id="fleet-refill-target" type="number" min="0" value="0"></label>
           </div>
           <label>上线起点（可选）<input id="fleet-refill-start" type="text" placeholder="纬度,经度；留空使用预设" style="width:100%"></label>
           <p class="muted">打哪些地点、到哪里结束由所选预设控制；起点仅在小号上线后应用一次。场次统计本次任务的胜负总数。请在多车头分组中给本组分配名额，账号池不要与其他组重叠。</p>
-          <p class="refill-rule-preview">达到场次或粒子不足后等本场收尾；状态未知不会按超时踢号。每个位置独立换号。</p>
+          <p class="refill-rule-preview">每页选择一种任务。Researcher、背包或精灵清理、好友、伙伴、冒险效果、孵蛋和超级进化按任务状态换号，持续运行的任务受单号时限约束。</p>
         </section>
         <section id="fleet-refill-settings" class="window-box" hidden>
           <h3>单号完成与补位规则</h3>
-          <p class="muted">本页支持先初始化再独立执行一种团战或 Max 任务。初始化按账号读回确认，已初始化账号跳过。完成并确认下线后补下一个；每个账号独立计时。本页全部处理完再切共生页。</p>
+          <p class="muted">本页支持先初始化再独立执行一种任务。初始化按账号读回确认，已初始化账号跳过。完成并确认下线后补下一个；每个账号独立计时。本页全部处理完再切共生页。</p>
           <div class="dp-row">
             <label>同时运行数量<input id="fleet-refill-concurrency" type="number" min="1" value="20"></label>
             <label>初始化上限（分）<input id="fleet-refill-onboard" type="number" max="10" value="3" min="0.1" step="0.1" inputmode="decimal"></label>
@@ -1155,5 +1155,3 @@
   <script src="popup.js" type="module"></script>
 </body>
 </html>
-
-
