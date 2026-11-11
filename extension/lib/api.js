@@ -510,6 +510,13 @@ export class LpmApi {
   createTask(credentialId, type, config = null) {
     const body = { type: canonicalTaskType(type), credential_id: credentialId };
     if (body.type === 'trick_or_treat') throw Error('该活动已下线，请更换任务预设');
+    if (body.type === 'nursery' && config != null) {
+      return this.request('/api/automation/config/nursery', {
+        method: 'PUT', credentialId, body: { enabled: true, auto_start: false, config },
+      }).then(() => this.request('/api/automation/tasks', {
+        method: 'POST', credentialId, body: { ...body, config },
+      }));
+    }
     if (config) body.config = config;
     return this.request('/api/automation/tasks', { method: 'POST', body, credentialId });
   }
@@ -613,6 +620,11 @@ export function canonicalTaskType(type) {
   return value === 'autoclaim_quests' ? 'researcher' : value;
 }
 
+export const NURSERY_DEFAULT_CONFIG = Object.freeze({
+  use_unlimited: true, use_basic: false, use_super: false, use_timed: true,
+  max_basic: 3, max_super: 2, supply_mode: 'delegate', send_notification: true,
+});
+
 /** 服务端支持的自动化任务类型（实测自 /api/automation/configs）。 */
 export const TASK_TYPES = Object.freeze([
   'adventure_effect', // PokeFleet bridges recorded game endpoints, not a server runner.
@@ -622,6 +634,7 @@ export const TASK_TYPES = Object.freeze([
   'collector',
   'friend_manager',
   'incubator',
+  'nursery',
   'item_cleanup',
   'max_battler',
   'mega_rotator',
@@ -641,6 +654,7 @@ export const TASK_LABELS = Object.freeze({
   collector: '抓宝可梦 / 闪光猎人',
   friend_manager: '好友送礼 / 开礼物',
   incubator: '孵蛋',
+  nursery: 'Nursery · 孵化管理',
   item_cleanup: '清理背包道具',
   max_battler: '极巨战',
   mega_rotator: '超级进化轮换',

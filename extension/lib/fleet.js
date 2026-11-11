@@ -6,7 +6,7 @@ import {bindPresetConfig} from './preset_binding.js';
 import {captureTiming,timingReport,timingHistoryRow,runtimeReason} from './run_timing.js';
 import {resolveAccountSelection} from './account_selection.js';
 import {captureRunInsights,runReport,accountDiagnostic,accountDiagnosticFromReport} from './run_insights.js';
-import { normalizeRefill, validateRefill, validateRefillTarget, createRefill, tickRefill, refillSummary, refillKey, settleRefillAfterStop } from './fleet_refill.js';
+import { refillPrimaryType, normalizeRefill, validateRefill, validateRefillTarget, createRefill, tickRefill, refillSummary, refillKey, settleRefillAfterStop } from './fleet_refill.js';
 import { checkpointInfo, resumeStoppedSnapshot } from './fleet_checkpoint.js';
 import { raidCountPolicy } from './raid_count.js';
 import { recoveryLimits, inspectRecovery } from './session_recovery.js';
@@ -989,7 +989,7 @@ async function prepareCfg(rawCfg, creds, protectedSet, pageName = '', configCach
   // Count completion requires an explicit target for every selected account.
   // Validate all local assignments before any startup cleanup or login occurs.
   if(cfg.refill.enabled&&cfg.refill.completion!=='task'){
-    const type=cfg.taskTypes[0];
+    const type=refillPrimaryType(cfg);
     const rows=await resolveWithPage(cfg,poolIds,type,refillConfigOptions(cfg,type));
     if(rows.length!==poolIds.length)throw Error(prefix+'无法解析全部补位账号的任务配置');
     for(const row of rows){
@@ -4462,9 +4462,13 @@ async function phaseSoak(fleet) {
       }
       fleet = { ...fleet, batch: { ...fleet.batch, stampReadFailures: 0 } };
       const byId = new Map(tasks.map(t => [String(t.id), t]));
+      const hasOtherTask = new Set(fleet.batch.taskIds.map(id => byId.get(String(id)))
+        .filter(task => task && (task.type ?? task.task_type) && (task.type ?? task.task_type) !== 'nursery')
+        .map(task => Number(task.credential_id)));
       let othersDone = fleet.batch.taskIds.every(id => {
         if (Object.hasOwn(fleet.batch.stampOwners ?? {}, String(id))) return true;
         const task = byId.get(String(id));
+        if ((task?.type ?? task?.task_type) === 'nursery' && hasOtherTask.has(Number(task.credential_id))) return true;
         return task && TASK_TERMINAL_STATUSES.has(String(task.status).toLowerCase());
       });
       if (fleet.cfg.capacityCleanup) {

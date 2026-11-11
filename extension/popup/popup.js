@@ -27,6 +27,7 @@ import { askName, withButtons, reviewStart } from './dialogs.js';
 // 任务类型只有 lib/api.js 一份权威清单。这里曾经自己抄了一份，结果加 stamp_rally 时
 // 只改了 api.js，界面上就是没有「集章」——两份平行数据迟早不同步，直接 import。
 import {
+  NURSERY_DEFAULT_CONFIG,
   TASK_TYPES as TASK_TYPE_IDS,
   TASK_LABELS as TASK_LABEL_MAP,
   ONLINE_STATUSES,
@@ -5900,6 +5901,9 @@ installPagePresetReplacement({send,getPages:()=>symState.pages,saveCurrent:saveA
   applyFleetSnapshot(snapshot);renderSymPages();emitPlanFacts();
 }});
 
-$('preset-task').addEventListener('change',syncAdventurePresetEditor);
+$('preset-task').addEventListener('change', () => {
+  syncAdventurePresetEditor();
+  if ($('preset-task').value === 'nursery') $('preset-config').value = JSON.stringify(NURSERY_DEFAULT_CONFIG, null, 2);
+});
 installAdventureConfig({call:async(cmd,args={})=>{const r=await send({cmd,...args});if(!r?.ok)throw Error(r?.error||'后台无响应');return r.data;},toast,onSaved:hydratePresets});
 

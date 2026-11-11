@@ -14,7 +14,10 @@ export function normalizeRefill(raw={}) {
     retryIdle:Math.floor(number(raw.retryIdle,0,5,0)), gapMs:number(raw.gapMs,0,300000,0),
     completion:['finished','wins'].includes(raw.completion)?raw.completion:'task'};
 }
-const serviceTasks = new Set(['researcher','item_cleanup','box_cleanup','friend_manager','buddy_manager','adventure_effect','incubator','mega_rotator']);
+const serviceTasks = new Set(['researcher','item_cleanup','box_cleanup','friend_manager','buddy_manager','adventure_effect','incubator','nursery','mega_rotator']);
+export function refillPrimaryType(cfg) {
+  return cfg.taskTypes?.find(type => type !== 'nursery') ?? cfg.taskTypes?.[0];
+}
 export function validateRefill(cfg) {
   if(!cfg.refill?.enabled)return;
   if(cfg.refill.independent){
@@ -24,14 +27,16 @@ export function validateRefill(cfg) {
   }
   if(cfg.tether||cfg.anchorIds?.length||cfg.anchorPlans?.length||cfg.soloEnabled||cfg.leaderPlanEnabled)
     throw Error('单号补位只用于独立账号，请关闭车头、主副大号互动及独立小号角色配置');
-  if(cfg.taskTypes?.length!==1||!(BATTLE_TYPES.has(cfg.taskTypes[0]) || serviceTasks.has(cfg.taskTypes[0])))
-    throw Error('每页请选择一种支持独立补位的任务');
-  if(!serviceTasks.has(cfg.taskTypes[0])&&cfg.taskTypes[0]!=='raider'&&cfg.refill.completion!=='task')throw Error('Max 补位使用任务完成状态，不使用 Raid 胜负场次');
+  const primary = refillPrimaryType(cfg);
+  const companion = primary !== 'nursery' && cfg.taskTypes?.includes('nursery');
+  if (cfg.taskTypes?.length !== (companion ? 2 : 1) || !(BATTLE_TYPES.has(primary) || serviceTasks.has(primary)))
+    throw Error('每页请选择一种支持独立补位的主任务，可同时勾选 Nursery');
+  if(!serviceTasks.has(primary)&&primary!=='raider'&&cfg.refill.completion!=='task')throw Error('Max 补位使用任务完成状态，不使用 Raid 胜负场次');
   if(cfg.candy?.enabled||cfg.coordEnabled||cfg.specialResearchEnabled||cfg.inventoryOnly||cfg.capacityCandy||cfg.capacityCleanup)
     throw Error('单号补位支持新号初始化后独立战斗；坐标、研究、糖果或仓库整理请放到其他共生页');
 }
 export function validateRefillTarget(cfg,config,cid='') {
-  if(!cfg.refill?.enabled||serviceTasks.has(cfg.taskTypes?.[0])||cfg.refill.completion==='task')return;
+  if(!cfg.refill?.enabled||serviceTasks.has(refillPrimaryType(cfg))||cfg.refill.completion==='task')return;
   const target=config?.max_raids;
   if(typeof target==='number'&&Number.isSafeInteger(target)&&target>0)return;
   const reason=config==null?'当前配置来源未提供场次目标':target===0?'max_raids 为 0（无场次上限）':'max_raids 缺失或不是正整数';
@@ -77,7 +82,7 @@ const outcome=(job,name,reason,now)=>Object.assign(job,{stage:'stopping',outcome
 // Stable meaningful evidence only: changing waiting/countdown text never resets idle time.
 export function observeRefillJob(job,tasks,cfg,now,readError='') {
   if(readError){job.readOutageSince??=now;}else if(job.readOutageSince!=null){job.progressAt=(job.progressAt??job.startedAt)+Math.max(0,now-job.readOutageSince);delete job.readOutageSince;job.idleSuspect=null;}
-  if (serviceTasks.has(cfg.taskTypes?.[0])) {
+  if (serviceTasks.has(refillPrimaryType(cfg))) {
     const task = !readError && tasks.find(t => String(t.id) === String(job.taskId)
       && Number(t.credential_id) === Number(job.cid));
     const state = String(task?.status || 'unknown').toLowerCase();
@@ -156,10 +161,12 @@ export function observeRefillJob(job,tasks,cfg,now,readError='') {
 // One tick has no sleeps or per-account polling loops. The engine's persisted alarm
 // drives every slot. All intents are saved before POST; each later tick reconciles them.
 export async function tickRefill(fleet,io) {
-  const r=fleet.refill,cfg=fleet.cfg,type=cfg.taskTypes[0];
+  const r=fleet.refill,cfg=fleet.cfg,type=refillPrimaryType(cfg);
   const isPaused=()=>io.admissionsPaused?.()??fleet.admissionsPaused;
   const save=async()=>{fleet.batch.ids=Object.values(r.active).map(j=>j.cid);fleet.batch.activated=Object.values(r.active).filter(j=>j.online).map(j=>j.cid);
-    fleet.batch.taskOwners=Object.fromEntries(Object.values(r.active).filter(j=>j.taskId!=null).map(j=>[String(j.taskId),j.cid]));fleet.batch.taskIds=Object.keys(fleet.batch.taskOwners);
+    fleet.batch.taskOwners = Object.fromEntries(Object.values(r.active).flatMap(job =>
+      [job.taskId, job.nursery?.id].filter(id => id != null).map(id => [String(id), job.cid])));
+    fleet.batch.taskIds = Object.keys(fleet.batch.taskOwners);
     fleet.cursor=cfg.poolIds.length-r.pending.length;await io.save(fleet);};
   let sessions,tasks,readError='';
   try{const data=await io.read();sessions=data.sessions;tasks=data.tasks;if(!Array.isArray(sessions?.sessions)||!Array.isArray(tasks))throw Error('状态响应不完整');r.readFailures=0;}
@@ -257,6 +264,27 @@ export async function tickRefill(fleet,io) {
           const [lat,lon]=cfg.refill.startPoint.split(/[,，]/).map(Number);
           await io.teleport(job.cid,lat,lon);job.positioned=true;await save();
         }
+        if (type !== 'nursery' && cfg.taskTypes.includes('nursery') && job.nursery?.id == null) {
+          if (relayClosed(fleet, io.now())) return;
+          if (!job.nursery) {
+            const config = await io.config(job.cid, 'nursery');
+            job.nursery = { baseline: tasks.filter(t => Number(t.credential_id) === job.cid
+              && (t.type ?? t.task_type) === 'nursery').map(t => String(t.id)) };
+            await save();
+            const created = await io.create(job.cid, 'nursery', config);
+            if (created?.id != null) job.nursery.id = String(created.id);
+          } else {
+            const matches = tasks.filter(t => Number(t.credential_id) === job.cid
+              && (t.type ?? t.task_type) === 'nursery' && !job.nursery.baseline.includes(String(t.id)));
+            if (matches.length === 1) job.nursery.id = String(matches[0].id);
+          }
+          await save();
+          if (job.nursery.id == null) {
+            job.reason = '已提交 Nursery，等待读回任务编号';
+            job.nextAt = now + 1000;
+            return;
+          }
+        }
         if(job.intent){
           const matches=tasks.filter(t=>Number(t.credential_id)===job.cid&&(t.type??t.task_type)===type&&(job.taskId!=null?String(t.id)===String(job.taskId):!job.intent.baseline.includes(String(t.id))));
           if(matches.length!==1){job.reason='派发结果待确认，不重复提交';return;}
@@ -280,6 +308,8 @@ export async function tickRefill(fleet,io) {
         const attempt=async(label,fn)=>{try{await io.assertActive();await fn();}catch(error){io.auth(error);cleanupErrors.push(label+'：'+(error.message||String(error)));}};
         const snapshot=tasks??[],owned=snapshot.find(t=>String(t.id)===String(job.taskId));
         const stopIds=new Set([...liveFor(snapshot,job.cid).map(t=>String(t.id)),...(job.taskId&&(!owned||!terminal(owned))?[String(job.taskId)]:[])]);
+        const nurseryId = job.nursery?.id;
+        if (nurseryId != null && !snapshot.some(t => String(t.id) === nurseryId && terminal(t))) stopIds.add(nurseryId);
         for(const tid of stopIds)await attempt('停任务',async()=>{try{await io.stopTask(tid);}catch(error){if(!alreadyStopped(error))throw error;}});
         const session=sessions?.sessions?.find(s=>Number(s.credential_id)===job.cid);
         if(session?.tethered_to!=null)await attempt('解编队',()=>io.untether(job.cid));

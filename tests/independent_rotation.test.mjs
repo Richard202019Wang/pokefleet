@@ -54,3 +54,42 @@ await test('independent Max rotates on explicit particle pause, not generic paus
  for(let i=0;i<9;i++)await h.advance();
  assert.ok(h.calls.some(c=>c[0]==='logout'));
 });
+
+await test('Nursery uses its own preset and task ID while the primary controls rotation', async () => {
+  const { LpmApi, NURSERY_DEFAULT_CONFIG } = await import('../extension/lib/api.js');
+  const { parseBundleEntries } = await import('../extension/lib/presets.js');
+  const [preset] = parseBundleEntries({nursery: NURSERY_DEFAULT_CONFIG});
+  const api = new LpmApi();
+  const requests = [];
+  api.request = async (path, options) => { requests.push({path, ...options}); return {id: 81}; };
+  await api.createTask(1, preset.taskType, preset.config);
+  assert.deepEqual(requests.map(r => [r.path, r.method, r.credentialId]), [
+    ['/api/automation/config/nursery', 'PUT', 1], ['/api/automation/tasks', 'POST', 1],
+  ]);
+  assert.deepEqual(requests[0].body, {config: NURSERY_DEFAULT_CONFIG, enabled:true, auto_start:false});
+  assert.deepEqual(requests[1].body.config, NURSERY_DEFAULT_CONFIG);
+
+  for (const primary of ['raider', 'max_battler', 'researcher']) {
+    const h = harness({ids:[1], settings:{independent:true}});
+    Object.assign(h.fleet.cfg, {taskTypes:['nursery', primary], configSource:'preset', onboardEnabled:false});
+    validateRefill(h.fleet.cfg);
+    h.io.config = async (_, type) => type === 'nursery' ? preset.config : {max_raids:2};
+    h.io.create = async (cid, type, config) => {
+      const task = {id:type, credential_id:cid, type, config, status:'running', progress:{}};
+      h.tasks.push(task);
+      if (type === 'nursery') throw Object.assign(Error('lost reply'), {status:0});
+      return task;
+    };
+    for (let i=0; i<12; i++) await h.advance();
+    assert.deepEqual(h.tasks.map(t => t.type), ['nursery', primary]);
+    assert.deepEqual(h.tasks.map(t => t.config), [preset.config, {max_raids:2}]);
+    assert.equal(h.fleet.refill.active[1].taskId, primary);
+    assert.deepEqual(h.fleet.batch.taskOwners, {nursery:1, [primary]:1});
+    if (primary === 'researcher') {
+      h.tasks[1].status = 'completed';
+      for (let i=0; i<5; i++) await h.advance();
+      assert.equal(h.tasks[0].status, 'stopped');
+      assert.equal(h.fleet.refill.results[1].outcome, 'done');
+    }
+  }
+});

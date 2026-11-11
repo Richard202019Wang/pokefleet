@@ -441,6 +441,9 @@ export function parseBundleEntries(json, { skipped = [], allowEmpty = false } = 
     }
     entries.push(...[...selected.values()].map((x) => x.entry));
     if (!entries.length && !skipped.length) throw new Error('bundle 的 tools 为空，没有可导入的预设');
+  } else if (!data._lpm_preset && Object.keys(data).length === 1 && data.nursery
+      && typeof data.nursery === 'object' && !Array.isArray(data.nursery)) {
+    entries.push({ name: 'nursery', taskType: 'nursery', config: data.nursery, source: 'bundle' });
   } else if (data._lpm_preset) {
     const taskType = canonicalTaskType(data.task_type);
     if (!taskType) throw new Error('_lpm_preset 缺少 task_type');
