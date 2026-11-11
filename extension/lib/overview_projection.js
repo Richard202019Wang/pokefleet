@@ -2,6 +2,14 @@ import {checkPlan} from './plan_checks.js';
 import {runtimeReason,timingReport} from './run_timing.js';
 import {safeText} from './run_insights.js';
 const key=(name,group)=>group==='default'?name:name+'_group_'+group;
+export function overviewKeys(catalog = []) {
+ const keys = ['pokefleet_fleet','pokefleet_groups_v1','pokefleet_validation_context_v1','pokefleet_presets','pokefleet_preset_pages_v1','pokefleet_reservations_v2','pokefleet_jobs'];
+ for (const group of catalog?.length ? catalog : [{id:'default'}]) {
+  const fleet = key('pokefleet_fleet',group.id);
+  keys.push(fleet,fleet+'_timing_history',key('pokefleet_fleet_form',group.id),key('pokefleet_symbiosis_pages_v1',group.id));
+ }
+ return [...new Set(keys)];
+}
 export function projectWorkspace(data,{id,name,identity,ready},now=Date.now()){
  const catalog=data.pokefleet_groups_v1??[],groups=catalog.length?catalog:[{id:'default',name:'默认组',slots:null}];
  const context=data.pokefleet_validation_context_v1,contextFresh=context?.at>now-300000&&!context.error;

@@ -85,7 +85,7 @@ export function installGuidedPlan() {
   document.addEventListener('pokefleet:plan-facts', e => {facts = e.detail;renderSummary();});
   function refresh() {
     if (refreshing) return;refreshing = true;
-    queueMicrotask(() => {
+    requestAnimationFrame(() => {
       refreshing = false;syncRoles();
       for(const row of rolePanel.querySelectorAll('.task-grid label')){const cb=row.querySelector('input[type=checkbox]');if(cb&&!row.querySelector('.guided-task-icon'))row.append(taskIcon(cb.value));}
       for (const row of taskBox.children) {

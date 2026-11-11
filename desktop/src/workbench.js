@@ -134,6 +134,7 @@ export function installWorkbench() {
   $('plan-summary-check').onclick=()=>$('btn-fleet-start').click();
   const saved=sessionStorage.getItem('pf-plan-step');stepbar.querySelector(`[data-plan-step="${saved}"]`)?.click();
   const updateSummary=()=>{
+    if (!$('tab-fleet').hidden) {
     const symEnabled=String($('fleet-sym-enabled').checked);
     if(compact.dataset.enabled!==symEnabled){compact.dataset.enabled=symEnabled;compact.open=symEnabled==='true';}
     const taskNames=[...$('fleet-tasks').querySelectorAll('input:checked')].map(i=>i.closest('label').textContent.trim());
@@ -144,13 +145,16 @@ export function installWorkbench() {
     const signature=JSON.stringify(data);if(!summary.classList.contains('guided-summary')&&summary.dataset.signature!==signature){summary.dataset.signature=signature;$('plan-summary-list').replaceChildren(...data.flatMap(([key,value])=>[el('dt',null,key),el('dd',null,value)]));}
     $('plan-footer-summary').textContent=`${data[0][1]} · ${data[1][1]} · ${taskNames.length} 个通用任务`;
     $('plan-summary-check').disabled=$('btn-fleet-start').disabled;
+    }
     $('run-stop').disabled=$('btn-fleet-stop').disabled;
     $('run-empty').hidden=!$('fleet-status').hidden;
     const options=[...$('scheme-select').options].filter(o=>o.value);
     const sig=JSON.stringify(options.map(o=>[o.value,o.textContent]));
     if($('run-recent-list').dataset.signature!==sig){$('run-recent-list').dataset.signature=sig;$('run-recent-list').replaceChildren(...options.slice(0,6).map(o=>{const button=el('button','recent-plan',o.textContent);button.type='button';button.onclick=()=>{go('fleet');$('scheme-select').value=o.value;$('scheme-select').dispatchEvent(new Event('change',{bubbles:true}));$('scheme-load').click();};return button;}));if(!options.length)$('run-recent-list').append(el('p','muted','保存第一份方案后，会出现在这里。'));}
   };
-  form.addEventListener('input',updateSummary);form.addEventListener('change',updateSummary);
+  let frame;
+  function scheduleSummary(){if(frame)return;frame=requestAnimationFrame(()=>{frame=null;updateSummary();});}
+  form.addEventListener('input',scheduleSummary);form.addEventListener('change',scheduleSummary);
   setInterval(()=>{if(!document.hidden)updateSummary();},1000);
   updateSummary();updateTabs('run');
   installPageLayouts();

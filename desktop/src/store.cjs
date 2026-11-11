@@ -11,6 +11,7 @@ class ProfileStore {
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS kv (profile TEXT NOT NULL, area TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(profile,area,key));');
     fs.chmodSync(file,0o600);
     this.read=this.db.prepare('SELECT key,value FROM kv WHERE profile=? AND area=?');
+    this.readKeys=this.db.prepare('SELECT key FROM kv WHERE profile=? AND area=?');
     this.readOne=this.db.prepare('SELECT value FROM kv WHERE profile=? AND area=? AND key=?');
     this.write=this.db.prepare('INSERT OR REPLACE INTO kv VALUES (?,?,?,?)');
     this.del=this.db.prepare('DELETE FROM kv WHERE profile=? AND area=? AND key=?');
@@ -30,6 +31,10 @@ class ProfileStore {
     if(typeof keys==='string')keys=[keys];
     if(Array.isArray(keys))return Object.fromEntries(keys.filter(k=>Object.hasOwn(all,k)).map(k=>[k,all[k]]));
     return Object.fromEntries(Object.entries(keys).map(([k,v])=>[k,Object.hasOwn(all,k)?all[k]:v]));
+  }
+  getMatching(profile,area,accept) {
+    const keys=this.readKeys.all(profile,area).map(row=>row.key).filter(accept);
+    return this.get(profile,area,keys);
   }
   set(profile,area,values) {
     if(!values||typeof values!=='object'||Array.isArray(values))throw new Error('Invalid storage values');

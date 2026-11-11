@@ -151,7 +151,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
   oauth=new GoogleOAuth(store,url=>shell.openExternal(url));backup=new LocalBackup(store);
   files=new DesktopFiles(dialog,owner=>profiles.identity(contexts.get(owner)?.profile));
   const portable=await import(pathToFileURL(path.join(root,'core/lib/portable_settings.js')).href);
-  const {projectWorkspace}=await import(pathToFileURL(path.join(root,'core/lib/overview_projection.js')).href);
+  const {projectWorkspace,overviewKeys}=await import(pathToFileURL(path.join(root,'core/lib/overview_projection.js')).href);
   const ses=require('electron').session.fromPartition('persist:profile-'+PROFILE);
   ses.setPermissionRequestHandler((wc,permission,cb)=>cb(!!contexts.has(wc.id)&&['clipboard-read','clipboard-sanitized-write','fileSystem','persistent-storage'].includes(permission)));
   await ses.protocol.handle('app',async request=>{
@@ -163,7 +163,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
    return new Response(response.body,{status:response.status,headers});
   });
   scheduler=new DurableScheduler(store,async(profile,alarm)=>{const entry=engines.get(profile);if(!entry?.ready)return;entry.window.webContents.send('pf:event',{name:'alarm',args:[alarm]});});
-  const engineWatchdog=setInterval(()=>{if(quitting||closingForUpdate||closingForCleanup)return;for(const [profile,entry]of engines){if(entry.restarting)continue;const reason=stalledReason(entry,store.get(profile,'local'));if(reason)restartEngine(profile,entry,reason);}},15000);
+  const engineWatchdog=setInterval(()=>{if(quitting||closingForUpdate||closingForCleanup)return;for(const [profile,entry]of engines){if(entry.restarting)continue;const reason=stalledReason(entry,store.get(profile,'local',Array.from(entry.work??[]).filter(([,lease])=>lease.busy && Date.now()-lease.at>360000).map(([key])=>key)));if(reason)restartEngine(profile,entry,reason);}},15000);
   engineWatchdog.unref();
   scheduler.start();blocker=powerSaveBlocker.start('prevent-app-suspension');
   async function assertUpdateIdle(){
@@ -240,7 +240,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
 
    if(['storage.get','storage.set','storage.remove'].includes(method)){if(!['local','session'].includes(args.area))throw new Error('Invalid storage area');
     const result=c.role==='ui'&&args.area==='local'?scopedStorage(store,p,args.area,c.group,method,args):method==='storage.get'?store.get(p,args.area,args.keys):method==='storage.set'?store.set(p,args.area,args.values):store.remove(p,args.area,args.keys);
-    if(method==='storage.set'&&args.area==='local'&&Object.keys(args.values).some(k=>portable.isPortableKey(k))){clearTimeout(backupTimers.get(p));backupTimers.set(p,setTimeout(()=>backup.settings(p,portable.exportPortableSettings(store.get(p,'local'))).catch(()=>{}),2000));}
+    if(method==='storage.set'&&args.area==='local'&&Object.keys(args.values).some(k=>portable.isPortableKey(k))&&backup.config(p).directory){clearTimeout(backupTimers.get(p));backupTimers.set(p,setTimeout(()=>backup.settings(p,portable.exportPortableSettings(store.getMatching(p,'local',portable.isPortableKey))).catch(()=>{}),2000));}
     return result;}
    if(method.startsWith('alarm.')){if(c.role!=='engine')throw new Error('Only engine schedules work');
     if(method==='alarm.create')return scheduler.create(p,args.name,args.info);if(method==='alarm.clear')return scheduler.clear(p,args.name);if(method==='alarm.get')return scheduler.get(p,args.name);return scheduler.all(p);}
@@ -339,7 +339,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
    }
    if(method.startsWith('overview.')){
     if(c.role!=='ui')throw Error('总览仅供桌面界面使用');
-    if(method==='overview.read')return {at:Date.now(),spaces:profiles.list().map(row=>projectWorkspace(store.get(row.id,'local'),{...row,ready:!!engines.get(row.id)?.ready}))};
+    if(method==='overview.read')return {at:Date.now(),spaces:profiles.list().map(row=>projectWorkspace(store.get(row.id,'local',overviewKeys(store.get(row.id,'local','pokefleet_groups_v1').pokefleet_groups_v1)),{...row,ready:!!engines.get(row.id)?.ready}))};
     if(method==='overview.target'){const target=overviewTargets.get(p);overviewTargets.delete(p);return target??null;}
     if(method==='overview.navigate'){
      const profile=String(args.profileId??p),group=String(args.groupId??'default');profiles.get(profile);
@@ -389,7 +389,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
    if(method==='desktop.status')return {version:app.getVersion(),core:coreVersion,dataPath:app.getPath('userData'),ready:!!engines.get(p)?.ready,profile:p,group:c.group,spaces:profiles.list().map(row=>({...row,ready:!!engines.get(row.id)?.ready})),
     identity:store.get(p,'desktop','identity').identity??'',backup:backup.config(p),backupFolder:await backup.folder(p).catch(()=>null),hasGoogleSecret:!!store.get(p,'desktop','googleClientSecret').googleClientSecret};
    if(method==='google.secret'){store.set(p,'desktop',{googleClientSecret:String(args.value??'')});store.remove(p,'desktop','googleToken');store.remove(p,'session','pokefleet_drive_token_v1');return true;}
-   if(method==='backup.choose'){const r=await dialog.showOpenDialog({title:'选择本地 / WPS / Google Drive 同步文件夹',properties:['openDirectory','createDirectory']});if(r.canceled)return false;await backup.configure(p,r.filePaths[0]);await backup.settings(p,portable.exportPortableSettings(store.get(p,'local')));return true;}
+   if(method==='backup.choose'){const r=await dialog.showOpenDialog({title:'选择本地 / WPS / Google Drive 同步文件夹',properties:['openDirectory','createDirectory']});if(r.canceled)return false;await backup.configure(p,r.filePaths[0]);await backup.settings(p,portable.exportPortableSettings(store.getMatching(p,'local',portable.isPortableKey)));return true;}
    if(method==='backup.disable'){await backup.configure(p,null);return true;}
    if(method==='backup.snapshot')return backup.snapshot(p,args);
    if(method==='files.saveDiagnostic'){if(c.role!=='ui'||new URL(c.url).pathname!=='/core/rename/index.html')throw new Error('请从批量改名页面导出诊断');return files.saveDiagnostic(args);}
@@ -404,7 +404,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
    }
    if(method==='settings.export'||method==='settings.import'){
     if(method==='settings.import'&&emergency.state().held)throw Error('紧急停止保护中，请先解除保护再导入配置');
-    if(method==='settings.export'){const value=portable.exportPortableSettings(store.get(p,'local'));
+    if(method==='settings.export'){const value=portable.exportPortableSettings(store.getMatching(p,'local',portable.isPortableKey));
      const r=await dialog.showSaveDialog({title:'导出桌面配置',defaultPath:'PokeFleetSettings.json',filters:[{name:'PokeFleet 配置',extensions:['json']}]});
      if(r.canceled)return false;await atomicJSON(r.filePath,value);return true;}
     const data=store.get(p,'local'),fleets=Object.entries(data).filter(([key])=>key==='pokefleet_fleet'||/^pokefleet_fleet_group_g_[a-f0-9]{32}$/.test(key)).map(([,value])=>value),jobs=data.pokefleet_jobs??[];
