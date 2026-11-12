@@ -619,7 +619,7 @@
             <label>无进展重试<input id="fleet-refill-retry-idle" type="number" min="0" max="5" value="0"></label>
             <label>补位间隔（秒）<input id="fleet-refill-gap" type="number" max="300" value="0" min="0" step="0.1" inputmode="decimal"></label>
           </div>
-          <p class="muted">同时运行数量替代本页的每批数量。运行上限从该号任务启动时计时，waiting 文字刷新不算进展；运行时段外暂停上新号，已启动账号的计时与收队仍继续。到上限仍在战斗、抓奖励或状态未知时，最多再等保护收尾时间；选择“强制收队”后会停任务并尝试下号，失败会继续重试，确认下线前不补新号。不同原因按各自次数排到本页末尾重试；0 表示不重打。下线失败会继续清理，不消耗重新执行次数；其他位置继续。使用本区独立检查间隔；整组门槛与挂机时间不用于单号补位。</p>
+          <p class="muted">同时运行数量替代本页的每批数量。运行上限从该号任务启动时计时，waiting 文字刷新不算进展；休息时段暂停上新号和运行倒计时，当前任务继续，达到任务结束条件仍会收队。到上限仍在战斗、抓奖励或状态未知时，最多再等保护收尾时间；选择“强制收队”后会停任务并尝试下号，失败会继续重试，确认下线前不补新号。不同原因按各自次数排到本页末尾重试；0 表示不重打。下线失败会继续清理，不消耗重新执行次数；其他位置继续。使用本区独立检查间隔；整组门槛与挂机时间不用于单号补位。</p>
         </section>
         <div id="fleet-battle-controls" class="window-box battle-controls">
           <section class="raid-count-controls" aria-label="互动与小号自主团战判定">

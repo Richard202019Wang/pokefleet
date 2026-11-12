@@ -121,13 +121,6 @@ export function observeRefillJob(job,tasks,cfg,now,readError='') {
   if(!readError&&row.state!=='unknown'&&((['battle','catching'].includes(activity)&&activity!==job.activity)||increased))job.progressAt=now;
   if(!readError){job.activity=activity;job.counters=counters;}
   if(cfg.refill.independent){
-    if (now >= job.deadline) {
-      if (!readError && task && (activity === 'catching' || explicitCatch)) {
-        job.reason = '运行上限已到，等待本场捕捉结束后收队';
-        return;
-      }
-      return outcome(job, 'timeout', '已到单号运行上限，开始收队', now);
-    }
     if(readError||!task){job.independentClear=null;return;}
     const d=task.progress?.details??{};
     const count=Number.isSafeInteger(d.battles_won)&&Number.isSafeInteger(d.battles_lost)?d.battles_won+d.battles_lost:null;

@@ -2,8 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createRefill,normalizeRefill,tickRefill,validateRefill,observeRefillJob} from '../extension/lib/fleet_refill.js';
 
-function harness({players={},initialize,settings={},ids=[1,2]}={}) {
- let time=1000,paused=false;const calls=[],sessions=new Map(),tasks=[];
+function harness({players={},initialize,settings={},ids=[1,2],start=1000}={}) {
+ let time=start,paused=false;const calls=[],sessions=new Map(),tasks=[];
  const cfg={poolIds:ids,taskTypes:['raider'],activateConcurrency:20,reserve:0,cleanupAttempts:3,
   onboardEnabled:true,onboardTeam:1,onboardNickname:'{rand}',battleFinish:{},
   refill:normalizeRefill({enabled:true,concurrency:2,completion:'task',maxMs:60000,onboardMs:30000,pollMs:5000,confirmMs:1000,retryStartup:0,...settings})};
@@ -92,5 +92,27 @@ await test('Nursery uses its own preset and task ID while the primary controls r
       assert.equal(h.tasks[0].status, 'stopped');
       assert.equal(h.fleet.refill.results[1].outcome, 'done');
     }
+  }
+});
+
+await test('refill run budget freezes at minute 24 and resumes at minute 30', async () => {
+  const {refillSummary} = await import('../extension/lib/fleet_refill.js');
+  for (const independent of [false, true]) {
+    const start = new Date(2026,10,11,21,23,40).getTime();
+    const h = harness({start,ids:[1],settings:{independent}});
+    Object.assign(h.fleet.cfg,{windowEnabled:true,windowMode:'only',windows:[{start:0,end:24},{start:30,end:54}]});
+    for(let n=0;n<8;n++) await h.advance();
+    const remaining = () => {
+      const row = refillSummary(h.fleet.refill).rows[0];
+      assert.equal(row.stage,'running');
+      return row.deadline - row.clockUpdatedAt;
+    };
+    await h.advance(12000);
+    const frozen = remaining();
+    assert.ok(frozen>0);
+    await h.advance(359000);
+    assert.equal(remaining(), frozen);
+    await h.advance(11000);
+    assert.equal(remaining(), frozen-10000);
   }
 });
