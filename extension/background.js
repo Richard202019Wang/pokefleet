@@ -638,7 +638,16 @@ const groups = new FleetGroups({
 const reservations=new Reservations({storage:chrome.storage.local,scheme:schemes.getScheme,
  validateConfig:cfg=>bindPresetConfig(cfg,presets,{onRepair:message=>log('warn',message)}),
  trainingBusy:()=>training.busy(),preemptTraining:name=>training.preempt(name),
- fleets:()=>groups.raw(),jobsBusy:async()=>{const jobs=await listJobs();const c=await inventoryCapture.captureStatus();return await daily.busy()||await trainerRename.busy()||await training.busy()||jobs.some(j=>['running','waiting','paused'].includes(j.state))||!!c.currentId||c.pending>0&&!c.paused;},
+ fleets:()=>groups.raw(),jobsBusy:async()=>{
+  if(await daily.busy())return '等待每日互动作业结束';
+  if(await trainerRename.busy())return '等待改名作业结束';
+  if(await training.busy())return '等待精灵培养结束';
+  const job=(await listJobs()).find(j=>['running','waiting','paused'].includes(j.state));
+  if(job)return '等待独立作业 '+job.id+' 结束（'+job.state+'）';
+  const c=await inventoryCapture.captureStatus();
+  if(c.currentId||c.pending>0&&!c.paused)return '等待仓库采集结束（'+(c.currentId?'当前 CID '+c.currentId+'，':'')+'排队 '+c.pending+'）';
+  return false;
+ },
  beforeStart:name=>relay.pause({reason:'预约「'+name+'」接管运行',preempt:true}),
  start:cfg=>groups.start('default',cfg),stop:async name=>{await relay.pause({reason:'被预约「'+name+'」抢断',preempt:true});for(const row of await groups.raw())if(row.fleet&&row.fleet.state!=='done'&&!(row.fleet.state==='stopped'&&row.fleet.teardownDone))await groups.instance(row.id).stopFleet({waitForCleanup:false,preemptName:name});},
  log,wake:async()=>{const alarm=await chrome.alarms.get(RESERVATION_ALARM);if(!alarm)await chrome.alarms.create(RESERVATION_ALARM,{delayInMinutes:0.1,periodInMinutes:0.1});}

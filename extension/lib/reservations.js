@@ -30,10 +30,10 @@ export class Reservations {
   if(s.paused||this.pauseRequested){queueState='paused';reason=s.pauseReason||'预约队列已暂停';}
   else {
    const active=s.items.find(r=>['running','launching','preempting'].includes(r.status));
-   if(active){queueState=active.status==='preempting'?'cleanup':'running';reason=active.status==='preempting'?'确认旧任务已全部收队后启动预约':'正在执行「'+active.name+'」';}
+   if(active){queueState=active.status==='preempting'?'cleanup':'running';reason=active.status==='preempting'?(active.message||'正在收队'):'正在执行「'+active.name+'」';}
    else if(s.items.some(r=>r.enabled&&r.status==='pending')){
     const due=s.items.some(r=>r.enabled&&r.status==='pending'&&(r.mode==='after'||r.at<=now));
-    if(due){const rows=await this.io.fleets();if(await this.io.jobsBusy()){queueState='waiting';reason='等待独立作业或仓库采集结束';}else if(rows.some(x=>!settled(x.fleet))){queueState=rows.some(x=>x.fleet?.state==='stopped'&&!settled(x.fleet))?'cleanup':'waiting';reason=queueState==='cleanup'?'等待当前任务收队确认':'等待全部工作组和共生页结束';}else{queueState='scheduled';reason='预约已就绪，即将由后台启动';}}
+    if(due){const rows=await this.io.fleets();const busy=await this.io.jobsBusy();if(s.items.some(r=>r.enabled&&r.status==='pending'&&r.preempt&&r.at<=now)&&rows.some(x=>!settled(x.fleet))){queueState='cleanup';reason='预约已到点，即将停止旧轮换补位并收队';}else if(busy){queueState='waiting';reason=typeof busy==='string'?busy:'等待独立作业或仓库采集结束';}else if(rows.some(x=>!settled(x.fleet))){queueState=rows.some(x=>x.fleet?.state==='stopped'&&!settled(x.fleet))?'cleanup':'waiting';reason=queueState==='cleanup'?'等待当前任务收队确认':'等待全部工作组和共生页结束';}else{queueState='scheduled';reason='预约已就绪，即将由后台启动';}}
     else {queueState='scheduled';reason='按预约时间自动执行';}
    }
   }
@@ -72,16 +72,16 @@ export class Reservations {
   if(!next&&!active)next=s.items.find(r=>r.enabled&&r.status==='pending'&&(r.mode==='after'||r.at<=now));
   if(!next){await this.write(s);return;}
   if(this.io.validateConfig){try{next.cfg=await this.io.validateConfig(next.cfg);}catch(e){this.finish(next,'failed','预约预检失败：'+e.message,now);await this.write(s);return;}}
-  if(next.preempt&&await this.io.trainingBusy?.()){try{await this.io.preemptTraining(next.name);next.message='正在停止培养并核对在途请求；待核对结果未解决前不会启动预约';}catch(e){next.message='培养交接待处理：'+e.message;}if(await this.io.trainingBusy()){await this.write(s);return;}}
-  const jobsBusy=await this.io.jobsBusy();if(jobsBusy){next.message='等待独立作业或仓库采集结束';await this.write(s);return;}
   if(running){
    if(!next.preempt){next.message='等待全部工作组及共生页面结束';await this.write(s);return;}
    if(next.status!=='preempting'){
-    next.status='preempting';next.cleanupAt=now;if(active&&active!==next)this.finish(active,'interrupted','被「'+next.name+'」抢断；未完成部分不自动补跑',now);await this.write(s);
+    next.status='preempting';next.message='预约已到点，正在停止旧轮换补位并收队';next.cleanupAt=now;if(active&&active!==next)this.finish(active,'interrupted','被「'+next.name+'」抢断；未完成部分不自动补跑',now);await this.write(s);
     try{await this.io.stop(next.name);}catch(e){next.message='收队未确认：'+e.message;await this.write(s);}return;
    }
    next.message='等待旧任务收队确认';await this.write(s);return;
   }
+  if(next.preempt&&await this.io.trainingBusy?.()){try{await this.io.preemptTraining(next.name);next.message='正在停止培养并核对在途请求；待核对结果未解决前不会启动预约';}catch(e){next.message='培养交接待处理：'+e.message;}if(await this.io.trainingBusy()){await this.write(s);return;}}
+  const jobsBusy=await this.io.jobsBusy();if(jobsBusy){next.message=typeof jobsBusy==='string'?jobsBusy:'等待独立作业或仓库采集结束';await this.write(s);return;}
   if(this.pauseRequested)return;next.runId=crypto.randomUUID();next.status='launching';next.startedAt=now;next.message='正在启动';await this.write(s);
   try{await this.io.beforeStart?.(next.name);if(this.pauseRequested)return;await this.io.start({...copy(next.cfg),_scheduleName:next.name,_reservationId:next.runId});next.status='running';next.message='已启动，等待全部任务页完成';await this.io.log?.('info','预约「'+next.name+'」已启动');}
   catch(e){const current=await this.io.fleets();if(current.some(x=>x.fleet?.reservationId===next.runId)){next.status='running';next.message='已核对启动记录';}else this.finish(next,'failed','启动失败：'+e.message,now);}
