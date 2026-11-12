@@ -38,6 +38,10 @@ import { parseBundleEntries } from '../lib/presets.js';
 import { CANDY_RULES, normalizeCandyConfig, validateCandyConfig } from '../lib/fleet_candy.js';
 
 const TASK_TYPES = TASK_TYPE_IDS.map((id) => [id, TASK_LABEL_MAP[id] ?? id]);
+for (const [type,label] of TASK_TYPES) {
+  if (['raider','max_battler','researcher','item_cleanup','box_cleanup','friend_manager','buddy_manager','adventure_effect','incubator','nursery','mega_rotator'].includes(type))
+    document.getElementById('fleet-refill-primary').add(new Option(label,type));
+}
 const TASK_LABELS = new Map(TASK_TYPES);
 
 /** 递归迁移旧方案/共生页/Bundle 中的 autoclaim_quests 键和值。 */
@@ -4698,7 +4702,7 @@ function renderCandyControls() {
 }
 
 function collectRefill() {
-  return {independent:new URL(location.href).searchParams.get('group')==='g_00000000000000000000000000000094',targetBattles:Number($('fleet-refill-target').value),startPoint:$('fleet-refill-start').value,pollMs:Number($('fleet-refill-poll').value)*1000,confirmMs:Number($('fleet-refill-confirm').value)*1000,enabled:new URL(location.href).searchParams.get('group')==='g_00000000000000000000000000000094'||$('fleet-refill-mode').value==='individual',concurrency:Number($(new URL(location.href).searchParams.get('group')==='g_00000000000000000000000000000094'?'fleet-refill-independent-slots':'fleet-refill-concurrency').value),
+  return {primaryType:$('fleet-refill-primary').value,independent:new URL(location.href).searchParams.get('group')==='g_00000000000000000000000000000094',targetBattles:Number($('fleet-refill-target').value),startPoint:$('fleet-refill-start').value,pollMs:Number($('fleet-refill-poll').value)*1000,confirmMs:Number($('fleet-refill-confirm').value)*1000,enabled:new URL(location.href).searchParams.get('group')==='g_00000000000000000000000000000094'||$('fleet-refill-mode').value==='individual',concurrency:Number($(new URL(location.href).searchParams.get('group')==='g_00000000000000000000000000000094'?'fleet-refill-independent-slots':'fleet-refill-concurrency').value),
     onboardMs:Number($('fleet-refill-onboard').value)*60000,maxMs:Number($('fleet-refill-max').value)*60000,idleMs:Number($('fleet-refill-idle').value)*60000,
     protectMs:Number($('fleet-refill-protect').value)*60000,protectAction:$('fleet-refill-action').value,
     retryStartup:Number($('fleet-refill-retry-startup').value),retryTimeout:Number($('fleet-refill-retry-timeout').value),retryIdle:Number($('fleet-refill-retry-idle').value),
@@ -4714,6 +4718,7 @@ function renderRefillControls() {
   $('fleet-independent-settings').hidden=!independent;
   $('fleet-refill-options').hidden=independent;
   $('fleet-refill-mode').querySelector('[value=independent]').disabled=!available;
+  $('refill-primary-label').hidden=!enabled;
   $('fleet-refill-settings').hidden=!enabled||independent;
   $('fleet-refill-onboard').closest('label').hidden=!$('fleet-onboard').checked;
   $('fleet-refill-onboard').disabled=!$('fleet-onboard').checked;

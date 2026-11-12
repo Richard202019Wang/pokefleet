@@ -584,7 +584,7 @@
         </section>
         <section id="fleet-independent-settings" class="window-box" hidden style="border:1px solid #6694d5;padding:20px;border-radius:14px">
           <h3>独立小号轮换</h3>
-          <p class="muted">每个位置按主任务换号。想同时孵化，在「任务与预设」勾选 Nursery 并选择它的预设，收队时一起停止。</p>
+          <p class="muted">每个位置按主任务换号。可同时勾选多个任务并分别选择预设，收队时一起停止。</p>
           
           <div class="dp-row">
             <label>同时运行位置数<input id="fleet-refill-independent-slots" type="number" min="1" value="1"></label>
@@ -667,6 +667,7 @@
         </div>
 
         <div class="section-head fleet-sub">任务（可多选；用 ↑↓ 调整实际启动顺序；任务间隔用于观察验证）</div>
+        <label id="refill-primary-label" hidden>单号换号依据 <select id="fleet-refill-primary"><option value="">自动（优先战斗任务）</option></select></label>
         <div id="fleet-tasks" class="fleet-tasks"></div>
 
         <div class="dp-row dp-src">

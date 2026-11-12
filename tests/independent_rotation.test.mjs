@@ -71,7 +71,8 @@ await test('Nursery uses its own preset and task ID while the primary controls r
 
   for (const primary of ['raider', 'max_battler', 'researcher']) {
     const h = harness({ids:[1], settings:{independent:true}});
-    Object.assign(h.fleet.cfg, {taskTypes:['nursery', primary], configSource:'preset', onboardEnabled:false});
+    Object.assign(h.fleet.cfg, {taskTypes:['nursery', 'item_cleanup', 'buddy_manager', primary], configSource:'preset', onboardEnabled:false});
+    h.fleet.cfg.refill.primaryType = primary;
     validateRefill(h.fleet.cfg);
     h.io.config = async (_, type) => type === 'nursery' ? preset.config : {max_raids:2};
     h.io.create = async (cid, type, config) => {
@@ -81,12 +82,12 @@ await test('Nursery uses its own preset and task ID while the primary controls r
       return task;
     };
     for (let i=0; i<12; i++) await h.advance();
-    assert.deepEqual(h.tasks.map(t => t.type), ['nursery', primary]);
-    assert.deepEqual(h.tasks.map(t => t.config), [preset.config, {max_raids:2}]);
+    assert.deepEqual(h.tasks.map(t => t.type), ['nursery', 'item_cleanup', 'buddy_manager', primary]);
+    assert.deepEqual(h.tasks.map(t => t.config), [preset.config, {max_raids:2}, {max_raids:2}, {max_raids:2}]);
     assert.equal(h.fleet.refill.active[1].taskId, primary);
-    assert.deepEqual(h.fleet.batch.taskOwners, {nursery:1, [primary]:1});
+    assert.deepEqual(h.fleet.batch.taskOwners, {nursery:1,item_cleanup:1,buddy_manager:1,[primary]:1});
     if (primary === 'researcher') {
-      h.tasks[1].status = 'completed';
+      h.tasks.at(-1).status = 'completed';
       for (let i=0; i<5; i++) await h.advance();
       assert.equal(h.tasks[0].status, 'stopped');
       assert.equal(h.fleet.refill.results[1].outcome, 'done');

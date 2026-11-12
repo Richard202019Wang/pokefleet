@@ -4,7 +4,7 @@ import { initializeRefillAccount } from './fleet_onboard.js';
 const number = (v,lo,hi,fallback) => Number.isFinite(Number(v)) ? Math.max(lo,Math.min(hi,Number(v))) : fallback;
 export function normalizeRefill(raw={}) {
   raw=raw??{};
-  return {independent:raw.independent===true, targetBattles:Number(raw.targetBattles)||0, startPoint:String(raw.startPoint??'').trim(), pollMs:number(raw.pollMs,100,300000,15000),confirmMs:number(raw.confirmMs,100,60000,3000),enabled:raw.enabled===true, concurrency:Math.floor(number(raw.concurrency,1,Number.MAX_SAFE_INTEGER,20)),
+  return {primaryType:String(raw.primaryType ?? ''), independent:raw.independent===true, targetBattles:Number(raw.targetBattles)||0, startPoint:String(raw.startPoint??'').trim(), pollMs:number(raw.pollMs,100,300000,15000),confirmMs:number(raw.confirmMs,100,60000,3000),enabled:raw.enabled===true, concurrency:Math.floor(number(raw.concurrency,1,Number.MAX_SAFE_INTEGER,20)),
     maxMs:number(raw.maxMs,6000,86400000,900000), idleMs:number(raw.idleMs,6000,86400000,300000),
     onboardMs:number(raw.onboardMs,6000,600000,180000),
     protectMs:number(raw.protectMs,0,3600000,300000), protectAction:raw.protectAction==='pause'?'pause':'force',
@@ -16,7 +16,7 @@ export function normalizeRefill(raw={}) {
 }
 const serviceTasks = new Set(['researcher','item_cleanup','box_cleanup','friend_manager','buddy_manager','adventure_effect','incubator','nursery','mega_rotator']);
 export function refillPrimaryType(cfg) {
-  return cfg.taskTypes?.find(type => type !== 'nursery') ?? cfg.taskTypes?.[0];
+  return cfg.refill?.primaryType || cfg.taskTypes?.find(type => BATTLE_TYPES.has(type)) || cfg.taskTypes?.find(type => type !== 'nursery') || cfg.taskTypes?.[0];
 }
 export function validateRefill(cfg) {
   if(!cfg.refill?.enabled)return;
@@ -28,9 +28,8 @@ export function validateRefill(cfg) {
   if(cfg.tether||cfg.anchorIds?.length||cfg.anchorPlans?.length||cfg.soloEnabled||cfg.leaderPlanEnabled)
     throw Error('单号补位只用于独立账号，请关闭车头、主副大号互动及独立小号角色配置');
   const primary = refillPrimaryType(cfg);
-  const companion = primary !== 'nursery' && cfg.taskTypes?.includes('nursery');
-  if (cfg.taskTypes?.length !== (companion ? 2 : 1) || !(BATTLE_TYPES.has(primary) || serviceTasks.has(primary)))
-    throw Error('每页请选择一种支持独立补位的主任务，可同时勾选 Nursery');
+  if (!cfg.taskTypes?.includes(primary) || !(BATTLE_TYPES.has(primary) || serviceTasks.has(primary)))
+    throw Error('请勾选用于换号的主任务，或更换主任务；可同时勾选多个附加任务');
   if(!serviceTasks.has(primary)&&primary!=='raider'&&cfg.refill.completion!=='task')throw Error('Max 补位使用任务完成状态，不使用 Raid 胜负场次');
   if(cfg.candy?.enabled||cfg.coordEnabled||cfg.specialResearchEnabled||cfg.inventoryOnly||cfg.capacityCandy||cfg.capacityCleanup)
     throw Error('单号补位支持新号初始化后独立战斗；坐标、研究、糖果或仓库整理请放到其他共生页');
@@ -165,7 +164,7 @@ export async function tickRefill(fleet,io) {
   const isPaused=()=>io.admissionsPaused?.()??fleet.admissionsPaused;
   const save=async()=>{fleet.batch.ids=Object.values(r.active).map(j=>j.cid);fleet.batch.activated=Object.values(r.active).filter(j=>j.online).map(j=>j.cid);
     fleet.batch.taskOwners = Object.fromEntries(Object.values(r.active).flatMap(job =>
-      [job.taskId, job.nursery?.id].filter(id => id != null).map(id => [String(id), job.cid])));
+      [job.taskId, job.nursery?.id, ...Object.values(job.companions ?? {}).map(t => t.id)].filter(id => id != null).map(id => [String(id), job.cid])));
     fleet.batch.taskIds = Object.keys(fleet.batch.taskOwners);
     fleet.cursor=cfg.poolIds.length-r.pending.length;await io.save(fleet);};
   let sessions,tasks,readError='';
@@ -264,23 +263,25 @@ export async function tickRefill(fleet,io) {
           const [lat,lon]=cfg.refill.startPoint.split(/[,，]/).map(Number);
           await io.teleport(job.cid,lat,lon);job.positioned=true;await save();
         }
-        if (type !== 'nursery' && cfg.taskTypes.includes('nursery') && job.nursery?.id == null) {
+        job.companions ??= job.nursery ? {nursery: job.nursery} : {};
+        for (const extra of cfg.taskTypes) {
+          if (extra === type || job.companions[extra]?.id != null) continue;
           if (relayClosed(fleet, io.now())) return;
-          if (!job.nursery) {
-            const config = await io.config(job.cid, 'nursery');
-            job.nursery = { baseline: tasks.filter(t => Number(t.credential_id) === job.cid
-              && (t.type ?? t.task_type) === 'nursery').map(t => String(t.id)) };
+          if (!job.companions[extra]) {
+            const config = await io.config(job.cid, extra);
+            job.companions[extra] = { baseline: tasks.filter(t => Number(t.credential_id) === job.cid
+              && (t.type ?? t.task_type) === extra).map(t => String(t.id)) };
             await save();
-            const created = await io.create(job.cid, 'nursery', config);
-            if (created?.id != null) job.nursery.id = String(created.id);
+            const created = await io.create(job.cid, extra, config);
+            if (created?.id != null) job.companions[extra].id = String(created.id);
           } else {
             const matches = tasks.filter(t => Number(t.credential_id) === job.cid
-              && (t.type ?? t.task_type) === 'nursery' && !job.nursery.baseline.includes(String(t.id)));
-            if (matches.length === 1) job.nursery.id = String(matches[0].id);
+              && (t.type ?? t.task_type) === extra && !job.companions[extra].baseline.includes(String(t.id)));
+            if (matches.length === 1) job.companions[extra].id = String(matches[0].id);
           }
           await save();
-          if (job.nursery.id == null) {
-            job.reason = '已提交 Nursery，等待读回任务编号';
+          if (job.companions[extra].id == null) {
+            job.reason = '已提交 '+extra+'，等待读回任务编号';
             job.nextAt = now + 1000;
             return;
           }
@@ -308,8 +309,9 @@ export async function tickRefill(fleet,io) {
         const attempt=async(label,fn)=>{try{await io.assertActive();await fn();}catch(error){io.auth(error);cleanupErrors.push(label+'：'+(error.message||String(error)));}};
         const snapshot=tasks??[],owned=snapshot.find(t=>String(t.id)===String(job.taskId));
         const stopIds=new Set([...liveFor(snapshot,job.cid).map(t=>String(t.id)),...(job.taskId&&(!owned||!terminal(owned))?[String(job.taskId)]:[])]);
-        const nurseryId = job.nursery?.id;
-        if (nurseryId != null && !snapshot.some(t => String(t.id) === nurseryId && terminal(t))) stopIds.add(nurseryId);
+        for (const task of Object.values(job.companions ?? (job.nursery ? {nursery:job.nursery} : {}))) {
+          if (task.id != null && !snapshot.some(t => String(t.id) === task.id && terminal(t))) stopIds.add(task.id);
+        }
         for(const tid of stopIds)await attempt('停任务',async()=>{try{await io.stopTask(tid);}catch(error){if(!alreadyStopped(error))throw error;}});
         const session=sessions?.sessions?.find(s=>Number(s.credential_id)===job.cid);
         if(session?.tethered_to!=null)await attempt('解编队',()=>io.untether(job.cid));
