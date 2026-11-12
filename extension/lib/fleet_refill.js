@@ -120,6 +120,13 @@ export function observeRefillJob(job,tasks,cfg,now,readError='') {
   if(!readError&&row.state!=='unknown'&&((['battle','catching'].includes(activity)&&activity!==job.activity)||increased))job.progressAt=now;
   if(!readError){job.activity=activity;job.counters=counters;}
   if(cfg.refill.independent){
+    if (now >= job.deadline) {
+      if (!readError && task && (activity === 'catching' || explicitCatch)) {
+        job.reason = '运行上限已到，等待本场捕捉结束后收队';
+        return;
+      }
+      return outcome(job, 'timeout', '已到单号运行上限，开始收队', now);
+    }
     if(readError||!task){job.independentClear=null;return;}
     const d=task.progress?.details??{};
     const count=Number.isSafeInteger(d.battles_won)&&Number.isSafeInteger(d.battles_lost)?d.battles_won+d.battles_lost:null;
@@ -129,7 +136,6 @@ export function observeRefillJob(job,tasks,cfg,now,readError='') {
     job.independentClear=done&&safe?(job.independentClear??now):null;
     if(job.independentClear!=null&&now-job.independentClear>=cfg.refill.confirmMs)return outcome(job,'done',job.targetReached?'达到场次，已结束战斗与捕捉':row.reason,now);
     if(job.targetReached)job.reason='已达到场次，等待本场捕捉结束';
-    // No timer or idle deadline may interrupt a battle/catch in this mode.
     if(row.state==='error'){job.stage='paused';job.pauseKind='task';job.reason='任务异常，保留此位置等待处理：'+row.reason;}
     return;
   }
