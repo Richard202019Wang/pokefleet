@@ -1,3 +1,4 @@
+import {allowedElapsed} from './windows.js';
 import {relayClosed,relayNoAdmission} from './relay_runtime.js';
 import { evaluateBattleBatch, BATTLE_TYPES } from './battle_finish.js';
 import { initializeRefillAccount } from './fleet_onboard.js';
@@ -68,7 +69,7 @@ export function refillSummary(r) {
     queue:[...r.pending.map(cid=>({cid,kind:'pending',attempt:(r.attempts[cid]??0)+1})),...r.retry.map(cid=>({cid,kind:'retry',attempt:(r.attempts[cid]??0)+1,reason:r.results[cid]?.reason??''}))],
     recent:results.sort((a,b)=>(b.at??0)-(a.at??0)||b.cid-a.cid).slice(0,20),checkedAt:r.polledAt,rows:jobs.map(j=>({cid:j.cid,stage:j.stage,reason:j.reason||'',
       state:j.stage==='paused'?'error':j.stage==='stopping'?'stopping':j.stage==='running'||j.stage==='protect'?(['battle','catching'].includes(j.row?.activity)?j.row.activity:j.row?.state||'unknown'):j.stage==='initializing'?'initializing':j.stage==='connecting'?'connecting':'dispatching',
-      online:!!j.online,startedAt:j.startedAt??null,lastProgressAt:j.progressAt??null,deadline:j.stage==='initializing'?j.onboardDeadline:j.protectUntil??j.deadline??null,
+      timerWindow:j.stage==='running'?r.timerWindow:null,clockUpdatedAt:j.clockUpdatedAt??j.startedAt,online:!!j.online,startedAt:j.startedAt??null,lastProgressAt:j.progressAt??null,deadline:j.stage==='initializing'?j.onboardDeadline:j.protectUntil??j.deadline??null,
       checkedAt:j.checkedAt??null,countProgress:j.row?.countProgress??j.displayCounts??null,attempt:j.attempt,activity:j.row?.activity,protectUntil:j.protectUntil??null,runDeadline:j.deadline??null,retryKind:j.retryKind,cleanupTries:j.cleanupTries??0}))};
 }
 const terminal = task=>['completed','complete','done','finished','success','succeeded','failed','error','stopped','cancelled','canceled','aborted','expired'].includes(String(task.status).toLowerCase());
@@ -179,6 +180,7 @@ export async function tickRefill(fleet,io) {
   const protectedIds=await io.protectedIds();
   const now=io.now();
   r.polledAt=now;
+  r.timerWindow = cfg.windowEnabled ? {windowEnabled:true, windows:cfg.windows, windowMode:cfg.windowMode} : null;
   if(!readError){
     const maximum=Number(sessions.max_sessions);
     if(!Number.isInteger(maximum)||maximum<1)throw Error('无法确认实时 Apex 名额');
@@ -188,6 +190,15 @@ export async function tickRefill(fleet,io) {
     r.limit=Math.max(0,Math.min(cfg.refill.concurrency,maximum-others-offlineKeep-cfg.reserve,fleet.group?fleet.group.slots-cfg.reserve:Infinity));
   }
   for(const job of Object.values(r.active)){
+    if (job.stage === 'running' && r.timerWindow && Number.isFinite(job.startedAt)) {
+      const from = job.clockUpdatedAt ?? job.startedAt;
+      if (now > from) {
+        const rest = now - from - allowedElapsed(cfg, from, now);
+        job.deadline += rest;
+        job.progressAt = Math.min(now, (job.progressAt ?? job.startedAt) + rest);
+        job.clockUpdatedAt = now;
+      }
+    }
     if(relayClosed(fleet,now)){
       if(['running','protect'].includes(job.stage))job.deadline=Math.min(job.deadline,fleet.relay.endAt);
       if(['connecting','initializing','dispatch'].includes(job.stage)&&!job.intent){r.relayPending=[...new Set([...(r.relayPending??[]),job.cid])];outcome(job,'skipped','地区时段结束，未派任务，留到下一地区',now);}

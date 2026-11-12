@@ -1,3 +1,4 @@
+import {allowedElapsed,inAnyWindow} from '/core/lib/windows.js';
 import {installRunTools,queueView,rememberQueueState,diagnosticButton,exportAccountDiagnostic,command} from './run-tools.js';
 import { avatar } from './pokemon-identity.js';
 const $=id=>document.getElementById(id);
@@ -41,7 +42,10 @@ export function createLiveBoard(host,{compact=false}={}){
     countdown.textContent=until?`${tail?'收尾上限':'剩余时间'} ${Math.max(0,Math.ceil((until-Date.now())/1000))} 秒`:'';
     if(terminal.has(current.state)||current.phase!=='soak')countdown.textContent='';
     for(const row of current.accountProgress?.rows??[]){const tile=tileMap.get(String(row.cid)),clock=tile?.querySelector('.account-clock');if(!clock)continue;
-      const active=!terminal.has(current.state)&&['initializing','running','protect'].includes(row.stage);clock.textContent=active&&row.deadline?`${row.stage==='initializing'?'初始化剩余':row.protectUntil?'保护剩余':'运行剩余'} ${Math.max(0,Math.ceil((row.deadline-Date.now())/1000))} 秒`:row.stage==='stopping'&&!current.stopCleanup?.done?'收队中，等待确认下线':'';
+      const window = row.timerWindow, at = Date.now(), from = row.clockUpdatedAt;
+      const remaining = window && Number.isFinite(from) ? row.deadline - from - allowedElapsed(window,from,at) : row.deadline - at;
+      const resting = window && (window.windowMode === 'skip' ? !!inAnyWindow(window.windows,at) : !inAnyWindow(window.windows,at));
+      const active=!terminal.has(current.state)&&['initializing','running','protect'].includes(row.stage);clock.textContent=active&&row.deadline?`${row.stage==='initializing'?'初始化剩余':row.protectUntil?'保护剩余':resting?'休息中 · 剩余':'运行剩余'} ${Math.max(0,Math.ceil(remaining/1000))} 秒`:row.stage==='stopping'&&!current.stopCleanup?.done?'收队中，等待确认下线':'';
     }
   };setInterval(()=>{if(!document.hidden)timer();},1000);
   return f=>{
