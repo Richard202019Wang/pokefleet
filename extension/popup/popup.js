@@ -4129,17 +4129,33 @@ function bindV13() {
 
 /* ---------------- 保留账号面板 ---------------- */
 
+function renderKeepMembers() {
+  const current = $('keep-current');
+  current.replaceChildren();
+  current.textContent = S.keepProtected.size ? '当前保留 '+S.keepProtected.size+' 个' : '当前没有任何保留账号。';
+  for (const id of S.keepProtected) {
+    const c = S.credById.get(id);
+    const row = document.createElement('div');
+    row.textContent = (c?.label || c?.auth_username || '#'+id)+'（'+(isKeptByNameOnly(id)?'按名字':'钉选')+'） ';
+    if (S.keepIds.has(id)) {
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.textContent = '取消钉选';
+      remove.onclick = async () => {
+        remove.disabled = true;
+        if (S.keepIds.has(id)) await toggleKeep(id);
+        renderKeepMembers();
+      };
+      row.append(remove);
+    }
+    current.append(row);
+  }
+}
+
 function openKeepPanel() {
   $('notify-panel').hidden = true;
   const el = $('keep-panel');
-  const names = [...S.keepProtected].map((id) => {
-    const c = S.credById.get(id);
-    const tag = isKeptByNameOnly(id) ? '按名字' : '钉选';
-    return `${c?.label ?? '#' + id}（${tag}）`;
-  });
-  $('keep-current').innerHTML = names.length
-    ? `当前保留 <b>${names.length}</b> 个：${names.join('、')}`
-    : '当前没有任何保留账号。';
+  renderKeepMembers();
   $('keep-names').value = S.keepNames.join('\n');
   $('keep-auto-online').checked = S.keepAutoOnline;
   $('keep-status').textContent = '';

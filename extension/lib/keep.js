@@ -165,6 +165,12 @@ export async function refreshFromCredentials(credentials) {
   const k = await load();
   if (!Array.isArray(credentials)) return resolvedIds;
 
+  // All callers supply the full credential roster. A deleted CID cannot
+  // reserve a session. Keep name rules so a recreated account still matches.
+  if (credentials.length && credentials.every(c => c?.id != null && Number.isFinite(Number(c.id)))) {
+    const present = new Set(credentials.map(c => Number(c.id)));
+    k.ids = k.ids.map(Number).filter(id => present.has(id));
+  }
   lastCredentials = credentials;
   rebuild(k);
   resolvedLoaded = true;

@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import * as keep from '../extension/lib/keep.js';
+const data={pokefleet_keep:{ids:[1,2,3,4800,5],names:[]}};
+globalThis.chrome={storage:{local:{get:async()=>structuredClone(data),set:async patch=>Object.assign(data,structuredClone(patch))}}};
+await keep.refreshFromCredentials([]);
+assert.equal(await keep.reservedSlots(),5);
+await keep.refreshFromCredentials([1,2,3,5].map(id=>({id})));
+keep.resetKeepCacheForTests();
+assert.deepEqual(await keep.listKeepIds(),[1,2,3,5]);
+assert.equal(54-await keep.reservedSlots(),50);
