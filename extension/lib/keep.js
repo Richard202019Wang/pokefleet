@@ -40,6 +40,9 @@ let loadPromise = null;
 /** 解析出的受保护 id 集合。credentials 每次刷新时重算。 */
 let resolvedIds = new Set();
 let resolvedLoaded = false;
+let matchesByName = {};
+let legacyNameIds = [];
+let lastCredentials = null;
 
 /** 离线测试隔离：正式运行不会调用。 */
 export function resetKeepCacheForTests() {
@@ -47,6 +50,9 @@ export function resetKeepCacheForTests() {
   loadPromise = null;
   resolvedIds = new Set();
   resolvedLoaded = false;
+  matchesByName = {};
+  legacyNameIds = [];
+  lastCredentials = null;
 }
 
 async function load() {
@@ -66,8 +72,12 @@ async function load() {
       }
 
       // 守卫的兜底集合：显式 ids 永远算数，落盘的解析结果补上按名字命中的那些。
-      const persisted = Array.isArray(got[RESOLVED_KEY]) ? got[RESOLVED_KEY] : [];
-      resolvedIds = new Set([...cache.ids, ...persisted.map(Number).filter(Number.isFinite)]);
+      const snapshot = got[RESOLVED_KEY];
+      matchesByName = snapshot?.byName ?? {};
+      legacyNameIds = Array.isArray(snapshot)
+        ? snapshot.map(Number).filter(id => !cache.ids.includes(id))
+        : snapshot?.legacyNameIds ?? [];
+      rebuild(cache);
       resolvedLoaded = true;
 
       loadPromise = null;
@@ -77,8 +87,34 @@ async function load() {
   return loadPromise;
 }
 
-async function persist() {
-  await chrome.storage.local.set({ [KEEP_KEY]: cache });
+function rebuild(k) {
+  if (!k.names.length) legacyNameIds = [];
+  if (lastCredentials) {
+    const wanted = new Set(k.names);
+    const matches = new Map();
+    for (const c of lastCredentials) {
+      for (const name of new Set([norm(c.auth_username), norm(c.label)])) {
+        if (!wanted.has(name)) continue;
+        if (!matches.has(name)) matches.set(name, []);
+        matches.get(name).push(Number(c.id));
+      }
+    }
+    matchesByName = Object.fromEntries(matches);
+    legacyNameIds = [];
+  }
+  resolvedIds = new Set([...k.ids.map(Number), ...legacyNameIds]);
+  for (const name of k.names) {
+    if (Object.hasOwn(matchesByName, name)) {
+      for (const id of matchesByName[name]) resolvedIds.add(Number(id));
+    }
+  }
+}
+
+function persist() {
+  return chrome.storage.local.set({
+    [KEEP_KEY]: structuredClone(cache),
+    [RESOLVED_KEY]: {byName: matchesByName, legacyNameIds},
+  });
 }
 
 // ——— 读写 ———
@@ -105,10 +141,8 @@ export async function setKeep({ ids, names, autoOnline } = {}) {
     k.names = [...new Set(names.map(norm).filter(Boolean))];
   }
   if (typeof autoOnline === 'boolean') k.autoOnline = autoOnline;
+  rebuild(k);
   await persist();
-  // ids 变了要立刻反映到守卫集合，别等下一次 credentials 刷新
-  for (const id of k.ids) resolvedIds.add(id);
-  await syncResolved();
   return getKeep();
 }
 
@@ -131,21 +165,11 @@ export async function refreshFromCredentials(credentials) {
   const k = await load();
   if (!Array.isArray(credentials)) return resolvedIds;
 
-  const wanted = new Set(k.names);
-  const next = new Set(k.ids);
-  if (wanted.size) {
-    for (const c of credentials) {
-      if (wanted.has(norm(c.auth_username)) || wanted.has(norm(c.label))) next.add(c.id);
-    }
-  }
-  resolvedIds = next;
+  lastCredentials = credentials;
+  rebuild(k);
   resolvedLoaded = true;
-  await syncResolved();
+  await persist();
   return resolvedIds;
-}
-
-async function syncResolved() {
-  await chrome.storage.local.set({ [RESOLVED_KEY]: [...resolvedIds] });
 }
 
 /**
