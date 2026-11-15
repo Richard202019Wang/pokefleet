@@ -1,0 +1,7 @@
+#vf-controls{border:0;padding:0;margin:0;min-width:0}
+.vf-bar,.vf-card{display:flex;align-items:center;gap:.65rem;flex-wrap:wrap}
+.vf-bar{margin:.9rem 0}.vf-bar span,#vf-status,#vf-groups>small{color:var(--muted,#62748a)}
+.vf-card{margin:.35rem 0 .55rem;padding:.75rem 1rem;border:1px solid var(--line,#cdd9e5);border-radius:12px;min-width:0}
+.vf-card legend{font-weight:650;padding:0 .35rem}.vf-card label,.vf-bar label{display:inline-flex;align-items:center;gap:.35rem}
+.vf-card input[type=number]{width:4rem}.vf-card input:not([type]){width:10rem}.vf-panel input,.vf-panel select{max-width:100%}
+#vf-list summary{cursor:pointer;display:flex;gap:.65rem;align-items:center;flex-wrap:wrap}#vf-list summary small{margin-left:auto}

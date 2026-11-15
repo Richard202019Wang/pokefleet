@@ -2,6 +2,8 @@ import {getAccounts,getAccountSnapshot,getMeta,setMeta} from '../lib/inventory_d
 import {createPagination} from '../ui/pagination.js';
 import {defaults,evaluate,forms,hasCard,shape} from './account-score.js';
 
+import {readDirectory} from './value-groups.js';
+let eligible = new Set();
 const $=id=>document.getElementById(id);
 const make=(tag,text)=>{const node=document.createElement(tag); if(text!=null) node.textContent=text; return node;};
 const pageSize=20, settingsKey='account-score-v1';
@@ -74,7 +76,7 @@ function render(){
 const resultKey='account-score-result-v1';
 let report=null;
 function showReport(){
-  rows=report?.rows??[];page=1;render();
+  rows=(report?.rows??[]).filter(row=>eligible.has(row.cid??row.label.match(/CID (\d+)$/)?.[1]));page=1;render();
   $('score-status').textContent=report
     ? '上次评估 '+new Date(report.at).toLocaleString()+' · '+rows.length+' 个账号 · 跳过异常快照 '+report.excluded+' 个 · 已移出账号 '+report.missing+' 个'+
       (JSON.stringify(report.config)!==JSON.stringify(settings)?' · 规则已更改，点「重新评估」应用':'')
@@ -87,6 +89,7 @@ async function scan(){
     const reply=await new Promise(resolve=>chrome.runtime.sendMessage({cmd:'getState'},r=>resolve(chrome.runtime.lastError?null:r)));
     if(!reply?.ok||!reply.data?.loggedIn||!Array.isArray(reply.data.credentials))throw Error('无法核对当前账号状态，请登录 LPM 后重试');
     const directory=new Map(reply.data.credentials.map(c=>[String(c.id),c]));
+    eligible = new Set([...directory].filter(([,c])=>!c.account_status||/^(active|ok|normal|good)$/i.test(c.account_status)).map(([id])=>id));
     let excluded=0,missing=0;
     const accounts=(await getAccounts()).filter(a=>{
       const credential=directory.get(String(a.credentialId));
@@ -105,9 +108,9 @@ async function scan(){
         const details=s.hits.map(h=>detailName(h)+' ｜ '+(h.group==='battle'?'战力':'收藏')+' +'+h.score+' ｜ '+h.applied.map(r=>describe(r)+' +'+r.points).join('，'));
         const featured=[...s.hits].sort((a,b)=>b.score-a.score);
         const highlight=featured.length ? detailName(featured[0]) : '';
-        result.push({label,highlight,collection:s.collection,battle:s.battle,total:Number((config.cw*s.collection+config.bw*s.battle).toFixed(2)),
+        result.push({cid:String(a.credentialId),label,highlight,collection:s.collection,battle:s.battle,total:Number((config.cw*s.collection+config.bw*s.battle).toFixed(2)),
           at:snap.capturedAt,details,unknown:snap.pokemon.filter(p=>shape(p)==='unknown').length});
-      }catch(error){result.push({label,error:'读取失败：'+error.message});}
+      }catch(error){result.push({cid:String(a.credentialId),label,error:'读取失败：'+error.message});}
     }
     if(token!==revision)return;
     const next={rows:result,excluded,missing,config,at:Date.now()};
@@ -130,7 +133,8 @@ $('score-form').onsubmit=async event=>{
 $('score-refresh').onclick=()=>{if(settings)void scan();};
 for(const id of ['score-search','score-order'])$(id).oninput=()=>{page=1;render();};
 document.querySelector('[data-view="scores"]').addEventListener('click',async()=>{
-  if(initialized)return;initialized=true;
+  try {eligible=await readDirectory();}catch(error){eligible=new Set();showReport();$('score-status').textContent=error.message;return;}
+  if(initialized){showReport();return;}initialized=true;
   try{
     settings=await getMeta(settingsKey)??defaults;
     const catalog=await fetch('catalogs/collection.json').then(r=>r.json()).catch(()=>({}));

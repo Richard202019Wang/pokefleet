@@ -11,6 +11,7 @@
 
 
 <link rel="stylesheet" href="../ui/roster_center.css">
+<link rel="stylesheet" href="value-finder.css">
 </head>
 <body>
   <header class="topbar">
@@ -36,7 +37,7 @@
     <button id="capacity-warning" class="capacity-warning" hidden><span id="capacity-warning-text"></span></button>
     <nav>
       <button class="nav active" data-view="accounts">Account Health</button>
-      <button class="nav" data-view="scores">账号评估</button>
+      <button class="nav" data-view="scores">找有价值的号</button>
       <button class="nav" data-view="rosters">属性战力缺口</button>
       <button class="nav" data-view="training">批量精灵培养</button>
       <button class="nav" data-view="finder">Smart Finder</button>
@@ -46,7 +47,14 @@
     </nav>
 
     <section id="view-scores" class="view" hidden>
-      <div class="panel"><h2>账号评估</h2>
+      <div class="panel vf-panel"><h2>按条件找号</h2>
+      <fieldset id="vf-controls" disabled>
+        <div class="vf-bar"><label>账号命中 <select id="vf-mode"><option value="any">任意一组</option><option value="all">全部组</option></select></label><span>同组条件由同一只精灵满足 · 排除异常和封禁号</span></div>
+        <div id="vf-groups"></div><button type="button" id="vf-add">＋ 添加条件组</button>
+        <div class="vf-bar"><label>常用筛选 <select id="vf-presets"></select></label><input id="vf-name" placeholder="筛选名称" aria-label="筛选名称"><button id="vf-save">保存筛选</button></div>
+        <div class="vf-bar"><input id="vf-query" placeholder="搜索账号名或 CID" aria-label="匹配账号名称"><label>排序 <select id="vf-sort"><option value="groups">命中组数最多</option></select></label><button class="primary" id="vf-run">更新结果</button></div>
+      </fieldset><p id="vf-status" role="status"></p><div id="vf-list"></div><div id="vf-pages"></div>
+      </div><details class="panel"><summary>高级评分 · 收藏与战力</summary><div>
       <p>按当前仓库快照计算。收藏与极巨战力独立计分。展开账号可查看具体精灵和每条加分。</p>
       <details id="score-editor"><summary>评分规则与权重</summary>
         <p>每只精灵的基础分取最具体的匹配规则，同等具体时取高分。标为加分的规则可叠加。</p>
@@ -60,7 +68,7 @@
       <div class="collection-toolbar"><input id="score-search" placeholder="搜索账号名或 CID">
       <select id="score-order"><option value="collection">按收藏分</option><option value="battle">按战力分</option><option value="total">按加权总分</option></select>
       <button id="score-refresh">重新评估</button></div><p id="score-status" role="status"></p>
-      <div id="score-list"></div><div id="score-pages"></div></div>
+      <div id="score-list"></div><div id="score-pages"></div></div></details>
     </section>
     <section id="view-rosters" class="view" hidden></section>
     <section id="view-training" class="view" hidden></section>
@@ -252,6 +260,7 @@
   </dialog>
   <div id="toast" role="status"></div>
   <script type="module" src="scoreboard.js"></script>
+  <script type="module" src="value-finder.js"></script>
   <script type="module" src="dashboard.js"></script>
 </body>
 </html>

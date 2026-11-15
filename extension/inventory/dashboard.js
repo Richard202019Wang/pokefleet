@@ -1,3 +1,4 @@
+import {readDirectory} from './value-groups.js';
 import {installInventoryViewState} from './view-state.js';
 import {createRosterCenter} from '../ui/roster_center.js';
 import {createTrainingUI} from './training.js';
@@ -546,7 +547,10 @@ async function runFinder(page = 1, { scroll = true, filters = null } = {}) {
   $('finder-run').disabled = true;
   try {
     await finderScopeReady;
-    const result = await searchPokemonPage(searchFilters, finderPage, PAGE_SIZE);
+    const allowed = await readDirectory();
+    const liveFilters = {...searchFilters, includedCredentialIds: searchFilters.includedCredentialIds == null
+      ? [...allowed] : searchFilters.includedCredentialIds.filter(id => allowed.has(String(id)))};
+    const result = await searchPokemonPage(liveFilters, finderPage, PAGE_SIZE);
     if (sequence !== finderSearchSequence) return;
     if (result.total && result.page > result.pages) return runFinder(result.pages,{scroll,filters:searchFilters});
     $('finder-snapshot-times').textContent=snapshotText(result);
@@ -564,7 +568,8 @@ async function runFinder(page = 1, { scroll = true, filters = null } = {}) {
     if (scroll) window.scrollTo({ top: document.querySelector('#view-finder').offsetTop - 70, behavior: 'smooth' });
   } catch (err) {
     if (sequence !== finderSearchSequence) return;
-    $('finder-result').textContent = '查找失败，请重试';
+    $('pokemon-list').replaceChildren(); $('finder-pager').hidden = true;
+    $('finder-result').textContent = '查找失败：' + (err?.message ?? err);
     toast(`查找失败：${err?.message ?? err}`);
   } finally {
     if (sequence === finderSearchSequence) $('finder-run').disabled = false;
