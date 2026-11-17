@@ -239,7 +239,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
       if(job.smart.smart.continueTraining&&job.smartAccounts[cid].goals.length){
         job.goals=normalizeTrainingGoals(job.smartAccounts[cid].goals,job.selection,job.options,job.catalog,60);
         if(await nextGoalCandidate(job,cid))return true;
-      }else{if(recentInventory?.cid===String(cid)&&recentInventory.dirty&&!stopRequested)await fresh(cid,[]);const saved=job.smartAccounts[cid];job.accountResults.push({credentialId:cid,completed:job.rows.filter(r=>r.credentialId===cid&&r.smartDone).length,outcome:(!!job.smart.smart.batch&&saved.skipped.length>0)||job.rows.some(r=>r.credentialId===cid&&r.state!=='done')||Object.values(saved.diagnostics?.remaining||{}).some(n=>n>0)||['regular','xl'].some(t=>job.smart[t].enabled&&job.smart[t].mode==='all'&&saved.diagnostics?.stockAfterPlan?.[t]>0)?'partial':'done',reason:'糖果分配已结束；'+(saved.skipped.join('；')||'具体数量与去向见分配明细')});job.accountIndex++;await save(job);}
+      }else{const saved=job.smartAccounts[cid];job.accountResults.push({credentialId:cid,completed:job.rows.filter(r=>r.credentialId===cid&&r.smartDone).length,outcome:(!!job.smart.smart.batch&&saved.skipped.length>0)||job.rows.some(r=>r.credentialId===cid&&r.state!=='done')||Object.values(saved.diagnostics?.remaining||{}).some(n=>n>0)||['regular','xl'].some(t=>job.smart[t].enabled&&job.smart[t].mode==='all'&&saved.diagnostics?.stockAfterPlan?.[t]>0)?'partial':'done',reason:'糖果分配已结束；'+(saved.skipped.join('；')||'具体数量与去向见分配明细')});job.accountIndex++;await save(job);}
       }catch(e){if(recoverable(e)||[401,403].includes(Number(e.status))||e.code==='TRAINING_SESSION_REVIEW')throw e;job.accountResults.push({credentialId:cid,completed:0,outcome:'skipped',reason:e.message});log(job,`CID ${cid}：智能分配跳过：${e.message}`);job.accountIndex++;await save(job);}
     }
     return false;
@@ -419,22 +419,24 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
       else response=await api.useTrainingTM(Number(row.credentialId),row.instanceId,action.itemId,{secondSlot:action.slot==='second',targetMove:action.targetMove});
     }catch(e){error=e;}
     intent.resultInstanceId=action.kind==='evolve'?evolutionResponseId(response):null;
-    intent.phase='checking';intent.responseStatus=response?.status??null;intent.error=error?.message??null;
+    intent.phase='responded';intent.responseStatus=response?.status??null;intent.error=error?.message??null;
     // Persist server acknowledgement before readback; a later read timeout cannot
     // cause this write to be replayed after restarting the application.
     await save(job);
     if(hardCancelled){intent.phase='unknown';await save(job);return;}
     // A positive candy acknowledgement is sufficient to proceed to power-up.
     // No inferred success for timeouts, missing status, evolution or random TMs.
-    if(!error&&response?.status==='SUCCESS'&&action.kind==='candy'&&Number.isFinite(row.resources[action.resource])){
-      row.resources[action.resource]+=action.count;row.resources.items[action.itemId]-=action.count;
+    if(!error&&response?.status==='SUCCESS'&&action.kind==='candy'){
+      if(Number.isFinite(row.resources[action.resource]))row.resources[action.resource]+=action.count;
+      row.resources.items[action.itemId]-=action.count;
       if(previousInventory?.cid===String(row.credentialId)){
         const data=previousInventory.data,inv=unwrap(data.inventory),family=(inv.candy??inv.candies??[]).find(c=>Number(c.family_id??c.familyId)===Number(before.familyId));
         const item=inv.items.find(i=>Number(i.item_id??i.id)===action.itemId);
-        if(family&&item){const field=action.resource==='candy'?'candy':family.xl_candy!=null?'xl_candy':'candy_xl';family[field]=row.resources[action.resource];item.count=row.resources.items[action.itemId];recentInventory={...previousInventory,dirty:true};}
+        if(item){const field=action.resource==='candy'?'candy':family?.xl_candy!=null?'xl_candy':'candy_xl';if(family&&Number.isFinite(row.resources[action.resource]))family[field]=row.resources[action.resource];item.count=row.resources.items[action.itemId];recentInventory={...previousInventory,at:now(),dirty:true};}
       }
       row.current=before;recordConfirmed(job,row,action,before,before);job.pending=null;row.confirmation='服务端明确成功';await save(job);return {current:before};
     }
+    intent.phase='checking';await save(job);
     let current,changed=false;
     const explicitReject=(response?.status&&response.status!=='SUCCESS') || (error&&[400,401,403,404,409,412,422,429].includes(Number(error.status)));
     for(let attempt=0;attempt<4&&!hardCancelled;attempt++){

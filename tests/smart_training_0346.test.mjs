@@ -65,3 +65,12 @@ test('055 first account without candidates does not hide another lane target rep
  f.runner=createAccountParallel({kind:'training',makeWorker:createTraining,options:f.deps});
  await f.runner.queue({selection:{...selection,accountIds:['1','2']},options:{execution:'rotation',concurrency:2},smart:smart({continueTraining:true,targetLevel:22})});await f.runner.tick();const j=await f.runner.status();assert.equal(j.state,'done',j.message);assert.ok(j.goals?.length);assert.ok(j.goalReports.some(r=>r.credentialId==='2'));assert.deepEqual(Object.keys(j.smartAccounts).sort(),['1','2']);
 });
+
+test('124 acknowledged candy needs only initial inventory; no checking state or final refresh',async()=>{
+ const f=prep(),phases=[];f.deps.emit=event=>phases.push(event.job?.pending?.phase);
+ f.runner=createTraining(f.deps);
+ const j=await go(f,smart());
+ assert.equal(j.state,'done',j.message);
+ assert.equal(f.calls.filter(c=>c[0]==='read').length,2);
+ assert.equal(phases.includes('checking'),false);
+});
