@@ -133,7 +133,7 @@ test('missing evolution items do not skip an already evolved candidate that can 
 test('after consuming the last item, the remaining account is skipped without one read per remaining candidate',async()=>{
  const f=fixture({1:Array.from({length:80},(_,i)=>mon(i+1)),2:[mon(500)]});f.invs.get(1).items.find(i=>i.item_id===1106).count=1;
  const evolve=f.deps.api.evolvePokemon;f.deps.api.evolvePokemon=async(...args)=>{const r=await evolve(...args);if(args[2].item_required)f.invs.get(args[0]).items.find(i=>i.item_id===args[2].item_required).count--;return r;};
- const j=await run(f,{...selection,accountIds:['1','2'],perAccount:2});assert.equal(j.completed['1'],1);assert.equal(j.completed['2'],1);assert.equal(j.rows.length,2);assert.equal(f.calls.filter(c=>c[0]==='read'&&c[1]===1).length,5);assert.equal(j.accountResults[0].skippedCandidates,79);
+ const j=await run(f,{...selection,accountIds:['1','2'],perAccount:2});assert.equal(j.completed['1'],1);assert.equal(j.completed['2'],1);assert.equal(j.rows.length,2);assert.equal(f.calls.filter(c=>c[0]==='read'&&c[1]===1).length,4);assert.equal(j.accountResults[0].skippedCandidates,79);
 });
 test('configured rare candy remains available to account eligibility and is used before evolving',async()=>{
  const f=fixture({1:[mon(1)]}),inv=f.invs.get(1);inv.candy[0].candy=0;inv.items.push({item_id:1301,count:100});

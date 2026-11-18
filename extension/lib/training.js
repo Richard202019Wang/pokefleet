@@ -95,7 +95,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
     // IDs already rounded by JSON parsing cannot be repaired by String(...).
     if(Array.isArray(rawRows)&&rawRows.some(r=>[r.id,r.pokemon_id,r.pokemon_uid].some(id=>typeof id==='number'&&!Number.isSafeInteger(id))))throw Error('LPM 返回的精灵 ID 不是精确字符串，已停止培养');
     await saveSnapshot(snapshot,keys);
-    const data={snapshot,inventory,player};recentInventory={cid:String(cid),at:now(),data};return data;
+    const data={snapshot,inventory,player,rawRows};recentInventory={cid:String(cid),at:now(),data};return data;
   }
   const getRow=(data,key)=>{const r=data.snapshot.pokemon.find(r=>r.key===key);if(!r){const e=Error('此精灵已不在最新库存中');e.code='TRAINING_MISSING';throw e;}assertPokemonInstance(r.instanceId);return r;};
   async function preview({keys,selection,options:input,goals}){
@@ -180,7 +180,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
       if(selection.policy!=='all'&&completed>=selection.perAccount){job.accountResults.push({credentialId:cid,completed,reason:'已处理指定数量'});job.accountIndex++;continue;}
       try{
         if(job.options.execution==='rotation')await sessions.ensure(cid);
-        const data=await withCandyAccount(cid,()=>fresh(cid,[]));
+        const data=await withCandyAccount(cid,()=>fresh(cid,[],true));
         job.recovery=null;
         const buddyId=selection.autoEvolve?buddyPokemonId(await readRetry(()=>api.getPlayer(Number(cid)))):null;
         const ranked=selection.autoEvolve?autoEvolutionCandidates(data.snapshot.pokemon,job.catalog,m=>trainingResources(data.inventory,data.player,m),job.options,job.attempted[cid]||[],buddyId??buddyPokemonId(data.inventory)):rankedTrainingCandidates(data.snapshot.pokemon,selection,job.catalog,job.options,data.snapshot.account.level,job.attempted[cid]||[]);
@@ -399,6 +399,74 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
     inventoryIds.set(row.key,data.snapshot.pokemon.map(r=>String(r.instanceId)));
     row.current=current;row.resources=trainingResources(data.inventory,data.player,current);return {data,current};
   }
+  // Use the acknowledged debit and observed Pokémon state together. An incomplete
+  // or stale response falls back to a box read, then to normal reconciliation.
+  async function acknowledgedStep(job,row,intent,response,cache){
+    const {action,before}=intent;
+    const cid=String(row.credentialId);
+    if(!cache || cache.cid!==cid || now()-cache.at>=10000 || await isProtected(cid))return null;
+    const {snapshot,inventory,player,rawRows}=cache.data;
+    const index=snapshot.pokemon.findIndex(p=>p.instanceId===before.instanceId);
+    if(index<0 || !rawRows)return null;
+    const body=unwrap(response), result=body.evolved_pokemon??body.upgraded_pokemon??body.updated_pokemon??body.pokemon;
+    const id=result?.id??result?.pokemon_id;
+    const exactId=typeof id==='string'||Number.isSafeInteger(id);
+    const same=exactId&&String(id)===before.instanceId;
+    let patch;
+    if(action.kind==='power' && same && Number(result.level)===action.level && Number(result.cp)>0){
+      patch={level:Number(result.level),cp:Number(result.cp)};
+    }else if(action.kind==='tm' && same){
+      const slot={fast:'move_fast',charged:'move_charged_1',second:'move_charged_2'}[action.slot];
+      if(Number(result[slot])>0)patch={[slot]:Number(result[slot])};
+    }else if(action.kind==='evolve' && exactId && String(id)===intent.resultInstanceId &&
+      (same || !snapshot.pokemon.some(p=>p.instanceId===String(id))) &&
+      Number(result.pokedex_id)===action.branch.target_dex_id && result.form!=null &&
+      Number(result.cp)>0 && Number(result.move_fast)>0 && Number(result.move_charged_1)>0 &&
+      (!before.moveCharged2 || Number(result.move_charged_2)>0)){
+      patch={...result,id:String(id),pokemon_id:String(id),level:result.level??before.level};
+    }
+    let rows;
+    if(patch){
+      rows=rawRows.slice();
+      rows[index]={...rawRows[index],...patch};
+    }else{
+      const box=unwrap(await api.syncPokemon(Number(cid),{noAuthRetry:true,timeoutMs:20000}));
+      rows=Array.isArray(box)?box:box?.pokemon??box?.pokemons??box?.pokemon_box;
+    }
+    if(!Array.isArray(rows)||rows.some(p=>[p.id,p.pokemon_id,p.pokemon_uid].some(id=>typeof id==='number'&&!Number.isSafeInteger(id))))return null;
+    const nextInventory=clone(inventory), inv=unwrap(nextInventory);
+    const remaining=subtractCost(row.resources,action.cost);
+    const family=(inv.candy??inv.candies??[]).find(c=>Number(c.family_id??c.familyId)===Number(before.familyId));
+    for(const [resource,field] of [['candy','candy'],['xl',family?.xl_candy!=null?'xl_candy':'candy_xl']]){
+      if(!action.cost[resource])continue;
+      if(!family||!(remaining[resource]>=0)||remaining[resource]==null)return null;
+      family[field]=remaining[resource];
+    }
+    if(action.cost.dust){
+      if(!Number.isFinite(remaining.dust)||remaining.dust<0)return null;
+      inv.stardust=remaining.dust;
+    }
+    for(const key of Object.keys(action.cost.items??{})){
+      const item=inv.items.find(i=>Number(i.item_id??i.id)===Number(key));
+      if(!item||!(remaining.items[key]>=0))return null;
+      item.count=remaining.items[key];
+    }
+    const next=normalizeInventorySnapshot({credential:{id:cid},inventory:nextInventory,pokemon:rows,player,capturedAt:now()});
+    const current=action.kind==='evolve'?resolveEvolvedPokemon(next.pokemon,intent,job.catalog):getRow({snapshot:next},before.key);
+    const field={fast:'moveFast',charged:'moveCharged1',second:'moveCharged2'}[action.slot];
+    if(action.kind==='tm' && Number(current[field])===Number(before[field]))return null;
+    if(!succeeded(action,before,current,row.resources,remaining,job.catalog))return null;
+    await saveSnapshot(next,[row.key]);
+    recentInventory={cid,at:cache.at,data:{snapshot:next,inventory:nextInventory,rawRows:rows,player}};
+    inventoryIds.set(row.key,next.pokemon.map(p=>String(p.instanceId)));
+    row.resources=trainingResources(nextInventory,player,current);
+    row.current=current;
+    if(action.kind==='evolve'){
+      row.instanceId=current.instanceId;
+      row.aliases=[...new Set([...(row.aliases||[]),row.key,current.key])];
+    }
+    return current;
+  }
   async function submit(job,row,action,before){
     if(stopRequested)throw Error('培养已暂停，未提交新步骤');
     const selection=row.goalSelection||job.selection;
@@ -435,6 +503,15 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
         if(item){const field=action.resource==='candy'?'candy':family?.xl_candy!=null?'xl_candy':'candy_xl';if(family&&Number.isFinite(row.resources[action.resource]))family[field]=row.resources[action.resource];item.count=row.resources.items[action.itemId];recentInventory={...previousInventory,at:now(),dirty:true};}
       }
       row.current=before;recordConfirmed(job,row,action,before,before);job.pending=null;row.confirmation='服务端明确成功';await save(job);return {current:before};
+    }
+    if(!error && response?.status==='SUCCESS' && !stopRequested){
+      let observed;
+      try{observed=await acknowledgedStep(job,row,intent,response,previousInventory);}
+      catch(e){intent.readError=e.message;}
+      if(observed){
+        recordConfirmed(job,row,action,before,observed);job.pending=null;await save(job);
+        return {current:observed};
+      }
     }
     intent.phase='checking';await save(job);
     let current,changed=false;

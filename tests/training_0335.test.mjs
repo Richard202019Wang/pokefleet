@@ -104,3 +104,23 @@ await test('verified API contract uses exact strings and disables auth replay',a
   await api.powerUpPreview(4888,id,1000);await api.powerUpPokemon(4888,id,2,1000);await api.evolvePokemon(4888,id,{target_dex_id:464,target_form:852,item_required:1106});await api.useTrainingTM(4888,id,1204,{secondSlot:true,targetMove:127});
   assert.deepEqual(calls[1].body,{pokemon_id:id,number_of_upgrades:2,current_cp:1000});assert.deepEqual(calls[3].body,{pokemon_id:id,item_id:1204,reroll_unlocked_move:true,target_move:127});assert.ok(calls.every(c=>c.noAuthRetry&&c.credentialId===4888));
 });
+
+test('consecutive acknowledged evolutions and power use returned specimens without extra reads',async()=>{
+  const f=fixture(),api=f.deps.api;
+  let boxes=0,bags=0;
+  for(const method of ['syncPokemon','syncInventory','evolvePokemon','powerUpPokemon']){
+    const original=api[method];
+    api[method]=async(...args)=>{
+      const result=await original(...args);
+      if(method==='syncPokemon'){boxes++;return result;}
+      if(method==='syncInventory'){bags++;return result;}
+      return {...result,pokemon:structuredClone(f.raw[0])};
+    };
+  }
+  const preview=await f.runner.preview({keys:[row.key],options:{evolve:'target',targetDex:464,targetForm:852,power:'level',targetLevel:21}});
+  await f.runner.start({token:preview.token});boxes=0;bags=0;
+  await f.runner.tick();
+  assert.deepEqual(f.calls.map(c=>c[0]),['evolve','evolve','power']);
+  assert.equal((await f.runner.status()).rows[0].state,'done');
+  assert.deepEqual([bags,boxes],[1,1]);
+});
