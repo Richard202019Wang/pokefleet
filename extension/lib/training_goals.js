@@ -47,8 +47,9 @@ export function allocateGoalSlots(catalog,rows,goals,playerLevel,history=[]){
     if(mon&&!used.has(mon.key)&&lists.get(slot.goal.id).some(r=>r.key===mon.key)){slot.mon=mon;slot.record=record;slot.fixed=true;used.add(mon.key);}
   }
   const owners=new Map(),assigned=new Map();
+  const eligibleByGoal=new Map(goals.map(goal=>[goal.id,lists.get(goal.id).filter(mon=>!used.has(mon.key)&&goalReached(catalog,mon,goal,playerLevel))]));
   function match(slot,seen=new Set()){
-    const eligible=lists.get(slot.goal.id).filter(r=>!used.has(r.key)&&goalReached(catalog,r,slot.goal,playerLevel));
+    const eligible=eligibleByGoal.get(slot.goal.id);
     for(const mon of eligible){if(seen.has(mon.key))continue;seen.add(mon.key);const previous=owners.get(mon.key);if(!previous||match(previous,seen)){owners.set(mon.key,slot);assigned.set(slot.id,mon);return true;}}
     return false;
   }

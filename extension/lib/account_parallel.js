@@ -67,7 +67,7 @@ export function createAccountParallel({kind,makeWorker,options}){
      return async(...args)=>{
       if(!rename)token.check();
       if(property==='activate'){
-       const status=await (rename?api.sessionStatus({noAuthRetry:true,timeoutMs:15000}):token.run(()=>api.sessionStatus({noAuthRetry:true,timeoutMs:15000})));
+       const status=await (rename?api.sessionStatus({noAuthRetry:true,timeoutMs:15000}):token.run(()=>sharedRead('sessionStatus',[{noAuthRetry:true,timeoutMs:15000,signal:token.signal}])));
        await transact(current=>{
         if(!rename)token.check();
         if(!Array.isArray(status?.sessions)||!Number.isInteger(Number(status.max_sessions)))throw Object.assign(Error('读不到登录名额，未发送上线请求'),{code:'TRAINING_BUSY'});
@@ -124,7 +124,16 @@ export function createAccountParallel({kind,makeWorker,options}){
    if(rename&&duplicateRenameRows(draft.rows).length)throw Error('批次包含重复登录账号，请重新生成预览去重');
    if(rename){ids=draft.rows.filter(r=>r.status==='queued').map(r=>String(r.cid));}
    else if(args.selection){ids=[...new Set(args.selection.accountIds.map(String))];}
-   else {const rows=await Promise.all(args.keys.map(options.getPokemon));ids=[...new Set(rows.filter(Boolean).map(r=>String(r.credentialId)))];groups=new Map(ids.map(id=>[id,rows.filter(r=>String(r?.credentialId)===id).map(r=>r.key)]));}
+   else {
+    groups=new Map();
+    for(const row of await Promise.all(args.keys.map(options.getPokemon))){
+     if(!row)continue;
+     const cid=String(row.credentialId);
+     if(!groups.has(cid))groups.set(cid,[]);
+     groups.get(cid).push(row.key);
+    }
+    ids=[...groups.keys()];
+   }
    if(!rename)await journal.guard('/api/session/activate','POST',{credential_ids:ids});
    if(!ids.length)throw Error('没有可执行账号');
    let capacity=requested,freeSlots=null,onlineIds=new Set();

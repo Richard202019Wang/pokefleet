@@ -536,6 +536,14 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
   }
   async function executeRow(job,row){
     const cat=job.catalog,options=row.planOptions||job.options;let confirmed=null;
+    let lastPreview=null;
+    async function powerTable(mon){
+      const key=fingerprint(mon);
+      if(lastPreview?.key===key)return lastPreview.table;
+      const table=(await readRetry(()=>api.powerUpPreview(Number(row.credentialId),row.instanceId,mon.cp)))?.cost_table;
+      if(Array.isArray(table)&&table.length)lastPreview={key,table};
+      return table;
+    }
     await withCandyAccount(row.credentialId,async()=>{
       while(!stopRequested&&job.state==='running'){
         if(await read(STOP_KEY)===job.id){stopRequested=true;break;}
@@ -550,7 +558,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
         if(row.autoEvolve&&row.evolved===0&&autoEvolveProtected(current,cat,buddyPokemonId(await readRetry(()=>api.getPlayer(Number(row.credentialId))))))throw Error('精灵保护状态已变化，取消自动进化');
         if(row.deferred){
           if(row.sequential){const planned=planPokemon(cat,current,resources,{...options,power:'keep',fastTargets:[],chargedTargets:[],secondTargets:[]});Object.assign(row,planned,{key:row.key,options:{...options,secondTargets:options.secondUnlockedOnly&&!Number(current.moveCharged2)?[]:options.secondTargets},deferred:false,verified:true,powerPlanned:false,fingerprint:fingerprint(current)});await save(job);}
-          else {const table=options.power==='keep'?[]:(await readRetry(()=>api.powerUpPreview(Number(row.credentialId),row.instanceId,current.cp)))?.cost_table;
+          else {const table=options.power==='keep'?[]:await powerTable(current);
           const planned=planPokemon(cat,current,resources,options,table);
           Object.assign(row,planned,{key:row.key,deferred:false,verified:true,fingerprint:fingerprint(current)});await save(job);}
         }
@@ -566,7 +574,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
         if(row.sequential&&row.evolved>=row.path.length&&!row.powerPlanned){
           row.powerPlanned=true;row.target.level=current.level;
           if(options.power!=='keep')try{
-            const table=(await readRetry(()=>api.powerUpPreview(Number(row.credentialId),row.instanceId,current.cp)))?.cost_table;
+            const table=await powerTable(current);
             const power=selectPower(cat,current,candyResources(resources,options,row.spent),options,table,row.spent);
             if(options.power==='level'&&power.level<options.targetLevel&&!options.partial)throw Error(power.reason||'资源不足以达到指定等级');
             if(row.goalSlot){const requested=requestedGoalLevel(cat,options,resources.playerLevel),entry=table?.find(e=>Number(e.number_of_upgrades)===(requested-current.level)*2);if(entry)row.powerRemainingCost={dust:Number(entry.total_stardust_cost),candy:Number(entry.total_candy_cost),xl:Number(entry.total_xl_candy_cost||0),items:{}};}
@@ -581,7 +589,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
           const cost=evolutionCost(cat,current,branch),reason=canSpend(cost,candyResources(resources,options,row.spent),options,row.spent);if(reason)throw Error(reason);
           action={kind:'evolve',branch,cost};
         }else if(options.power!=='keep'&&current.level<row.target.level){
-          const table=row.sequential&&row.power&&row.power.level===row.target.level&&row.powerFingerprint===fingerprint(current)?null:(await readRetry(()=>api.powerUpPreview(Number(row.credentialId),row.instanceId,current.cp)))?.cost_table;
+          const table=row.sequential&&row.power&&row.power.level===row.target.level&&row.powerFingerprint===fingerprint(current)?null:await powerTable(current);
           const power=table===null?row.power:selectPower(cat,current,candyResources(resources,options,row.spent),options,table,row.spent,row.target.level);
           if(power.level<row.target.level&&!options.partial)throw Error(power.reason||'资源变化，已停止强化');
           if(power.upgrades){const blocked=canSpend(power.cost,candyResources(resources,options,row.spent),options,row.spent);if(blocked)throw Error(blocked);action={kind:'power',...power};}
