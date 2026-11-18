@@ -182,7 +182,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
         if(job.options.execution==='rotation')await sessions.ensure(cid);
         const data=await withCandyAccount(cid,()=>fresh(cid,[],true));
         job.recovery=null;
-        const buddyId=selection.autoEvolve?buddyPokemonId(await readRetry(()=>api.getPlayer(Number(cid)))):null;
+        const buddyId=selection.autoEvolve?(buddyPokemonId(data.player)??buddyPokemonId(data.inventory)??buddyPokemonId(await readRetry(()=>api.getPlayer(Number(cid))))):null;
         const ranked=selection.autoEvolve?autoEvolutionCandidates(data.snapshot.pokemon,job.catalog,m=>trainingResources(data.inventory,data.player,m),job.options,job.attempted[cid]||[],buddyId??buddyPokemonId(data.inventory)):rankedTrainingCandidates(data.snapshot.pokemon,selection,job.catalog,job.options,data.snapshot.account.level,job.attempted[cid]||[]);
         if(!ranked.length){const reason=selection.autoEvolve?'无符合保护条件且糖果足够的可进化精灵':completed?'其余精灵已达标或均已尝试':'没有尚需培养的匹配精灵';job.accountResults.push({credentialId:cid,completed,reason});log(job,`CID ${cid}：${reason}，继续下一个账号`);job.accountIndex++;await save(job);continue;}
         // Check known eligibility against this one live snapshot. A shared item
@@ -404,7 +404,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
   async function acknowledgedStep(job,row,intent,response,cache){
     const {action,before}=intent;
     const cid=String(row.credentialId);
-    if(!cache || cache.cid!==cid || now()-cache.at>=10000 || await isProtected(cid))return null;
+    if(!cache || cache.cid!==cid || await isProtected(cid))return null;
     const {snapshot,inventory,player,rawRows}=cache.data;
     const index=snapshot.pokemon.findIndex(p=>p.instanceId===before.instanceId);
     if(index<0 || !rawRows)return null;
@@ -457,7 +457,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
     if(action.kind==='tm' && Number(current[field])===Number(before[field]))return null;
     if(!succeeded(action,before,current,row.resources,remaining,job.catalog))return null;
     await saveSnapshot(next,[row.key]);
-    recentInventory={cid,at:cache.at,data:{snapshot:next,inventory:nextInventory,rawRows:rows,player}};
+    recentInventory={cid,at:now(),data:{snapshot:next,inventory:nextInventory,rawRows:rows,player}};
     inventoryIds.set(row.key,next.pokemon.map(p=>String(p.instanceId)));
     row.resources=trainingResources(nextInventory,player,current);
     row.current=current;
@@ -478,7 +478,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
     row.spent=addCost(row.spent,action.cost);if(action.kind==='tm')row.used[action.key]++;
     const intent={id:crypto.randomUUID(),key:row.key,at:now(),action,before,beforeResources:clone(row.resources),beforeInstanceIds:action.kind==='evolve'?inventoryIds.get(row.key):undefined,phase:'submitting'};job.pending=intent;
     row.phase=stepName(action);log(job,`提交${row.phase}${action.kind==='power'?' → Lv.'+action.level:action.kind==='tm'?'，第 '+row.used[action.key]+' 次':''}`,row,'submitted');
-    await save(job);let response,error;const previousInventory=recentInventory;recentInventory=null;seeded.delete(row.key);
+    await save(job);let response,error;const previousInventory=recentInventory&&now()-recentInventory.at<10000?recentInventory:null;recentInventory=null;seeded.delete(row.key);
     if(stopRequested){row.spent=previousSpent;if(action.kind==='tm')row.used[action.key]--;job.pending=null;await save(job);throw Error('培养已暂停，未提交新步骤');}
     try{
       if(action.kind==='candy')response=await api.useRareCandy(Number(row.credentialId),before.speciesId,action.count,action.itemId);
@@ -500,7 +500,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
       if(previousInventory?.cid===String(row.credentialId)){
         const data=previousInventory.data,inv=unwrap(data.inventory),family=(inv.candy??inv.candies??[]).find(c=>Number(c.family_id??c.familyId)===Number(before.familyId));
         const item=inv.items.find(i=>Number(i.item_id??i.id)===action.itemId);
-        if(item){const field=action.resource==='candy'?'candy':family?.xl_candy!=null?'xl_candy':'candy_xl';if(family&&Number.isFinite(row.resources[action.resource]))family[field]=row.resources[action.resource];item.count=row.resources.items[action.itemId];recentInventory={...previousInventory,at:now(),dirty:true};}
+        if(item&&family&&Number.isFinite(row.resources[action.resource])){const field=action.resource==='candy'?'candy':family?.xl_candy!=null?'xl_candy':'candy_xl';family[field]=row.resources[action.resource];item.count=row.resources.items[action.itemId];recentInventory={...previousInventory,at:now(),dirty:true};}
       }
       row.current=before;recordConfirmed(job,row,action,before,before);job.pending=null;row.confirmation='服务端明确成功';await save(job);return {current:before};
     }
@@ -647,7 +647,12 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
         if(job.index>=job.rows.length){if(!job.selection||!await nextCandidate(job))break;}
         const row=job.rows[job.index];if(row.state==='skipped'){job.index++;continue;}
         row.state='running';row.startedAt??=now();row.phase='读取最新背包';await save(job);
-        try{if(job.options.execution==='rotation')await sessions.ensure(row.credentialId);if(!stopRequested)await executeRow(job,row);}catch(e){
+        try{
+          const justSelected=recentInventory?.cid===String(row.credentialId)&&
+            seeded.get(row.key)===recentInventory.data&&now()-recentInventory.at<10000;
+          if(job.options.execution==='rotation'&&!justSelected)await sessions.ensure(row.credentialId);
+          if(!stopRequested)await executeRow(job,row);
+        }catch(e){
           if(job.pending){if(!await retryLater(job,e,'verify')){job.state='review';log(job,'请求未核对，已暂停：'+e.message);await save(job);}break;}
           if(await retryLater(job,e))break;
           if(e.code==='TRAINING_SESSION_REVIEW'){job.state='paused';log(job,e.message);await save(job);break;}

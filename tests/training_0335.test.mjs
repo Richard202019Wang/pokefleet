@@ -107,20 +107,22 @@ await test('verified API contract uses exact strings and disables auth replay',a
 
 test('consecutive acknowledged evolutions and power use returned specimens without extra reads',async()=>{
   const f=fixture(),api=f.deps.api;
-  let boxes=0,bags=0;
+  let boxes=0,bags=0,clock=100000;
+  const runner=createTraining({...f.deps,now:()=>clock});
   for(const method of ['syncPokemon','syncInventory','evolvePokemon','powerUpPokemon']){
     const original=api[method];
     api[method]=async(...args)=>{
       const result=await original(...args);
       if(method==='syncPokemon'){boxes++;return result;}
       if(method==='syncInventory'){bags++;return result;}
+      clock+=12000; // LPM returns a complete result after the snapshot TTL.
       return {...result,pokemon:structuredClone(f.raw[0])};
     };
   }
-  const preview=await f.runner.preview({keys:[row.key],options:{evolve:'target',targetDex:464,targetForm:852,power:'level',targetLevel:21}});
-  await f.runner.start({token:preview.token});boxes=0;bags=0;
-  await f.runner.tick();
+  const preview=await runner.preview({keys:[row.key],options:{evolve:'target',targetDex:464,targetForm:852,power:'level',targetLevel:21}});
+  await runner.start({token:preview.token});boxes=0;bags=0;
+  await runner.tick();
   assert.deepEqual(f.calls.map(c=>c[0]),['evolve','evolve','power']);
-  assert.equal((await f.runner.status()).rows[0].state,'done');
+  assert.equal((await runner.status()).rows[0].state,'done');
   assert.deepEqual([bags,boxes],[1,1]);
 });
