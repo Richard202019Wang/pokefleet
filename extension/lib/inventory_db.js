@@ -267,17 +267,29 @@ export async function clearInventoryIndex() {
 
 // Training reads the complete live inventory. Replace this account's index so
 // removed IDs disappear and newly evolved IDs become selectable immediately.
-export async function applyTrainingSnapshot(snapshot) {
+export async function applyTrainingSnapshot(snapshot,keys,delta=null) {
   const db=await openInventoryDb(),tx=db.transaction(['accounts','pokemon'],'readwrite'),finished=done(tx);
   const accounts=tx.objectStore('accounts'),mons=tx.objectStore('pokemon'),cid=String(snapshot.account.credentialId);
-  const [previous,old]=await Promise.all([req(accounts.get(cid)),req(mons.index('credentialId').getAll(IDBKeyRange.only(cid)))]);
+  const previous=await req(accounts.get(cid));
   if(Number(previous?.capturedAt||0)>Number(snapshot.capturedAt||0)){await finished;db.close();return;}
   const next={...previous,...snapshot.account,credentialId:cid,items:snapshot.items,itemsUpdatedAt:snapshot.capturedAt,trainingUpdatedAt:snapshot.capturedAt};
   for(const k of ['label','gameAccount','playerName'])if(!next[k]&&previous?.[k])next[k]=previous[k];
   if(previous?.collection)next.collection=previous.collection;
   accounts.put(next);
-  for(const row of old)mons.delete(row.key);
-  for(const row of snapshot.pokemon)mons.put({...row,trainingUpdatedAt:snapshot.capturedAt});
+  const changed=delta && previous?.trainingUpdatedAt===delta.baseAt && previous.capturedAt===delta.baseAt
+    && snapshot.pokemon.find(row=>row.key===delta.newKey);
+  if(changed){
+    if(delta.oldKey!==delta.newKey)mons.delete(delta.oldKey);
+    mons.put({...changed,trainingUpdatedAt:snapshot.capturedAt});
+  }else{
+    const oldKeys=await req(mons.index('credentialId').getAllKeys(IDBKeyRange.only(cid)));
+    const stale=new Set(oldKeys);
+    for(const row of snapshot.pokemon){
+      stale.delete(row.key);
+      mons.put({...row,trainingUpdatedAt:snapshot.capturedAt});
+    }
+    for(const key of stale)mons.delete(key);
+  }
   await finished;db.close();
 }
 

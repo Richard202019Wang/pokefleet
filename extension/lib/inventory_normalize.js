@@ -127,7 +127,7 @@ function speciesIdOf(mon) {
   return hit ? numberOr(hit[1], null) : null;
 }
 
-function normalizePokemon(mon, credentialId, index) {
+export function normalizePokemon(mon, credentialId, index) {
   const display=first(mon,['pokemon_display','pokemonDisplay','display'],{});mon={...display,...mon};
   const card = locationCardOf(mon);
   const speciesId = speciesIdOf(mon);
@@ -209,13 +209,12 @@ export function inventoryItemDetails(payload) {
   }));
 }
 
-export function normalizeInventorySnapshot({ credential, player, pokemon, inventory, state, streamState, protocol, readError, capturedAt = Date.now() }) {
+export function normalizeInventorySnapshot({ credential, player, pokemon, inventory, state, streamState, protocol, readError, capturedAt = Date.now() }, normalizedPokemon = null) {
   const credentialId = String(credential?.id ?? credential?.credential_id ?? credential?.credentialId ?? '');
   if (!credentialId) throw new Error('缺少 credential id');
   const p = unwrap(player);
   const inv = unwrap(inventory);
-  const rawPokemon = collectionAt(unwrap(pokemon), POKEMON_KEYS);
-  const pokemons = rawPokemon.map((mon, index) => normalizePokemon(mon, credentialId, index));
+  const pokemons = normalizedPokemon ?? collectionAt(unwrap(pokemon), POKEMON_KEYS).map((mon, index) => normalizePokemon(mon, credentialId, index));
   const items = inventoryItemCounts(inventory);
   const maxPokemon = numberOr(first(p, ['maxPokemonStorage', 'max_pokemon_storage', 'pokemon_storage_max', 'pokemonStorageMax']),
     numberOr(first(inv, ['maxPokemonStorage', 'max_pokemon_storage']), null));

@@ -58,12 +58,18 @@ import {
 } from './lib/auth_vault.js';
 
 const api = new LpmApi();
-let trainingHeartbeat=null, trainingTimer=null;
+let trainingHeartbeat=null, trainingTimer=null, trainingWakeAt=0;
 const training=createAccountParallel({kind:'training',makeWorker:createTraining,options:{loadMaxReference:()=>maxReference.get(),api,storage:chrome.storage.local,lock:operationLock,getPokemon:getStoredPokemon,
   isProtected:async cid=>(await keep.protectedIds()).has(Number(cid)),
-  saveSnapshot:async(snapshot,keys)=>{await applyTrainingSnapshot(snapshot,keys);emit({evt:'trainingInventoryUpdated',credentialId:String(snapshot.account.credentialId),capturedAt:snapshot.capturedAt});},interruptCapture:inventoryCapture.interruptInventoryCapture,emit,
+  saveSnapshot:async(snapshot,keys,delta)=>{await applyTrainingSnapshot(snapshot,keys,delta);emit({evt:'trainingInventoryUpdated',credentialId:String(snapshot.account.credentialId),capturedAt:snapshot.capturedAt});},interruptCapture:inventoryCapture.interruptInventoryCapture,emit,
   loadCatalog:async()=>{const r=await fetch(chrome.runtime.getURL('inventory/catalogs/training.json'));if(!r.ok)throw Error('培养资料读取失败');return r.json();},
-  wake:async ms=>{clearTimeout(trainingTimer);trainingTimer=setTimeout(()=>{void training.tick();},ms);await chrome.alarms.create(TRAINING_ALARM,{when:Date.now()+ms});},
+  wake:async ms=>{
+    const when=Date.now()+ms;
+    if(trainingTimer!==null && trainingWakeAt<=when)return;
+    clearTimeout(trainingTimer);trainingWakeAt=when;
+    trainingTimer=setTimeout(()=>{trainingTimer=null;trainingWakeAt=0;void training.tick();},ms);
+    await chrome.alarms.create(TRAINING_ALARM,{when});
+  },
   heartbeat:active=>{if(active&&!trainingHeartbeat)trainingHeartbeat=startHeartbeat();if(!active){stopHeartbeat(trainingHeartbeat);trainingHeartbeat=null;}},
 }});
 let renameTimer;

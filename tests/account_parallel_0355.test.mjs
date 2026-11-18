@@ -172,3 +172,22 @@ test('0373 recent uncertain activation cannot be acknowledged away',async()=>{
  const h=renamer(2,2);await h.start(2);await h.worker.stop();const lane=h.data[RENAME_KEY].parallel.lanes[0];lane.values.pokefleet_rename_session_v1={cid:'1',phase:'activating',at:Date.now()};h.data.pokefleet_rename_session_v1={parallel:true,owned:[lane.values.pokefleet_rename_session_v1]};await h.lock.acquireOperation({owner:'trainer-rename'});
  await assert.rejects(h.worker.archive({acknowledgeOffline:true}),/一分钟|上线结果/);assert.equal(h.owner,'trainer-rename');assert.ok(h.data[RENAME_KEY]);
 });
+
+test('49 simultaneous training intents share a durable checkpoint before dispatch',async()=>{
+ const n=49,h=common(n,n),key='pokefleet_training_v1';let saves=0;
+ const set=h.storage.set;h.storage.set=async values=>{if(values[key])saves++;await set(values);};
+ const makeWorker=({storage})=>({
+  busy:async()=>false,inFlight:()=>false,
+  queue:async({selection})=>storage.set({[key]:{id:selection.accountIds[0],state:'queued',options:{},rows:[],selection}}),
+  tick:async()=>{
+   const j=(await storage.get(key))[key];j.pending={cid:j.id};
+   await storage.set({[key]:j});
+   assert.ok(h.data[key].parallel.lanes.some(l=>l.values[key]?.pending?.cid===j.id),'intent is durable before sending');
+   h.calls.push(j.id);j.pending=null;j.state='done';await storage.set({[key]:j});
+  }
+ });
+ const engine=createAccountParallel({kind:'training',makeWorker,options:h.options});
+ await engine.queue({selection:{accountIds:h.creds.map(c=>String(c.id))},options:{execution:'rotation',concurrency:n}});
+ saves=0;await engine.tick();
+ assert.equal(new Set(h.calls).size,n);assert.ok(saves<10,'physical batch checkpoints: '+saves);
+});

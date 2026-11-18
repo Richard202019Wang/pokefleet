@@ -58,7 +58,8 @@ export function createTrainingSessions({api,storage,isProtected=async()=>false,
       if(owned.phase==='closing'){await release();owned=null;s=await status();current=find(s,cid);}
       else{
         if(!online(current))current=await waitFor(cid,online);
-        await save({...owned,phase:'online'});return;
+        if(owned.phase!=='online')await save({...owned,phase:'online'});
+        return;
       }
     }
     // Includes connecting sessions from other clients: never log them out.

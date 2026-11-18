@@ -3,7 +3,7 @@
 Only replaces existing catalog files; refuses fragmented/overflow catalog forks.
 Usage: repack-dmg.py prior.dmg hfs-partition.hfsx signed.app output.dmg version
 """
-import pathlib,struct,plistlib,zlib,sys,math,time,hashlib
+import pathlib,struct,plistlib,zlib,sys,math,time,hashlib,re
 source,hfs,app,dest,version=sys.argv[1:];app=pathlib.Path(app)
 u16=lambda b,o:struct.unpack_from('>H',b,o)[0];u32=lambda b,o:struct.unpack_from('>I',b,o)[0];u64=lambda b,o:struct.unpack_from('>Q',b,o)[0]
 p32=lambda b,o,n:struct.pack_into('>I',b,o,n)
@@ -78,22 +78,24 @@ for cid,(_,name,off,typ) in rows.items():
   assert remaining==0
   ext += [(0,0)]*(8-len(ext));capacity=need
  else:
-  start=None;run=0
-  for i in range(blocks):
-   run=0 if allocated(i) else run+1
-   if run>=need:start=i-need+1;break
-  assert start is not None,'Insufficient contiguous free blocks'
-  for s,n in old[1]:
-   for i in range(s,s+n):mark(i,False)
-  for i in range(start,start+need):mark(i,True)
-  ext=[(start,need)]+[(0,0)]*7;capacity=need
+  ext=[(s,n) for s,n in old[1] if n]
+  extra=need-capacity
+  for block in range(blocks):
+   if allocated(block):continue
+   if ext and ext[-1][0]+ext[-1][1]==block:
+    s,n=ext[-1];ext[-1]=(s,n+1)
+   else:ext.append((block,1))
+   mark(block,True);extra-=1
+   if not extra:break
+  assert not extra and len(ext)<=8,"Insufficient free HFS extents"
+  ext+=[(0,0)]*(8-len(ext));capacity=need
  struct.pack_into('>QII',cat,off+88,len(data),0,capacity)
  for i,(s,n) in enumerate(ext):struct.pack_into('>II',cat,off+104+i*8,s,n)
  p32(cat,off+16,int(time.time())+2082844800);writefork((len(data),ext),data)
  changed.append((relative,len(data),hashlib.sha256(data).hexdigest()))
 assert matched == {'Contents/Info.plist','Contents/MacOS/PokeFleet Desktop','Contents/Resources/app.asar','Contents/_CodeSignature/CodeResources'}, 'Template app name/path mismatch: required app files were not found'
 # Root catalog key and thread contain the volume label, equal-length version change.
-root_name=rows[2][1];new_name='PokeFleet Desktop '+version;old=root_name.encode('utf-16be');new=new_name.encode('utf-16be');assert len(old)==len(new);cat=cat.replace(old,new)
+root_name=rows[2][1];new_name,count=re.subn(r'(?<=PokeFleet Desktop )\d+\.\d+\.\d+',version,root_name,count=1);assert count==1;old=root_name.encode('utf-16be');new=new_name.encode('utf-16be');assert len(old)==len(new);cat=cat.replace(old,new)
 writefork(catfork,cat);writefork(allocation,bitmap);free=sum(not allocated(i) for i in range(blocks));p32(buf,1072,free);p32(buf,1092,u32(buf,1092)+1);p32(buf,1044,int(time.time())+2082844800)
 buf[-1024:-512]=buf[1024:1536]
 print('Updated HFS records:',changed,flush=True)

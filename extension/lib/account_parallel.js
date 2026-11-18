@@ -13,7 +13,30 @@ export function createAccountParallel({kind,makeWorker,options}){
  const localKeys=new Set([key,sessionKey,previewKey,...(rename?[]:[stopKey])]);
  let writes=Promise.resolve(),smartPlans=Promise.resolve(),working=false,starting=false,controlling=0,cancelled=false,workers=new Map(),identity=null;
  const clone=structuredClone,read=async()=>(await storage.get(key))[key];
- const transact=(fn,optional=false)=>{const task=writes.then(async()=>{const p=await read();if(!p?.parallel){if(optional||(!rename&&cancelled))return;throw Error('并发批次已变化');}const result=await fn(p);project(p);await storage.set({[key]:p,[sessionKey]:p.parallel.lanes.some(l=>l.values[sessionKey])?{parallel:true,owned:p.parallel.lanes.map(l=>l.values[sessionKey]).filter(Boolean)}:null});return result;});writes=task.catch(()=>{});return task;};
+ let pendingCheckpoint=null,laneRead=null;
+ const transact=(fn,optional=false)=>{pendingCheckpoint=null;const task=writes.then(async()=>{const p=await read();if(!p?.parallel){if(optional||(!rename&&cancelled))return;throw Error('并发批次已变化');}const result=await fn(p);project(p);await storage.set({[key]:p,[sessionKey]:p.parallel.lanes.some(l=>l.values[sessionKey])?{parallel:true,owned:p.parallel.lanes.map(l=>l.values[sessionKey]).filter(Boolean)}:null});laneRead=null;return result;});writes=task.catch(()=>{});return task;};
+ // Collect concurrent lane checkpoints into one durable transaction. All callers
+ // wait for storage.set before continuing, including before a remote debit.
+ function checkpoint(apply){
+  if(rename)return transact(apply);
+  if(!pendingCheckpoint){
+   const group={updates:[]};
+   group.saved=transact(current=>{
+    if(pendingCheckpoint===group)pendingCheckpoint=null;
+    for(const update of group.updates)update(current);
+   },true).finally(()=>{if(pendingCheckpoint===group)pendingCheckpoint=null;});
+   pendingCheckpoint=group;
+  }
+  pendingCheckpoint.updates.push(apply);
+  return pendingCheckpoint.saved;
+ }
+ function readLanes(){
+  if(!laneRead){
+   const task=read().finally(()=>{if(laneRead===task)laneRead=null;});
+   laneRead=task;
+  }
+  return laneRead;
+ }
  function project(p){
   const jobs=p.parallel.lanes.map(l=>l.values[key]).filter(Boolean),states=jobs.map(j=>j.state),active=states.some(s=>['running','queued','waiting','stopping'].includes(s));
   p.pending=jobs.find(j=>j.pending)?.pending||null;
@@ -44,10 +67,10 @@ export function createAccountParallel({kind,makeWorker,options}){
   if(identity!==p.id){workers=new Map();identity=p.id;}
   return p.parallel.lanes.map((lane,i)=>{
    if(!workers.has(i)){
-    const virtual={get:async k=>{if(!localKeys.has(k))return storage.get(k);const current=await read(),l=current?.id===p.id?current.parallel?.lanes[i]:null;let value=l?.values[k]??null;if(k===key&&value){if(!rename&&!sharedCatalog){const shared=(await storage.get('pokefleet_training_shared_v1')).pokefleet_training_shared_v1;sharedCatalog=current.parallel.catalog||shared?.catalog;sharedReference=current.parallel.maxReference||shared?.maxReference;}return {[k]:{...clone(value),...(sharedCatalog||current.parallel.catalog?{catalog:sharedCatalog||current.parallel.catalog}:{}),...(sharedReference||current.parallel.maxReference?{maxReference:sharedReference||current.parallel.maxReference}:{})}};}return {[k]:clone(value)};},set:async values=>{
+    const virtual={get:async k=>{if(!localKeys.has(k))return storage.get(k);const current=await readLanes(),l=current?.id===p.id?current.parallel?.lanes[i]:null;let value=l?.values[k]??null;if(k===key&&value){if(!rename&&!sharedCatalog){const shared=(await storage.get('pokefleet_training_shared_v1')).pokefleet_training_shared_v1;sharedCatalog=current.parallel.catalog||shared?.catalog;sharedReference=current.parallel.maxReference||shared?.maxReference;}return {[k]:{...clone(value),...(sharedCatalog||current.parallel.catalog?{catalog:sharedCatalog||current.parallel.catalog}:{}),...(sharedReference||current.parallel.maxReference?{maxReference:sharedReference||current.parallel.maxReference}:{})}};}return {[k]:clone(value)};},set:async values=>{
      if(!rename&&values[key]?.catalog&&values[key].catalog!==sharedCatalog){sharedCatalog=values[key].catalog;sharedReference=values[key].maxReference;await storage.set({pokefleet_training_shared_v1:{catalog:sharedCatalog,maxReference:sharedReference}});}
      const shared=Object.fromEntries(Object.entries(values).filter(([k])=>!localKeys.has(k)));if(Object.keys(shared).length)await storage.set(shared);
-     if(Object.keys(values).some(k=>localKeys.has(k)))await transact(current=>{
+     if(Object.keys(values).some(k=>localKeys.has(k)))await checkpoint(current=>{
       if(current.id!==p.id){if(!rename)return;throw Error('并发批次已变化');}const l=current.parallel.lanes[i];
       for(const [k,input]of Object.entries(values))if(localKeys.has(k)){
        const value=clone(!rename&&k===key&&input?{...input,catalog:undefined,maxReference:undefined}:input);if(k===key&&value){
@@ -58,7 +81,7 @@ export function createAccountParallel({kind,makeWorker,options}){
        if(!rename&&current.stoppedAt&&k===sessionKey)continue;
        l.values[k]=value;
       }
-     },!rename);
+     });
     },remove:async k=>{if(localKeys.has(k))return virtual.set({[k]:null});return storage.remove(k);}};
     const token=cancellation;
     const workerApi=new Proxy(api,{get(target,property){
@@ -197,7 +220,7 @@ export function createAccountParallel({kind,makeWorker,options}){
     if(active.has(i))return;active.add(i);
     const task=(async()=>{try{await c.tick();}catch(e){await transact(v=>{if(v.id!==p.id)return;v.parallel.lanes[i].error=e.message;const j=v.parallel.lanes[i].values[key];if(j){j.state=v.stoppedAt?'stopped':j.pending?'review':'paused';j.message=e.message;}},true);}})().finally(()=>{active.delete(i);tasks.delete(task);});tasks.add(task);
    };
-   const pump=async()=>{if(pumping||cancelled)return;pumping=true;try{
+   const pump=async()=>{if(pumping||cancelled||active.size===children.length)return;pumping=true;try{
     const current=await read();if(current?.id!==p.id||current.stoppedAt)return;
     children.forEach((c,i)=>{const j=current.parallel.lanes[i].values[key];if(j&&['running','queued','waiting'].includes(j.state)&&(!j.recovery||j.recovery.nextAt<=Date.now()))run(c,i);});
    }finally{pumping=false;}};

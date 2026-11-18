@@ -237,3 +237,34 @@ test('reservation preemption retains uncertain debit as busy and never replays i
 test('reservation during in-flight evolution finishes readback, records preemption and skips power/TMs',async()=>{
  const f=fixture({1:[mon(1)]});const evolve=f.deps.api.evolvePokemon;f.deps.api.evolvePokemon=async(...args)=>{const r=await evolve(...args);await f.runner.preempt('抢断');return r;};await run(f,{...selection,perAccount:1},goal);const j=await f.runner.status();assert.equal(j.preempted.by,'抢断');assert.equal(j.pending,null);assert.equal(await f.runner.busy(),false);assert.deepEqual(writes(f).map(c=>c[0]),['evolve']);assert.ok(j.log.some(e=>e.text.includes('被预约')));
 });
+
+for(const complete of [true,false]){
+ test('two Drilbur share their first bag and box; '+(complete?'complete results need no further reads':'ID-only results read only the box'),async()=>{
+  await clearInventoryIndex();
+  const rows=[1,2].map(n=>mon(n,{dex:529,form:1991,family_id:529,pokemon_name:'Drilbur'}));
+  const f=fixture({1:rows}),api=f.deps.api;
+  f.invs.get(1).candy[0].family_id=529;
+  let bagReads=0;const bag=api.syncInventory,evolve=api.evolvePokemon;
+  api.syncInventory=async(...args)=>{bagReads++;return bag(...args);};
+  api.evolvePokemon=async(...args)=>{
+   const reply=await evolve(...args),id=reply.evolved_pokemon.pokemon_id;
+   const mon=f.mons.get(1).find(m=>m.pokemon_id===id);mon.pokemon_name='Excadrill';
+   return complete?{status:'SUCCESS',evolvedPokemon:structuredClone(mon)}:reply;
+  };
+  const j=await run(f,{...selection,speciesId:529},{execution:'rotation',evolve:'target',targetDex:530,targetForm:1994,power:'keep'});
+  assert.equal(j.completed['1'],2,j.message);assert.equal(j.state,'done');
+  assert.equal(writes(f).length,2);assert.equal(new Set(writes(f).map(c=>c[2])).size,2);
+  assert.equal(bagReads,1);assert.equal(f.calls.filter(([kind])=>kind==='read').length,complete?1:3);
+  assert.deepEqual((await getAccountSnapshot('1')).pokemon.map(m=>m.speciesId),[530,530]);
+ });
+}
+test('acknowledged snapshot updates one ID; a newer full snapshot invalidates the delta base',async()=>{
+ await clearInventoryIndex();const f=fixture(),snap=at=>{const s=f.snapshot(1);s.capturedAt=s.account.capturedAt=at;return s;};
+ const original=snap(10);await applyTrainingSnapshot(original,[]);
+ const oldKey=original.pokemon[0].key;f.mons.get(1)[0]=mon(9,{dex:464,form:852});
+ const update=snap(20);await applyTrainingSnapshot(update,[],{baseAt:10,oldKey,newKey:update.pokemon[0].key});
+ assert.equal((await getStoredPokemon(original.pokemon[1].key)).trainingUpdatedAt,10);
+ assert.equal(await getStoredPokemon(oldKey),null);
+ const next=snap(30);next.pokemon.pop();await applyTrainingSnapshot(next,[],{baseAt:10,oldKey,newKey:next.pokemon[0].key});
+ assert.equal((await getAccountSnapshot('1')).pokemon.length,1);
+});
