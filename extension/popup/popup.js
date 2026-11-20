@@ -968,6 +968,45 @@ function bindBatchOps() {
         { cmd: 'batchActivate', credentialIds: t.ids, concurrency }, '批量上号'));
   });
 
+  const cleanupViews=[];
+  let cleanupTimer=null;
+  const cleanupCall=async(cmd,args={})=>{
+    const reply=await chrome.runtime.sendMessage({cmd,...args});
+    if(!reply?.ok)throw Error(reply?.error||'清理服务未响应');
+    return reply.data;
+  };
+  function showCleanup(job){
+    clearTimeout(cleanupTimer);
+    for(const {start,stop,info} of cleanupViews){
+      start.disabled=job?.state==='running';stop.hidden=!start.disabled;stop.disabled=!!job?.stopping;
+      info.textContent=job?((job.state==='running'?(job.stopping?'正在停止':'清理中'):job.state==='done'?'清理完成':'已停止')+
+        ' · 已删除 '+job.deleted+'/'+job.total+' · 跳过 '+job.skipped+' · 异常 '+job.failed+(job.reason?' · '+job.reason:'')):'';
+    }
+    if(job?.state==='running')cleanupTimer=setTimeout(refreshCleanup,1500);
+  }
+  async function refreshCleanup(){
+    try{const job=await cleanupCall('bannedCleanupStatus');showCleanup(job);if(job&&job.state!=='running')refreshQuietly();}
+    catch(e){for(const v of cleanupViews)v.info.textContent=e.message;cleanupTimer=setTimeout(refreshCleanup,5000);}
+  }
+  for(const host of [document.querySelector('#tab-accounts .ops'),$('tab-import')]){
+    const box=document.createElement('div');box.className='toolbar';
+    const start=document.createElement('button'),stop=document.createElement('button'),info=document.createElement('span');
+    start.type=stop.type='button';start.className='btn danger ghost';stop.className='btn';info.className='muted';info.setAttribute('role','status');
+    start.textContent='清理封禁账号';stop.textContent='停止清理';stop.hidden=true;box.append(start,stop,info);host.prepend(box);
+    cleanupViews.push({start,stop,info});
+    start.onclick=async()=>{
+      start.disabled=true;info.textContent='正在读取 LPM 封禁账号…';
+      try{
+        const p=await cleanupCall('bannedCleanupPreview');
+        info.textContent='可删除 '+p.total+' 个，受保护或占用 '+p.skipped+' 个';
+        if(p.total)showConfirm('从当前 LPM 删除 '+p.total+' 个已封禁账号？包括 '+p.sample.join('、')+'。删除后需要重新导入。',async()=>{
+          try{showCleanup(await cleanupCall('bannedCleanupStart',{token:p.token}));}catch(e){info.textContent=e.message;}
+        });
+      }catch(e){info.textContent=e.message;}finally{start.disabled=false;}
+    };
+    stop.onclick=async()=>{try{showCleanup(await cleanupCall('bannedCleanupStop'));}catch(e){info.textContent=e.message;}};
+  }
+  void refreshCleanup();
   $('btn-disconnect-all').addEventListener('click',()=>showConfirm('全部断开当前 LPM 空间的所有在线账号，包含 tether 跟随、车头和保留账号。停止全部工作组、培养与批量作业，并暂停预约。其他 LPM 空间不受影响。确认全部断开？',async()=>{
     try{const r=await chrome.runtime.sendMessage({cmd:'disconnectAllStart',acknowledge:true});if(!r.ok)throw Error(r.error);renderDisconnectAll(r.data);void pollDisconnectAll();}catch(e){toast(e.message,'error');}
   }));

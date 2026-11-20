@@ -1,3 +1,4 @@
+import {bannedCredential} from './banned_cleanup.js';
 import {relayClosed,relayNoAdmission,relayCoordinate,recordRelayReceipt} from './relay_runtime.js';
 import {syncDailyRun} from './daily_interaction.js';
 import {runCoordinateStops} from './coordinate_parallel.js';
@@ -980,7 +981,8 @@ async function prepareCfg(rawCfg, creds, protectedSet, pageName = '', configCach
   if(cfg.accountSelection){const matched=resolveAccountSelection(cfg.accountSelection,creds,[...protectedSet]);cfg.poolIds=matched.ids;cfg.accountSelection={...cfg.accountSelection,expected:matched.rows.filter(r=>['matched','duplicate'].includes(r.status)).map(({name,id})=>({name,id}))};}
   if(cfg.strictPoolIds){if(!cfg.poolIds.length)throw Error('所选名单为空，未启动');const known=new Set(creds.map(c=>Number(c.id)));const missing=cfg.poolIds.filter(id=>!known.has(id));if(missing.length)throw Error('以下账号已不在当前空间，请重新核对：'+missing.join('、'));}
   let poolIds = cfg.poolIds.length ? cfg.poolIds.slice() : creds.map((c) => c.id);
-  poolIds = poolIds.filter((id) => !protectedSet.has(id) && !cfg.anchorIds.includes(id));
+  const bannedIds=new Set(creds.filter(bannedCredential).map(c=>Number(c.id)));
+  poolIds = poolIds.filter((id) => !bannedIds.has(Number(id)) && !protectedSet.has(id) && !cfg.anchorIds.includes(id));
   if (!poolIds.length) throw new Error(`${prefix}账号池为空（保留账号与打团大号已剔除）`);
   // Apply once while preparing a new run. The persisted pool is the frozen order.
   if (cfg.accountOrder === 'reverse') poolIds.reverse();

@@ -284,8 +284,8 @@ export class LpmApi {
     return this.request(`/api/settings/credentials/${id}`, { method: 'PATCH', body: { label } });
   }
 
-  deleteCredential(id) {
-    return this.request(`/api/settings/credentials/${id}`, { method: 'DELETE' });
+  deleteCredential(id, options = {}) {
+    return this.request(`/api/settings/credentials/${id}`, { ...options, method: 'DELETE' });
   }
 
   // ——— 会话（上号 / 下号） ———

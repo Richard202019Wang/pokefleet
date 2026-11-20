@@ -31,6 +31,7 @@ import { normalizeImportGap, importRetryWait } from './lib/import_timing.js';
  * 和预约在同一批号上并发抢状态。
  */
 
+import {createBannedCleanup,bannedCredential} from './lib/banned_cleanup.js';
 import { LpmApi, ApiError, TASK_TYPES, TASK_TERMINAL_STATUSES, ONLINE_STATUSES, DEFAULT_TIMEOUT_MS } from './lib/api.js';
 import {
   createJob, getJob, listJobs, patchJob, pruneJobs, readJobItems, readJobFailures, appendJobFailures, appendLog, readLog, clearLog, publicJob, dropJobItems, redactJobFailures, expireFailureSecrets, removeJob,
@@ -1690,7 +1691,53 @@ const relay=createRegionRelay({storage:chrome.storage.local,scheme:schemes.getSc
 });
 const rosterService=createRosterService({storage:chrome.storage.local,getAccounts:rosterAccounts,getSnapshot:getAccountSnapshot,protectedIds:()=>keep.protectedIds(),loadCatalog:()=>training.catalog(),loadReference:async()=>((await chrome.storage.local.get('pokefleet_max_reference_v1')).pokefleet_max_reference_v1?.data||(await fetch(chrome.runtime.getURL('inventory/catalogs/max-reference.json'))).json()),groups,start:args=>handlers.startFleet(args)});
 async function resolveTrainingRoster(args){if(!args.selection?.dynamicPowerListId)return args;const result=await rosterService.resolve({id:args.selection.dynamicPowerListId});if(!result.ids.length)throw Error('动态名单当前没有符合条件的账号');return {...args,selection:{...args.selection,accountIds:result.ids}};}
+const bannedCleanup=createBannedCleanup({
+  login:()=>api.getToken(),
+  snapshot:async()=>{
+    const opts={noAuthRetry:true,timeoutMs:15000};
+    const [creds,status,tasks,fleets,retained,jobs]=await Promise.all([
+      api.listCredentials(opts),api.sessionStatus(opts),api.listTasks(opts),groups.raw(),keep.getKeep(),listJobs()
+    ]);
+    if(!Array.isArray(status?.sessions)||!Array.isArray(tasks))throw Error('会话或任务列表不完整，请稍后再试');
+    const blocked=new Set([...await keep.protectedIds(),Number(status.focused_credential_id)]);
+    const names=new Set(retained.names.map(n=>String(n).trim().toLowerCase()));
+    const add=ids=>{for(const id of ids??[])blocked.add(Number(id));};
+    add(fleets.flatMap(r=>r.fleet?.cfg?.anchorIds??[]));
+    const captureKey='pokefleet_inventory_capture_queue_v1';
+    const queued=(await chrome.storage.local.get(captureKey))[captureKey]??[];
+    add(queued.map(r=>r.id));
+    const operation=await operationLock.currentOperation();
+    const activeKey={training:'pokefleet_training_v1','trainer-rename':'pokefleet_trainer_rename_v1'}[operation?.owner];
+    if(activeKey){
+      const work=(await chrome.storage.local.get(activeKey))[activeKey];
+      add(work?.parallel?.accountIds);add(work?.selection?.accountIds);
+      add(work?.rows?.map(r=>r.credentialId??r.cid));
+    }
+    add(status.sessions.map(s=>s.credential_id));
+    add(tasks.filter(t=>!TASK_TERMINAL_STATUSES.has(String(t.status).toLowerCase())).map(t=>t.credential_id));
+    for(const {fleet:f} of fleets.filter(r=>needsCleanup(r.fleet))){
+      add(f.group?.ownedIds);add(f.batch?.ids);
+      for(const cfg of [f.cfg,...(f.symbiosis?.pages??[]).map(p=>p.cfg)]){add(cfg?.poolIds);add(cfg?.anchorIds);}
+    }
+    for(const claim of groups.admissions.values())add(claim.ownedIds);
+    for(const j of jobs.filter(j=>['queued','running','waiting','paused'].includes(j.state))){
+      for(const item of (await readJobItems(j.id)??[])){
+        if(j.worker==='import')names.add(String(item.username).trim().toLowerCase());
+        else if(j.worker!=='stopTasks')blocked.add(Number(item?.id??item?.credential_id??item));
+      }
+    }
+    return creds.filter(bannedCredential).map(c=>({id:Number(c.id),name:String(c.auth_username??''),
+      blocked:!c.auth_username||blocked.has(Number(c.id))||[c.auth_username,c.label].some(s=>names.has(String(s??'').trim().toLowerCase()))}));
+  },
+  remove:(row,check)=>api.deleteCredential(row.id,{noAuthRetry:true,timeoutMs:15000,beforeSend:()=>{
+    check();if(keep.protectedIdsSync().has(row.id))throw Error('此账号已设为保留');
+  }})
+});
 const handlers = {
+  async bannedCleanupPreview(){await restoreToken();return bannedCleanup.preview();},
+  async bannedCleanupStart({token}){return bannedCleanup.start(token);},
+  async bannedCleanupStatus(){return bannedCleanup.status();},
+  async bannedCleanupStop(){return bannedCleanup.stop();},
   async syncToken({ token, user }) {
     // 站点页被手机挤掉后 localStorage 会变空。空值只代表“网页会话没了”，
     // 不代表后台手里的 JWT 已被服务端撤销，绝不能用它覆盖仍在跑任务的 Token。
@@ -2606,6 +2653,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   // F18：只认自有 handler，杜绝 cmd:'toString' 之类取到原型方法。
   const cmd = msg?.cmd;
   if (!cmd || !Object.hasOwn(handlers, cmd)) return false;
+  if(cmd.startsWith('bannedCleanup') && _sender.url?.split(/[?#]/)[0]!==chrome.runtime.getURL('popup/popup.html')){sendResponse({ok:false,error:'请从账号管理或批量导入操作'});return false;}
   if(cmd==='rosterAccountSelection'&& !['popup/popup.html','inventory/dashboard.html'].some(path=>_sender.url?.split(/[?#]/)[0]===chrome.runtime.getURL(path))){sendResponse({ok:false,error:'请从属性战力页面读取账号'});return false;}
   if(!['renameStop','renameStatus'].includes(cmd)&&cmd.startsWith('rename') && _sender.url?.split(/[?#]/)[0]!==chrome.runtime.getURL('rename/index.html')){sendResponse({ok:false,error:'请从批量改名页面操作'});return false;}
   if ((cmd.startsWith('inventoryCandy') || cmd.startsWith('inventoryCleanup') || cmd.startsWith('training')) && _sender.url?.split(/[?#]/)[0] !== chrome.runtime.getURL('inventory/dashboard.html')) {
