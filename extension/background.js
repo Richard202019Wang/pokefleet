@@ -649,7 +649,7 @@ const reservations=new Reservations({storage:chrome.storage.local,scheme:schemes
   if(await daily.busy())return '等待每日互动作业结束';
   if(await trainerRename.busy())return '等待改名作业结束';
   if(await training.busy())return '等待精灵培养结束';
-  const job=(await listJobs()).find(j=>['running','waiting','paused'].includes(j.state));
+  const job=(await listJobs()).find(operationLock.blocksSessionSchedule);
   if(job)return '等待独立作业 '+job.id+' 结束（'+job.state+'）';
   const c=await inventoryCapture.captureStatus();
   if(c.currentId||c.pending>0&&!c.paused)return '等待仓库采集结束（'+(c.currentId?'当前 CID '+c.currentId+'，':'')+'排队 '+c.pending+'）';
@@ -1685,7 +1685,7 @@ const relay=createRegionRelay({storage:chrome.storage.local,scheme:schemes.getSc
  resolve:cfg=>fleet.resolveRelayConfig(cfg),
  fleet:async id=>{await groups.ready;return groups.instance(id).getRawFleet();},
  start:(id,cfg)=>groups.start(id,cfg),stop:id=>groups.stop(id,{waitForCleanup:false}),
- busy:async()=>{if(await daily.busy()||await training.busy()||await trainerRename.busy())return true;const capture=await inventoryCapture.captureStatus();return (await groups.raw()).some(r=>needsCleanup(r.fleet))||(await listJobs()).some(j=>['running','waiting','paused'].includes(j.state))||!!capture.currentId||capture.pending>0&&!capture.paused||!!(await operationLock.currentOperation());},
+ busy:async()=>{if(await daily.busy()||await training.busy()||await trainerRename.busy())return true;const capture=await inventoryCapture.captureStatus();return (await groups.raw()).some(r=>needsCleanup(r.fleet))||(await listJobs()).some(operationLock.blocksSessionSchedule)||!!capture.currentId||capture.pending>0&&!capture.paused||!!(await operationLock.currentOperation());},
  reservationBusy:async()=>{const s=await reservations.read();return s.items.some(r=>['running','launching','preempting'].includes(r.status))||!s.paused&&!reservations.pauseRequested&&s.items.some(r=>r.enabled&&r.status==='pending'&&(r.mode==='after'||r.at<=Date.now()));},
  wake:async ms=>{clearTimeout(relayTimer);relayTimer=setTimeout(()=>void relay.tick().catch(e=>log('warn','地区接力检查：'+e.message)),Math.max(1000,ms));await chrome.alarms.create(RELAY_ALARM,{when:Date.now()+Math.max(1000,ms),persistAcrossSessions:true});}
 });

@@ -53,6 +53,11 @@ export function resourceOfWorker(worker) {
   return WORKER_RESOURCE[worker] ?? RESOURCE.SESSION;
 }
 
+export function blocksSessionSchedule(job) {
+  return ['running', 'waiting', 'paused'].includes(job.state)
+    && resourceOfWorker(job.worker ?? job.kind) === RESOURCE.SESSION;
+}
+
 function keyOf(resource) {
   return KEY_OF[resource] ?? KEY_OF[RESOURCE.SESSION];
 }
