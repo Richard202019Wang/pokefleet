@@ -1,3 +1,4 @@
+import {prepareReservationAccounts} from './reservation_accounts.js';
 export const RESERVATION_KEY='pokefleet_reservations_v2';
 export const RESERVATION_ALARM='pokefleet_reservations';
 export const settled=f=>!f||f.state==='done'||f.state==='stopped'&&f.teardownDone===true;
@@ -37,12 +38,20 @@ export class Reservations {
     else {queueState='scheduled';reason='按预约时间自动执行';}
    }
   }
-  return {...s,queueState,reason,items:s.items.map(({cfg,...r})=>({...r,nextAt:r.mode==='time'&&!terminal.has(r.status)?r.at:null,snapshotSummary:{pages:cfg?.symbiosis?.pages?.length||1,accounts:cfg?.poolIds?.length||null,tasks:cfg?.taskTypes??[]}}))};
+  return {...s,queueState,reason,items:s.items.map(({cfg,...r})=>({...r,nextAt:r.mode==='time'&&!terminal.has(r.status)?r.at:null,snapshotSummary:{frozen:!!cfg?.reservationOrdinals,pages:cfg?.symbiosis?.pages?.length||1,accounts:cfg?.poolIds?.length||null,tasks:cfg?.taskTypes??[]}}))};
  }
  async save(item){const epoch=this.pauseEpoch;return this.serial(async()=>{
   const s=await this.read(),old=s.items.find(r=>r.id===item.id);if(old&&['running','launching','preempting'].includes(old.status))throw Error('此预约已开始执行，不能编辑');
   if(s.items.length>=500&&!old)throw Error('预约最多保留500项，请先删除旧记录');
-  const rec=this.record(item,await this.io.scheme(item.schemeId));if(this.io.validateConfig)rec.cfg=await this.io.validateConfig(rec.cfg);if(old)s.items[s.items.indexOf(old)]=rec;else s.items.push(rec);
+  const rec=this.record(item,await this.io.scheme(item.schemeId));if(this.io.freezeAccounts){
+   if(old?.schemeId===rec.schemeId && old.cfg?.reservationOrdinals){
+    rec.cfg=copy(old.cfg);rec.snapshotAt=old.snapshotAt;rec.schemeName=old.schemeName;
+   }else {
+    const source=old?.schemeId===rec.schemeId && old.cfg ? old.cfg : rec.cfg;
+    rec.cfg=await this.io.freezeAccounts(source);
+   }
+  }
+  if(this.io.validateConfig)rec.cfg=await this.io.validateConfig(rec.cfg);if(old)s.items[s.items.indexOf(old)]=rec;else s.items.push(rec);
   if(item.activate!==false&&rec.enabled){
    if(epoch===this.pauseEpoch){s.paused=false;s.pauseAfter=false;s.pauseReason='';this.pauseRequested=false;
     const rows=await this.io.fleets();for(const r of s.items){const f=rows.find(x=>x.fleet?.reservationId===(r.runId||r.id))?.fleet;if(f?.state==='stopped')r.stopAcknowledged=true;}
@@ -71,7 +80,10 @@ export class Reservations {
   let next=active?.status==='preempting'?active:s.items.find(r=>r.enabled&&r.status==='pending'&&r.preempt&&r.mode==='time'&&r.at<=now&&(!active||active.mode==='after'||r.at>active.at));
   if(!next&&!active)next=s.items.find(r=>r.enabled&&r.status==='pending'&&(r.mode==='after'||r.at<=now));
   if(!next){await this.write(s);return;}
-  if(this.io.validateConfig){try{next.cfg=await this.io.validateConfig(next.cfg);}catch(e){this.finish(next,'failed','预约预检失败：'+e.message,now);await this.write(s);return;}}
+  if(this.io.validateConfig||this.io.freezeAccounts){try{
+   if(this.io.freezeAccounts)next.cfg=prepareReservationAccounts(next.cfg);
+   if(this.io.validateConfig)next.cfg=await this.io.validateConfig(next.cfg);
+  }catch(e){this.finish(next,'failed','预约预检失败：'+e.message,now);await this.write(s);return;}}
   if(running){
    if(!next.preempt){next.message='等待全部工作组及共生页面结束';await this.write(s);return;}
    if(next.status!=='preempting'){

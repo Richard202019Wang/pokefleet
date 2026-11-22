@@ -5,7 +5,7 @@ import {runCoordinateStops} from './coordinate_parallel.js';
 import {syncFollowupReport} from './followup_lists.js';
 import {bindPresetConfig} from './preset_binding.js';
 import {captureTiming,timingReport,timingHistoryRow,runtimeReason} from './run_timing.js';
-import {resolveAccountSelection} from './account_selection.js';
+import {resolveAccountSelection,sortAccountCredentials} from './account_selection.js';
 import {captureRunInsights,runReport,accountDiagnostic,accountDiagnosticFromReport} from './run_insights.js';
 import { refillPrimaryType, normalizeRefill, validateRefill, validateRefillTarget, createRefill, tickRefill, refillSummary, refillKey, settleRefillAfterStop } from './fleet_refill.js';
 import { checkpointInfo, resumeStoppedSnapshot } from './fleet_checkpoint.js';
@@ -619,13 +619,11 @@ function formatMinutes(ms) {
   return Number.isInteger(minutes) ? String(minutes) : String(Number(minutes.toFixed(3)));
 }
 
-const accountCollator = new Intl.Collator('zh', { numeric: false, sensitivity: 'base' });
-
-function buildAccountRefs(creds) {
-  const sorted = [...creds].sort((a, b) => accountCollator.compare(String(a.label ?? ''), String(b.label ?? '')));
+function buildAccountRefs(creds, ordinals) {
+  const sorted = sortAccountCredentials(creds);
   return Object.fromEntries(sorted.map((c, index) => [String(c.id), {
     id: c.id,
-    index: index + 1,
+    index: ordinals ? ordinals[c.id] ?? null : index + 1,
     label: String(c.label ?? '').trim(),
     username: String(c.auth_username ?? '').trim(),
     accountStatus: String(c.account_status ?? ''),
@@ -979,6 +977,13 @@ async function prepareCfg(rawCfg, creds, protectedSet, pageName = '', configCach
   }
 
   if(cfg.accountSelection){const matched=resolveAccountSelection(cfg.accountSelection,creds,[...protectedSet]);cfg.poolIds=matched.ids;cfg.accountSelection={...cfg.accountSelection,expected:matched.rows.filter(r=>['matched','duplicate'].includes(r.status)).map(({name,id})=>({name,id}))};}
+  if(cfg.reservationPool){
+    const known=new Set(creds.map(c=>Number(c.id)));
+    const missing=cfg.poolIds.filter(id=>!known.has(id));
+    if(missing.length)await deps.log('warn',prefix+'预约跳过已删除账号 '+missing.length+' 个（CID '+missing.slice(0,8).join('、')+'）');
+    cfg.poolIds=cfg.poolIds.filter(id=>known.has(id));
+    if(!cfg.poolIds.length)throw Error(prefix+'预约名单中的账号均已删除');
+  }
   if(cfg.strictPoolIds){if(!cfg.poolIds.length)throw Error('所选名单为空，未启动');const known=new Set(creds.map(c=>Number(c.id)));const missing=cfg.poolIds.filter(id=>!known.has(id));if(missing.length)throw Error('以下账号已不在当前空间，请重新核对：'+missing.join('、'));}
   let poolIds = cfg.poolIds.length ? cfg.poolIds.slice() : creds.map((c) => c.id);
   const bannedIds=new Set(creds.filter(bannedCredential).map(c=>Number(c.id)));
@@ -1144,7 +1149,7 @@ async function beginFleet(rawCfg, epoch) {
     state: 'running',
     phase: 'connect',
     cfg,
-    accountRefs: buildAccountRefs(creds),
+    accountRefs: buildAccountRefs(creds, rawCfg?._reservationId ? rawCfg.reservationOrdinals : null),
     symbiosis,
     message: symbiosis ? `共生模式已启动：任务页 1/${symbiosis.pages.length}「${symbiosis.pages[0].name}」` : '轮换已启动，等待第一批…',
     loop: 0,

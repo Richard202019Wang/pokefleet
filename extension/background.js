@@ -1,3 +1,4 @@
+import {freezeReservationAccounts} from './lib/reservation_accounts.js';
 import {installAdventureTasks} from './lib/adventure_effect.js';
 import {authFailureKind, apiErrorDetails} from './lib/auth_failure.js';
 import {renameBlockers,renameDiagnostic,RENAME_ARCHIVES} from './lib/rename_recovery.js';
@@ -642,7 +643,14 @@ const groups = new FleetGroups({
   runBatchCandy: (args) => batchCandy.runAccount(args),
 });
 
-const reservations=new Reservations({storage:chrome.storage.local,scheme:schemes.getScheme,
+const reservations=new Reservations({
+ freezeAccounts:async cfg=>{
+  await restoreToken();
+  const credentials=await api.listCredentials();
+  await keep.refreshFromCredentials(credentials);
+  return freezeReservationAccounts(cfg,credentials,await keep.protectedIds());
+ },
+ storage:chrome.storage.local,scheme:schemes.getScheme,
  validateConfig:cfg=>bindPresetConfig(cfg,presets,{onRepair:message=>log('warn',message)}),
  trainingBusy:()=>training.busy(),preemptTraining:name=>training.preempt(name),
  fleets:()=>groups.raw(),jobsBusy:async()=>{
