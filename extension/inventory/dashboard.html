@@ -52,7 +52,7 @@
         <section id="vf-import-panel" class="vf-import-panel" hidden></section>
         <fieldset id="vf-controls" disabled><div class="vf-columns"><aside class="vf-side">
           <div class="vf-heading"><h3>我的指标</h3><select id="vf-mode" aria-label="账号匹配方式"><option value="any">至少命中一项</option><option value="all">全部指标都命中</option></select></div>
-          <div class="vf-rule-header"><span>启用指标</span><span>必选</span><span>计排名</span></div><div id="vf-groups" aria-label="快捷筛选"></div>
+          <p class="vf-priority-help">从第一优先开始比较；命中情况相同才看下一项。</p><div class="vf-rule-header"><span>启用指标</span><span>必选</span><span>计排名</span></div><div id="vf-groups" aria-label="快捷筛选"></div>
           <div class="vf-policies"><label><input type="checkbox" id="vf-include"> 指定账号参与排行</label>
             <label>缺项较多 <input id="vf-threshold" type="number" min="1" value="3"> 项起</label></div><div class="vf-tools">
             <details id="vf-custom"><summary>自定义精灵条件</summary>
@@ -72,7 +72,7 @@
           </aside><section class="vf-right">
           <div id="vf-tabs" class="vf-bar" aria-label="账号来源"></div>
           <div id="vf-diagnostics" class="vf-bar"></div>
-          <div class="vf-heading vf-results-head"><h3 id="vf-total">候选账号</h3><div class="vf-bar"><input type="search" id="vf-query" placeholder="名称、#序号、CID:编号" aria-label="搜索候选账号"><label id="vf-order-label">排序<select id="vf-sort"><option value="groups">排行指标命中最多</option><option value="quantity">计排名的精灵最多</option><option value="dust">星尘最多</option><option value="candy">普通彩糖最多</option><option value="xl">XL 彩糖最多</option></select></label></div></div>
+          <div class="vf-heading vf-results-head"><h3 id="vf-total">候选账号</h3><div class="vf-bar"><input type="search" id="vf-query" placeholder="名称、#序号、CID:编号" aria-label="搜索候选账号"><label id="vf-order-label">优先级相同时<select id="vf-sort"><option value="groups">轮换序号在前</option><option value="quantity">计排名的精灵最多</option><option value="dust">星尘最多</option><option value="candy">普通彩糖最多</option><option value="xl">XL 彩糖最多</option></select></label></div></div>
         <p id="vf-status" role="status"></p><div id="vf-list"></div><div id="vf-pages"></div>
           </section></div></fieldset>
       </div>

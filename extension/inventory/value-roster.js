@@ -53,3 +53,12 @@ export function diagnoseRoster(row, choices) {
   return {points,total,missing,unknown,requiredMissing,requiredUnknown,
     zero:choices.length>0&&row?.complete===true&&!observed.some(Boolean)};
 }
+
+// A hit on an earlier rule takes precedence over every later rule combined.
+export function comparePriority(left, right, indices) {
+  for (const i of indices) {
+    const difference = Number(Boolean(right[i])) - Number(Boolean(left[i]));
+    if (difference) return difference;
+  }
+  return 0;
+}

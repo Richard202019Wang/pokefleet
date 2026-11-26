@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {rosterDirectory,resolveRosterText,diagnoseRoster} from '../extension/inventory/value-roster.js';
+import {rosterDirectory,resolveRosterText,diagnoseRoster,comparePriority} from '../extension/inventory/value-roster.js';
 import {sortAccountCredentials} from '../extension/lib/account_selection.js';
 import {compilePicker,shortcuts} from '../extension/inventory/cultivation-picker.js';
 
@@ -33,4 +33,13 @@ test('quantity sorting ignores unscored-only specimens and counts overlapping sp
   const evaluate=compilePicker([shortcuts[0],shortcuts[4]],new Map(),[false,true]);
   const r=evaluate([[383,'normal',1,1,0,10],[144,'normal',1,1,1,2]]);
   assert.equal(r.quantity,12);assert.equal(r.rankQuantity,2);assert.deepEqual(r.satisfied,[true,true]);
+});
+
+test('priority outranks combined lower hits, follows reordered rules and ignores unscored traits',()=>{
+  const first=[true,false,false],others=[false,true,true];
+  assert.ok(comparePriority(first,others,[0,1,2])<0);
+  assert.ok(comparePriority(first,others,[1,0,2])>0);
+  assert.ok(comparePriority(first,others,[1,2])>0);
+  assert.equal(comparePriority([true,true],[true,false],[0]),0);
+  assert.equal(comparePriority(first,others,[]),0);
 });

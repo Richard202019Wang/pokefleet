@@ -1,4 +1,4 @@
-import {rosterDirectory,diagnoseRoster} from './value-roster.js';
+import {rosterDirectory,diagnoseRoster,comparePriority} from './value-roster.js';
 import {installRosterImport} from './value-roster-import.js';
 import {installValuePanel} from './value-batch-panel.js';
 import {getMeta,setMeta,getAccounts,getAccountSnapshot} from '../lib/inventory_db.js';
@@ -60,6 +60,7 @@ function apply(cfg,fromPreset=false){
 }
 function drawChoices(){
   const host=$('groups');host.replaceChildren();
+  const rankedRules=choices.filter(c=>c.enabled && c.scored!==false);
   for(const c of choices){
     const wrap=el('div'),title=el('label');wrap.className='vf-rule-row';
     function checkbox(label,value,fn){const input=el('input');input.type='checkbox';input.checked=value;input.setAttribute('aria-label',c.rule.name+' '+label);
@@ -71,7 +72,26 @@ function drawChoices(){
     }
     const required=checkbox('必须满足',c.required===true,v=>{c.required=v;});
     const score=checkbox('计入排名',c.scored!==false,v=>{c.scored=v;});
-    required.disabled=score.disabled=!c.enabled;wrap.append(title,required,score);host.append(wrap);
+    required.disabled=score.disabled=!c.enabled;wrap.append(title,required,score);const priority=rankedRules.indexOf(c);
+    if(priority>=0){
+      const controls=el('div');controls.className='vf-priority';
+      controls.append(el('span','第 '+(priority+1)+' 优先'));
+      for(const [step,label] of [[-1,'上移'],[1,'下移']]){
+        const other=rankedRules[priority+step],button=el('button',label);
+        button.type='button';button.className='ghost';button.disabled=!other;
+        button.setAttribute('aria-label',label+' '+c.rule.name);
+        button.onclick=()=>{
+          const here=choices.indexOf(c),there=choices.indexOf(other);
+          [choices[here],choices[there]]=[other,c];
+          change(true);
+          const moved=[...host.querySelectorAll('button')].find(b=>!b.disabled && b.getAttribute('aria-label')===label+' '+c.rule.name);
+          (moved??host.querySelectorAll('.vf-rule-row')[there].querySelector('input')).focus();
+        };
+        controls.append(button);
+      }
+      wrap.append(controls);
+    }
+    host.append(wrap);
   }
 }
 $('pool').onchange=()=>{$('species-field').hidden=$('pool').value!=='list';};
@@ -131,7 +151,8 @@ function render(){
   const ranked=valid?allRows.filter(r=>r.satisfied&&($('include').checked||!pinned.has(r.id))&&!r.requiredMissing.length&&!r.requiredUnknown.length&&
     (!active.length||(all?r.groups===active.length:r.groups>0))&&meetsResources(r,min)):[];
   const value=r=>order==='groups'?r.points:order==='quantity'?r.rankQuantity:(r[order]??-1);
-  ranked.sort((a,b)=>value(b)-value(a)||b.points-a.points||identity(a.id).ordinal-identity(b.id).ordinal);
+  const priorityIndices=active.flatMap((c,i)=>c.scored!==false?[i]:[]);
+  ranked.sort((a,b)=>comparePriority(a.satisfied,b.satisfied,priorityIndices)||value(b)-value(a)||b.points-a.points||identity(a.id).ordinal-identity(b.id).ordinal);
   const ranks=new Map(ranked.map((r,i)=>[r.id,i+1]));
   const tabs=$('tabs');tabs.replaceChildren();
   for(const [key,title,arr] of [['rank','候选排行',ranked],['pin','指定名单',specified],['dir','全部账号',allRows]])
