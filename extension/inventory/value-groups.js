@@ -1,5 +1,5 @@
 import {shape, hasCard} from './account-score.js';
-import {isLegendary} from '../lib/inventory_search.js';
+import {matchesRarityPool} from '../lib/inventory_search.js';
 
 export const defaultGroups = [
   {name:'JJH 背景闪神', form:'dmax', card:true, shiny:true, pool:'legendary', species:'', min:1},
@@ -37,7 +37,7 @@ export function prepareGroups(groups, catalog){
 export function matchGroups(pokemon,groups){
   return groups.map(g=>{
     const hits=pokemon.filter(p=>(!g.form || shape(p)===g.form) && (!g.shiny || p.shiny) &&
-      (!g.card || hasCard(p)) && (g.pool!=='legendary'||isLegendary(p)) &&
+      (!g.card || hasCard(p)) && matchesRarityPool(g.pool,p) &&
       (g.pool!=='list'||g.ids.has(Number(p.speciesId))));
     return hits.length>=g.min ? hits : [];
   });

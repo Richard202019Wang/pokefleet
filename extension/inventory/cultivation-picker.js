@@ -1,14 +1,15 @@
 import {shape, hasCard, forms} from './account-score.js';
 import {prepareGroups} from './value-groups.js';
-import {isLegendary} from '../lib/inventory_search.js';
+import {matchesRarityPool} from '../lib/inventory_search.js';
 
 const any = {form:'', card:false, shiny:true, pool:'any', species:'', min:1};
 export const shortcuts = [
-  {...any, name:'背景闪神', card:true, pool:'legendary'},
+  {...any, name:'背景闪神（含究极异兽）', card:true, pool:'legendaryOrUltra'},
   {...any, name:'背景闪极巨化', card:true, form:'dmax'},
   {...any, name:'背景闪超极巨化', card:true, form:'gmax'},
   {...any, name:'闪极巨化美录坦', pool:'list', species:'808', form:'dmax'},
   {...any, name:'闪伽勒尔三鸟', pool:'birds'},
+  {...any, name:'背景闪究极异兽', card:true, pool:'ultra'},
 ];
 export const resources = {dust:'星尘', candy:'普通彩糖', xl:'XL 彩糖'};
 const birdForm = new Map([[144,'ARTICUNO_GALARIAN'],[145,'ZAPDOS_GALARIAN'],[146,'MOLTRES_GALARIAN']]);
@@ -38,7 +39,7 @@ export function compilePicker(groups, catalog, scored=groups.map(()=>true), weig
       const ids=[];
       rules.forEach((g,i)=>{
         if (g.form && g.form!==max || g.shiny && !shiny || g.card && !card) return;
-        if (g.pool==='legendary' && !isLegendary({speciesId:dex})) return;
+        if (!matchesRarityPool(g.pool,{speciesId:dex})) return;
         if (g.pool==='birds' && !galar || g.pool==='list' && !g.ids.has(dex)) return;
         ids.push(i);
       });

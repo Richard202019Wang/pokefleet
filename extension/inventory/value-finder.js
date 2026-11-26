@@ -53,9 +53,14 @@ function apply(cfg,fromPreset=false){
   else{
     const old=cfg?.groups;
     const useDefault=!old||(!fromPreset&&JSON.stringify(old)===JSON.stringify(defaultGroups));
-    choices=shortcuts.map(rule=>({rule,enabled:useDefault||old.some(g=>sameRule(g,rule)),builtin:true}));
+    choices=shortcuts.map(rule=>({rule,enabled:(useDefault ? rule.pool!=='ultra' : old.some(g=>sameRule(g,rule))),builtin:true}));
     if(!useDefault)for(const rule of old)if(!choices.some(c=>sameRule(c.rule,rule)))choices.push({rule,enabled:true});
   }
+  for (const c of choices) {
+    if (c.builtin && c.rule.name==='背景闪神' && c.rule.pool==='legendary') c.rule={...shortcuts[0]};
+  }
+  const ultra=shortcuts.find(rule=>rule.pool==='ultra');
+  if (!choices.some(c=>sameRule(c.rule,ultra))) choices.push({rule:ultra,enabled:false,builtin:true});
   // Older saved lists had priority positions but no numeric weights.
   const legacyOrder=choices.filter(c=>c.enabled && c.scored!==false);
   for (const c of choices) {
@@ -112,7 +117,7 @@ $('rule-form').onsubmit=ev=>{
   try{
     const pool=$('pool').value,species=pool==='list'?$('species').value.trim():'';
     const form=$('shape').value,card=$('card').checked,shiny=$('shiny').checked,min=Number($('min').value);
-    const name=$('rule-name').value.trim()||[pool==='list'?species:pool==='legendary'?'传说':pool==='birds'?'伽勒尔三鸟':'',
+    const name=$('rule-name').value.trim()||[pool==='list'?species:pool==='legendary'?'传说':pool==='ultra'?'究极异兽':pool==='legendaryOrUltra'?'传说或究极异兽':pool==='birds'?'伽勒尔三鸟':'',
       form?$('shape').selectedOptions[0].text:'',card?'背景':'',shiny?'闪光':'',min>1?'≥'+min+'只':''].filter(Boolean).join(' · ')||'任意精灵';
     const rule={name,form,card,shiny,pool,species,min};
     prepareGroups([rule],byName);
