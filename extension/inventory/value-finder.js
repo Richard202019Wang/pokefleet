@@ -1,3 +1,5 @@
+import {rosterDirectory,diagnoseRoster} from './value-roster.js';
+import {installRosterImport} from './value-roster-import.js';
 import {installValuePanel} from './value-batch-panel.js';
 import {getMeta,setMeta,getAccounts,getAccountSnapshot} from '../lib/inventory_db.js';
 import {createPagination} from '../ui/pagination.js';
@@ -9,22 +11,27 @@ const el=(tag,text)=>{const n=document.createElement(tag);if(text!=null)n.textCo
 const status=text=>{$('status').textContent=text;};
 const byName=new Map(), byId=new Map();
 const inputs={}, pageSize=25;
-let choices=[],presets={},report=null,live=new Map(),directory=new Set(),formIds={};
+let choices=[],presets={},report=null,catalogDirectory=rosterDirectory([],new Set()),inventory=new Map(),directory=new Set(),formIds={};
+let pinned=new Set(),source='rank',bucket='all';
 let page=1,matches=null,busy=false,ready=false,loading,opening,saveQueue=Promise.resolve();
-const identity=id=>live.get(String(id))??{id:Number(id),username:'CID '+id,label:''};
-async function refreshDirectory(){
-  let rows;
-  try{rows=await readDirectoryCredentials();}catch(e){directory=new Set();throw e;}
-  live=new Map(rows.map(r=>[String(r.id),{id:Number(r.id),username:r.auth_username||'CID '+r.id,label:r.label||''}]));
-  directory=activeDirectory(rows);
+const identity=id=>catalogDirectory.byId.get(String(id));
+let factsLoaded=false;
+async function refreshDirectory(refreshFacts=false){
+  try{
+    const [rows,accounts]=await Promise.all([readDirectoryCredentials(),refreshFacts||!factsLoaded?getAccounts():null]);
+    if(accounts){inventory=new Map(accounts.map(a=>[String(a.credentialId),a]));factsLoaded=true;matches=null;}
+    directory=activeDirectory(rows);
+    for(const a of inventory.values())if(!snapshotEligible(a))directory.delete(String(a.credentialId));
+    catalogDirectory=rosterDirectory(rows,directory);actions.retain(directory);
+  }catch(e){directory=new Set();catalogDirectory=rosterDirectory([],directory);actions.retain(directory);throw e;}
 }
-const actions=installValuePanel({list:$('list'),pager:$('pages'),identity,refreshDirectory:async()=>{await refreshDirectory();render();}});
+const actions=installValuePanel({list:$('list'),pager:$('pages'),identity,onPin:setPinned,refreshDirectory:async()=>{await refreshDirectory();render();}});
 for(const [k,name] of Object.entries(resources)){
   const l=el('label',name+' ≥ '),i=el('input');i.type='number';i.min=0;i.step=1;i.placeholder='不限';
   i.oninput=()=>change();inputs[k]=i;l.append(i);$('resources').append(l);
 }
 const minimum=()=>Object.fromEntries(Object.entries(inputs).map(([key,i])=>[key,i.value===''?null:Number(i.value)]));
-const config=()=>({version:2,choices:structuredClone(choices),mode:$('mode').value,order:$('sort').value,minimum:minimum()});
+const config=()=>({version:2,choices:structuredClone(choices),mode:$('mode').value,order:$('sort').value,minimum:minimum(),include:$('include').checked,threshold:Number($('threshold').value)||3});
 function remember(){
   const next=config();
   saveQueue=saveQueue.catch(()=>{}).then(()=>setMeta('value-finder-current',next)).catch(e=>status('保存筛选失败：'+e.message));
@@ -48,21 +55,23 @@ function apply(cfg,fromPreset=false){
   $('mode').value=cfg?.mode==='all'?'all':'any';
   $('sort').value=[...$('sort').options].some(o=>o.value===cfg?.order)?cfg.order:'groups';
   for(const [key,i] of Object.entries(inputs))i.value=cfg?.minimum?.[key]??'';
+  $('include').checked=cfg?.include===true;$('threshold').value=cfg?.threshold||3;
   matches=null;page=1;drawChoices();render();
 }
 function drawChoices(){
   const host=$('groups');host.replaceChildren();
   for(const c of choices){
-    const wrap=el('span');wrap.className='vf-choice';
-    const b=el('button',(c.enabled?'✓ ':'＋ ')+c.rule.name);b.type='button';b.className='ghost';
-    b.setAttribute('aria-pressed',String(c.enabled));
-    b.onclick=()=>{c.enabled=!c.enabled;change(true);};wrap.append(b);
+    const wrap=el('div'),title=el('label');wrap.className='vf-rule-row';
+    function checkbox(label,value,fn){const input=el('input');input.type='checkbox';input.checked=value;input.setAttribute('aria-label',c.rule.name+' '+label);
+      input.onchange=()=>{fn(input.checked);change(true);};return input;}
+    title.append(checkbox('启用',c.enabled,v=>{c.enabled=v;}),el('span',c.rule.name));
     if(!c.builtin){
-      const remove=el('button','×');remove.type='button';remove.className='ghost';
-      remove.setAttribute('aria-label','删除条件 '+c.rule.name);
-      remove.onclick=()=>{choices=choices.filter(other=>other!==c);change(true);};wrap.append(remove);
+      const remove=el('button','×');remove.type='button';remove.className='ghost';remove.setAttribute('aria-label','删除 '+c.rule.name);
+      remove.onclick=()=>{choices=choices.filter(other=>other!==c);change(true);};title.append(remove);
     }
-    host.append(wrap);
+    const required=checkbox('必须满足',c.required===true,v=>{c.required=v;});
+    const score=checkbox('计入排名',c.scored!==false,v=>{c.scored=v;});
+    required.disabled=score.disabled=!c.enabled;wrap.append(title,required,score);host.append(wrap);
   }
 }
 $('pool').onchange=()=>{$('species-field').hidden=$('pool').value!=='list';};
@@ -80,53 +89,100 @@ $('rule-form').onsubmit=ev=>{
     $('custom').open=false;$('rule-error').textContent='';change(true);
   }catch(e){$('rule-error').textContent=e.message;}
 };
+function navButton(host,title,on,fn){
+  const b=el('button',title);b.type='button';b.className='ghost';b.setAttribute('aria-pressed',String(on));b.onclick=fn;host.append(b);
+}
+function navigate(next){
+  source=next;bucket='all';page=1;$('query').value='';render();
+}
+const importList=installRosterImport({host:$('import-panel'),getDirectory:()=>catalogDirectory,onApply:(ids,mark,keep)=>{
+  actions.include(ids,keep);if(mark)setPinned(ids,true);navigate(mark?'pin':'dir');
+}});
+$('import').onclick=async()=>{
+  if(busy||!ready)return;
+  const trigger=$('import');trigger.disabled=true;
+  try{await refreshDirectory();render();importList();}
+  catch(e){render();status(e.message);}
+  finally{trigger.disabled=busy||!ready;}
+};
+function setPinned(ids,on){
+  for(const id of ids){if(on)pinned.add(String(id));else pinned.delete(String(id));}
+  const next=[...pinned];saveQueue=saveQueue.catch(()=>{}).then(()=>setMeta('value-finder-pinned-cids',next)).catch(e=>status(e.message));render();
+}
 function render(){
-  const thresholds=Object.entries(minimum()).filter(([,v])=>v!=null);
-  $('resources').parentElement.querySelector('summary').textContent=thresholds.length
-    ?'培养资源门槛 · '+thresholds.map(([k,v])=>resources[k]+' ≥ '+v.toLocaleString()).join('，'):'培养资源门槛';
   const list=$('list'),pager=$('pages');list.replaceChildren();pager.replaceChildren();
-  $('total').textContent='候选账号';
-  const empty=message=>{actions.update([],[]);status(message);};
-  if(!report)return empty('点击「更新仓库结果」读取已保存的仓库快照。');
-  if(Object.values(inputs).some(i=>!i.validity.valid))return empty('资源门槛请填写非负整数，留空表示不限。');
-  const enabled=choices.filter(c=>c.enabled).map(c=>c.rule);
+  if(!ready&&!catalogDirectory.rows.length){actions.update([],[]);status('读取 LPM 账号列表…');return;}
+  const thresholds=Object.entries(minimum()).filter(([,v])=>v!=null);
+  $('resources').parentElement.querySelector('summary').textContent=thresholds.length?'培养资源 · '+thresholds.map(([k,v])=>resources[k]+' ≥ '+v.toLocaleString()).join('，'):'培养资源门槛';
+  const active=choices.filter(c=>c.enabled);
   if(!matches){
-    try{
-      const evaluate=compilePicker(enabled,byName);
-      matches=report.rows.map(r=>({...r,...(enabled.length?evaluate(r.traits):{groups:0,quantity:0,hits:[]})}));
-    }catch(e){return empty(e.message);}
+    const evaluate=compilePicker(active.map(c=>c.rule),byName,active.map(c=>c.scored!==false));
+    matches=new Map((report?.rows||[]).map(r=>{
+      const meta=inventory.get(r.id);
+      const complete=r.complete??(meta?.capturedAt===r.stamp?meta?.pokemonComplete:false);
+      const row={...r,...evaluate(r.traits),complete:complete===true};
+      return [r.id,{...row,...diagnoseRoster(row,active)}];
+    }));
   }
-  const all=$('mode').value==='all',order=$('sort').value,query=$('query').value.trim().toLowerCase(),min=minimum();
-  const rows=matches.filter(r=>directory.has(r.id)&&(!enabled.length||(all?r.groups===enabled.length:r.groups>0))&&meetsResources(r,min)
-    &&(!query||[r.id,r.label,identity(r.id).label,identity(r.id).username].some(s=>s.toLowerCase().includes(query))));
-  rows.sort((a,b)=>(b[order]??-1)-(a[order]??-1)||b.quantity-a.quantity||a.label.localeCompare(b.label,'zh',{numeric:true})||Number(a.id)-Number(b.id));
+  const unknown=diagnoseRoster(null,active);
+  const allRows=catalogDirectory.rows.filter(c=>c.eligible).map(c=>matches.get(c.id)??{id:c.id,...unknown,groups:0,quantity:0,hits:[]});
+  const byCid=new Map(allRows.map(r=>[r.id,r])),specified=[...pinned].map(id=>byCid.get(id)).filter(Boolean);
+  const all=$('mode').value==='all',order=$('sort').value,min=minimum(),valid=Object.values(inputs).every(i=>i.validity.valid);
+  const ranked=valid?allRows.filter(r=>r.satisfied&&($('include').checked||!pinned.has(r.id))&&!r.requiredMissing.length&&!r.requiredUnknown.length&&
+    (!active.length||(all?r.groups===active.length:r.groups>0))&&meetsResources(r,min)):[];
+  const value=r=>order==='groups'?r.points:order==='quantity'?r.rankQuantity:(r[order]??-1);
+  ranked.sort((a,b)=>value(b)-value(a)||b.points-a.points||identity(a.id).ordinal-identity(b.id).ordinal);
+  const ranks=new Map(ranked.map((r,i)=>[r.id,i+1]));
+  const tabs=$('tabs');tabs.replaceChildren();
+  for(const [key,title,arr] of [['rank','候选排行',ranked],['pin','指定名单',specified],['dir','全部账号',allRows]])
+    navButton(tabs,title+' '+arr.length,source===key,()=>navigate(key));
+  const filterBar=$('diagnostics');filterBar.replaceChildren();filterBar.hidden=source!=='pin';
+  const filters={all:['全部',()=>true],must:['缺必选',r=>r.requiredMissing.length>0],low:['缺项较多',r=>r.missing.length>=Number($('threshold').value||3)],zero:['零命中',r=>r.zero],unknown:['未读取 / 不完整',r=>!r.complete]};
+  if(source==='pin')for(const [key,[title,pred]] of Object.entries(filters)){
+    navButton(filterBar,title+' '+specified.filter(pred).length,bucket===key,()=>{bucket=key;page=1;render();});
+  }
+  const query=$('query').value.trim().toLowerCase();
+  const ordinal=query.match(/^#?(\d+)$/),cid=query.match(/^cid\s*[:：]?\s*(\d+)$/i);
+  const rows=(source==='rank'?ranked:source==='pin'?specified.filter(filters[bucket][1]):allRows).filter(r=>{
+    if(!query)return true;const c=identity(r.id);
+    if(ordinal)return c.ordinal===Number(ordinal[1]);if(cid)return r.id===String(Number(cid[1]));
+    return [c.label,c.username].some(v=>v.toLowerCase().includes(query));
+  });
   const pages=Math.max(1,Math.ceil(rows.length/pageSize));page=Math.min(page,pages);
   const slice=rows.slice((page-1)*pageSize,page*pageSize);
-  $('total').textContent='候选账号 · '+rows.length;actions.update(rows,slice);
+  $('total').textContent=({rank:'候选排行',pin:'指定名单',dir:'全部账号'})[source]+' · '+rows.length;
+  $('order-label').hidden=source!=='rank';actions.update(rows,slice,{pinned,ranked:source==='rank'});
   const fmt=n=>n==null?'未读取':n.toLocaleString('zh-CN');
   for(const r of slice){
-    const d=el('details'),s=el('summary'),account=identity(r.id),who=el('div'),why=el('div'),bag=el('div');
-    who.append(el('strong',account.label||account.username),el('small',account.username+' · CID '+r.id));
-    why.append(el('strong',r.hits.length?describeTrait(r.hits[0],byId):'仅按账号资源筛选'),el('small',r.groups+' 项条件 · '+r.quantity+' 只命中'));
+    const c=identity(r.id),row=el('div'),who=el('label'),name=el('span'),evidence=el('div'),bag=el('div'),details=el('details'),summary=el('summary','明细');
+    row.className='vf-result';who.className='vf-identity';name.append(el('strong',c.label||c.username),el('small','#'+c.ordinal+' · '+c.username+' · CID '+r.id));
+    who.append(actions.checkbox(r),name);
+    const badge=source==='rank'?'第 '+ranks.get(r.id)+' 名':!r.satisfied?'仓库未读取':r.zero?'零命中':r.requiredMissing.length?'缺必选':r.requiredUnknown.length?'必选项待核对':!r.complete?'快照不完整':'已读取';
+    const tag=el('b',badge);tag.className='vf-badge';evidence.append(tag);
+    if(r.satisfied)evidence.append(el('small','排行命中 '+r.points+'/'+r.total+' · 全部指标 '+r.groups+'/'+active.length));
+    if(r.requiredMissing.length)evidence.append(el('small','缺 '+r.requiredMissing.join('、')));
+    else if(r.missing.length>=Number($('threshold').value||3))evidence.append(el('small','缺 '+r.missing.length+' 项 · '+r.missing.slice(0,2).join('、')+(r.missing.length>2?' 等':'')));
+    else if(r.hits.length)evidence.append(el('small',describeTrait(r.hits[0],byId)));
     bag.className='vf-bag';bag.append(el('span','星尘 '+fmt(r.dust)),el('small','彩糖 '+fmt(r.candy)+' · XL '+fmt(r.xl)));
-    s.append(who,why,bag);d.append(s);
-    d.ontoggle=()=>{if(d.open&&d.children.length===1){
-      const detail=el('div');detail.className='vf-detail';detail.append(el('small','仓库快照 '+new Date(r.stamp).toLocaleString()));
-      for(const t of r.hits)detail.append(el('div',describeTrait(t,byId)));
-      d.append(detail);
+    details.append(summary);details.ontoggle=()=>{if(details.open&&details.children.length===1){
+      const info=el('div');info.className='vf-detail';
+      if(r.satisfied){info.append(el('small','快照 '+new Date(r.stamp).toLocaleString()));for(const t of r.hits)info.append(el('div',describeTrait(t,byId)));}
+      if(r.missing.length)info.append(el('div','未达指标　'+r.missing.join('、')));
+      if(r.unknown.length)info.append(el('div','待确认　'+r.unknown.join('、')));
+      details.append(info);
     }};
-    const row=el('div');row.className='vf-account-row';row.append(actions.checkbox(r),d);list.append(row);
+    row.append(who,evidence,bag,details);list.append(row);
   }
-  if(!rows.length)list.append(el('p','当前没有符合条件的账号。'));
-  if(pages>1)pager.append(createPagination({page,pages,total:rows.length,label:'候选账号分页',onPage:n=>{page=n;render();}}));
-  status('最近更新 '+new Date(report.at).toLocaleString()+' · 仅显示正常账号'+(report.failed?' · '+report.failed+' 个仓库读取失败':''));
+  if(!rows.length)list.append(el('p',source==='pin'&&!specified.length?'导入名单并勾选「同时加入指定名单」，或从已选账号加入。':source==='rank'&&!report?'点击「更新仓库结果」读取已有快照。':'当前没有匹配账号。'));
+  if(pages>1)pager.append(createPagination({page,pages,total:rows.length,label:'账号分页',onPage:n=>{page=n;render();}}));
+  status(!valid&&source==='rank'?'资源门槛请填写非负整数。':(report?'仓库更新于 '+new Date(report.at).toLocaleString():'尚未更新仓库结果')+' · 轮换序号按完整账号列表计算'+(report?.failed?' · '+report.failed+' 个快照读取失败':''));
 }
 async function scan(){
   if(busy||!ready)return;busy=true;$('controls').disabled=$('run').disabled=true;
-  actions.reset();actions.update([],[]);$('list').replaceChildren();$('pages').replaceChildren();
+  $('import').disabled=true;$('import-panel').hidden=true;actions.update([],[]);$('list').replaceChildren();$('pages').replaceChildren();
   try{
-    await refreshDirectory();
-    const accounts=(await getAccounts()).filter(a=>directory.has(String(a.credentialId))&&snapshotEligible(a));
+    await refreshDirectory(true);
+    const accounts=[...inventory.values()].filter(a=>directory.has(String(a.credentialId))&&snapshotEligible(a));
     const old=new Map((report?.rows||[]).map(r=>[r.id,r])),rows=[];let failed=0;
     for(let i=0;i<accounts.length;i++){
       const a=accounts[i],id=String(a.credentialId),saved=old.get(id);
@@ -137,13 +193,13 @@ async function scan(){
           const snap=await getAccountSnapshot(id);if(!snap||!snapshotEligible(snap.account))continue;
           traits=indexPokemon(snap.pokemon,formIds);source=snap.account;
         }
-        rows.push({id,stamp:source.capturedAt,label:[source.label,source.gameAccount,source.playerName].filter(Boolean).join(' · '),...readResources(source),traits});
+        rows.push({id,complete:source.pokemonComplete===true,stamp:source.capturedAt,label:[source.label,source.gameAccount,source.playerName].filter(Boolean).join(' · '),...readResources(source),traits});
       }catch{failed++;}
     }
     const next={rows,at:Date.now(),failed};
     await setMeta('cultivation-picker-index-v1',next);report=next;matches=null;page=1;render();
   }catch(e){render();status('更新失败：'+e.message);}
-  finally{busy=false;$('controls').disabled=$('run').disabled=false;}
+  finally{busy=false;$('controls').disabled=$('import').disabled=$('run').disabled=false;}
 }
 function presetOptions(){
   const s=$('presets');s.replaceChildren(new Option('选择常用筛选',''));
@@ -158,7 +214,8 @@ $('save').onclick=async()=>{
   }catch(e){status(e.message);}
 };
 $('presets').onchange=()=>{const name=$('presets').value;if(name){$('name').value=name;apply(presets[name],true);remember();}};
-$('mode').onchange=$('sort').onchange=()=>change();
+$('mode').onchange=$('sort').onchange=$('include').onchange=()=>change();
+$('threshold').onchange=()=>{if(!$('threshold').value||!$('threshold').validity.valid)$('threshold').value=3;change();};
 $('query').oninput=()=>{page=1;render();};$('run').onclick=scan;
 async function open(){
   if(busy||opening)return opening;
@@ -166,13 +223,13 @@ async function open(){
     try{
       loading??=(async()=>{
         const json=path=>fetch(path).then(r=>r.json());
-        const [catalog,identityMap,cfg,saved,index]=await Promise.all([json('catalogs/collection.json'),json('catalogs/identity.json'),
-          getMeta('value-finder-current'),getMeta('value-finder-presets'),getMeta('cultivation-picker-index-v1')]);
+        const [catalog,identityMap,cfg,saved,index,pins]=await Promise.all([json('catalogs/collection.json'),json('catalogs/identity.json'),
+          getMeta('value-finder-current'),getMeta('value-finder-presets'),getMeta('cultivation-picker-index-v1'),getMeta('value-finder-pinned-cids')]);
         for(const s of catalog.species){byId.set(s.id,s.zh||s.en);for(const v of [s.id,s.zh,s.zhHant,s.en].filter(Boolean))byName.set(String(v).toLowerCase(),s.id);}
-        formIds=identityMap.forms;presets=saved||{};report=index;presetOptions();apply(cfg);void actions.restore();
+        pinned=new Set((pins??[]).map(String));formIds=identityMap.forms;presets=saved||{};report=index;presetOptions();apply(cfg);void actions.restore();
       })();
-      await loading;await refreshDirectory();ready=true;$('controls').disabled=$('run').disabled=false;render();
-    }catch(e){loading=null;ready=false;$('controls').disabled=$('run').disabled=true;directory=new Set();render();status(e.message);}
+      await loading;await refreshDirectory();ready=true;$('import').disabled=$('controls').disabled=$('run').disabled=false;render();
+    }catch(e){loading=null;ready=false;$('import').disabled=$('controls').disabled=$('run').disabled=true;directory=new Set();render();status(e.message);}
     finally{opening=null;}
   })();
   return opening;

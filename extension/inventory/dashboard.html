@@ -48,11 +48,13 @@
 
     <section id="view-scores" class="view" hidden>
       <div class="panel vf-panel">
-        <div class="vf-heading"><div><h2>选号培养</h2><p>按仓库里实际拥有的精灵和培养资源选号。</p></div><button id="vf-run" type="button" class="ghost" disabled>更新仓库结果</button></div>
-        <fieldset id="vf-controls" disabled>
-          <div class="vf-heading"><h3>我想找的精灵</h3><select id="vf-mode" aria-label="账号匹配方式"><option value="any">账号满足任意一项</option><option value="all">账号满足全部项</option></select></div>
-          <div id="vf-groups" aria-label="快捷筛选"></div>
-          <div class="vf-tools">
+        <div class="vf-heading"><div><h2>选号培养</h2><p>按仓库里实际拥有的精灵和培养资源选号。</p></div><button type="button" id="vf-import" disabled>＋ 粘贴或导入名单</button><button id="vf-run" type="button" class="ghost" disabled>更新仓库结果</button></div>
+        <section id="vf-import-panel" class="vf-import-panel" hidden></section>
+        <fieldset id="vf-controls" disabled><div class="vf-columns"><aside class="vf-side">
+          <div class="vf-heading"><h3>我的指标</h3><select id="vf-mode" aria-label="账号匹配方式"><option value="any">至少命中一项</option><option value="all">全部指标都命中</option></select></div>
+          <div class="vf-rule-header"><span>启用指标</span><span>必选</span><span>计排名</span></div><div id="vf-groups" aria-label="快捷筛选"></div>
+          <div class="vf-policies"><label><input type="checkbox" id="vf-include"> 指定账号参与排行</label>
+            <label>缺项较多 <input id="vf-threshold" type="number" min="1" value="3"> 项起</label></div><div class="vf-tools">
             <details id="vf-custom"><summary>自定义精灵条件</summary>
               <form id="vf-rule-form" class="vf-bar">
                 <label>精灵范围<select id="vf-pool"><option value="any">所有物种</option><option value="legendary">传说宝可梦</option><option value="list">指定名称或编号</option><option value="birds">伽勒尔三鸟</option></select></label>
@@ -67,9 +69,12 @@
             <details><summary>培养资源门槛</summary><div class="vf-bar" id="vf-resources"></div></details>
             <details><summary>常用筛选</summary><div class="vf-bar"><select id="vf-presets" aria-label="载入常用筛选"></select><input id="vf-name" placeholder="筛选名称" aria-label="筛选名称"><button type="button" id="vf-save">保存筛选</button></div></details>
           </div>
-          <div class="vf-heading vf-results-head"><h3 id="vf-total">候选账号</h3><div class="vf-bar"><input type="search" id="vf-query" placeholder="账号名或 CID" aria-label="搜索候选账号"><label>排序<select id="vf-sort"><option value="groups">命中条件最多</option><option value="quantity">命中精灵最多</option><option value="dust">星尘最多</option><option value="candy">普通彩糖最多</option><option value="xl">XL 彩糖最多</option></select></label></div></div>
-        </fieldset>
+          </aside><section class="vf-right">
+          <div id="vf-tabs" class="vf-bar" aria-label="账号来源"></div>
+          <div id="vf-diagnostics" class="vf-bar"></div>
+          <div class="vf-heading vf-results-head"><h3 id="vf-total">候选账号</h3><div class="vf-bar"><input type="search" id="vf-query" placeholder="名称、#序号、CID:编号" aria-label="搜索候选账号"><label id="vf-order-label">排序<select id="vf-sort"><option value="groups">排行指标命中最多</option><option value="quantity">计排名的精灵最多</option><option value="dust">星尘最多</option><option value="candy">普通彩糖最多</option><option value="xl">XL 彩糖最多</option></select></label></div></div>
         <p id="vf-status" role="status"></p><div id="vf-list"></div><div id="vf-pages"></div>
+          </section></div></fieldset>
       </div>
     </section>
     <section id="view-rosters" class="view" hidden></section>

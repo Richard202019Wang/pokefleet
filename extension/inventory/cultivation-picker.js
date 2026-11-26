@@ -28,7 +28,7 @@ export function indexPokemon(pokemon, formIds) {
   return Array.from(counts.values());
 }
 
-export function compilePicker(groups, catalog) {
+export function compilePicker(groups, catalog, scored=groups.map(()=>true)) {
   const rules = prepareGroups(groups,catalog);
   const cache = new Map();
   function match(trait) {
@@ -57,7 +57,8 @@ export function compilePicker(groups, catalog) {
     }
     const satisfied=counts.map((n,i)=>n>=rules[i].min);
     const hits=candidates.filter(c=>c.ids.some(i=>satisfied[i])).map(c=>c.trait);
-    return {groups:satisfied.filter(Boolean).length,quantity:hits.reduce((n,t)=>n+t[5],0),hits};
+    const rankQuantity=candidates.reduce((sum,c)=>sum+(c.ids.some(i=>satisfied[i]&&scored[i])?c.trait[5]:0),0);
+    return {satisfied,rankQuantity,groups:satisfied.filter(Boolean).length,quantity:hits.reduce((n,t)=>n+t[5],0),hits};
   };
 }
 

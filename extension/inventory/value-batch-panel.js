@@ -10,10 +10,11 @@ function call(cmd,args={}) {
   }));
 }
 
-export function installValuePanel({list,pager,identity,refreshDirectory}) {
+export function installValuePanel({list,pager,identity,refreshDirectory,onPin}) {
   const layout=node('div'), left=node('div'), toolbar=node('div'), panel=node('aside'), results=node('div');
   layout.className='vf-layout';toolbar.className='vf-bar vf-actions';panel.className='vf-inspector';panel.hidden=true;
-  list.before(layout);layout.append(left,panel);left.append(toolbar,list,pager,results);
+  list.before(layout);layout.append(left,panel);const bulk=node('div');bulk.className='vf-bar vf-bulk';left.append(bulk,list,pager,results);
+  layout.after(toolbar);
   const selected=new Set();
   let matches=[],visible=[],frozen=[],mode='',previewPage=1,job=null,timer,submitting=false,selectionChanged=true;
   const title=node('h3'),fields=node('div'),preview=node('div'),feedback=node('p'),confirm=button('',submit);
@@ -48,21 +49,34 @@ export function installValuePanel({list,pager,identity,refreshDirectory}) {
   confirm.className='primary';feedback.setAttribute('role','status');panel.append(head,fields,preview,feedback,confirm);
   const rename=button('改 LPM 名称',()=>open('valueLabel')),invite=button('发好友申请',()=>open('valueInvite'));
   const count=node('strong'),pickPage=button('选本页',()=>choose(visible)),pickAll=button('',()=>choose(matches));
-  const clear=button('清空',()=>{selected.clear();changed();});toolbar.append(pickPage,pickAll,clear,count,rename,invite);
+  const clear=button('清空',()=>{selected.clear();changed();});
+  const inspect=button('查看名单',()=>open('inspect'));
+  const top=node('input');top.type='number';top.min='1';top.step='1';top.value='10';top.setAttribute('aria-label','排行前几名');
+  const topPick=button('选前 N 个',()=>{if(top.value&&top.reportValidity())choose(matches.slice(0,Number(top.value)));});
+  const pin=button('加入指定名单',()=>onPin([...selected],true)),unpin=button('移出指定名单',()=>onPin([...selected],false));
+  bulk.append(pickPage,pickAll,top,topPick);toolbar.append(count,inspect,clear,pin,unpin,rename,invite);
+  let pinned=new Set(),viewMatches=new Set();
   function choose(rows){for(const r of rows)selected.add(r.id);changed();}
   function changed(){selectionChanged=true;panel.hidden=true;layout.classList.remove('vf-open');mode='';sync();}
   function sync(){
-    count.textContent='已选 '+selected.size+' 个';pickAll.textContent='选全部 '+matches.length+' 个';
-    pickAll.disabled=!matches.length;pickPage.disabled=!visible.length;clear.disabled=!selected.size;
+    const outside=[...selected].filter(id=>!viewMatches.has(id)).length;
+    count.textContent='已选 '+selected.size+' 个'+(outside?' · 当前结果外 '+outside+' 个':'');
+    inspect.disabled=!selected.size;pin.disabled=![...selected].some(id=>!pinned.has(id));
+    const removable=[...selected].filter(id=>pinned.has(id)).length;unpin.hidden=!removable;unpin.textContent='移出指定名单（'+removable+'）';pickAll.textContent='选全部 '+matches.length+' 个';
+    topPick.disabled=pickAll.disabled=!matches.length;pickPage.disabled=!visible.length;clear.disabled=!selected.size;
     rename.disabled=invite.disabled=!selected.size||submitting;
     for(const c of list.querySelectorAll('input[data-cid]'))c.checked=selected.has(c.dataset.cid);
   }
   function open(kind){
     if(selectionChanged){
-      frozen=matches.filter(r=>selected.has(r.id)).map(r=>identity(r.id));
+      frozen=[...selected].map(id=>{const row=identity(id);return {...row,id:Number(id)};});
       names.value='';file.value='';importId++;reading=false;selectionChanged=false;
     }
     mode=kind;previewPage=1;panel.hidden=false;layout.classList.add('vf-open');feedback.textContent='';
+    confirm.hidden=kind==='inspect';
+    if(kind==='inspect'){
+      title.textContent='已选名单 · 操作顺序';fields.replaceChildren();draw();return;
+    }
     title.textContent=kind==='valueLabel'?'批量改 LPM 名称':'发送好友申请';
     fields.replaceChildren(...(kind==='valueLabel'?[field('改名方式',method),numberFields,listFields]:[field('目标好友码',codes)]));
     switchMethod();
@@ -75,6 +89,15 @@ export function installValuePanel({list,pager,identity,refreshDirectory}) {
   }
   function draw(){
     preview.replaceChildren();confirm.disabled=true;
+    if(mode==='inspect'){
+      const table=node('table'),head=table.createTHead().insertRow();
+      for(const label of ['顺序','轮换序号','LPM 名称 / 登录账号','CID'])head.append(node('th',label));
+      const body=table.createTBody(),offset=(previewPage-1)*15;
+      for(const [i,r] of frozen.slice(offset,offset+15).entries()){
+        const tr=body.insertRow();for(const val of [offset+i+1,'#'+r.ordinal,(r.label||'—')+' / '+r.username,r.id])tr.insertCell().textContent=val;
+      }
+      preview.append(table);if(frozen.length>15)preview.append(createPagination({page:previewPage,pages:Math.ceil(frozen.length/15),total:frozen.length,onPage:n=>{previewPage=n;draw();}}));return;
+    }
     const labels=mode==='valueLabel';
     confirm.textContent=labels?'确认修改 '+frozen.length+' 个名称':'发送好友申请';
     let values;
@@ -86,7 +109,7 @@ export function installValuePanel({list,pager,identity,refreshDirectory}) {
     for(const title of labels?['登录账号','当前名称','新名称']:['发送账号','LPM 名称'])thead.append(node('th',title));
     const body=table.createTBody();
     frozen.slice((previewPage-1)*15,previewPage*15).forEach((a,i)=>{
-      const row=body.insertRow();row.insertCell().textContent=a.username;row.insertCell().textContent=a.label;
+      const row=body.insertRow();row.insertCell().textContent='#'+a.ordinal+' · '+a.username;row.insertCell().textContent=a.label;
       if(labels)row.insertCell().textContent=values?.[(previewPage-1)*15+i]?.label??'—';
     });
     preview.append(table);
@@ -116,19 +139,24 @@ export function installValuePanel({list,pager,identity,refreshDirectory}) {
         timer=setTimeout(()=>poll(job.id),1500);
       } else if(previous?.state!==job.state&&job.kind==='valueLabel'){
         await refreshDirectory();
-        frozen=frozen.map(r=>identity(String(r.id)));
+        frozen=frozen.flatMap(r=>{const current=identity(r.id);return current?.eligible?[{...current,id:r.id}]:[];});
         }
       if(!active && mode)draw();
     }catch(e){results.replaceChildren(node('p',e.message),button('刷新进度',()=>poll(id)));}
   }
   return {
-    reset(){selected.clear();changed();},
-    update(rows,slice){
-      matches=rows;visible=slice;
-      const allowed=new Set(rows.map(r=>r.id));
-      const size=selected.size;
-      for(const id of selected)if(!allowed.has(id))selected.delete(id);
-      if(size!==selected.size)changed();else sync();
+    include(ids,keep){
+      const previous=keep?[...selected]:[];selected.clear();
+      for(const id of [...ids,...previous])selected.add(String(id));
+      changed();
+    },
+    retain(eligible){
+      const previous=selected.size;for(const id of selected)if(!eligible.has(id))selected.delete(id);
+      if(previous!==selected.size)changed();
+    },
+    update(rows,slice,options={}){
+      matches=rows;visible=slice;viewMatches=new Set(rows.map(r=>r.id));pinned=options.pinned??new Set();
+      top.hidden=topPick.hidden=!options.ranked;sync();
     },
     checkbox(r){const c=node('input');c.type='checkbox';c.dataset.cid=r.id;c.checked=selected.has(r.id);c.setAttribute('aria-label','选择 '+identity(r.id).username);
       c.onchange=()=>{if(c.checked)selected.add(r.id);else selected.delete(r.id);changed();};return c;},
