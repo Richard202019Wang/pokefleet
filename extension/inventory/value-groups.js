@@ -10,11 +10,13 @@ export function activeDirectory(credentials) {
   return new Set(credentials.filter(c => !c.account_status || /^(active|ok|normal|good)$/i.test(c.account_status)).map(c=>String(c.id)));
 }
 
-export async function readDirectory(){
+export async function readDirectoryCredentials(){
   const reply = await new Promise(resolve=>chrome.runtime.sendMessage({cmd:'getState'},r=>resolve(chrome.runtime.lastError?null:r)));
   if(!reply?.ok || !reply.data?.loggedIn || !Array.isArray(reply.data.credentials)) throw Error('请登录 LPM 以读取当前账号状态');
-  return activeDirectory(reply.data.credentials);
+  return reply.data.credentials;
 }
+
+export async function readDirectory(){return activeDirectory(await readDirectoryCredentials());}
 
 export function prepareGroups(groups, catalog){
   return groups.map((group,i)=>{

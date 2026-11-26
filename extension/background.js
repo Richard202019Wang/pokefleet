@@ -1,3 +1,5 @@
+import {sendValueInvites,friendCodes} from './lib/value_actions.js';
+import {createTrainingSessions} from './lib/training_sessions.js';
 import {freezeReservationAccounts} from './lib/reservation_accounts.js';
 import {installAdventureTasks} from './lib/adventure_effect.js';
 import {authFailureKind, apiErrorDetails} from './lib/auth_failure.js';
@@ -708,7 +710,22 @@ async function stripKeepIds(credentialIds) {
 
 // ——— worker 注册表：pipeline 的差异走这里（配置开关 + 三个纯函数），共享逻辑走 runJob ———
 
+const valueSessions = createTrainingSessions({api,storage:chrome.storage.local,
+  sessionKey:'pokefleet_value_invite_session',activityLabel:'好友邀请',
+  isProtected:async id=>(await keep.protectedIds()).has(Number(id))});
+
 const WORKERS = {
+  valueLabel: {
+    label:'修改 LPM 名称', chunkSize:4, concurrency:4,
+    run:item=>api.renameCredential(item.id,item.label),
+    describe:item=>String(item.id), failureBase:item=>({item:item.id,label:item.label}),
+  },
+  valueInvite: {
+    label:'发送好友申请', chunkSize:1, concurrency:1,
+    run:(item,job)=>sendValueInvites({id:item.id,codes:job.friendCodes},{api,storage:chrome.storage.local,sessions:valueSessions,
+      check:async()=>{if ((await getJob(job.id))?.state!=='running'||await disconnectAll.isHeld()) throw Error('作业已停止');}}),
+    describe:item=>String(item.id), failureBase:item=>({item:item.id}),
+  },
   import: {
     label: '批量导入',
     longFetch: true, // 单次 fetch 长阻塞 → 需要 attemptedAt / 心跳 / unknown-outcome 自愈
@@ -1780,6 +1797,29 @@ const handlers = {
     return inventoryCapture.captureStatus();
   },
 
+  async startValueAction({kind,rows,codes}) {
+    if(!['valueLabel','valueInvite'].includes(kind)||!Array.isArray(rows)||!rows.length)throw Error('请选择账号及操作');
+    const seen=new Set(), items=rows.map(row=>{
+      const id=Number(row.id);
+      if(!Number.isSafeInteger(id)||id<1||seen.has(id))throw Error('账号名单无效或重复');
+      seen.add(id);
+      if(kind==='valueInvite')return {id};
+      if(typeof row.label!=='string'||!row.label.trim())throw Error('LPM 名称不能为空');
+      return {id,label:row.label};
+    });
+    const meta=kind==='valueInvite'?{friendCodes:friendCodes(codes)}:{};
+    await restoreToken();
+    const credentials=await api.listCredentials();
+    const eligible=new Set(credentials.filter(c=>!c.account_status||/^(active|ok|normal|good)$/i.test(c.account_status)).map(c=>Number(c.id)));
+    if(items.some(row=>!eligible.has(row.id)))throw Error('部分所选账号已删除或状态异常，请刷新后重新选择');
+    return publicJob(await startJob(kind,items,{meta}));
+  },
+  async valueActionStatus({id}) {
+    const job=id?await getJob(id):(await listJobs()).filter(j=>['valueLabel','valueInvite'].includes(j.worker)).sort((a,b)=>b.startedAt-a.startedAt)[0];
+    if(!job||!['valueLabel','valueInvite'].includes(job.worker))return null;
+    const failures=job.failed?(await readJobFailures(job.id)).slice(-12).map(r=>'CID '+r.item+' · '+r.error):[];
+    return {...publicJob(job),failures};
+  },
   async renameAccounts(){const data=await handlers.trainingAccounts();const snapshotId=crypto.randomUUID();renameAccountSnapshot={snapshotId,credentials:data.credentials,protectedIds:data.protectedIds};return {...data,snapshotId};},
   async renamePreview(args){
     if(!renameAccountSnapshot||args.snapshotId!==renameAccountSnapshot.snapshotId)throw Error('账号列表预览已过期，请刷新账号列表后再生成');
@@ -2661,6 +2701,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   // F18：只认自有 handler，杜绝 cmd:'toString' 之类取到原型方法。
   const cmd = msg?.cmd;
   if (!cmd || !Object.hasOwn(handlers, cmd)) return false;
+  if(['startValueAction','valueActionStatus'].includes(cmd)&&_sender.url?.split(/[?#]/)[0]!==chrome.runtime.getURL('inventory/dashboard.html')){sendResponse({ok:false,error:'请从价值账号页面操作'});return false;}
   if(cmd.startsWith('bannedCleanup') && _sender.url?.split(/[?#]/)[0]!==chrome.runtime.getURL('popup/popup.html')){sendResponse({ok:false,error:'请从账号管理或批量导入操作'});return false;}
   if(cmd==='rosterAccountSelection'&& !['popup/popup.html','inventory/dashboard.html'].some(path=>_sender.url?.split(/[?#]/)[0]===chrome.runtime.getURL(path))){sendResponse({ok:false,error:'请从属性战力页面读取账号'});return false;}
   if(!['renameStop','renameStatus'].includes(cmd)&&cmd.startsWith('rename') && _sender.url?.split(/[?#]/)[0]!==chrome.runtime.getURL('rename/index.html')){sendResponse({ok:false,error:'请从批量改名页面操作'});return false;}

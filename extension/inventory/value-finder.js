@@ -1,7 +1,8 @@
+import {installValuePanel} from './value-batch-panel.js';
 import {getMeta,setMeta,getAccounts,getAccountSnapshot} from '../lib/inventory_db.js';
 import {createPagination} from '../ui/pagination.js';
 import {shape,forms,hasCard} from './account-score.js';
-import {defaultGroups,prepareGroups,matchGroups,accepts,readDirectory} from './value-groups.js';
+import {defaultGroups,prepareGroups,matchGroups,accepts,activeDirectory,readDirectoryCredentials} from './value-groups.js';
 
 const $=id=>document.getElementById(id);
 const el=(tag,text)=>{const n=document.createElement(tag); if(text!=null)n.textContent=text;return n;};
@@ -20,7 +21,7 @@ function drawGroups(){
     function field(title,input,key){
       const label=el('label',title);label.append(input);card.append(label);
       if(input.type==='checkbox')input.checked=g[key];else input.value=g[key];
-      input.oninput=()=>{g[key]=input.type==='checkbox'?input.checked:key==='min'?Number(input.value):input.value;
+      input.oninput=()=>{actions.reset();g[key]=input.type==='checkbox'?input.checked:key==='min'?Number(input.value):input.value;
         if(key==='pool')drawGroups(); render();};
     }
     function select(title,key,choices){
@@ -32,28 +33,38 @@ function drawGroups(){
     select('精灵范围','pool',[['any','所有物种'],['legendary','传说宝可梦'],['list','自选名单']]);
     if(g.pool==='list'){const input=el('input');input.placeholder='耿鬼, 150, 384';field('名称或编号（逗号分隔）',input,'species');}
     const n=el('input');n.type='number';n.min=1;field('至少几只',n,'min');
-    card.append(button('复制组',()=>{groups.splice(i+1,0,{...g});drawGroups();render();}));
-    const remove=button('删除组',()=>{groups.splice(i,1);drawGroups();render();});remove.disabled=groups.length===1;card.append(remove);host.append(card);
+    card.append(button('复制组',()=>{actions.reset();groups.splice(i+1,0,{...g});drawGroups();render();}));
+    const remove=button('删除组',()=>{actions.reset();groups.splice(i,1);drawGroups();render();});remove.disabled=groups.length===1;card.append(remove);host.append(card);
   });
 }
 function summary(p){
   return [forms[shape(p)],byId.get(Number(p.speciesId))||p.name||'#'+p.speciesId,hasCard(p)?'背景':'',p.shiny?'闪光':'',p.level?'Lv.'+p.level:''].filter(Boolean).join(' ');
 }
+let live=new Map();
+async function refreshAccounts(){
+  const rows=await readDirectoryCredentials();directory=activeDirectory(rows);
+  live=new Map(rows.map(r=>[String(r.id),{id:Number(r.id),username:r.auth_username||'CID '+r.id,label:r.label||''}]));
+}
+const identity=id=>live.get(String(id))??{id:Number(id),username:'CID '+id,label:''};
+const actions=installValuePanel({list:$('vf-list'),pager:$('vf-pages'),identity,refreshDirectory:async()=>{await refreshAccounts();render();}});
 function render(){
   const list=$('vf-list'),pager=$('vf-pages');list.replaceChildren();pager.replaceChildren();
+  actions.update([],[]);
   if(busy)return;
   if(!cache || cache.key!==JSON.stringify(groups)){status('点击「更新结果」按当前条件评估仓库快照');return;}
   const query=$('vf-query').value.trim().toLowerCase();
-  const rows=cache.rows.filter(r=>directory.has(r.id)&&r.label.toLowerCase().includes(query)&&accepts(r.counts,$('vf-mode').value));
+  const rows=cache.rows.filter(r=>directory.has(r.id)&&[r.label,identity(r.id).label,identity(r.id).username].some(v=>v.toLowerCase().includes(query))&&accepts(r.counts,$('vf-mode').value));
   const rank=r=>$('vf-sort').value==='groups'?r.counts.filter(Boolean).length:r.counts[Number($('vf-sort').value)]||0;
   rows.sort((a,b)=>rank(b)-rank(a)||a.label.localeCompare(b.label));
   const pages=Math.max(1,Math.ceil(rows.length/25));page=Math.min(page,pages);
   status(rows.length+' 个匹配账号 · 上次更新 '+new Date(cache.at).toLocaleString()+(cache.failed?' · '+cache.failed+' 个快照读取失败':''));
-  for(const r of rows.slice((page-1)*25,page*25)){
-    const d=el('details');d.className='collection-change';const s=el('summary');s.append(el('strong',r.label));
+  const slice=rows.slice((page-1)*25,page*25);
+  actions.update(rows,slice);
+  for(const r of slice){
+    const d=el('details');d.className='collection-change';const s=el('summary');s.append(el('strong',identity(r.id).label||identity(r.id).username),el('span',identity(r.id).username+' · CID '+r.id));
     s.append(el('span',r.counts.map((v,i)=>v?(groups[i].name||'第 '+(i+1)+' 组')+' ×'+v:'').filter(Boolean).join(' · ')));
     s.append(el('small',r.examples.filter(Boolean).slice(0,2).join(' ｜ ')));d.append(s);
-    d.ontoggle=()=>{if(d.open&&d.children.length===1)r.details.forEach((lines,i)=>{if(lines.length)d.append(el('p',(groups[i].name||'组 '+(i+1))+'：'+lines.join('、')));});};list.append(d);
+    d.ontoggle=()=>{if(d.open&&d.children.length===1)r.details.forEach((lines,i)=>{if(lines.length)d.append(el('p',(groups[i].name||'组 '+(i+1))+'：'+lines.join('、')));});};const row=el('div');row.className='vf-account-row';row.append(actions.checkbox(r),d);list.append(row);
   }
   pager.append(createPagination({page,pages,total:rows.length,label:'价值账号分页',onPage:n=>{page=n;render();}}));
 }
@@ -65,8 +76,8 @@ function orderOptions(order=$('vf-sort').value){
 async function scan(){
   if(busy||!ready)return;
   try{
-    const rules=prepareGroups(groups,byName),key=JSON.stringify(groups);
-    busy=true;$('vf-controls').disabled=true;status('读取账号状态…');directory=await readDirectory();
+    const rules=prepareGroups(groups,byName),key=JSON.stringify(groups);actions.reset();actions.update([],[]);
+    busy=true;$('vf-controls').disabled=true;status('读取账号状态…');await refreshAccounts();
     const accounts=(await getAccounts()).filter(a=>directory.has(String(a.credentialId)));
     const old=new Map((cache?.key===key?cache.rows:[]).map(r=>[r.id,r]));const rows=[];let failed=0;
     for(const [i,a] of accounts.entries()){
@@ -85,14 +96,14 @@ async function scan(){
   }catch(e){status(e.message);}finally{busy=false;$('vf-controls').disabled=false;}
 }
 function apply(config){
-  groups=structuredClone(config?.groups||defaultGroups);$('vf-mode').value=config?.mode||'any';drawGroups();orderOptions(config?.order);page=1;render();
+  actions.reset();groups=structuredClone(config?.groups||defaultGroups);$('vf-mode').value=config?.mode||'any';drawGroups();orderOptions(config?.order);page=1;render();
 }
 function presetOptions(){const s=$('vf-presets');s.replaceChildren(new Option('选择常用筛选',''));Object.keys(presets).forEach(k=>s.add(new Option(k,k)));}
-$('vf-add').onclick=()=>{groups.push(blank());drawGroups();orderOptions();render();};
+$('vf-add').onclick=()=>{actions.reset();groups.push(blank());drawGroups();orderOptions();render();};
 $('vf-groups').addEventListener('click',()=>orderOptions());
 $('vf-groups').addEventListener('change',()=>orderOptions());
-$('vf-mode').onchange=()=>{page=1;drawGroups();render();};
-$('vf-sort').onchange=$('vf-query').oninput=()=>{page=1;render();};
+$('vf-mode').onchange=()=>{actions.reset();page=1;drawGroups();render();};
+$('vf-sort').onchange=$('vf-query').oninput=()=>{actions.reset();page=1;render();};
 $('vf-run').onclick=scan;
 $('vf-save').onclick=async()=>{try{
   prepareGroups(groups,byName);const name=$('vf-name').value.trim();if(!name)throw Error('请先填写筛选名称');
@@ -105,10 +116,10 @@ async function open(){
   try{if(!ready){
     loading??=(async()=>{const [catalog,current,saved,report]=await Promise.all([fetch('catalogs/collection.json').then(r=>r.json()),getMeta('value-finder-current'),getMeta('value-finder-presets'),getMeta('value-finder-report')]);
       for(const s of catalog.species){byId.set(s.id,s.zh||s.en);for(const v of [s.id,s.zh,s.zhHant,s.en].filter(Boolean))byName.set(String(v).toLowerCase(),s.id);}
-      presets=saved||{};cache=report;presetOptions();apply(current);ready=true;})();
+      presets=saved||{};cache=report;presetOptions();apply(current);ready=true;void actions.restore();})();
     await loading;
-  }directory=await readDirectory();$('vf-controls').disabled=false;render();}
-  catch(e){loading=null;directory=new Set();render();status(e.message);}
+  }await refreshAccounts();$('vf-controls').disabled=false;render();}
+  catch(e){loading=null;directory=new Set();actions.reset();render();status(e.message);}
 }
 document.querySelector('[data-view="scores"]').addEventListener('click',open);
 new MutationObserver(()=>{if(!$('view-scores').hidden)void open();}).observe($('view-scores'),{attributes:true,attributeFilter:['hidden']});

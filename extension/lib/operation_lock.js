@@ -37,6 +37,7 @@ export const OPERATION_LOCK_KEY = KEY_OF[RESOURCE.SESSION];
 /** worker → 资源。没列出的按 SESSION 处理（保守，宁可多锁不可漏锁）。 */
 const WORKER_RESOURCE = {
   import: RESOURCE.ACCOUNT,
+  valueLabel: RESOURCE.ACCOUNT,
   activate: RESOURCE.SESSION,
   deactivate: RESOURCE.SESSION,
   kill: RESOURCE.SESSION,
