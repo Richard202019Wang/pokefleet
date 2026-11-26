@@ -19,6 +19,7 @@
     <div class="top-actions">
       <span id="capture-state" class="muted">读取状态…</span>
       <button id="apply-inventory-updates" class="ghost" type="button" title="载入已保存的最新库存，不启动采集">更新显示</button>
+      <button id="capture-jump" class="ghost" type="button">采集进度</button>
       <button id="capture-online">更新当前在线账号</button>
       <button id="capture-stop" class="ghost">停止采集</button>
       <button id="refresh-assets" class="ghost">刷新图片素材</button>
@@ -234,14 +235,36 @@
         <label>读取请求及账号间隔（毫秒） <input id="capture-gap" type="number" min="250" max="60000" step="250"></label>
         <button id="save-gap">保存间隔</button>
       </article>
-      <article class="panel capture-controls">
+      <article class="panel capture-controls" id="capture-run">
         <h2>仅采集仓库</h2>
-        <p>按账号管理页的序号范围上号、采集、下号。与轮换和批量会话操作互斥；沿用保留账号和严格清场规则。执行前请结束其他任务。</p>
-        <label>起始序号 <input id="capture-start" type="number" min="1" step="1" value="1"></label>
-        <label>结束序号 <input id="capture-end" type="number" min="1" step="1" value="1"></label>
-        <label>每批账号 <input id="capture-batch" type="number" min="1" max="100" step="1" value="1"></label>
-        <button id="capture-only">开始仅采集</button>
-        <p id="capture-only-state" class="muted" role="status"></p>
+        <p>按账号管理页的序号采集。保持 PokeFleet 开启即可切换页面。采集完成后，已保存的仓库会更新到账号排名。</p>
+        <div class="capture-fields">
+          <label>起始序号 <input id="capture-start" type="number" min="1" step="1" value="1"></label>
+          <label>结束序号 <input id="capture-end" type="number" min="1" step="1" value="1"></label>
+          <label>采集并发 <select id="capture-mode"><option value="auto">用满可用名额</option><option value="fixed">固定并发</option></select></label>
+          <label id="capture-fixed" hidden>同时账号数 <input id="capture-batch" type="number" min="1" step="1" value="54"></label>
+          <button id="capture-only" type="button">开始后台采集</button>
+        </div>
+        <p id="capture-only-state" class="muted" role="status">尚无本次采集记录</p>
+        <section id="capture-report" hidden aria-label="本次采集进度">
+          <div class="capture-counts">
+            <div><span>已保存 / 总数</span><strong id="capture-saved">0 / 0</strong></div>
+            <div><span>正在读取</span><strong id="capture-reading">0</strong></div>
+            <div><span>待采</span><strong id="capture-pending">0</strong></div>
+            <div><span>失败</span><strong id="capture-failed">0</strong></div>
+          </div>
+          <progress id="capture-bar" aria-label="已处理账号" max="1" value="0"></progress>
+          <p id="capture-summary" class="muted"></p>
+          <div class="capture-actions">
+            <button id="capture-end-run" type="button" class="ghost">停止本次采集</button>
+            <button id="capture-retry" type="button" class="ghost" hidden>重试未采账号</button>
+            <button id="capture-rank" type="button" class="ghost" hidden>查看账号排名</button>
+          </div>
+          <details id="capture-errors" hidden><summary>失败账号与原因</summary><ul id="capture-error-list"></ul>
+            <button type="button" id="capture-prev" class="ghost">上一页</button>
+            <span id="capture-page"></span> <button type="button" id="capture-next" class="ghost">下一页</button>
+          </details>
+        </section>
       </article>
     </section>
   </main>

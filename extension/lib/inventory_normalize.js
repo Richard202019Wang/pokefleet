@@ -62,7 +62,7 @@ function unwrap(payload) {
   return value ?? {};
 }
 
-function collectionAt(root, keys) {
+function collectionAt(root, keys, missing = []) {
   if (Array.isArray(root)) return root;
   const seen = new Set();
   const queue = [root];
@@ -75,14 +75,14 @@ function collectionAt(root, keys) {
       if (Array.isArray(value)) return value;
       if (value && typeof value === 'object') {
         const rows = Object.values(value);
-        if (rows.length && rows.every((row) => row && typeof row === 'object')) return rows;
+        if ((rows.length || missing === null) && rows.every((row) => row && typeof row === 'object')) return rows;
       }
     }
     for (const value of Object.values(node)) {
       if (value && typeof value === 'object') queue.push(value);
     }
   }
-  return [];
+  return missing;
 }
 
 function locationCardOf(mon) {
@@ -207,6 +207,23 @@ export function inventoryItemDetails(payload) {
     const name = String(first(row, ['item_name', 'itemName', 'name'], '')).slice(0, 160);
     return [[String(id), { name }]];
   }));
+}
+
+// A missing collection on a newly opened session must never erase a good snapshot.
+export function normalizeCompleteInventorySnapshot(data) {
+  const incomplete = reason => { throw Object.assign(new Error(reason), { captureRetry: true }); };
+  const player = unwrap(data.player);
+  if (first(player, ['name','player_name','playerName','username','level','player_level','playerLevel','pokemonCount','pokemon_count','maxPokemonStorage','max_pokemon_storage']) == null)
+    incomplete('玩家资料尚未就绪');
+  const mons = collectionAt(unwrap(data.pokemon), POKEMON_KEYS, null);
+  const items = collectionAt(unwrap(data.inventory), ITEM_KEYS, null);
+  if (!mons || !items) incomplete(!mons ? '未收到精灵列表' : '未收到背包道具列表');
+  if (items.some(row => first(row, ['item_id','itemId','id']) == null || numberOr(first(row, ['count','quantity','amount'])) == null))
+    incomplete('背包道具记录不完整');
+  const snapshot = normalizeInventorySnapshot(data);
+  if (!snapshot.account.pokemonComplete || snapshot.pokemon.some(p => !p.speciesId) ||
+      new Set(snapshot.pokemon.map(p => p.key)).size !== mons.length) incomplete('精灵清单不完整，保留上次仓库');
+  return snapshot;
 }
 
 export function normalizeInventorySnapshot({ credential, player, pokemon, inventory, state, streamState, protocol, readError, capturedAt = Date.now() }, normalizedPokemon = null) {

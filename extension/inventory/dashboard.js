@@ -1,3 +1,4 @@
+import {installCaptureProgress} from './capture-progress.js';
 import {readDirectory} from './value-groups.js';
 import {installInventoryViewState} from './view-state.js';
 import {createRosterCenter} from '../ui/roster_center.js';
@@ -773,7 +774,7 @@ $('drive-backup').addEventListener('click', () => driveAction('inventoryDriveSta
 $('drive-restore').addEventListener('click', () => driveAction('inventoryDriveStart', { mode: 'restore' }));
 $('drive-resume').addEventListener('click', () => driveAction('inventoryDriveResume'));
 await refreshDrive(true);
-setInterval(() => { if (!$('view-backup').hidden && !driveBusy) { void refreshDrive(); void pollInventory().catch(()=>{}); } }, 5000);
+setInterval(() => { if (!$('view-backup').hidden && !driveBusy) { void refreshDrive(); if(!fullCapture.active())void pollInventory().catch(()=>{}); } }, 5000);
 
 function renderExclusions() {
   renderInclusions();
@@ -864,13 +865,8 @@ $('capture-resume').addEventListener('click', async () => {
   const r = await send({ cmd: 'resumeInventoryCapture' });
   toast(r.ok ? '已恢复；自动模式将在后续挂机批次采集' : r.error); await pollInventory();
 });
-$('capture-only').addEventListener('click', async () => {
-  $('capture-only').disabled = true;
-  try {
-    const r = await send({ cmd: 'startInventoryOnly', start: Number($('capture-start').value), end: Number($('capture-end').value), batchSize: Number($('capture-batch').value) });
-    toast(r.ok ? '仅采集作业已启动，可在轮换页查看批次进度' : r.error);
-  } finally { $('capture-only').disabled = false; }
-});
+const fullCapture = installCaptureProgress({send,toast,onSaved:markPendingUpdate});
+
 finderScopeReady = Promise.all([chrome.storage.local.get(EXCLUDE_KEY), chrome.storage.local.get(INCLUDE_KEY)]).then(([got, included]) => {
   excludedCredentialIds = Array.isArray(got[EXCLUDE_KEY]) ? got[EXCLUDE_KEY].map(String) : [];
   includeEnabled = included[INCLUDE_KEY]?.enabled === true;
@@ -880,10 +876,12 @@ finderScopeReady = Promise.all([chrome.storage.local.get(EXCLUDE_KEY), chrome.st
 chrome.runtime.onMessage.addListener(message => {
   if (message?.evt === 'fleet') {
     const f = message.fleet;
-    $('capture-only-state').textContent = f?.taskSummary?.includes('仅采集') ? `第 ${f.batchNo} 批 · ${f.state} · ${f.message || ''}` : '';
+    if(!f?.inventoryProgress && f?.taskSummary?.includes('仅采集') && !fullCapture.active())
+      $('capture-only-state').textContent = '旧版采集 · '+f.message;
+
   }
 });
-setInterval(() => { if (!document.hidden) void pollInventory().catch(() => {}); }, 5000);
+setInterval(() => { if (!document.hidden&&!fullCapture.active()) void pollInventory().catch(() => {}); }, 5000);
 
 renderCapacity = installCapacity({ getAccounts: () => accounts, refresh, send, showAccount, getThresholds: () => thresholds, setThresholds });
 for (const kind of ['pokemon', 'item']) $('health-' + kind + '-threshold').addEventListener('change', event => {

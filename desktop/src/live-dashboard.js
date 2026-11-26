@@ -48,8 +48,31 @@ export function createLiveBoard(host,{compact=false}={}){
       const active=!terminal.has(current.state)&&['initializing','running','protect'].includes(row.stage);clock.textContent=active&&row.deadline?`${row.stage==='initializing'?'初始化剩余':row.protectUntil?'保护剩余':resting?'休息中 · 剩余':'运行剩余'} ${Math.max(0,Math.ceil(remaining/1000))} 秒`:row.stage==='stopping'&&!current.stopCleanup?.done?'收队中，等待确认下线':'';
     }
   };setInterval(()=>{if(!document.hidden)timer();},1000);
+  function renderInventory(p){
+    title.textContent='后台仓库采集';
+    const stopping=current.state==='stopped'&&!current.stopCleanup?.done;
+    phase.textContent=stopping?'正在收队':terminal.has(current.state)?({done:'已结束',stopped:'已停止',error:'需处理'}[current.state]):'并发采集';
+    const metricsByStage={online:['正在读取',p.reading],done:['已保存',p.saved],battle:['待采',p.pending],catching:['失败',p.failed]};
+    for(const [key,[label,value]] of Object.entries(metricsByStage)){
+      metricLabels[key].textContent=label;values[key].textContent=value;
+    }
+    const processed=p.saved+p.failed+p.skipped;
+    poolText.textContent=processed+' / '+p.total;
+    progress.value=p.total?processed/p.total*100:0;
+    host.dataset.running=String(!terminal.has(current.state));banner.dataset.tail='false';
+    bannerText.title=bannerText.textContent=(stopping||current.state==='error'||current.canResume?current.message:
+      (p.requested==null?'用满可用名额':'固定并发 '+p.requested)+' · 当前可用 '+p.limit+' · 上号 '+p.opening+' · 同时读取 '+p.reading+' · 下线 '+p.closing+(p.reason?' · '+p.reason:''));
+    countdown.textContent='';
+    for(const section of [layout,check,batchQueue,battleIssues,deferred,refillActions])section.hidden=true;
+  }
+  globalThis.chrome?.runtime?.onMessage?.addListener(msg=>{
+    if(msg?.evt==='inventoryOnlyProgress' && current?.inventoryProgress && current.id===msg.progress.id && !terminal.has(current.state))
+      renderInventory(msg.progress);
+  });
   return f=>{
     current=f;host.hidden=!f;if(!f)return;
+    if(f.inventoryProgress){renderInventory(f.inventoryProgress);return;}
+    layout.hidden=check.hidden=false;metricLabels.online.textContent='在线';
     const bp=f.battleProgress,tail=bp?.tail,finished=terminal.has(f.state);title.textContent=`第 ${f.batchNo} 批 · ${f.group?.name||f.taskSummary||'轮换'}`;
     phase.textContent=finished?({done:'已结束',stopped:'已停止',error:'需处理'}[f.state]):tail?'收尾中':phaseNames[f.phase]||f.phase;
     const ar=f.accountProgress?.rows??[],count=states=>ar.filter(r=>states.includes(r.state)).length;

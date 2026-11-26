@@ -103,9 +103,9 @@ export class FleetGroups {
       // with its checkpoint while the read is in flight. Never miss both.
       const pendingClaims = [...this.admissions].filter(([other]) => other !== id).map(([, claim]) => claim);
       const claims = [...(await this.raw()).filter(row => row.id !== id && needsCleanup(row.fleet))
-        .map(row => ({ id: row.id, ...row.fleet.group, capacityExclusive: !!(row.fleet.cfg.capacityCleanup || row.fleet.cfg.capacityCandy) })), ...pendingClaims];
-      const capacityExclusive = !!(cfg.capacityCleanup || cfg.capacityCandy);
-      if ((capacityExclusive && claims.length) || claims.some(claim => claim.capacityExclusive)) throw new Error('容量整理为独立任务，请等待其他组完成收队后再启动');
+        .map(row => ({ id: row.id, ...row.fleet.group, capacityExclusive: !!(row.fleet.cfg.inventoryStream || row.fleet.cfg.capacityCleanup || row.fleet.cfg.capacityCandy) })), ...pendingClaims];
+      const capacityExclusive = !!(cfg.inventoryStream || cfg.capacityCleanup || cfg.capacityCandy);
+      if ((capacityExclusive && claims.length) || claims.some(claim => claim.capacityExclusive)) throw new Error('仓库采集或容量整理为独立任务，请等待其他组完成收队后再启动');
       for (const other of claims) {
         if (!other.ownedIds) throw new Error('旧单组轮换尚未完成收队，请先停止旧轮换再启用分组');
         const theirs = new Set(other.ownedIds);

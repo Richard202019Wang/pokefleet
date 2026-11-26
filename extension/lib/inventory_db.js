@@ -1,3 +1,4 @@
+import { captureRankKey } from './inventory_run.js';
 import {mergeCollectionRecord} from './collection_data.js';
 import { parseFinderQuery, parseDexList } from './inventory_search.js';
 import { validateInventoryBackup } from './inventory_backup_format.js';
@@ -41,7 +42,7 @@ export function openInventoryDb() {
   });
 }
 
-export async function replaceAccountSnapshot(snapshot, { onlyNewer = false } = {}) {
+export async function replaceAccountSnapshot(snapshot, { onlyNewer = false, captureRank = null } = {}) {
   if (onlyNewer) validateInventoryBackup(snapshot);
   const db = await openInventoryDb();
   const tx = db.transaction(['accounts','pokemon','meta'], 'readwrite', {durability:'relaxed'});
@@ -50,7 +51,7 @@ export async function replaceAccountSnapshot(snapshot, { onlyNewer = false } = {
   const [prior,previousMons,saved]=await Promise.all([req(accounts.get(credentialId)),req(mons.index('credentialId').getAll(IDBKeyRange.only(credentialId))),req(meta.get(key))]);
   const fullAt=Number(snapshot.account.capturedAt||0),itemAt=Number(snapshot.account.itemsUpdatedAt??fullAt);
   const priorFullAt=Number(prior?.capturedAt||0),priorItemAt=Number(prior?.itemsUpdatedAt??priorFullAt);
-  let changed=false;
+  let changed=false, committed=null;
   if(!(onlyNewer&&prior&&priorFullAt>=fullAt&&priorItemAt>=itemAt)){
     changed=true;
     const keepPokemon=prior&&priorFullAt>fullAt;
@@ -59,16 +60,24 @@ export async function replaceAccountSnapshot(snapshot, { onlyNewer = false } = {
     for(const name of ['items','itemDetails','itemCount','itemCountReliable','maxItemStorage','itemsUpdatedAt','capacityUpdatedAt','rareCandy','rareCandyXl'])next[name]=itemSource[name];
     next.health=effectiveAccountHealth(next);if(next.collection)next.collection={version:1,attemptedAt:next.collection.attemptedAt,error:next.collection.error,stats:next.collection.stats};accounts.put(next);
     if(!keepPokemon){
-      for(const mon of previousMons)mons.delete(mon.key);
+      const newKeys=new Set((snapshot.pokemon??[]).map(mon=>mon.key));
+      for(const mon of previousMons)if(!newKeys.has(mon.key))mons.delete(mon.key);
       for(const mon of snapshot.pokemon??[])mons.put(mon);
       const previous=saved?.value??null;
       const imported=snapshot.collectionRecord;
       const value=imported?.version===1&&Number(imported.capturedAt)===fullAt&&onlyNewer?imported:
         mergeCollectionRecord(previous,snapshot,prior?{account:prior,pokemon:previousMons,items:prior.items??{}}:null);
       meta.put({key,value});
+      if(captureRank){
+        const row={...captureRank,candy:next.rareCandy,xl:next.rareCandyXl};
+        meta.put({key:captureRankKey(credentialId),value:row});
+        committed={...snapshot,account:next,items:next.items,collectionRecord:value};
+      }
     }
   }
-  await txDone;db.close();return onlyNewer?changed:snapshot.account;
+  await txDone;db.close();
+  if(captureRank&&!committed)throw Object.assign(Error('已有更新的仓库快照，重新读取'),{captureRetry:true});
+  return captureRank?committed:onlyNewer?changed:snapshot.account;
 }
 
 export async function getAccounts() {
@@ -383,4 +392,40 @@ export async function saveAuditRecord(key,value){
  store.put({key:'audit:'+key,value});
  const same=all.filter(r=>r.value.credentialId===value.credentialId&&r.key!=='audit:'+key).sort((a,b)=>b.value.at-a.value.at);
  for(const r of same.slice(29))store.delete(r.key);await finished;db.close();
+}
+
+// Publish only fully committed samples. Accounts outside the run keep their previous ranking data.
+export async function publishCaptureRanking(runId) {
+  const db = await openInventoryDb();
+  try {
+    const tx = db.transaction('meta', 'readwrite'), finished = done(tx), store = tx.objectStore('meta');
+    const key = 'cultivation-picker-index-v1', prefix = captureRankKey('');
+    const [old, samples] = await Promise.all([req(store.get(key)), req(store.getAll(IDBKeyRange.bound(prefix,prefix+'\uffff')))]);
+    const rows = new Map((old?.value?.rows ?? []).map(row => [String(row.id),row]));
+    for (const {value} of samples) {
+      if(value.runId === runId && !(rows.get(value.id)?.stamp > value.stamp)) rows.set(value.id,value);
+    }
+    const at=Date.now();
+    store.put({key,value:{...old?.value,rows:[...rows.values()],at,inventoryRunId:runId}});
+    store.put({key:'warehouse-rank-published',value:{runId,at}});
+    await finished;
+  } finally { db.close(); }
+}
+
+// A manual rescore may overlap a finishing capture. Keep snapshots committed after the scan started.
+export async function savePickerScan(scanned,startedAt) {
+  const db=await openInventoryDb();
+  try{
+    const tx=db.transaction('meta','readwrite'),finished=done(tx),store=tx.objectStore('meta');
+    const key='cultivation-picker-index-v1',current=(await req(store.get(key)))?.value;
+    let result=scanned;
+    if(current?.inventoryRunId&&current.at>=startedAt){
+      const byId=new Map(scanned.rows.map(row=>[row.id,row]));
+      for(const row of current.rows){
+        if(row.runId===current.inventoryRunId && (!byId.has(row.id)||byId.get(row.id).stamp<row.stamp))byId.set(row.id,row);
+      }
+      result={...scanned,inventoryRunId:current.inventoryRunId,rows:[...byId.values()]};
+    }
+    store.put({key,value:result});await finished;return result;
+  }finally{db.close();}
 }

@@ -1,3 +1,4 @@
+import { newInventoryRun, inventoryProgress, restoreCommittedReads, runInventorySlice } from './inventory_run.js';
 import {bannedCredential} from './banned_cleanup.js';
 import {relayClosed,relayNoAdmission,relayCoordinate,recordRelayReceipt} from './relay_runtime.js';
 import {syncDailyRun} from './daily_interaction.js';
@@ -49,6 +50,7 @@ const FLEET_WATCHDOG_ALARM = stateKey + '_watchdog';
 const WATCHDOG_PERIOD_MINUTES = 1;
 const MISSED_WAKE_GRACE_MS = 30_000;
 const FLEET_KEY = stateKey;
+let inventoryAbort=null, inventoryLive=null;
 const KEEP_KEY = 'pokefleet_keep_ids';
 // v4 按服务端实时返回的 quest_id 分账。旧版把某一次活动 ID 写死在代码里，
 // 活动换名/换 ID 后要么失效，要么会把新活动误判成旧活动已完成。
@@ -461,6 +463,7 @@ function emptyBatch() {
 /** UI 契约投影（SPEC §1）：只暴露这些字段，cfg/quarantine/内部记账绝不广播。 */
 function publicFleet(fleet) {
   if (!fleet) return null;
+  const capture=fleet.cfg?.inventoryStream ? (inventoryLive?.id===fleet.id?inventoryLive:fleet.inventoryProgress) : null;
   const batchIds = fleet.batch?.ids ?? [];
   const refill = refillSummary(fleet.refill);
   if(refill && (fleet.state==='stopped' || fleet.phase==='teardown')) {
@@ -484,10 +487,11 @@ function publicFleet(fleet) {
     group: fleet.group ? { id: fleet.group.id, name: fleet.group.name, slots: fleet.group.slots } : null,
     state: fleet.state,
     phase: fleet.phase,
-    message: fleet.message,
+    message: capture&&fleet.phase==='inventory'&&!fleet.maintenanceHalt&&!fleet.authHalt&&['running','waiting'].includes(fleet.state)?inventoryMessage(capture):fleet.message,
+    ...(capture?{inventoryProgress:capture}:{}),
     loop: Math.min(fleet.loop + 1, fleet.cfg.loops), // 内部 0 起算，对外展示第几轮（1 起算）
     loops: fleet.cfg.loops,
-    cursor: fleet.cursor,
+    cursor: capture?capture.saved+capture.failed+capture.skipped:fleet.cursor,
     poolTotal: fleet.cfg.poolIds.length,
     batchNo: fleet.batchNo,
     batchAttempt: fleet.batchAttempt ?? 1,
@@ -496,7 +500,7 @@ function publicFleet(fleet) {
     taskSummary: taskSummary(fleet.cfg),
     accountProgress: refill ? {rows:refill.rows,onlineCount:refill.rows.filter(row=>row.online).length} : projectFleetAccounts(fleet),
     refill:refill?{...refill,key:refillKey(fleet),queue:refill.queue.map(r=>({...r,display:formatAccount(fleet,r.cid)}))} : null,
-    executionQueue:refill?null:[...new Set([...(fleet.forcedBatchIds??[]),...(fleet.deferred??[]),...fleet.cfg.poolIds.slice(fleet.cursor)])].map(cid=>({cid,display:formatAccount(fleet,cid),kind:(fleet.forcedBatchIds??[]).includes(cid)?'batchRetry':'pending',attempt:(fleet.forcedBatchIds??[]).includes(cid)?fleet.batchAttempt:1,reason:(fleet.forcedBatchIds??[]).includes(cid)?'整批重试，成员保持同一编队':''})),
+    executionQueue:refill||capture?null:[...new Set([...(fleet.forcedBatchIds??[]),...(fleet.deferred??[]),...fleet.cfg.poolIds.slice(fleet.cursor)])].map(cid=>({cid,display:formatAccount(fleet,cid),kind:(fleet.forcedBatchIds??[]).includes(cid)?'batchRetry':'pending',attempt:(fleet.forcedBatchIds??[]).includes(cid)?fleet.batchAttempt:1,reason:(fleet.forcedBatchIds??[]).includes(cid)?'整批重试，成员保持同一编队':''})),
     batch: {
       size: fleet.batch.ids.length,
       leaderId: fleet.batch.leaderId,
@@ -717,6 +721,7 @@ function normalizeCfg(raw) {
   cfg.battleFinish = normalizeBattleFinish(raw?.battleFinish);
   cfg.refill = normalizeRefill(raw?.refill);
   cfg.inventoryOnly = raw?.inventoryOnly === true;
+  cfg.inventoryStream = cfg.inventoryOnly && raw?.inventoryStream === true;
   cfg.capacityCandy = raw?.capacityCandy === true;
   cfg.capacityCleanup = raw?.capacityCleanup ?? null;
   cfg.bundleConfigs = normalizeTaskMap(raw?.bundleConfigs);
@@ -1147,7 +1152,7 @@ async function beginFleet(rawCfg, epoch) {
     followup:rawCfg?._followup?structuredClone(rawCfg._followup):null,
     group: group ?? null,
     state: 'running',
-    phase: 'connect',
+    phase: cfg.inventoryStream ? 'inventory' : 'connect',
     cfg,
     accountRefs: buildAccountRefs(creds, rawCfg?._reservationId ? rawCfg.reservationOrdinals : null),
     symbiosis,
@@ -1176,6 +1181,13 @@ async function beginFleet(rawCfg, epoch) {
     stopRetryAt: null,
   };
   try {
+    if(cfg.inventoryStream){
+      const run=newInventoryRun(fleetId,cfg.poolIds,rawCfg.inventoryConcurrency??null,rawCfg.inventoryRangeCount??cfg.poolIds.length);
+      await deps.inventoryStore.save(run);
+      if(epoch!==stopEpoch)throw Error('采集启动已取消');
+      fleet.inventoryProgress=inventoryLive=inventoryProgress(run);
+      fleet.message='后台采集已启动，正在读取 LPM 可用名额';
+    }
     await saveFleet(fleet);
   } catch (err) {
     await deps.releaseOperation?.(fleetOperationOwner(fleetId));
@@ -1208,6 +1220,7 @@ async function resumeStoppedFleet(options) {
   const epoch = stopEpoch;
   await deps.restoreToken();
   const prev = await loadFleet();
+  if(prev?.cfg?.inventoryStream)throw Error('请在「仅采集仓库」点击「重试未采账号」，已保存的账号会自动跳过');
   if(prev?.relay)throw Error('请在「地区接力」中继续，避免重置地区时间与账号进度');
   if(prev?.preempted)throw Error('此任务已被预约抢断，不能恢复；请明确创建新任务');
   if (prev?.lastManualResume?.key === options.key && prev.lastManualResume.mode === options.mode) return { fleetId:prev.id, resumed:true };
@@ -1280,6 +1293,7 @@ let stopIntake = null;
 async function stopFleet({ waitForCleanup = true, preemptName=null } = {}) {
   stopEpoch++;
   stopRequested = true;
+  inventoryAbort?.abort();
   deps.interruptInventoryCapture?.();
   if (!stopIntake) {
     stopIntake = acceptStop(preemptName).finally(() => { stopIntake = null; });
@@ -1328,6 +1342,17 @@ async function confirmOfflineStop({id,confirmed=false}={}) {
   stopRequested = true;
   try {
     const next = structuredClone(fleet);
+    if(next.cfg.inventoryStream){
+      const run=await deps.inventoryStore.read();
+      if(run?.id===id){
+        await restoreCommittedReads(run,deps.inventoryStore.wasSaved);
+        run.active={};run.state='stopped';run.reason='用户已确认收队';run.updatedAt=Date.now();
+        try{await deps.inventoryStore.publish(id);run.rankReady=true;}catch{}
+        await deps.inventoryStore.save(run);
+        next.inventoryProgress=inventoryLive=inventoryProgress(run);
+        deps.emit({evt:'inventoryOnlyProgress',progress:inventoryLive});
+      }
+    }
     next.batch = {...next.batch,cleanupSnapshot:{at:Date.now(),ids:[],source:'user-confirmed'}};
     Object.assign(next,{state:'stopped',teardownDone:true,stoppedAt:next.stoppedAt??Date.now(),
       manualOfflineConfirmedAt:Date.now(),maintenanceHalt:false,authHalt:false,serviceRetryAt:null,
@@ -1362,10 +1387,23 @@ async function runFinalizeStop(fleet) {
   try {
     await deps.restoreToken();
     await deps.renewOperation?.(fleetOperationOwner(fleet));
+    const run=fleet.cfg.inventoryStream ? await deps.inventoryStore.read() : null;
+    if(run?.id===fleet.id){
+      const ids=Object.keys(run.active).map(Number);
+      fleet={...fleet,batch:{...fleet.batch,ids,activated:ids}};
+    }
     const result = await runTeardown(fleet, { dedicatedStop: true });
     if (!result.verified) throw new Error('无法复核本批账号是否已全部下线');
     if (result.leaked > 0) {
       throw new Error(`仍有 ${result.leaked} 个账号未能下线：${formatAccounts(fleet, result.leakedIds)}`);
+    }
+    if(run?.id===fleet.id){
+      await restoreCommittedReads(run,deps.inventoryStore.wasSaved);
+      run.state='stopped';run.active={};run.reason='采集已停止，账号已收队';run.updatedAt=Date.now();
+      try{await deps.inventoryStore.publish(run.id);run.rankReady=true;}catch{run.reason+='，可在排名页更新结果';}
+      await deps.inventoryStore.save(run);
+      fleet.inventoryProgress=inventoryLive=inventoryProgress(run);
+      deps.emit({evt:'inventoryOnlyProgress',progress:inventoryLive});
     }
     const message = '已停止：本批账号已全部下线（保留账号与互动大号除外）';
     fleet = {...fleet,batch:{...fleet.batch,cleanupSnapshot:{at:Date.now(),ids:[],source:'api-verified'}}};
@@ -1624,6 +1662,7 @@ async function runAdvance() {
           await (deps.withSession ? deps.withSession(connect) : connect());
           break;
         }
+        case 'inventory': await phaseInventory(fleet); break;
         case 'await_window': await phaseAwaitWindow(fleet); break;
         case 'onboard': await phaseOnboard(fleet); break;
         case 'candy': await phaseCandy(fleet); break;
@@ -2073,6 +2112,78 @@ async function controlRun({id,action,cid}={}) {
 async function getAccountDiagnostic({id,cid}={}){const f=await loadFleet();if(f?.id===id)return accountDiagnostic(f,cid);const key=FLEET_KEY+'_reports';const data=await chrome.storage.local.get(key);const report=(data[key]??[]).find(r=>r.runId===id);if(!report)throw Error('该次运行已超过历史保留范围');return accountDiagnosticFromReport(report,cid);}
 async function getReplayPlan(id){const f=await loadFleet();if(f?.id===id)return {runId:id,pages:structuredClone(f.symbiosis?.enabled?f.symbiosis.pages:[{name:'当前配置',cfg:f.cfg}])};return ((await chrome.storage.local.get(FLEET_KEY+'_replay_plans'))[FLEET_KEY+'_replay_plans']??[]).find(p=>p.runId===id)??null;}
 async function getRunReports(){const f=await loadFleet();const key=FLEET_KEY+'_reports';const stored=await chrome.storage.local.get(key);return {current:runReport(f),history:stored[key]??[]};}
+
+function inventoryMessage(p) {
+  return '已保存 '+p.saved+'/'+p.total+' · 同时读取 '+p.reading+' · 上号 '+p.opening+' · 下线 '+p.closing+' · 失败 '+p.failed+(p.reason?' · '+p.reason:'');
+}
+
+async function phaseInventory(fleet) {
+  const store=deps.inventoryStore;
+  const run=await store.read();
+  if(!run||run.id!==fleet.id)throw Error('找不到本次仓库采集记录，请停止并重新选择范围');
+  const controller=new AbortController();
+  inventoryAbort=controller;
+  const check=()=>{
+    abortIfStopping();
+    if(controller.signal.aborted||cache?.id!==fleet.id||TERMINAL.has(cache.state))throw new StopRequested();
+  };
+  const progress=summary=>{
+    inventoryLive=summary;advanceProgressAt=Date.now();
+    deps.emit({evt:'inventoryOnlyProgress',progress:summary});
+  };
+  try{
+    await deps.checkGroupCapacity?.(fleet);
+    const result=await runInventorySlice(run,{
+      now:Date.now,sleep:delay,check,signal:controller.signal,
+      // The desktop engine can keep filling freed slots for the entire run.
+      // An extension worker yields within its lifetime and resumes from the journal.
+      sliceMs:globalThis.pfDesktop?Infinity:60000,
+      get groupLimit(){return fleet.group?.slots??Infinity;},
+      checkpoint:async current=>{
+        await deps.renewOperation?.(fleetOperationOwner(fleet));
+        await deps.checkGroupCapacity?.(fleet);check();
+        const p=inventoryProgress(current);
+        const next={...fleet,batch:{...emptyBatch(),ids:Object.keys(current.active).map(Number)},inventoryProgress:p,
+          cursor:p.saved+p.failed+p.skipped,message:inventoryMessage(p)};
+        if(!await commitIfActive(fleet.id,next))throw new StopRequested();
+      },
+      paused:()=>admissionsPaused(fleet),
+      sessions:()=>deps.api.sessionStatus({timeoutMs:10000,signal:controller.signal}),protectedIds:()=>keep.protectedIds(),
+      activate:cid=>deps.api.activate(cid,{timeoutMs:25000,beforeSend:check}),
+      deactivate:cid=>deps.api.deactivate(cid,{timeoutMs:12000,beforeSend:check}),
+      capture:(id,runId,signal)=>{
+        const ref=accountRef(fleet,id);
+        return store.capture({id,index:ref.index,label:ref.label,auth_username:ref.username,
+          account_status:ref.accountStatus,is_active:ref.isActive},runId,signal);
+      },
+      isAuth:error=>deps.classifyFailure(error).kind==='auth',
+      wasSaved:store.wasSaved,save:store.save,progress
+    });
+    check();
+    if(result.cleanup){
+      const cleanupFleet={...fleet,batch:{...emptyBatch(),ids:result.cleanup}};
+      const cleaned=await runTeardown(cleanupFleet);
+      check();
+      if(!cleaned.verified||cleaned.leaked)throw Error('仓库采集下线待确认：CID '+(cleaned.leakedIds??result.cleanup).join('、'));
+      for(const id of result.cleanup)delete run.active[id];
+    }
+    if(result.done){
+      await store.publish(run.id);check();
+      run.rankReady=true;run.state='done';
+      run.reason=Object.values(run.results).some(row=>row?.kind==='failed')?'已结束，可重试未采账号':'采集完成';
+    }
+    run.updatedAt=Date.now();await store.save(run);check();
+    const summary=inventoryProgress(run), ids=Object.keys(run.active).map(Number);
+    progress(summary);
+    await transition(fleet.id,{...fleet,inventoryProgress:summary,batch:{...emptyBatch(),ids},
+      cursor:summary.saved+summary.failed+summary.skipped,stats:{...fleet.stats,accountsRun:summary.saved,failed:summary.failed,loopsDone:result.done?1:0},
+      message:inventoryMessage(summary),phase:result.done?'gap':'inventory',teardownDone:!!result.done,
+      state:result.done?'done':result.wait?'waiting':'running'},Date.now()+(result.wait||100));
+  }catch(error){
+    if(stopRequested||controller.signal.aborted)throw new StopRequested();
+    error.recoveryTemporary=true;throw error;
+  }finally{if(inventoryAbort===controller)inventoryAbort=null;}
+}
 
 async function phaseConnect(fleet) {
   if(await handleRelayBoundary(fleet))return;

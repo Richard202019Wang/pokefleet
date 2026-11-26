@@ -1,7 +1,7 @@
 import {rosterDirectory,diagnoseRoster} from './value-roster.js';
 import {installRosterImport} from './value-roster-import.js';
 import {installValuePanel} from './value-batch-panel.js';
-import {getMeta,setMeta,getAccounts,getAccountSnapshot} from '../lib/inventory_db.js';
+import {getMeta,setMeta,getAccounts,getAccountSnapshot,savePickerScan} from '../lib/inventory_db.js';
 import {createPagination} from '../ui/pagination.js';
 import {defaultGroups,prepareGroups,activeDirectory,readDirectoryCredentials} from './value-groups.js';
 import {shortcuts,resources,indexPokemon,compilePicker,describeTrait,readResources,meetsResources,snapshotEligible} from './cultivation-picker.js';
@@ -213,7 +213,7 @@ function render(){
   status(!valid&&source==='rank'?'资源门槛请填写非负整数。':(report?'仓库更新于 '+new Date(report.at).toLocaleString():'尚未更新仓库结果')+' · 轮换序号按完整账号列表计算'+(report?.failed?' · '+report.failed+' 个快照读取失败':''));
 }
 async function scan(){
-  if(busy||!ready)return;busy=true;$('controls').disabled=$('run').disabled=true;
+  if(busy||!ready)return;const scanStartedAt=Date.now();busy=true;$('controls').disabled=$('run').disabled=true;
   $('import').disabled=true;$('import-panel').hidden=true;actions.update([],[]);$('list').replaceChildren();$('pages').replaceChildren();
   try{
     await refreshDirectory(true);
@@ -232,7 +232,7 @@ async function scan(){
       }catch{failed++;}
     }
     const next={rows,at:Date.now(),failed};
-    await setMeta('cultivation-picker-index-v1',next);report=next;matches=null;page=1;render();
+    report=await savePickerScan(next,scanStartedAt);matches=null;page=1;render();
   }catch(e){render();status('更新失败：'+e.message);}
   finally{busy=false;$('controls').disabled=$('import').disabled=$('run').disabled=false;}
 }
@@ -263,7 +263,11 @@ async function open(){
         for(const s of catalog.species){byId.set(s.id,s.zh||s.en);for(const v of [s.id,s.zh,s.zhHant,s.en].filter(Boolean))byName.set(String(v).toLowerCase(),s.id);}
         pinned=new Set((pins??[]).map(String));formIds=identityMap.forms;presets=saved||{};report=index;presetOptions();apply(cfg);void actions.restore();
       })();
-      await loading;await refreshDirectory();ready=true;$('import').disabled=$('controls').disabled=$('run').disabled=false;render();
+      await loading;
+      const marker=await getMeta('warehouse-rank-published');
+      const changed=!!marker && marker.at>(report?.at??0);
+      if(changed){report=await getMeta('cultivation-picker-index-v1');matches=null;page=1;}
+      await refreshDirectory(changed);ready=true;$('import').disabled=$('controls').disabled=$('run').disabled=false;render();
     }catch(e){loading=null;ready=false;$('import').disabled=$('controls').disabled=$('run').disabled=true;directory=new Set();render();status(e.message);}
     finally{opening=null;}
   })();
@@ -273,3 +277,7 @@ document.querySelector('[data-view="scores"]').addEventListener('click',open);
 const view=document.getElementById('view-scores');
 new MutationObserver(()=>{if(!view.hidden)void open();}).observe(view,{attributes:true,attributeFilter:['hidden']});
 if(!view.hidden)void open();
+
+globalThis.chrome?.runtime?.onMessage?.addListener(message=>{
+  if(message?.evt==='inventoryOnlyProgress' && message.progress?.rankReady && report?.inventoryRunId!==message.progress.id && !view.hidden)void open();
+});

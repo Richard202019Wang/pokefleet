@@ -46,6 +46,9 @@ import * as keep from './lib/keep.js';
 import * as notify from './lib/notify.js';
 import * as schemes from './lib/schemes.js';
 import * as operationLock from './lib/operation_lock.js';
+import {sortAccountCredentials} from './lib/account_selection.js';
+import {INVENTORY_RUN_KEY,captureRankKey,inventoryProgress,remainingInventoryIds} from './lib/inventory_run.js';
+import {getMeta,setMeta,publishCaptureRanking} from './lib/inventory_db.js';
 import * as inventoryCapture from './lib/inventory_capture.js';
 import * as inventoryDrive from './lib/inventory_drive.js';
 import { createInventoryActions } from './lib/inventory_actions.js';
@@ -639,6 +642,11 @@ const groups = new FleetGroups({
   resetCard: () => { try { void notify.resetCard(); } catch { /* 同上 */ } },
   captureCollectionAudit:createCollectionAuditor({api,storage:chrome.storage.local,interrupt:inventoryCapture.interruptInventoryCapture,emit}),
   queueInventoryCapture: (rows, source, scope) => inventoryCapture.enqueueInventoryCapture(rows, source, scope),
+  inventoryStore:{
+    read:()=>getMeta(INVENTORY_RUN_KEY), save:run=>setMeta(INVENTORY_RUN_KEY,run),
+    wasSaved:async(id,runId)=>(await getMeta(captureRankKey(id)))?.runId===runId,
+    capture:inventoryCapture.captureFullAccount,publish:publishCaptureRanking,
+  },
   captureStandalone: inventoryCapture.captureStandalone,
   interruptInventoryCapture: inventoryCapture.interruptInventoryCapture,
   onCaptureFleetState: inventoryCapture.onCaptureFleetState,
@@ -1881,37 +1889,55 @@ const handlers = {
   async configureInventoryCapture(args) { return inventoryCapture.configureCapture(args); },
   async resumeInventoryCapture() { return inventoryCapture.resumeInventoryCapture(); },
   async stopInventoryCapture() {
-    await inventoryCapture.stopInventoryCapture();
     const current = await fleet.getRawFleet();
-    if (current?.cfg.inventoryOnly && !['done', 'stopped'].includes(current.state)) {
-      await fleet.stopFleet({ waitForCleanup: false });
-    }
+    const stopFleet = current?.cfg.inventoryOnly && !['done','stopped'].includes(current.state)
+      ? fleet.stopFleet({waitForCleanup:false}) : Promise.resolve();
+    await Promise.all([stopFleet,inventoryCapture.stopInventoryCapture()]);
     return { stopped: true };
   },
-  async startInventoryOnly({ start, end, batchSize = 1 }) {
-    start = Number(start); end = Number(end); batchSize = Number(batchSize);
-    if (![start, end, batchSize].every(Number.isInteger) || start < 1 || end < start || batchSize < 1 || batchSize > 100) {
-      throw new Error('请填写有效的账号序号范围及每批数量（1–100，运行时受会话上限限制）');
+  async getInventoryOnlyProgress({offset=0,details=false}={}) {
+    const run=await getMeta(INVENTORY_RUN_KEY);
+    if(!run)return null;
+    const f=await fleet.getRawFleet(), summary=inventoryProgress(run,{offset,details});
+    if(f?.id===run.id){
+      if(f.state==='stopped')Object.assign(summary,{state:f.teardownDone?'stopped':'stopping',reason:f.message});
+      else if(f.authHalt||f.maintenanceHalt||f.state==='error')Object.assign(summary,{state:'waiting',reason:f.message});
     }
+    return summary;
+  },
+  async startInventoryOnly({start,end,concurrency,batchSize,retryRunId}) {
+    const wanted=concurrency===undefined?(batchSize??null):concurrency;
+    if(wanted!==null&&(!Number.isSafeInteger(wanted)||wanted<1))throw Error('固定并发请填写正整数');
+    start=Number(start);end=Number(end);
+    if(!retryRunId&&(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<1||end<start))
+      throw Error('请填写有效的账号序号范围');
     await checkRenameAvailability();
-    const busy = await operationLock.currentOperation();
-    if (busy) throw new Error(`当前正在执行「${busy.label || '会话操作'}」，请结束后再启动仅采集`);
+    const busy=await operationLock.currentOperation();
+    if(busy)throw Error('请先结束当前会话操作：'+(busy.label||'轮换'));
     await restoreToken();
-    const credentials = await api.listCredentials();
+    const [credentials,status]=await Promise.all([api.listCredentials(),api.sessionStatus()]);
     await keep.refreshFromCredentials(credentials);
-    const protectedIds = await keep.protectedIds();
-    const status = await api.sessionStatus();
-    const existing = (status?.sessions ?? []).filter(row => !protectedIds.has(Number(row.credential_id))
-      && !['offline', 'disconnected'].includes(String(row.status).toLowerCase()));
-    if (existing.length) throw new Error('仍有非保留账号在线，请先正常结束任务并下号，或使用「更新当前在线账号」');
-    const collator = new Intl.Collator('zh', { numeric: false, sensitivity: 'base' });
-    const ordered = [...credentials].sort((a, b) => collator.compare(String(a.label ?? ''), String(b.label ?? '')) || Number(a.id) - Number(b.id));
-    if (end > ordered.length) throw new Error(`结束序号超过账号总数 ${ordered.length}`);
-    const poolIds = ordered.slice(start - 1, end).map(row => Number(row.id));
-    await inventoryCapture.resumeInventoryCapture();
-    return fleet.startFleet({ inventoryOnly: true, poolIds,
-      autoBatchSize: false, batchSize, loops: 1, taskTypes: [], tether: false,
-      onboardEnabled: false, coordEnabled: false, specialResearchEnabled: false, candy: { enabled: false } });
+    const protectedIds=await keep.protectedIds();
+    if(!Array.isArray(status?.sessions))throw Error('未能读取 LPM 会话名额，请重试');
+    if(status.sessions.some(row=>!protectedIds.has(Number(row.credential_id))&&!['offline','disconnected'].includes(String(row.status).toLowerCase())))
+      throw Error('仍有非保留账号在线，请先正常结束任务并下号，或使用「更新当前在线账号」');
+    let poolIds, rangeCount;
+    if(retryRunId){
+      const run=await getMeta(INVENTORY_RUN_KEY), current=await fleet.getRawFleet();
+      if(run?.id!==retryRunId||!(['stopped','done'].includes(run.state)||(current?.id===run.id&&current.teardownDone)))
+        throw Error('采集记录已变化，请刷新后重试');
+      const known=new Set(credentials.map(row=>Number(row.id)));
+      const remaining=remainingInventoryIds(run);
+      rangeCount=remaining.length; poolIds=remaining.filter(id=>known.has(id));
+    }else{
+      const ordered=sortAccountCredentials(credentials);
+      if(end>ordered.length)throw Error('结束序号超过账号总数 '+ordered.length);
+      poolIds=ordered.slice(start-1,end).map(row=>Number(row.id));rangeCount=poolIds.length;
+    }
+    if(!poolIds.length)throw Error('范围内没有待采账号');
+    return fleet.startFleet({inventoryOnly:true,inventoryStream:true,inventoryConcurrency:wanted,
+      inventoryRangeCount:rangeCount,poolIds,autoBatchSize:true,batchSize:wanted??1,loops:1,taskTypes:[],tether:false,
+      onboardEnabled:false,coordEnabled:false,specialResearchEnabled:false,candy:{enabled:false}});
   },
   async captureOnlineInventory({ ids } = {}) {
     if (ids != null && (!Array.isArray(ids) || !ids.length || ids.length > 10000 || ids.some(id => !Number.isSafeInteger(Number(id)) || Number(id) < 1))) throw new Error('请选择有效账号');

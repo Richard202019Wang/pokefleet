@@ -1,6 +1,7 @@
 import {createDiagnostic,diagnosticStep,DIAGNOSTIC_PREFIX} from './collection_diagnostic.js';
 import {setMeta} from './inventory_db.js';
-import { normalizeInventorySnapshot } from './inventory_normalize.js';
+import {indexPokemon, readResources} from '../inventory/cultivation-picker.js';
+import { normalizeInventorySnapshot, normalizeCompleteInventorySnapshot } from './inventory_normalize.js';
 import { replaceAccountSnapshot, backupSnapshot, inventoryStats, getAccountSnapshot } from './inventory_db.js';
 
 const QUEUE_KEY = 'pokefleet_inventory_capture_queue_v1';
@@ -234,4 +235,61 @@ export async function captureStatus() {
 }
 export async function restoreCaptureAlarm() {
   if (!(await settings()).paused && (await readQueue()).length) await wake();
+}
+
+let formsPromise;
+async function captureForms() {
+  formsPromise ??= fetch(chrome.runtime.getURL('inventory/catalogs/identity.json')).then(async response => {
+    if(!response.ok) throw Error('无法读取本地形态目录');
+    return (await response.json()).forms;
+  }).catch(error => { formsPromise=null; throw error; });
+  return formsPromise;
+}
+
+let backupPolicy=null, backupPolicyAt=0;
+async function backupFullAccount(snapshot){
+  if(deps.backup)return deps.backup(snapshot);
+  // Avoid sending the entire warehouse across desktop IPC when file backups are off.
+  if(globalThis.pfDesktop?.call){
+    if(!backupPolicy||Date.now()-backupPolicyAt>=10000){
+      backupPolicyAt=Date.now();
+      backupPolicy=globalThis.pfDesktop.call('desktop.status').then(s=>!!s.backup?.directory).catch(()=>true);
+    }
+    if(!await backupPolicy)return;
+  }
+  return backupSnapshot(snapshot);
+}
+
+// The exclusive collector owns these sessions. Its requests have individual CID headers,
+// and share only the run's cancellation signal, never the passive capture queue's controller.
+export async function captureFullAccount(credential,runId,signal) {
+  const cid=credential.id, diagnostic=createDiagnostic(cid);
+  const check=()=>signal.throwIfAborted();
+  const read=(method,timeoutMs)=>diagnosticStep(diagnostic,method,()=>{
+    check();
+    return deps.api[method](cid,{signal,timeoutMs,beforeSend:check});
+  });
+  try {
+    const player=await read('getPlayer',15000);
+    const pokemon=await read('syncPokemon',20000);
+    const inventory=await read('syncInventory',15000);
+    let state=null,readError=null;
+    if(typeof deps.api.gameState==='function'){
+      try{state=await read('gameState',5000);}
+      catch(error){check();if(error?.auth||error?.status===401||error?.status===429||error?.isRateLimited)throw error;readError=error.message;}
+    }
+    const snapshot=normalizeCompleteInventorySnapshot({credential,player,pokemon,inventory,state,readError});
+    const a=snapshot.account, forms=await (deps.captureForms??captureForms)();
+    const row={id:String(cid),runId,complete:true,stamp:a.capturedAt,
+      label:[a.label,a.gameAccount,a.playerName].filter(Boolean).join(' · '),
+      ...readResources(a),traits:indexPokemon(snapshot.pokemon,forms)};
+    check();
+    const saved=await (deps.saveSnapshot??replaceAccountSnapshot)(snapshot,{captureRank:row});
+    diagnostic.status='complete';
+    void backupFullAccount(saved?.account?saved:snapshot).catch(()=>{});
+  } catch(error){diagnostic.status=signal.aborted?'cancelled':'failed';throw error;}
+  finally{
+    diagnostic.finishedAt=Date.now();
+    void (deps.saveDiagnostic??((id,data)=>setMeta(DIAGNOSTIC_PREFIX+id,data)))(cid,diagnostic).catch(()=>{});
+  }
 }

@@ -10,7 +10,7 @@ const data={}, alarms=new Map();
 const local={get:async keys=>Object.fromEntries((Array.isArray(keys)?keys:[keys]).map(k=>[k,structuredClone(data[k])])),
   set:async obj=>Object.assign(data,structuredClone(obj)), remove:async keys=>{for(const k of Array.isArray(keys)?keys:[keys])delete data[k];}};
 globalThis.chrome={storage:{local},alarms:{create:async(k,v)=>alarms.set(k,v),clear:async k=>alarms.delete(k),get:async k=>alarms.get(k),getAll:async()=>[]},runtime:{sendMessage:async()=>{}}};
-function setup() {
+function setup(inventoryStore) {
   for(const k of Object.keys(data))delete data[k];alarms.clear();fleet.resetFleetCacheForTests();keep.resetKeepCacheForTests();
   const events=[],logs=[],sessions=new Map(),tasks=[];let fail=false;
   const api={
@@ -30,7 +30,7 @@ function setup() {
     useRareCandy:async(id,species,count,item)=>{events.push(`candy:${id}:${species}:${count}:${item}`);if(fail){fail=false;throw Object.assign(new Error('backend unavailable'),{status:503});}return {status:'SUCCESS'};},
   };
   const runner=createBatchCandy({api,storage:local});
-  fleet.initFleet({api,log:async(l,t)=>logs.push(t),emit:()=>{},restoreToken:async()=>{},
+  fleet.initFleet({api,inventoryStore,log:async(l,t)=>logs.push(t),emit:()=>{},restoreToken:async()=>{},
     classifyFailure:e=>({kind:[401,403].includes(e.status)?'auth':'unknown',infra:e.status===0||e.status>=500,temporary:e.status===0||e.status>=500,message:String(e.message)}),
     startHeartbeat:()=>null,stopHeartbeat:()=>{},
     captureStandalone:async item=>{events.push('capture:'+item.id);},
@@ -56,6 +56,20 @@ try {
   eq(h.events.filter(e=>typeof e==='string'&&e.startsWith('capture:')),['capture:1','capture:2','capture:3'],'captures each frozen account exactly once');
   eq(h.tasks.length,0,'no automation tasks');eq(h.sessions.size,0,'strict cleanup disconnects standalone accounts');
   for(const id of [1,2,3])eq(h.events.indexOf('capture:'+id)<h.events.indexOf('deactivate:'+id),true,'capture completes before disconnect '+id);
+  let journal,published=0;
+  const readCids=[];
+  const parallel=setup({
+    save:async value=>{journal=structuredClone(value);},read:async()=>structuredClone(journal),
+    wasSaved:async()=>false,publish:async()=>{published++;},capture:async item=>{readCids.push(item.id);}
+  });
+  await fleet.startFleet(cfg({inventoryOnly:true,inventoryStream:true,inventoryConcurrency:2}));
+  const fast=await finish(parallel);
+  eq(fast.state,'done','parallel collector reaches a terminal state');
+  eq(readCids.sort(),[1,2,3],'parallel phase uses the dedicated reader on the frozen CIDs');
+  eq(journal.requested,2,'fixed concurrency retained');
+  eq(fast.inventoryProgress.saved,3,'run view counts committed accounts');
+  eq(published,1,'rank index updated after collection');
+  eq(parallel.sessions.size,0,'all collector sessions released');
   const normal=setup();await fleet.startFleet(cfg({taskTypes:['raider'],tether:true}));await finish(normal);
   const queues=normal.events.filter(e=>e?.source==='fleet-running');
   eq(queues.length,2,'automatic collection receives both batches');
@@ -65,3 +79,4 @@ try {
   eq(normal.tasks.length,2,'original leader task behavior retained');
   console.log(`Inventory fleet integration: ${checks} assertions passed`);
 } finally { globalThis.setTimeout=nativeSetTimeout;Date.now=nativeNow; }
+
