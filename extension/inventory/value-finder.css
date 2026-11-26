@@ -16,3 +16,23 @@
 .vf-inspector th,.vf-inspector td{text-align:left;padding:8px 4px;overflow-wrap:anywhere;border-bottom:1px solid var(--line,#d4dfec)}
 .vf-inspector td:nth-child(3){color:#1969df;font-weight:600}.vf-inspector textarea{resize:vertical}.vf-inspector>.primary{width:100%}
 @media(max-width:900px){.vf-layout.vf-open{grid-template-columns:1fr}.vf-inspector{position:static;grid-row:1}}
+
+.vf-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.vf-heading h2,.vf-heading h3,.vf-heading p{margin:0}.vf-heading p,#vf-status{color:var(--muted)}
+.vf-panel>.vf-heading{padding-bottom:16px;border-bottom:1px solid var(--line);margin-bottom:16px}
+#vf-groups{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 16px}
+.vf-choice{display:inline-flex;align-items:stretch}
+.vf-choice button[aria-pressed=true]{background:color-mix(in srgb,var(--blue) 12%,var(--panel));border-color:var(--blue);color:var(--blue)}
+.vf-choice button+button{padding:4px 8px}.vf-tools{border-top:1px solid var(--line);padding:6px 0}
+.vf-tools details{padding:4px 0}.vf-tools summary{cursor:pointer;width:fit-content;color:var(--blue);font-weight:600}
+.vf-panel .vf-bar{margin:.5rem 0}.vf-results-head{border-top:1px solid var(--line);margin-top:8px;padding-top:14px}
+#vf-resources input,#vf-min{width:7rem}.vf-panel [hidden]{display:none!important}
+#vf-list summary{display:grid;grid-template-columns:minmax(7rem,1fr) minmax(9rem,1.4fr) auto;gap:12px;align-items:start;padding:4px}
+#vf-list summary small{display:block;color:var(--muted);margin:3px 0 0}
+#vf-list summary div{min-width:0;overflow-wrap:anywhere}.vf-bag{text-align:right;font-variant-numeric:tabular-nums}
+#vf-list summary strong{font-weight:600}.vf-detail{margin-top:6px;padding:8px 12px;border-left:2px solid var(--blue);background:var(--panel2);border-radius:4px}
+#vf-list summary>div:first-child strong::before{content:'▸ ';color:var(--blue)}
+#vf-list details[open] summary>div:first-child strong::before{content:'▾ '}
+.vf-inspector textarea{width:100%;font:inherit;padding:9px;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:8px}
+@media(max-width:1100px){.vf-open #vf-list summary{grid-template-columns:1fr 1fr}.vf-open .vf-bag{grid-column:1/-1;text-align:left}}
+@media(max-width:650px){#vf-list summary{grid-template-columns:1fr}.vf-bag{text-align:left}.vf-actions{gap:5px}.vf-actions strong{margin-right:0}}

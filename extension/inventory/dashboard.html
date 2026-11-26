@@ -47,28 +47,30 @@
     </nav>
 
     <section id="view-scores" class="view" hidden>
-      <div class="panel vf-panel"><h2>按条件找号</h2>
-      <fieldset id="vf-controls" disabled>
-        <div class="vf-bar"><label>账号命中 <select id="vf-mode"><option value="any">任意一组</option><option value="all">全部组</option></select></label><span>同组条件由同一只精灵满足 · 排除异常和封禁号</span></div>
-        <div id="vf-groups"></div><button type="button" id="vf-add">＋ 添加条件组</button>
-        <div class="vf-bar"><label>常用筛选 <select id="vf-presets"></select></label><input id="vf-name" placeholder="筛选名称" aria-label="筛选名称"><button id="vf-save">保存筛选</button></div>
-        <div class="vf-bar"><input id="vf-query" placeholder="搜索账号名或 CID" aria-label="匹配账号名称"><label>排序 <select id="vf-sort"><option value="groups">命中组数最多</option></select></label><button class="primary" id="vf-run">更新结果</button></div>
-      </fieldset><p id="vf-status" role="status"></p><div id="vf-list"></div><div id="vf-pages"></div>
-      </div><details class="panel"><summary>高级评分 · 收藏与战力</summary><div>
-      <p>按当前仓库快照计算。收藏与极巨战力独立计分。展开账号可查看具体精灵和每条加分。</p>
-      <details id="score-editor"><summary>评分规则与权重</summary>
-        <p>每只精灵的基础分取最具体的匹配规则，同等具体时取高分。标为加分的规则可叠加。</p>
-        <form id="score-form"><div id="score-rules"></div>
-        <button type="button" id="score-add">添加规则</button>
-        <label>战力取前几只（0 = 全部）<input type="number" id="score-top" min="0" step="1" required></label>
-        <label>收藏权重<input type="number" id="score-cw" min="0" step="any" required></label>
-        <label>战力权重<input type="number" id="score-bw" min="0" step="any" required></label>
-        <button>保存评分规则</button></form>
-      </details>
-      <div class="collection-toolbar"><input id="score-search" placeholder="搜索账号名或 CID">
-      <select id="score-order"><option value="collection">按收藏分</option><option value="battle">按战力分</option><option value="total">按加权总分</option></select>
-      <button id="score-refresh">重新评估</button></div><p id="score-status" role="status"></p>
-      <div id="score-list"></div><div id="score-pages"></div></div></details>
+      <div class="panel vf-panel">
+        <div class="vf-heading"><div><h2>选号培养</h2><p>按仓库里实际拥有的精灵和培养资源选号。</p></div><button id="vf-run" type="button" class="ghost" disabled>更新仓库结果</button></div>
+        <fieldset id="vf-controls" disabled>
+          <div class="vf-heading"><h3>我想找的精灵</h3><select id="vf-mode" aria-label="账号匹配方式"><option value="any">账号满足任意一项</option><option value="all">账号满足全部项</option></select></div>
+          <div id="vf-groups" aria-label="快捷筛选"></div>
+          <div class="vf-tools">
+            <details id="vf-custom"><summary>自定义精灵条件</summary>
+              <form id="vf-rule-form" class="vf-bar">
+                <label>精灵范围<select id="vf-pool"><option value="any">所有物种</option><option value="legendary">传说宝可梦</option><option value="list">指定名称或编号</option><option value="birds">伽勒尔三鸟</option></select></label>
+                <label id="vf-species-field" hidden>精灵名单<input id="vf-species" placeholder="耿鬼, 808, 384"></label>
+                <label>形态<select id="vf-shape"><option value="">任意形态</option><option value="normal">普通</option><option value="dmax">极巨化</option><option value="gmax">超极巨化</option></select></label>
+                <label><input type="checkbox" id="vf-shiny" checked>闪光</label><label><input type="checkbox" id="vf-card">有背景</label>
+                <label>至少几只<input type="number" min="1" step="1" value="1" id="vf-min" required></label>
+                <label>条件名称<input id="vf-rule-name" placeholder="可留空"></label>
+                <button>添加条件</button><span id="vf-rule-error" role="status"></span>
+              </form>
+            </details>
+            <details><summary>培养资源门槛</summary><div class="vf-bar" id="vf-resources"></div></details>
+            <details><summary>常用筛选</summary><div class="vf-bar"><select id="vf-presets" aria-label="载入常用筛选"></select><input id="vf-name" placeholder="筛选名称" aria-label="筛选名称"><button type="button" id="vf-save">保存筛选</button></div></details>
+          </div>
+          <div class="vf-heading vf-results-head"><h3 id="vf-total">候选账号</h3><div class="vf-bar"><input type="search" id="vf-query" placeholder="账号名或 CID" aria-label="搜索候选账号"><label>排序<select id="vf-sort"><option value="groups">命中条件最多</option><option value="quantity">命中精灵最多</option><option value="dust">星尘最多</option><option value="candy">普通彩糖最多</option><option value="xl">XL 彩糖最多</option></select></label></div></div>
+        </fieldset>
+        <p id="vf-status" role="status"></p><div id="vf-list"></div><div id="vf-pages"></div>
+      </div>
     </section>
     <section id="view-rosters" class="view" hidden></section>
     <section id="view-training" class="view" hidden></section>
@@ -259,7 +261,6 @@
     </div>
   </dialog>
   <div id="toast" role="status"></div>
-  <script type="module" src="scoreboard.js"></script>
   <script type="module" src="value-finder.js"></script>
   <script type="module" src="dashboard.js"></script>
 </body>

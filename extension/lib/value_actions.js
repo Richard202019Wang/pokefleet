@@ -45,3 +45,17 @@ export async function sendValueInvites({id, codes}, {api, storage, sessions, che
   const issues = codes.filter(code => records[code]?.state !== 'sent');
   if (issues.length) throw Error(issues.map(code => code+' '+(records[code]?.state==='unknown'?'结果未知':records[code]?.message||'未发送')).join('、'));
 }
+
+export function listedLabels(accounts, input) {
+  const text = String(input).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  const lines = text ? text.split('\n') : [];
+  if (lines.at(-1) === '') lines.pop(); // Text editors usually terminate the final line.
+  if (lines.length !== accounts.length) {
+    throw Error('需要 '+accounts.length+' 个名称，当前有 '+lines.length+' 行。每行对应预览中的一个账号。');
+  }
+  return accounts.map(({id}, index) => {
+    const label = lines[index].trim();
+    if (!label) throw Error('第 '+(index+1)+' 行名称为空，请填写后再提交。');
+    return {id, label};
+  });
+}

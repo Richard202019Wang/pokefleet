@@ -1,126 +1,183 @@
 import {installValuePanel} from './value-batch-panel.js';
 import {getMeta,setMeta,getAccounts,getAccountSnapshot} from '../lib/inventory_db.js';
 import {createPagination} from '../ui/pagination.js';
-import {shape,forms,hasCard} from './account-score.js';
-import {defaultGroups,prepareGroups,matchGroups,accepts,activeDirectory,readDirectoryCredentials} from './value-groups.js';
+import {defaultGroups,prepareGroups,activeDirectory,readDirectoryCredentials} from './value-groups.js';
+import {shortcuts,resources,indexPokemon,compilePicker,describeTrait,readResources,meetsResources,snapshotEligible} from './cultivation-picker.js';
 
-const $=id=>document.getElementById(id);
-const el=(tag,text)=>{const n=document.createElement(tag); if(text!=null)n.textContent=text;return n;};
-const blank=()=>({name:'',form:'',card:false,shiny:false,pool:'any',species:'',min:1});
-let groups=structuredClone(defaultGroups), cache=null, directory=new Set(), page=1, presets={}, ready=false,busy=false;
+const $=id=>document.getElementById('vf-'+id);
+const el=(tag,text)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;return n;};
+const status=text=>{$('status').textContent=text;};
 const byName=new Map(), byId=new Map();
-const status=text=>{$('vf-status').textContent=text;};
-function readConfig(){return {groups,mode:$('vf-mode').value,order:$('vf-sort').value};}
-function button(text,fn){const b=el('button',text);b.type='button';b.onclick=fn;return b;}
-function drawGroups(){
-  const host=$('vf-groups');host.replaceChildren();
-  groups.forEach((g,i)=>{
-    if(i)host.append(el('small',$('vf-mode').value==='all'?'并且':'或者'));
-    const card=el('fieldset');card.className='vf-card';
-    const legend=el('legend','条件组 '+(i+1));card.append(legend);
-    function field(title,input,key){
-      const label=el('label',title);label.append(input);card.append(label);
-      if(input.type==='checkbox')input.checked=g[key];else input.value=g[key];
-      input.oninput=()=>{actions.reset();g[key]=input.type==='checkbox'?input.checked:key==='min'?Number(input.value):input.value;
-        if(key==='pool')drawGroups(); render();};
-    }
-    function select(title,key,choices){
-      const input=el('select');for(const [value,name] of choices)input.add(new Option(name,value));field(title,input,key);
-    }
-    field('组名',el('input'),'name');
-    select('形态','form',[['','任意形态'],['dmax','极巨化'],['gmax','超极巨化'],['normal','普通']]);
-    for(const [key,title] of [['card','有背景'],['shiny','闪光']]){const input=el('input');input.type='checkbox';field(title,input,key);}
-    select('精灵范围','pool',[['any','所有物种'],['legendary','传说宝可梦'],['list','自选名单']]);
-    if(g.pool==='list'){const input=el('input');input.placeholder='耿鬼, 150, 384';field('名称或编号（逗号分隔）',input,'species');}
-    const n=el('input');n.type='number';n.min=1;field('至少几只',n,'min');
-    card.append(button('复制组',()=>{actions.reset();groups.splice(i+1,0,{...g});drawGroups();render();}));
-    const remove=button('删除组',()=>{actions.reset();groups.splice(i,1);drawGroups();render();});remove.disabled=groups.length===1;card.append(remove);host.append(card);
-  });
-}
-function summary(p){
-  return [forms[shape(p)],byId.get(Number(p.speciesId))||p.name||'#'+p.speciesId,hasCard(p)?'背景':'',p.shiny?'闪光':'',p.level?'Lv.'+p.level:''].filter(Boolean).join(' ');
-}
-let live=new Map();
-async function refreshAccounts(){
-  const rows=await readDirectoryCredentials();directory=activeDirectory(rows);
-  live=new Map(rows.map(r=>[String(r.id),{id:Number(r.id),username:r.auth_username||'CID '+r.id,label:r.label||''}]));
-}
+const inputs={}, pageSize=25;
+let choices=[],presets={},report=null,live=new Map(),directory=new Set(),formIds={};
+let page=1,matches=null,busy=false,ready=false,loading,opening,saveQueue=Promise.resolve();
 const identity=id=>live.get(String(id))??{id:Number(id),username:'CID '+id,label:''};
-const actions=installValuePanel({list:$('vf-list'),pager:$('vf-pages'),identity,refreshDirectory:async()=>{await refreshAccounts();render();}});
-function render(){
-  const list=$('vf-list'),pager=$('vf-pages');list.replaceChildren();pager.replaceChildren();
-  actions.update([],[]);
-  if(busy)return;
-  if(!cache || cache.key!==JSON.stringify(groups)){status('点击「更新结果」按当前条件评估仓库快照');return;}
-  const query=$('vf-query').value.trim().toLowerCase();
-  const rows=cache.rows.filter(r=>directory.has(r.id)&&[r.label,identity(r.id).label,identity(r.id).username].some(v=>v.toLowerCase().includes(query))&&accepts(r.counts,$('vf-mode').value));
-  const rank=r=>$('vf-sort').value==='groups'?r.counts.filter(Boolean).length:r.counts[Number($('vf-sort').value)]||0;
-  rows.sort((a,b)=>rank(b)-rank(a)||a.label.localeCompare(b.label));
-  const pages=Math.max(1,Math.ceil(rows.length/25));page=Math.min(page,pages);
-  status(rows.length+' 个匹配账号 · 上次更新 '+new Date(cache.at).toLocaleString()+(cache.failed?' · '+cache.failed+' 个快照读取失败':''));
-  const slice=rows.slice((page-1)*25,page*25);
-  actions.update(rows,slice);
-  for(const r of slice){
-    const d=el('details');d.className='collection-change';const s=el('summary');s.append(el('strong',identity(r.id).label||identity(r.id).username),el('span',identity(r.id).username+' · CID '+r.id));
-    s.append(el('span',r.counts.map((v,i)=>v?(groups[i].name||'第 '+(i+1)+' 组')+' ×'+v:'').filter(Boolean).join(' · ')));
-    s.append(el('small',r.examples.filter(Boolean).slice(0,2).join(' ｜ ')));d.append(s);
-    d.ontoggle=()=>{if(d.open&&d.children.length===1)r.details.forEach((lines,i)=>{if(lines.length)d.append(el('p',(groups[i].name||'组 '+(i+1))+'：'+lines.join('、')));});};const row=el('div');row.className='vf-account-row';row.append(actions.checkbox(r),d);list.append(row);
-  }
-  pager.append(createPagination({page,pages,total:rows.length,label:'价值账号分页',onPage:n=>{page=n;render();}}));
+async function refreshDirectory(){
+  let rows;
+  try{rows=await readDirectoryCredentials();}catch(e){directory=new Set();throw e;}
+  live=new Map(rows.map(r=>[String(r.id),{id:Number(r.id),username:r.auth_username||'CID '+r.id,label:r.label||''}]));
+  directory=activeDirectory(rows);
 }
-function orderOptions(order=$('vf-sort').value){
-  const select=$('vf-sort');select.replaceChildren(new Option('命中组数最多','groups'));
-  groups.forEach((g,i)=>select.add(new Option((g.name||'第 '+(i+1)+' 组')+' 数量最多',String(i))));
-  select.value=[...select.options].some(o=>o.value===order)?order:'groups';
+const actions=installValuePanel({list:$('list'),pager:$('pages'),identity,refreshDirectory:async()=>{await refreshDirectory();render();}});
+for(const [k,name] of Object.entries(resources)){
+  const l=el('label',name+' ≥ '),i=el('input');i.type='number';i.min=0;i.step=1;i.placeholder='不限';
+  i.oninput=()=>change();inputs[k]=i;l.append(i);$('resources').append(l);
+}
+const minimum=()=>Object.fromEntries(Object.entries(inputs).map(([key,i])=>[key,i.value===''?null:Number(i.value)]));
+const config=()=>({version:2,choices:structuredClone(choices),mode:$('mode').value,order:$('sort').value,minimum:minimum()});
+function remember(){
+  const next=config();
+  saveQueue=saveQueue.catch(()=>{}).then(()=>setMeta('value-finder-current',next)).catch(e=>status('保存筛选失败：'+e.message));
+}
+function change(rulesChanged=false){
+  if(rulesChanged){matches=null;drawChoices();}
+  page=1;render();
+  if(ready)remember();
+}
+function sameRule(a,b){
+  return ['form','shiny','card','pool','species','min'].every(k=>a[k]===b[k]);
+}
+function apply(cfg,fromPreset=false){
+  if(cfg?.version===2 && Array.isArray(cfg.choices))choices=structuredClone(cfg.choices);
+  else{
+    const old=cfg?.groups;
+    const useDefault=!old||(!fromPreset&&JSON.stringify(old)===JSON.stringify(defaultGroups));
+    choices=shortcuts.map(rule=>({rule,enabled:useDefault||old.some(g=>sameRule(g,rule)),builtin:true}));
+    if(!useDefault)for(const rule of old)if(!choices.some(c=>sameRule(c.rule,rule)))choices.push({rule,enabled:true});
+  }
+  $('mode').value=cfg?.mode==='all'?'all':'any';
+  $('sort').value=[...$('sort').options].some(o=>o.value===cfg?.order)?cfg.order:'groups';
+  for(const [key,i] of Object.entries(inputs))i.value=cfg?.minimum?.[key]??'';
+  matches=null;page=1;drawChoices();render();
+}
+function drawChoices(){
+  const host=$('groups');host.replaceChildren();
+  for(const c of choices){
+    const wrap=el('span');wrap.className='vf-choice';
+    const b=el('button',(c.enabled?'✓ ':'＋ ')+c.rule.name);b.type='button';b.className='ghost';
+    b.setAttribute('aria-pressed',String(c.enabled));
+    b.onclick=()=>{c.enabled=!c.enabled;change(true);};wrap.append(b);
+    if(!c.builtin){
+      const remove=el('button','×');remove.type='button';remove.className='ghost';
+      remove.setAttribute('aria-label','删除条件 '+c.rule.name);
+      remove.onclick=()=>{choices=choices.filter(other=>other!==c);change(true);};wrap.append(remove);
+    }
+    host.append(wrap);
+  }
+}
+$('pool').onchange=()=>{$('species-field').hidden=$('pool').value!=='list';};
+$('rule-form').onsubmit=ev=>{
+  ev.preventDefault();
+  try{
+    const pool=$('pool').value,species=pool==='list'?$('species').value.trim():'';
+    const form=$('shape').value,card=$('card').checked,shiny=$('shiny').checked,min=Number($('min').value);
+    const name=$('rule-name').value.trim()||[pool==='list'?species:pool==='legendary'?'传说':pool==='birds'?'伽勒尔三鸟':'',
+      form?$('shape').selectedOptions[0].text:'',card?'背景':'',shiny?'闪光':'',min>1?'≥'+min+'只':''].filter(Boolean).join(' · ')||'任意精灵';
+    const rule={name,form,card,shiny,pool,species,min};
+    prepareGroups([rule],byName);
+    const existing=choices.find(c=>sameRule(c.rule,rule));
+    if(existing)existing.enabled=true;else choices.push({rule,enabled:true});
+    $('custom').open=false;$('rule-error').textContent='';change(true);
+  }catch(e){$('rule-error').textContent=e.message;}
+};
+function render(){
+  const thresholds=Object.entries(minimum()).filter(([,v])=>v!=null);
+  $('resources').parentElement.querySelector('summary').textContent=thresholds.length
+    ?'培养资源门槛 · '+thresholds.map(([k,v])=>resources[k]+' ≥ '+v.toLocaleString()).join('，'):'培养资源门槛';
+  const list=$('list'),pager=$('pages');list.replaceChildren();pager.replaceChildren();
+  $('total').textContent='候选账号';
+  const empty=message=>{actions.update([],[]);status(message);};
+  if(!report)return empty('点击「更新仓库结果」读取已保存的仓库快照。');
+  if(Object.values(inputs).some(i=>!i.validity.valid))return empty('资源门槛请填写非负整数，留空表示不限。');
+  const enabled=choices.filter(c=>c.enabled).map(c=>c.rule);
+  if(!matches){
+    try{
+      const evaluate=compilePicker(enabled,byName);
+      matches=report.rows.map(r=>({...r,...(enabled.length?evaluate(r.traits):{groups:0,quantity:0,hits:[]})}));
+    }catch(e){return empty(e.message);}
+  }
+  const all=$('mode').value==='all',order=$('sort').value,query=$('query').value.trim().toLowerCase(),min=minimum();
+  const rows=matches.filter(r=>directory.has(r.id)&&(!enabled.length||(all?r.groups===enabled.length:r.groups>0))&&meetsResources(r,min)
+    &&(!query||[r.id,r.label,identity(r.id).label,identity(r.id).username].some(s=>s.toLowerCase().includes(query))));
+  rows.sort((a,b)=>(b[order]??-1)-(a[order]??-1)||b.quantity-a.quantity||a.label.localeCompare(b.label,'zh',{numeric:true})||Number(a.id)-Number(b.id));
+  const pages=Math.max(1,Math.ceil(rows.length/pageSize));page=Math.min(page,pages);
+  const slice=rows.slice((page-1)*pageSize,page*pageSize);
+  $('total').textContent='候选账号 · '+rows.length;actions.update(rows,slice);
+  const fmt=n=>n==null?'未读取':n.toLocaleString('zh-CN');
+  for(const r of slice){
+    const d=el('details'),s=el('summary'),account=identity(r.id),who=el('div'),why=el('div'),bag=el('div');
+    who.append(el('strong',account.label||account.username),el('small',account.username+' · CID '+r.id));
+    why.append(el('strong',r.hits.length?describeTrait(r.hits[0],byId):'仅按账号资源筛选'),el('small',r.groups+' 项条件 · '+r.quantity+' 只命中'));
+    bag.className='vf-bag';bag.append(el('span','星尘 '+fmt(r.dust)),el('small','彩糖 '+fmt(r.candy)+' · XL '+fmt(r.xl)));
+    s.append(who,why,bag);d.append(s);
+    d.ontoggle=()=>{if(d.open&&d.children.length===1){
+      const detail=el('div');detail.className='vf-detail';detail.append(el('small','仓库快照 '+new Date(r.stamp).toLocaleString()));
+      for(const t of r.hits)detail.append(el('div',describeTrait(t,byId)));
+      d.append(detail);
+    }};
+    const row=el('div');row.className='vf-account-row';row.append(actions.checkbox(r),d);list.append(row);
+  }
+  if(!rows.length)list.append(el('p','当前没有符合条件的账号。'));
+  if(pages>1)pager.append(createPagination({page,pages,total:rows.length,label:'候选账号分页',onPage:n=>{page=n;render();}}));
+  status('最近更新 '+new Date(report.at).toLocaleString()+' · 仅显示正常账号'+(report.failed?' · '+report.failed+' 个仓库读取失败':''));
 }
 async function scan(){
-  if(busy||!ready)return;
+  if(busy||!ready)return;busy=true;$('controls').disabled=$('run').disabled=true;
+  actions.reset();actions.update([],[]);$('list').replaceChildren();$('pages').replaceChildren();
   try{
-    const rules=prepareGroups(groups,byName),key=JSON.stringify(groups);actions.reset();actions.update([],[]);
-    busy=true;$('vf-controls').disabled=true;status('读取账号状态…');await refreshAccounts();
-    const accounts=(await getAccounts()).filter(a=>directory.has(String(a.credentialId)));
-    const old=new Map((cache?.key===key?cache.rows:[]).map(r=>[r.id,r]));const rows=[];let failed=0;
-    for(const [i,a] of accounts.entries()){
-      const id=String(a.credentialId),label=[a.label,a.gameAccount,a.playerName,'CID '+id].filter((x,i,all)=>x&&all.indexOf(x)===i).join(' · ');
-      const saved=old.get(id);
-      if(saved&&a.capturedAt&&saved.stamp===a.capturedAt){rows.push({...saved,label});continue;}
-      if(i%20===0)status('读取仓库 '+(i+1)+' / '+accounts.length);
+    await refreshDirectory();
+    const accounts=(await getAccounts()).filter(a=>directory.has(String(a.credentialId))&&snapshotEligible(a));
+    const old=new Map((report?.rows||[]).map(r=>[r.id,r])),rows=[];let failed=0;
+    for(let i=0;i<accounts.length;i++){
+      const a=accounts[i],id=String(a.credentialId),saved=old.get(id);
+      if(i%25===0){status('读取仓库 '+(i+1)+' / '+accounts.length);await new Promise(resolve=>setTimeout(resolve,0));}
       try{
-        const snap=await getAccountSnapshot(a.credentialId);if(!Array.isArray(snap?.pokemon))throw Error();
-        const hits=matchGroups(snap.pokemon,rules),details=hits.map(h=>h.map(summary));
-        rows.push({id,label,stamp:a.capturedAt,counts:hits.map(h=>h.length),examples:details.map(h=>h[0]),details});
+        let traits=saved?.traits,source=a;
+        if(!traits||!a.capturedAt||saved.stamp!==a.capturedAt){
+          const snap=await getAccountSnapshot(id);if(!snap||!snapshotEligible(snap.account))continue;
+          traits=indexPokemon(snap.pokemon,formIds);source=snap.account;
+        }
+        rows.push({id,stamp:source.capturedAt,label:[source.label,source.gameAccount,source.playerName].filter(Boolean).join(' · '),...readResources(source),traits});
       }catch{failed++;}
     }
-    const next={key,rows,at:Date.now(),failed};await setMeta('value-finder-report',next);cache=next;page=1;
-    await setMeta('value-finder-current',readConfig());busy=false;render();
-  }catch(e){status(e.message);}finally{busy=false;$('vf-controls').disabled=false;}
+    const next={rows,at:Date.now(),failed};
+    await setMeta('cultivation-picker-index-v1',next);report=next;matches=null;page=1;render();
+  }catch(e){render();status('更新失败：'+e.message);}
+  finally{busy=false;$('controls').disabled=$('run').disabled=false;}
 }
-function apply(config){
-  actions.reset();groups=structuredClone(config?.groups||defaultGroups);$('vf-mode').value=config?.mode||'any';drawGroups();orderOptions(config?.order);page=1;render();
+function presetOptions(){
+  const s=$('presets');s.replaceChildren(new Option('选择常用筛选',''));
+  Object.keys(presets).forEach(n=>s.add(new Option(n,n)));
 }
-function presetOptions(){const s=$('vf-presets');s.replaceChildren(new Option('选择常用筛选',''));Object.keys(presets).forEach(k=>s.add(new Option(k,k)));}
-$('vf-add').onclick=()=>{actions.reset();groups.push(blank());drawGroups();orderOptions();render();};
-$('vf-groups').addEventListener('click',()=>orderOptions());
-$('vf-groups').addEventListener('change',()=>orderOptions());
-$('vf-mode').onchange=()=>{actions.reset();page=1;drawGroups();render();};
-$('vf-sort').onchange=$('vf-query').oninput=()=>{actions.reset();page=1;render();};
-$('vf-run').onclick=scan;
-$('vf-save').onclick=async()=>{try{
-  prepareGroups(groups,byName);const name=$('vf-name').value.trim();if(!name)throw Error('请先填写筛选名称');
-  const next={...presets,[name]:structuredClone(readConfig())};await setMeta('value-finder-presets',next);presets=next;presetOptions();$('vf-presets').value=name;status('已保存「'+name+'」');
-}catch(e){status(e.message);}};
-$('vf-presets').onchange=()=>{const name=$('vf-presets').value;if(name){$('vf-name').value=name;apply(presets[name]);}};
-let loading;
+$('save').onclick=async()=>{
+  try{
+    const name=$('name').value.trim();if(!name)throw Error('请填写筛选名称');
+    if(Object.values(inputs).some(i=>!i.validity.valid))throw Error('请检查资源门槛');
+    const next={...presets,[name]:config()};await setMeta('value-finder-presets',next);
+    presets=next;presetOptions();$('presets').value=name;status('已保存「'+name+'」');
+  }catch(e){status(e.message);}
+};
+$('presets').onchange=()=>{const name=$('presets').value;if(name){$('name').value=name;apply(presets[name],true);remember();}};
+$('mode').onchange=$('sort').onchange=()=>change();
+$('query').oninput=()=>{page=1;render();};$('run').onclick=scan;
 async function open(){
-  if(busy)return;
-  try{if(!ready){
-    loading??=(async()=>{const [catalog,current,saved,report]=await Promise.all([fetch('catalogs/collection.json').then(r=>r.json()),getMeta('value-finder-current'),getMeta('value-finder-presets'),getMeta('value-finder-report')]);
-      for(const s of catalog.species){byId.set(s.id,s.zh||s.en);for(const v of [s.id,s.zh,s.zhHant,s.en].filter(Boolean))byName.set(String(v).toLowerCase(),s.id);}
-      presets=saved||{};cache=report;presetOptions();apply(current);ready=true;void actions.restore();})();
-    await loading;
-  }await refreshAccounts();$('vf-controls').disabled=false;render();}
-  catch(e){loading=null;directory=new Set();actions.reset();render();status(e.message);}
+  if(busy||opening)return opening;
+  opening=(async()=>{
+    try{
+      loading??=(async()=>{
+        const json=path=>fetch(path).then(r=>r.json());
+        const [catalog,identityMap,cfg,saved,index]=await Promise.all([json('catalogs/collection.json'),json('catalogs/identity.json'),
+          getMeta('value-finder-current'),getMeta('value-finder-presets'),getMeta('cultivation-picker-index-v1')]);
+        for(const s of catalog.species){byId.set(s.id,s.zh||s.en);for(const v of [s.id,s.zh,s.zhHant,s.en].filter(Boolean))byName.set(String(v).toLowerCase(),s.id);}
+        formIds=identityMap.forms;presets=saved||{};report=index;presetOptions();apply(cfg);void actions.restore();
+      })();
+      await loading;await refreshDirectory();ready=true;$('controls').disabled=$('run').disabled=false;render();
+    }catch(e){loading=null;ready=false;$('controls').disabled=$('run').disabled=true;directory=new Set();render();status(e.message);}
+    finally{opening=null;}
+  })();
+  return opening;
 }
 document.querySelector('[data-view="scores"]').addEventListener('click',open);
-new MutationObserver(()=>{if(!$('view-scores').hidden)void open();}).observe($('view-scores'),{attributes:true,attributeFilter:['hidden']});
-if(!$('view-scores').hidden)void open();
+const view=document.getElementById('view-scores');
+new MutationObserver(()=>{if(!view.hidden)void open();}).observe(view,{attributes:true,attributeFilter:['hidden']});
+if(!view.hidden)void open();
