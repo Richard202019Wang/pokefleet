@@ -28,7 +28,7 @@ export function indexPokemon(pokemon, formIds) {
   return Array.from(counts.values());
 }
 
-export function compilePicker(groups, catalog, scored=groups.map(()=>true)) {
+export function compilePicker(groups, catalog, scored=groups.map(()=>true), weights=groups.map(()=>1)) {
   const rules = prepareGroups(groups,catalog);
   const cache = new Map();
   function match(trait) {
@@ -57,8 +57,29 @@ export function compilePicker(groups, catalog, scored=groups.map(()=>true)) {
     }
     const satisfied=counts.map((n,i)=>n>=rules[i].min);
     const hits=candidates.filter(c=>c.ids.some(i=>satisfied[i])).map(c=>c.trait);
-    const rankQuantity=candidates.reduce((sum,c)=>sum+(c.ids.some(i=>satisfied[i]&&scored[i])?c.trait[5]:0),0);
-    return {satisfied,rankQuantity,groups:satisfied.filter(Boolean).length,quantity:hits.reduce((n,t)=>n+t[5],0),hits};
+    const buckets=new Map(), varieties=new Set();
+    let rankQuantity=0, collectionScore=0;
+    for (const {trait,ids} of candidates) {
+      let best=-1;
+      for (const i of ids) {
+        if (satisfied[i] && scored[i] && (best<0 || weights[i]>weights[best])) best=i;
+      }
+      if (best<0) continue;
+      const dex=trait[0], key=best+'|'+dex;
+      const bucket=buckets.get(key)??{rule:best,dex,base:weights[best],count:0};
+      bucket.count+=trait[5];
+      buckets.set(key,bucket);
+      varieties.add(dex);
+      rankQuantity+=trait[5];
+    }
+    const breakdown=[...buckets.values()];
+    for (const part of breakdown) {
+      // Sum of base, base/2, base/4, ... for this species within this category.
+      part.points=part.base*2*(1-2**(-part.count));
+      collectionScore+=part.points;
+    }
+    return {satisfied,rankQuantity,collectionScore,rankSpecies:varieties.size,breakdown,
+      groups:satisfied.filter(Boolean).length,quantity:hits.reduce((n,t)=>n+t[5],0),hits};
   };
 }
 

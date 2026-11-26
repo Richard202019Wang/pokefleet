@@ -43,3 +43,22 @@ test('priority outranks combined lower hits, follows reordered rules and ignores
   assert.equal(comparePriority([true,true],[true,false],[0]),0);
   assert.equal(comparePriority(first,others,[]),0);
 });
+
+test('collection scores combine distinct species, diminishing duplicates and user weights',()=>{
+  const rules=[shortcuts[2],shortcuts[0],shortcuts[4]];
+  const gengar=[94,'gmax',1,1,0,1],charizard=[6,'gmax',1,1,0,1],mewtwo=[150,'normal',1,1,0,1];
+  const score=weights=>compilePicker(rules,new Map(),[true,true,true],weights);
+  const atDefault=score([10,8,6]);
+  assert.equal(atDefault([gengar,charizard]).collectionScore,20);
+  assert.equal(atDefault([gengar,mewtwo]).collectionScore,18);
+  const copies=atDefault([[94,'gmax',1,1,0,3]]);
+  assert.equal(copies.collectionScore,17.5);assert.equal(copies.rankSpecies,1);assert.equal(copies.rankQuantity,3);
+  const overlap=[144,'normal',1,1,1,1];
+  assert.equal(atDefault([overlap]).collectionScore,8);
+  const edited=score([6,8,10])([overlap]);
+  assert.equal(edited.collectionScore,10);assert.equal(edited.breakdown[0].rule,2);
+  assert.equal(score([6,10,6])([gengar,mewtwo]).collectionScore,16);
+  assert.equal(compilePicker(rules,new Map(),[true,false,false],[10,8,6])([overlap]).collectionScore,0);
+  const minimum=compilePicker([{...rules[0],min:2}],new Map(),[true],[10]);
+  assert.equal(minimum([gengar]).collectionScore,0);
+});

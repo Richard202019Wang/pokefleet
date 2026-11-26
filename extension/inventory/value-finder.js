@@ -1,4 +1,4 @@
-import {rosterDirectory,diagnoseRoster,comparePriority} from './value-roster.js';
+import {rosterDirectory,diagnoseRoster} from './value-roster.js';
 import {installRosterImport} from './value-roster-import.js';
 import {installValuePanel} from './value-batch-panel.js';
 import {getMeta,setMeta,getAccounts,getAccountSnapshot} from '../lib/inventory_db.js';
@@ -14,6 +14,7 @@ const inputs={}, pageSize=25;
 let choices=[],presets={},report=null,catalogDirectory=rosterDirectory([],new Set()),inventory=new Map(),directory=new Set(),formIds={};
 let pinned=new Set(),source='rank',bucket='all';
 let page=1,matches=null,busy=false,ready=false,loading,opening,saveQueue=Promise.resolve();
+const scoreText=n=>Number(n.toFixed(3)).toString();
 const identity=id=>catalogDirectory.byId.get(String(id));
 let factsLoaded=false;
 async function refreshDirectory(refreshFacts=false){
@@ -52,6 +53,15 @@ function apply(cfg,fromPreset=false){
     choices=shortcuts.map(rule=>({rule,enabled:useDefault||old.some(g=>sameRule(g,rule)),builtin:true}));
     if(!useDefault)for(const rule of old)if(!choices.some(c=>sameRule(c.rule,rule)))choices.push({rule,enabled:true});
   }
+  // Older saved lists had priority positions but no numeric weights.
+  const legacyOrder=choices.filter(c=>c.enabled && c.scored!==false);
+  for (const c of choices) {
+    if (Number.isInteger(c.weight) && c.weight>=1 && c.weight<=10) continue;
+    const place=cfg?legacyOrder.indexOf(c):-1;
+    const defaults=[8,6,10,6,6];
+    const builtin=shortcuts.findIndex(rule=>sameRule(rule,c.rule));
+    c.weight=place>=0?Math.max(1,10-2*place):(defaults[builtin]??5);
+  }
   $('mode').value=cfg?.mode==='all'?'all':'any';
   $('sort').value=[...$('sort').options].some(o=>o.value===cfg?.order)?cfg.order:'groups';
   for(const [key,i] of Object.entries(inputs))i.value=cfg?.minimum?.[key]??'';
@@ -60,7 +70,6 @@ function apply(cfg,fromPreset=false){
 }
 function drawChoices(){
   const host=$('groups');host.replaceChildren();
-  const rankedRules=choices.filter(c=>c.enabled && c.scored!==false);
   for(const c of choices){
     const wrap=el('div'),title=el('label');wrap.className='vf-rule-row';
     function checkbox(label,value,fn){const input=el('input');input.type='checkbox';input.checked=value;input.setAttribute('aria-label',c.rule.name+' '+label);
@@ -72,24 +81,24 @@ function drawChoices(){
     }
     const required=checkbox('必须满足',c.required===true,v=>{c.required=v;});
     const score=checkbox('计入排名',c.scored!==false,v=>{c.scored=v;});
-    required.disabled=score.disabled=!c.enabled;wrap.append(title,required,score);const priority=rankedRules.indexOf(c);
-    if(priority>=0){
-      const controls=el('div');controls.className='vf-priority';
-      controls.append(el('span','第 '+(priority+1)+' 优先'));
-      for(const [step,label] of [[-1,'上移'],[1,'下移']]){
-        const other=rankedRules[priority+step],button=el('button',label);
-        button.type='button';button.className='ghost';button.disabled=!other;
-        button.setAttribute('aria-label',label+' '+c.rule.name);
+    required.disabled=score.disabled=!c.enabled;wrap.append(title,required,score);
+    if(c.enabled && c.scored!==false){
+      const controls=el('div'),caption=el('span','每种首只 '+c.weight+' 分'),scale=el('div');
+      controls.className='vf-weight';scale.className='vf-scale';
+      scale.setAttribute('role','group');scale.setAttribute('aria-label',c.rule.name+' 每种首只分数');
+      for(let n=1;n<=10;n++){
+        const button=el('button',String(n));button.type='button';
+        button.setAttribute('aria-label',c.rule.name+' '+n+' 分');
+        button.setAttribute('aria-pressed',String(n===c.weight));
         button.onclick=()=>{
-          const here=choices.indexOf(c),there=choices.indexOf(other);
-          [choices[here],choices[there]]=[other,c];
-          change(true);
-          const moved=[...host.querySelectorAll('button')].find(b=>!b.disabled && b.getAttribute('aria-label')===label+' '+c.rule.name);
-          (moved??host.querySelectorAll('.vf-rule-row')[there].querySelector('input')).focus();
+          if(c.weight===n)return;
+          c.weight=n;caption.textContent='每种首只 '+n+' 分';
+          for(const child of scale.children)child.setAttribute('aria-pressed',String(child===button));
+          matches=null;change();
         };
-        controls.append(button);
+        scale.append(button);
       }
-      wrap.append(controls);
+      controls.append(caption,scale);wrap.append(controls);
     }
     host.append(wrap);
   }
@@ -105,7 +114,7 @@ $('rule-form').onsubmit=ev=>{
     const rule={name,form,card,shiny,pool,species,min};
     prepareGroups([rule],byName);
     const existing=choices.find(c=>sameRule(c.rule,rule));
-    if(existing)existing.enabled=true;else choices.push({rule,enabled:true});
+    if(existing)existing.enabled=true;else choices.push({rule,enabled:true,weight:5});
     $('custom').open=false;$('rule-error').textContent='';change(true);
   }catch(e){$('rule-error').textContent=e.message;}
 };
@@ -136,7 +145,7 @@ function render(){
   $('resources').parentElement.querySelector('summary').textContent=thresholds.length?'培养资源 · '+thresholds.map(([k,v])=>resources[k]+' ≥ '+v.toLocaleString()).join('，'):'培养资源门槛';
   const active=choices.filter(c=>c.enabled);
   if(!matches){
-    const evaluate=compilePicker(active.map(c=>c.rule),byName,active.map(c=>c.scored!==false));
+    const evaluate=compilePicker(active.map(c=>c.rule),byName,active.map(c=>c.scored!==false),active.map(c=>c.weight));
     matches=new Map((report?.rows||[]).map(r=>{
       const meta=inventory.get(r.id);
       const complete=r.complete??(meta?.capturedAt===r.stamp?meta?.pokemonComplete:false);
@@ -150,9 +159,8 @@ function render(){
   const all=$('mode').value==='all',order=$('sort').value,min=minimum(),valid=Object.values(inputs).every(i=>i.validity.valid);
   const ranked=valid?allRows.filter(r=>r.satisfied&&($('include').checked||!pinned.has(r.id))&&!r.requiredMissing.length&&!r.requiredUnknown.length&&
     (!active.length||(all?r.groups===active.length:r.groups>0))&&meetsResources(r,min)):[];
-  const value=r=>order==='groups'?r.points:order==='quantity'?r.rankQuantity:(r[order]??-1);
-  const priorityIndices=active.flatMap((c,i)=>c.scored!==false?[i]:[]);
-  ranked.sort((a,b)=>comparePriority(a.satisfied,b.satisfied,priorityIndices)||value(b)-value(a)||b.points-a.points||identity(a.id).ordinal-identity(b.id).ordinal);
+  const tieValue=r=>order==='groups'?0:order==='quantity'?r.rankQuantity:(r[order]??-1);
+  ranked.sort((a,b)=>b.collectionScore-a.collectionScore||tieValue(b)-tieValue(a)||identity(a.id).ordinal-identity(b.id).ordinal);
   const ranks=new Map(ranked.map((r,i)=>[r.id,i+1]));
   const tabs=$('tabs');tabs.replaceChildren();
   for(const [key,title,arr] of [['rank','候选排行',ranked],['pin','指定名单',specified],['dir','全部账号',allRows]])
@@ -180,14 +188,20 @@ function render(){
     who.append(actions.checkbox(r),name);
     const badge=source==='rank'?'第 '+ranks.get(r.id)+' 名':!r.satisfied?'仓库未读取':r.zero?'零命中':r.requiredMissing.length?'缺必选':r.requiredUnknown.length?'必选项待核对':!r.complete?'快照不完整':'已读取';
     const tag=el('b',badge);tag.className='vf-badge';evidence.append(tag);
-    if(r.satisfied)evidence.append(el('small','排行命中 '+r.points+'/'+r.total+' · 全部指标 '+r.groups+'/'+active.length));
+    if(r.satisfied)evidence.append(el('strong',scoreText(r.collectionScore)+' 分 · '+r.rankSpecies+' 种 / '+r.rankQuantity+' 只'),el('small','排行命中 '+r.points+'/'+r.total+' · 全部指标 '+r.groups+'/'+active.length));
     if(r.requiredMissing.length)evidence.append(el('small','缺 '+r.requiredMissing.join('、')));
     else if(r.missing.length>=Number($('threshold').value||3))evidence.append(el('small','缺 '+r.missing.length+' 项 · '+r.missing.slice(0,2).join('、')+(r.missing.length>2?' 等':'')));
     else if(r.hits.length)evidence.append(el('small',describeTrait(r.hits[0],byId)));
     bag.className='vf-bag';bag.append(el('span','星尘 '+fmt(r.dust)),el('small','彩糖 '+fmt(r.candy)+' · XL '+fmt(r.xl)));
     details.append(summary);details.ontoggle=()=>{if(details.open&&details.children.length===1){
       const info=el('div');info.className='vf-detail';
-      if(r.satisfied){info.append(el('small','快照 '+new Date(r.stamp).toLocaleString()));for(const t of r.hits)info.append(el('div',describeTrait(t,byId)));}
+      if(r.satisfied){
+        for(const part of r.breakdown){
+          const name=byId.get(part.dex)||'#'+part.dex;
+          const rule=active[part.rule].rule.name;
+          info.append(el('div',rule+' · '+name+' ×'+part.count+' · 首只 '+part.base+' 分 · 合计 '+scoreText(part.points)+' 分'));
+        }
+        info.append(el('small','快照 '+new Date(r.stamp).toLocaleString()));for(const t of r.hits)info.append(el('div',describeTrait(t,byId)));}
       if(r.missing.length)info.append(el('div','未达指标　'+r.missing.join('、')));
       if(r.unknown.length)info.append(el('div','待确认　'+r.unknown.join('、')));
       details.append(info);
