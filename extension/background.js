@@ -1,3 +1,4 @@
+import {inviteWindow,labelDirectoryCheck,inviteReceipts,valueActionPage} from './lib/invite_capacity.js';
 import {sendValueInvites,friendCodes} from './lib/value_actions.js';
 import {createTrainingSessions} from './lib/training_sessions.js';
 import {freezeReservationAccounts} from './lib/reservation_accounts.js';
@@ -722,6 +723,27 @@ const valueSessions = createTrainingSessions({api,storage:chrome.storage.local,
   sessionKey:'pokefleet_value_invite_session',activityLabel:'好友邀请',
   isProtected:async id=>(await keep.protectedIds()).has(Number(id))});
 
+// Identical read-only checks for concurrent invite accounts can share the in-flight
+// response. Once it settles the next reader always asks LPM for fresh state.
+const inviteReads=new Map();
+function sharedInviteRead(method,options){
+  if(!inviteReads.has(method)){
+    const pending=api[method](options).finally(()=>inviteReads.delete(method));
+    inviteReads.set(method,pending);
+  }
+  return inviteReads.get(method);
+}
+function inviteSessionsFor(item,job){
+  if(!job.parallelInvites)return valueSessions; // Pre-upgrade checkpoint.
+  const sessionApi={sessionStatus:options=>sharedInviteRead('sessionStatus',options),listTasks:options=>sharedInviteRead('listTasks',options),
+    activate:async(id,options)=>{
+      if((await getJob(job.id))?.state!=='running')throw Object.assign(Error('好友申请已停止'),{status:409});
+      return api.activate(id,options);
+    },deactivate:(id,options)=>api.deactivate(id,options)};
+  return createTrainingSessions({api:sessionApi,storage:chrome.storage.local,activityLabel:'好友邀请',
+    sessionKey:'pokefleet_value_invite_session_'+item.id,isProtected:async id=>(await keep.protectedIds()).has(Number(id))});
+}
+
 const WORKERS = {
   valueLabel: {
     label:'修改 LPM 名称', chunkSize:4, concurrency:4,
@@ -730,7 +752,7 @@ const WORKERS = {
   },
   valueInvite: {
     label:'发送好友申请', chunkSize:1, concurrency:1,
-    run:(item,job)=>sendValueInvites({id:item.id,codes:job.friendCodes},{api,storage:chrome.storage.local,sessions:valueSessions,
+    run:(item,job)=>sendValueInvites({id:item.id,codes:job.friendCodes,jobId:job.id},{api,storage:chrome.storage.local,sessions:inviteSessionsFor(item,job),
       check:async()=>{if ((await getJob(job.id))?.state!=='running'||await disconnectAll.isHeld()) throw Error('作业已停止');}}),
     describe:item=>String(item.id), failureBase:item=>({item:item.id}),
   },
@@ -1014,7 +1036,19 @@ async function runJob(jobId) {
         return;
       }
       const chunkStart = job.cursor;
-      const chunkCount = Math.min(job.chunkSize, job.total - chunkStart);
+      let chunkCount = Math.min(job.chunkSize, job.total - chunkStart);
+      if(job.parallelInvites){
+        const [status,protectedIds]=await Promise.all([api.sessionStatus(),keep.protectedIds()]);
+        const cap=Math.min(job.requestedInviteConcurrency??Infinity,job.inviteRetryLimit??Infinity);
+        const window=inviteWindow(items,chunkStart,Number.isFinite(cap)?cap:null,status,protectedIds);
+        if(!window.count){
+          if((await getJob(jobId))?.state==='stopped')return;
+          await updateJob(jobId,{state:'waiting',message:'好友申请等待可用会话名额，保留当前进度'});
+          await chrome.alarms.create(JOB_ALARM_PREFIX+jobId,{when:Date.now()+5000,persistAcrossSessions:true});return;
+        }
+        job={...job,concurrency:window.width};chunkCount=window.count;
+        if((await getJob(jobId))?.state==='stopped')return;
+      }
 
       // —— Phase C：动手之前先排安全 alarm（F1 第一层），long-fetch 再打 attemptedAt 标记 ——
       await chrome.alarms.create(JOB_ALARM_PREFIX + jobId, { when: Date.now() + MAX_STEP_MS, persistAcrossSessions: true });
@@ -1027,7 +1061,7 @@ async function runJob(jobId) {
       const progressMsg = spec.longFetch
         ? `正在添加 ${spec.describe(first)}（${chunkStart + 1}/${job.total}）`
         : `${job.label} ${chunkStart}/${job.total}`;
-      await updateJob(jobId, { state: 'running', message: progressMsg });
+      await updateJob(jobId, { state: 'running',  ...(job.parallelInvites?{inviteBatchIds:items.slice(chunkStart,chunkStart+chunkCount).map(item=>item.id)}:{}),message: progressMsg+(job.parallelInvites?' · 本轮并发 '+job.concurrency:'') });
 
       // —— Phase D：执行 chunk ——
       const result = await processChunk(spec, job, items, chunkStart, chunkCount);
@@ -1051,7 +1085,14 @@ async function runJob(jobId) {
 
       // 站点更新/维护时，同一 chunk 的请求往往会一起失败。对可幂等的作业保留
       // cursor 原地退避，接口恢复后自动再跑；profile 因此不会把没查到的号跳过去。
-      if (!spec.longFetch && result.ok === 0 && result.failures.length > 0
+      if(job.parallelInvites && (fresh.inviteRateAttempts??0)<3 && result.failures.some(f=>f.kind==='ratelimit')){
+        const attempt=(fresh.inviteRateAttempts??0)+1;
+        const wait=Math.max(3000*2**attempt,...result.failures.map(f=>f.retryAfterMs||0));
+        await updateJob(jobId,{state:'waiting',inviteRateAttempts:attempt,inviteRetryLimit:Math.max(1,Math.floor(job.concurrency/2)),
+          message:'LPM 限流，'+Math.ceil(wait/1000)+' 秒后降低并发继续'});
+        await chrome.alarms.create(JOB_ALARM_PREFIX+jobId,{when:Date.now()+wait,persistAcrossSessions:true});return;
+      }
+      if ((!job.parallelInvites||(fresh.serviceRetryAttempt??0)<3) && !spec.longFetch && result.ok === 0 && result.failures.length > 0
           && result.failures.every((f) => f.temporary === true)) {
         const attempt = (fresh.serviceRetryAttempt ?? 0) + 1;
         const retryMs = [30_000, 60_000, 120_000, 240_000, 300_000]
@@ -1124,6 +1165,12 @@ async function runJob(jobId) {
         serviceRetryAttempt: 0,
       };
 
+      if(job.parallelInvites){
+        const ids=items.slice(chunkStart,newCursor).map(item=>item.id);
+        Object.assign(patch,await inviteReceipts(fresh,ids,chrome.storage.local),{inviteBatchIds:[],inviteRateAttempts:0,
+          inviteRetryLimit:fresh.inviteRetryLimit&&fresh.inviteRetryLimit<Number(job.requestedInviteConcurrency??items.length)?
+            Math.min(items.length,fresh.inviteRetryLimit*2):null});
+      }
       if (newCursor >= fresh.total) {
         await patchJob(jobId, patch);
         await finalizeJob(jobId);
@@ -1805,7 +1852,7 @@ const handlers = {
     return inventoryCapture.captureStatus();
   },
 
-  async startValueAction({kind,rows,codes}) {
+  async startValueAction({kind,rows,codes,concurrency=null}) {
     if(!['valueLabel','valueInvite'].includes(kind)||!Array.isArray(rows)||!rows.length)throw Error('请选择账号及操作');
     const seen=new Set(), items=rows.map(row=>{
       const id=Number(row.id);
@@ -1815,18 +1862,19 @@ const handlers = {
       if(typeof row.label!=='string'||!row.label.trim())throw Error('LPM 名称不能为空');
       return {id,label:row.label};
     });
-    const meta=kind==='valueInvite'?{friendCodes:friendCodes(codes)}:{};
+    const meta=kind==='valueInvite'?{friendCodes:friendCodes(codes),parallelInvites:true,
+      requestedInviteConcurrency:concurrency===null?null:parallelCount({concurrency})}:{};
     await restoreToken();
     const credentials=await api.listCredentials();
-    const eligible=new Set(credentials.filter(c=>!c.account_status||/^(active|ok|normal|good)$/i.test(c.account_status)).map(c=>Number(c.id)));
-    if(items.some(row=>!eligible.has(row.id)))throw Error('部分所选账号已删除或状态异常，请刷新后重新选择');
+    labelDirectoryCheck(kind,items,credentials);
     return publicJob(await startJob(kind,items,{meta}));
   },
-  async valueActionStatus({id}) {
-    const job=id?await getJob(id):(await listJobs()).filter(j=>['valueLabel','valueInvite'].includes(j.worker)).sort((a,b)=>b.startedAt-a.startedAt)[0];
-    if(!job||!['valueLabel','valueInvite'].includes(job.worker))return null;
+  async valueActionStatus({id,kind}) {
+    const job=id?await getJob(id):(await listJobs()).filter(j=>['valueLabel','valueInvite'].includes(j.worker)&&(!kind||j.worker===kind)).sort((a,b)=>b.startedAt-a.startedAt)[0];
+    if(!job||!['valueLabel','valueInvite'].includes(job.worker)||(kind&&job.worker!==kind))return null;
     const failures=job.failed?(await readJobFailures(job.id)).slice(-12).map(r=>'CID '+r.item+' · '+r.error):[];
-    return {...publicJob(job),failures};
+    return {...publicJob(job),failures,...(job.parallelInvites?{inviteTotal:job.total*job.friendCodes.length,
+      ...await inviteReceipts(job,job.inviteBatchIds??[],chrome.storage.local)}:{})};
   },
   async renameAccounts(){const data=await handlers.trainingAccounts();const snapshotId=crypto.randomUUID();renameAccountSnapshot={snapshotId,credentials:data.credentials,protectedIds:data.protectedIds};return {...data,snapshotId};},
   async renamePreview(args){
@@ -2727,7 +2775,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   // F18：只认自有 handler，杜绝 cmd:'toString' 之类取到原型方法。
   const cmd = msg?.cmd;
   if (!cmd || !Object.hasOwn(handlers, cmd)) return false;
-  if(['startValueAction','valueActionStatus'].includes(cmd)&&_sender.url?.split(/[?#]/)[0]!==chrome.runtime.getURL('inventory/dashboard.html')){sendResponse({ok:false,error:'请从价值账号页面操作'});return false;}
+  if(['startValueAction','valueActionStatus'].includes(cmd)){
+    const page=valueActionPage(msg.kind);
+    if(!page||_sender.url?.split(/[?#]/)[0]!==chrome.runtime.getURL(page)){
+      sendResponse({ok:false,error:msg.kind==='valueLabel'?'请从账号管理修改 LPM 名称':'请从价值账号页面发送好友申请'});return false;
+    }
+  }
   if(cmd.startsWith('bannedCleanup') && _sender.url?.split(/[?#]/)[0]!==chrome.runtime.getURL('popup/popup.html')){sendResponse({ok:false,error:'请从账号管理或批量导入操作'});return false;}
   if(cmd==='rosterAccountSelection'&& !['popup/popup.html','inventory/dashboard.html'].some(path=>_sender.url?.split(/[?#]/)[0]===chrome.runtime.getURL(path))){sendResponse({ok:false,error:'请从属性战力页面读取账号'});return false;}
   if(!['renameStop','renameStatus'].includes(cmd)&&cmd.startsWith('rename') && _sender.url?.split(/[?#]/)[0]!==chrome.runtime.getURL('rename/index.html')){sendResponse({ok:false,error:'请从批量改名页面操作'});return false;}

@@ -12,7 +12,7 @@ export function numberedLabels(accounts, prefix, start, width) {
   }));
 }
 
-export async function sendValueInvites({id, codes}, {api, storage, sessions, check}) {
+export async function sendValueInvites({id, codes,jobId}, {api, storage, sessions, check}) {
   const key = 'pokefleet_friend_invites_' + id;
   const records = (await storage.get(key))[key] ?? {};
   const save = () => storage.set({[key]: records});
@@ -24,7 +24,7 @@ export async function sendValueInvites({id, codes}, {api, storage, sessions, che
       for (const code of todo) {
         await check();
         // Commit the intention before the call so a crash cannot resend it.
-        records[code] = {state:'unknown', at:Date.now()};
+        records[code] = {state:'unknown', at:Date.now(),...(jobId?{jobId}:{})};
         await save();
         try {
           const result = await api.request('/api/game/send_friend_invite', {
@@ -34,7 +34,7 @@ export async function sendValueInvites({id, codes}, {api, storage, sessions, che
           else if (result?.result) records[code] = {state:'failed', message:String(result.result)};
         } catch (error) {
           const rejected = error.status >= 400 && error.status < 500 && error.status !== 408;
-          records[code] = {state:rejected ? 'failed' : 'unknown', message:error.message};
+          records[code] = {state:rejected ? 'failed' : 'unknown', message:error.message,...(jobId?{jobId}:{})};
           await save();
           if ([401,429].includes(error.status)) throw error;
         }

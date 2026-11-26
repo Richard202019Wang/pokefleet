@@ -1,0 +1,7 @@
+.pf-label-dialog{box-sizing:border-box;width:min(640px,94vw);max-height:85vh;overflow:auto;padding:22px;border:1px solid var(--line,#b9c9dd);border-radius:15px;background:var(--panel,Canvas);color:var(--text,CanvasText);box-shadow:0 12px 50px #122b4c30}
+.pf-label-dialog::backdrop{background:#172b4655}
+.pf-label-dialog h2{margin:0}.pf-label-dialog p{line-height:1.5}
+.pf-label-dialog label{display:inline-grid;gap:5px;vertical-align:top;margin:5px 8px 8px 0}.pf-label-dialog input[type=number]{max-width:90px}
+.pf-label-dialog textarea{width:min(450px,70vw);resize:vertical}.pf-label-dialog table{width:100%;border-collapse:collapse;margin:12px 0;font-variant-numeric:tabular-nums}
+.pf-label-dialog td,.pf-label-dialog th{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line,#c5d3e0);overflow-wrap:anywhere}
+.pf-label-dialog>div:last-child{display:flex;justify-content:flex-end;gap:8px}.pf-label-dialog [hidden]{display:none!important}

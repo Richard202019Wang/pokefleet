@@ -71,3 +71,15 @@
 .vf-scale{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:2px;margin-top:4px}
 .vf-rule-row .vf-scale button{padding:3px 0;min-width:0;font:inherit;font-size:.82rem;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:5px}
 .vf-rule-row .vf-scale button[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:white;font-weight:700}
+
+.vf-match {border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin:12px 0;background:var(--panel)}
+.vf-match summary {font-weight:700;cursor:pointer}
+.vf-match-tabs,.vf-match-chips,.vf-match-head,.vf-match-owners>div {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.vf-match-tabs {margin-top:12px}
+.vf-match button {font-size:.88rem;padding:4px 9px;border-radius:7px}
+.vf-match-tabs button[aria-pressed=true],.vf-match-chips button[aria-expanded=true]{background:var(--blue);color:white}
+.vf-match-head,.vf-match-owners>div {justify-content:space-between}
+.vf-match section {padding:10px 0;border-top:1px solid var(--line)}
+.vf-match small,.vf-match>p {color:var(--muted)}
+.vf-match-chips:not(:empty),.vf-match-owners {margin-top:7px}
+.vf-match-owners {padding:10px;border:1px solid var(--line);border-radius:8px}

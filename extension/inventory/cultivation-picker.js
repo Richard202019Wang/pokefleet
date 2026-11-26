@@ -57,9 +57,13 @@ export function compilePicker(groups, catalog, scored=groups.map(()=>true), weig
     }
     const satisfied=counts.map((n,i)=>n>=rules[i].min);
     const hits=candidates.filter(c=>c.ids.some(i=>satisfied[i])).map(c=>c.trait);
+    const categorySpecies=rules.map(()=>new Map());
     const buckets=new Map(), varieties=new Set();
     let rankQuantity=0, collectionScore=0;
     for (const {trait,ids} of candidates) {
+      for(const i of ids){
+        if(satisfied[i])categorySpecies[i].set(trait[0],(categorySpecies[i].get(trait[0])??0)+trait[5]);
+      }
       let best=-1;
       for (const i of ids) {
         if (satisfied[i] && scored[i] && (best<0 || weights[i]>weights[best])) best=i;
@@ -78,7 +82,7 @@ export function compilePicker(groups, catalog, scored=groups.map(()=>true), weig
       part.points=part.base*2*(1-2**(-part.count));
       collectionScore+=part.points;
     }
-    return {satisfied,rankQuantity,collectionScore,rankSpecies:varieties.size,breakdown,
+    return {satisfied,categorySpecies,rankQuantity,collectionScore,rankSpecies:varieties.size,breakdown,
       groups:satisfied.filter(Boolean).length,quantity:hits.reduce((n,t)=>n+t[5],0),hits};
   };
 }

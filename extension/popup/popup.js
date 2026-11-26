@@ -1,3 +1,4 @@
+import {installAccountLabels} from '../ui/account-labels.js';
 import {parallelCount} from '../lib/account_parallel.js';
 import {installAdventureConfig,adventureForm} from '../ui/adventure_config.js';
 import { installPresetBulkDeletion, installPagePresetReplacement } from './preset_bulk.js';
@@ -5936,6 +5937,8 @@ init();
 
 const planDiagnostics=installPlanDiagnostics({capture:captureFleetSnapshot,getPages:()=>symState,getContext:()=>({credentials:S.credentials?.length?S.credentials:undefined,protectedIds:[...S.keepProtected],presets:fleetPresetCatalog(),slots:globalThis.pfDesktopGroupBudget?.slots??S.user?.max_sessions,taskLabels:Object.fromEntries(TASK_TYPES)}),collectors:[{collect:collectAnchorCfg,field:'fleet-anchor-1'},collectCoordCfg,collectOnFailCfg,collectPresetPageCfg,{collect:collectSoloCfg,field:'fleet-role-solo-preset'},collectWindowCfg,collectCandyCfg,{collect:()=>collectLeaderCfg($('fleet-tether').checked),field:'fleet-leader-tasks'},collectBattleFinish,collectRefill,collectFleetConfig],selectPage:async id=>switchSymPage(id),selectTab:switchTab,isReady:()=>fleetFormRestored&&$('view-main')?.hidden===false});
 
+installAccountLabels({anchor:$('btn-rename'),directory:()=>S.credentials,send,refresh:()=>loadState({viaRefresh:true,strict:true}),
+  selection:()=>S.credentials.map((c,i)=>({...c,ordinal:i+1})).filter(c=>S.selected.has(c.id))});
 $('btn-rename').addEventListener('click',()=>chrome.tabs.create({url:chrome.runtime.getURL('rename/index.html')}));
 
 const rosterButton=document.createElement('button');rosterButton.id='btn-roster-center';rosterButton.className='btn ghost';rosterButton.textContent='属性战力缺口';rosterButton.type='button';$('btn-inventory-open').after(rosterButton);

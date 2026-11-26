@@ -1,3 +1,4 @@
+import {installMatchSummary} from './match-summary.js';
 import {rosterDirectory,diagnoseRoster} from './value-roster.js';
 import {installRosterImport} from './value-roster-import.js';
 import {installValuePanel} from './value-batch-panel.js';
@@ -26,7 +27,9 @@ async function refreshDirectory(refreshFacts=false){
     catalogDirectory=rosterDirectory(rows,directory);actions.retain(directory);
   }catch(e){directory=new Set();catalogDirectory=rosterDirectory([],directory);actions.retain(directory);throw e;}
 }
-const actions=installValuePanel({list:$('list'),pager:$('pages'),identity,onPin:setPinned,refreshDirectory:async()=>{await refreshDirectory();render();}});
+const matchSummary=installMatchSummary({before:$('list'),speciesName:dex=>byId.get(dex)||'#'+dex,
+  identity,select:ids=>actions.include(ids,true)});
+const actions=installValuePanel({list:$('list'),pager:$('pages'),identity,onPin:setPinned,onSelection:ids=>matchSummary.selection(ids),inspectSelection:()=>matchSummary.showSelected()});
 for(const [k,name] of Object.entries(resources)){
   const l=el('label',name+' ≥ '),i=el('input');i.type='number';i.min=0;i.step=1;i.placeholder='不限';
   i.oninput=()=>change();inputs[k]=i;l.append(i);$('resources').append(l);
@@ -140,7 +143,7 @@ function setPinned(ids,on){
 }
 function render(){
   const list=$('list'),pager=$('pages');list.replaceChildren();pager.replaceChildren();
-  if(!ready&&!catalogDirectory.rows.length){actions.update([],[]);status('读取 LPM 账号列表…');return;}
+  if(!ready&&!catalogDirectory.rows.length){matchSummary.update([],[],new Map());actions.update([],[]);status('读取 LPM 账号列表…');return;}
   const thresholds=Object.entries(minimum()).filter(([,v])=>v!=null);
   $('resources').parentElement.querySelector('summary').textContent=thresholds.length?'培养资源 · '+thresholds.map(([k,v])=>resources[k]+' ≥ '+v.toLocaleString()).join('，'):'培养资源门槛';
   const active=choices.filter(c=>c.enabled);
@@ -181,6 +184,7 @@ function render(){
   const slice=rows.slice((page-1)*pageSize,page*pageSize);
   $('total').textContent=({rank:'候选排行',pin:'指定名单',dir:'全部账号'})[source]+' · '+rows.length;
   $('order-label').hidden=source!=='rank';actions.update(rows,slice,{pinned,ranked:source==='rank'});
+  matchSummary.update(active.map(c=>c.rule.name),source==='rank'?rows:ranked,byCid);
   const fmt=n=>n==null?'未读取':n.toLocaleString('zh-CN');
   for(const r of slice){
     const c=identity(r.id),row=el('div'),who=el('label'),name=el('span'),evidence=el('div'),bag=el('div'),details=el('details'),summary=el('summary','明细');
