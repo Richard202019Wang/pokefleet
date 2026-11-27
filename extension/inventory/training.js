@@ -4,7 +4,7 @@ import {installTrainingPicker} from './training-batch.js';
 import {smartCandyControls} from './smart-candy-controls.js';
 import {createTrainingRecords} from './training-records.js';
 import {speciesLabel} from '../lib/training_plan.js';
-import {compileSheet,describeTarget,migrateDraft,modes,parseTargets} from '../lib/training_sheet_plan.js';
+import {compileSheet,compileTarget,describeTarget,migrateDraft,modes,parseTargets} from '../lib/training_sheet_plan.js';
 import {node,button,field,input,list,toggle,disclosure,editTarget} from './training-target-editor.js';
 
 const DRAFT='pokefleet_training_sheet_v1', OLD='pokefleet_training_draft_v2', PRESETS='pokefleet_training_presets_v1';
@@ -14,19 +14,26 @@ const label=(opts,key)=>opts.find(([v])=>v===key)?.[1]||key;
 const fmt=n=>Number(n).toLocaleString('en-US');
 const clone=structuredClone;
 
-export function createTrainingUI({send,toast,container,getAccounts,getSnapshot}){
+export function createTrainingUI({send,container,getAccounts,getSnapshot}){
   let state=migrateDraft(),catalog,accounts,picker,smart,job=null,view='settings',ready,visible=false,submitting=false;
   let pollBusy=false,saveTimer,loading=false,stamp=0,write=Promise.resolve();
+  const clearedJobs=new Set();
   const call=async(cmd,args={})=>{const r=await send({cmd,...args});if(!r.ok)throw Error(r.error);return r.data;};
-  const css=node('link');css.rel='stylesheet';css.href=new URL('./training.css',import.meta.url).href;document.head.append(css);
+  for(const file of ['./training.css','./training-validation.css']){const css=node('link');css.rel='stylesheet';css.href=new URL(file,import.meta.url).href;document.head.append(css);}
   const shell=node('div','pf-training'),tabs=node('nav','training-page-tabs'),head=node('div','sheet-title'),title=node('h2','','精灵培养');
-  const controls=node('section','sheet-config'),records=node('section','training-progress'),status=node('p','sheet-status');
-  status.setAttribute('role','status');
+  const controls=node('section','sheet-config'),records=node('section','training-progress'),settingsNotice=node('section','sheet-status'),recordNotice=node('section','sheet-status');
+  const summary=node('div','sheet-validation-summary');
+  summary.setAttribute('aria-live','polite');
+  for(const [box,scope] of [[settingsNotice,'settings'],[recordNotice,'records']]){
+    box.dataset.noticeScope=scope;box.setAttribute('aria-live','polite');
+  }
+  let settingsIssue=null;
   const settingsTab=button('培养设置',()=>page('settings')),recordsTab=button('运行记录',()=>{page('records');void poll();});
   settingsTab.dataset.trainingTab='settings';recordsTab.dataset.trainingTab='records';tabs.append(settingsTab,recordsTab);
   const mode=list(Object.entries(modes),state.mode,v=>{state.mode=v;render();save();});mode.name='trainingWorkMode';mode.setAttribute('aria-label','培养方式');
-  tabs.setAttribute('aria-label','精灵培养页面');head.append(title);shell.append(head,tabs,status,controls,records);container.append(shell);
+  tabs.setAttribute('aria-label','精灵培养页面');head.append(title);shell.append(head,tabs,controls,recordNotice,records);container.append(shell);
   const modal=node('dialog','pf-training-modal'),dialogTitle=node('h3'),body=node('div','sheet-dialog-body'),error=node('p','sheet-error'),actions=node('div','sheet-actions');
+  for(const event of ['input','change'])modal.addEventListener(event,()=>{error.textContent='';});
   error.setAttribute('role','alert');modal.setAttribute('aria-labelledby','pf-training-dialog-title');dialogTitle.id='pf-training-dialog-title';
   const modalHead=node('header');modalHead.append(dialogTitle,button('关闭',()=>modal.close(),'sheet-link'));modal.append(modalHead,body,error,actions);shell.append(modal);
   const pickerHost=node('div'),smartHost=node('div'),advancedSmart=node('div'),pickerHint=node('p','muted');
@@ -34,17 +41,64 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
   const strip=node('div','sheet-strip');strip.append(field('培养方式',mode),field('作用账号',countBtn),field('账号并发上限',parallel));
   const content=node('div'),footer=node('div','sheet-bottom'),batchSummary=node('span','sheet-batch-summary');
   const policy=disclosure('仓库读取策略',node('p','muted','预览在本地生成。账号上线后同时读取精灵和道具，按清单连续培养。回执足够就更新本次余额和个体；缺少技能或形态结果时补读。'));
-  const runBtn=button('预览本批 →',preview,'primary');footer.append(batchSummary,button('培养方案',presets,'sheet-link'),runBtn);controls.append(strip,content,policy,footer);
-  const recordView=createTrainingRecords({host:records,getAccounts,getCatalog:()=>catalog,onSettings:()=>page('settings'),onAction:async(cmd,args)=>{try{receive(await call(cmd,args));}catch(e){notice(e.message,true);}},onClear:async args=>{try{await call('trainingClearRecords',args);receive(null);page('settings');}catch(e){notice(e.message,true);}},onRetry:retryMissing});
+  const runBtn=button('预览本批 →',preview,'primary');footer.append(batchSummary,button('培养方案',presets,'sheet-link'),runBtn);controls.append(settingsNotice,strip,summary,content,policy,footer);
+  const recordView=createTrainingRecords({host:records,getAccounts,getCatalog:()=>catalog,onSettings:()=>page('settings'),onAction:async(cmd,args)=>{
+    const id=job?.id;notice('',false,'records');
+    try{const next=await call(cmd,args);if(job?.id===id||next?.id===job?.id)receive(next);}
+    catch(e){if(job?.id===id)notice(e.message,true,'records');}
+  },onClear:async args=>{
+    const id=job?.id;notice('',false,'records');
+    try{
+      await call('trainingClearRecords',args);
+      if(id){
+        clearedJobs.add(id);
+        if(clearedJobs.size>32)clearedJobs.delete(clearedJobs.values().next().value);
+      }
+      if(job&&job.id!==id)return;
+      receive(null);page('settings');settingsIssue=null;notice('本批已结束，运行记录已清空。');
+    }
+    catch(e){if(job?.id===id)notice(e.message,true,'records');}
+  },onRetry:retryMissing});
 
-  function notice(s,bad=false){status.textContent=s||'';status.classList.toggle('sheet-error',bad);if(bad)toast?.(s);}
+  function notice(message,bad=false,scope='settings',source=''){
+    const box=scope==='records'?recordNotice:settingsNotice;
+    if(box.dataset.message===message&&box.dataset.source===source)return;
+    box.dataset.message=message||'';box.dataset.source=source;
+    box.replaceChildren();box.classList.toggle('sheet-error',bad);
+    if(!message)return;
+    const line=node('div','sheet-notice-line'),long=message.length>230;
+    const text=long?message.slice(0,110)+'…':message;
+    line.append(node('span','',text),button('关闭提示',()=>notice('',false,scope),'sheet-link'));box.append(line);
+    if(long){const detail=node('p','sheet-notice-detail',message);box.append(disclosure('查看完整原因',detail));}
+  }
+  function flagInvalid(e){
+    notice('');
+    if(Number.isInteger(e.rowIndex)){
+      const row=content.querySelector('[data-training-target-row="'+(e.rowIndex+1)+'"]');
+      row?.querySelector('button')?.focus();
+      return;
+    }
+    settingsIssue=e;showSettingsIssue(e);
+  }
+  function showSettingsIssue(e){
+    const destinations={
+      accounts:['选择账号',()=>countBtn.click()],concurrency:['修改并发数',()=>parallel.focus()],
+      targets:['添加目标',()=>rowEditor()],rules:['打开培养规则',rulesDialog],
+      smart:['修改分糖预算',()=>content.querySelector('input')?.focus()]
+    };
+    settingsNotice.replaceChildren();settingsNotice.dataset.message='';settingsNotice.dataset.source='validation';
+    settingsNotice.classList.add('sheet-error');
+    settingsNotice.append(node('span','',e.message));
+    const destination=destinations[e.field];
+    if(destination)settingsNotice.append(button(...destination,'sheet-link'));
+  }
   function show(name,contents,confirm,fn){
     dialogTitle.textContent=name;body.replaceChildren(contents);error.textContent='';actions.replaceChildren();
     if(confirm){const ok=button(confirm,async()=>{if(ok.disabled)return;ok.disabled=true;try{await fn();}catch(e){error.textContent=e.message;}finally{ok.disabled=false;}},'primary');actions.append(button('取消',()=>modal.close()),ok);}
     if(!modal.open)modal.showModal();
   }
   function page(v){
-    view=v;controls.hidden=v!=='settings';records.hidden=v!=='records';mode.hidden=v!=='settings';title.textContent='精灵培养';
+    view=v;recordNotice.hidden=v!=='records';controls.hidden=v!=='settings';records.hidden=v!=='records';mode.hidden=v!=='settings';title.textContent='精灵培养';
     settingsTab.setAttribute('aria-pressed',String(v==='settings'));recordsTab.setAttribute('aria-pressed',String(v==='records'));if(v==='records')recordView.render(job);
   }
   function value(){
@@ -52,6 +106,13 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
   }
   function save(){
     if(loading||!visible)return;
+    if(settingsIssue&&smart){
+      try{compileSheet(state,accounts,catalog,smart.config());settingsIssue=null;notice('');}
+      catch(e){
+        if(Number.isInteger(e.rowIndex)){settingsIssue=null;notice('');}
+        else if(e.message!==settingsIssue.message){settingsIssue=e;showSettingsIssue(e);}
+      }
+    }
     clearTimeout(saveTimer);saveTimer=setTimeout(()=>{const snapshot=clone(value());write=write.catch(()=>{}).then(()=>chrome.storage.local.set({[DRAFT]:snapshot})).catch(e=>notice('培养设置保存失败 · '+e.message,true));},160);
   }
   function syncAccount(){
@@ -60,7 +121,7 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
     batchSummary.textContent=[n?fmt(n)+' 个账号':'尚未选号',state.mode==='smart'||state.mode==='autoEvolve'?modes[state.mode]:state.targets.length+' 项培养目标'].join(' · ');
   }
   function rowEditor(i=-1){
-    editTarget({catalog,current:state.targets[i],mode:state.mode,open:show,close:()=>modal.close(),commit:(r,all)=>{
+    editTarget({catalog,current:state.targets[i],mode:state.mode,rules:state.rules,open:show,close:()=>modal.close(),commit:(r,all)=>{
       if(i<0)state.targets.push(r);else state.targets[i]=r;
       if(all)for(const target of state.targets)for(const [k,v] of Object.entries(r.options)){
         if(['power','targetLevel','allowCandy','allowXL','useRareCandy','useRareXL'].includes(k)||k.endsWith('Budget')||k.endsWith('Reserve'))target.options[k]=v;
@@ -94,7 +155,7 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
     bar.append(name);card.append(bar);content.append(card);return {card,bar,name};
   }
   function render(){
-    if(!catalog)return;mode.value=state.mode;parallel.value=state.concurrency;syncAccount();content.replaceChildren();
+    if(!catalog)return;summary.replaceChildren();mode.value=state.mode;parallel.value=state.concurrency;syncAccount();content.replaceChildren();
     if(state.mode==='smart'){
       const {card}=section('分糖预算');
       if(smart){const grid=node('div','training-grid sheet-inset');const values=smart.read();
@@ -111,11 +172,22 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
       const tools=node('div','sheet-links');tools.append(button('批量粘贴',paste),button('＋ 添加目标',()=>rowEditor(),'sheet-add'));bar.append(tools);
       const table=node('table','sheet-table'),thead=table.createTHead().insertRow();
       for(const t of ['精灵','每号数量','培养动作',''])thead.append(node('th','',t));
-      const tbody=table.createTBody();for(const [i,r] of state.targets.entries()){
+      const issues=[];const tbody=table.createTBody();for(const [i,r] of state.targets.entries()){
         const tr=tbody.insertRow(),mon=node('div','sheet-mon'),details=node('div'),badge=node('span','sheet-dex',String(r.id));
         const image=node('img');image.alt='';image.loading='lazy';image.decoding='async';image.src=pokemonArtUrls({speciesId:r.id,form:r.form})[0];image.onerror=()=>image.remove();badge.append(image);
         details.append(node('strong','',speciesLabel(catalog,r.id,r.form).split(' · ')[0]),node('small','','#'+r.id));mon.append(badge,details);
-        tr.insertCell().append(mon);tr.insertCell().textContent=r.qty+' 只';tr.insertCell().textContent=describeTarget(r,catalog,state.mode==='candy');tr.insertCell().append(button('编辑',()=>rowEditor(i),'sheet-link'));
+        tr.insertCell().append(mon);tr.insertCell().textContent=r.qty+' 只';const cell=tr.insertCell(),edit=button('编辑',()=>rowEditor(i),'sheet-link');
+        tr.dataset.trainingTargetRow=String(i+1);
+        try{compileTarget(r,state.mode,state.rules,catalog);cell.textContent=describeTarget(r,catalog,state.mode==='candy');}
+        catch(e){
+          const hint=node('span','sheet-row-issue',e.message);hint.dataset.trainingRowIssue='';hint.id='training-row-issue-'+(i+1);
+          edit.setAttribute('aria-describedby',hint.id);edit.setAttribute('aria-label','修改第 '+(i+1)+' 行 #'+r.id);
+          tr.className='sheet-row-invalid';cell.append(hint);issues.push(i);
+        }
+        tr.insertCell().append(edit);
+      }
+      if(issues.length){
+        const first=issues[0];summary.append(node('strong','',issues.length+' 行培养目标需要修改'),button('修改第 '+(first+1)+' 行 #'+state.targets[first].id,()=>rowEditor(first),'sheet-link'));
       }
       card.append(table);if(!state.targets.length)card.append(node('p','sheet-empty','添加第一只精灵，或粘贴你的目标清单。'));
       const sub=node('div','sheet-subbar');sub.append(button('培养规则　›',rulesDialog,'sheet-link'),node('small','muted',[label(maxTypes,state.rules.maxType),label(shine,state.rules.shiny),state.rules.countExisting?'已有达标计入':'仅计本批培养'].join(' · ')));card.append(sub);
@@ -125,6 +197,7 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
   function preview(){
     if(job&&['queued','running','waiting','review'].includes(job.state)){page('records');return;}
     try{
+      settingsIssue=null;notice('');
       const payload=compileSheet(state,accounts,catalog,smart.config()),box=node('div','sheet-confirm');
       box.append(node('strong','',fmt(payload.selection.accountIds.length)+' 个账号 · 并发上限 '+payload.options.concurrency));
       if(state.mode==='manual'||state.mode==='candy'){
@@ -144,10 +217,10 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
         box.append(node('p','',payload.smart.smart.continueTraining?'分糖后继续培养':'仅分糖'));
       }else box.append(node('p','','每号按保护规则选择 1 只低耗精灵进化'));
       show('本批执行清单',box,'开始培养',async()=>{if(submitting)return;submitting=true;try{const next=await call('trainingQueue',payload);modal.close();receive(next);page('records');}finally{submitting=false;}});
-    }catch(e){notice(e.message,true);}
+    }catch(e){flagInvalid(e);}
   }
   async function restore(raw){
-    const next=migrateDraft(raw);loading=true;try{
+    const next=migrateDraft(raw);settingsIssue=null;notice('');loading=true;try{
       if(next.picker)await picker.setSettings(next.picker);
       state=next;smart.set(state.smart||{});smart.refresh();render();
     }finally{loading=false;}
@@ -164,19 +237,20 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
   async function retryMissing(ids){
     if(submitting||!job||job.pending||!['done','closed'].includes(job.state))return;
     const goals=job.smart?.smart.batch?.goals||(!job.smart?job.goals:null);
-    if(!goals?.length){notice('这个方案按账号自动选目标，请从培养设置重新预览。',true);return;}
+    if(!goals?.length){notice('这个方案按账号自动选目标，请从培养设置重新预览。',true,'records');return;}
     const distinct=[...new Set(ids.map(String))];const box=node('p','',distinct.length+' 个账号将按原目标补足缺口。已完成的名额计入，已分配的彩糖保留。');
     show('补足未达目标',box,'开始补足',async()=>{submitting=true;try{const next=await call('trainingQueue',{selection:{...job.selection,accountIds:distinct,dynamicPowerListId:null},options:job.options,goals:goals.map(g=>({...g,options:{...g.options,countExisting:true}}))});modal.close();receive(next);page('records');}finally{submitting=false;}});
   }
-  function receive(next){job=next;stamp++;if(view==='records'&&!container.hidden&&catalog)recordView.render(job);runBtn.textContent=job&&['queued','running','waiting','review'].includes(job.state)?'查看运行 →':'预览本批 →';}
+  function receive(next){if(next?.id&&clearedJobs.has(next.id))return;if(job?.id!==next?.id)notice('',false,'records');job=next;stamp++;if(view==='records'&&!container.hidden&&catalog)recordView.render(job);runBtn.textContent=job&&['queued','running','waiting','review'].includes(job.state)?'查看运行 →':'预览本批 →';}
   async function poll(){
     if(pollBusy||container.hidden||!visible)return;pollBusy=true;const before=stamp;
     try{const known=job?.id?{id:job.id,updatedAt:job.updatedAt,state:job.state,cleanupAt:job.cleanup?.updatedAt??null}:null;
       const next=await call('trainingStatus',{known});
       if(stamp!==before)return;
+      if(recordNotice.dataset.source==='poll')notice('',false,'records');
       if(next?.unchanged){if(next.id===job?.id&&next.performance&&JSON.stringify(next.performance)!==JSON.stringify(job.performance))receive({...job,performance:next.performance});}
       else receive(next);}
-    catch(e){notice(e.message,true);}finally{pollBusy=false;}
+    catch(e){if(stamp===before)notice(e.message,true,'records','poll');}finally{pollBusy=false;}
   }
   async function init(){
     const [cat,storage]=await Promise.all([call('trainingCatalog'),chrome.storage.local.get([DRAFT,OLD,'pokefleet_roster_handoff'])]);catalog=cat;
@@ -186,6 +260,7 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
     advancedSmart.append(button('刷新极巨输出资料',async()=>{try{const info=await call('maxReferenceStatus',{refresh:true});notice('资料版本 '+info.version);}catch(e){notice(e.message,true);}}));
     policy.append(button('读取当前目标缺口',async()=>{
       try{
+        notice('');settingsIssue=null;
         const plan=compileSheet(state,accounts,catalog,smart.config()),goals=plan.goals||plan.smart?.smart?.batch?.goals;
         if(!goals?.length)throw Error('指定培养目标后可检查当前缺口。');
         const info=node('p','',`将按当前设置读取 ${plan.selection.accountIds.length} 个账号的精灵与资源，每个账号都会单独访问 LPM。`);
@@ -194,7 +269,7 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
           const host=node('section','training-goal-reports');createGoalReportView({host,getCatalog:()=>catalog}).render(res.goalReports||[]);
           show('当前目标缺口',host);
         });
-      }catch(e){notice(e.message,true);}
+      }catch(e){flagInvalid(e);}
     }),button('刷新培养资料',async()=>{try{await call('trainingRefreshMetadata');catalog=await call('trainingCatalog');picker.updateCatalog(catalog);render();notice('培养资料已更新');}catch(e){notice(e.message,true);}}));
     smartHost.addEventListener('change',()=>{save();if(state.mode==='smart'&&!modal.open){
       const d=advancedSmart.closest('details'),opened=d?.open;render();if(opened)advancedSmart.closest('details').open=true;

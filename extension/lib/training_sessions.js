@@ -32,7 +32,7 @@ export function createTrainingSessions({api,storage,isProtected=async()=>false,
   async function release({acknowledge=false}={}){
     let owned=await read();if(!owned)return;
     let current=find(await status(),owned.cid);
-    if(!current){
+    if(!current || acknowledge && ['offline','disconnected','inactive'].includes(String(current.status).toLowerCase())){
       if(owned.phase==='activating'&&!acknowledge)throw issue(`CID ${owned.cid} 上线结果不确定，请在 LPM 确认离线后解除待核对`,'TRAINING_SESSION_PENDING');
       await save(null);return;
     }

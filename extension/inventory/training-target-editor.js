@@ -1,5 +1,5 @@
 import {evolutionTargets,speciesLabel,moveLabel,trainingOptions} from '../lib/training_plan.js';
-import {newTarget,targetPools,candyRule} from '../lib/training_sheet_plan.js';
+import {newTarget,targetPools,candyRule,compileTarget} from '../lib/training_sheet_plan.js';
 
 export function node(tag,cls='',text){
   const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n;
@@ -26,7 +26,7 @@ export function toggle(text,value,change){
 export function disclosure(title,...children){
   const d=node('details','sheet-disclosure');d.append(node('summary','',title),...children);return d;
 }
-export function editTarget({catalog,current,mode,open,close,commit,remove,move}){
+export function editTarget({catalog,current,mode,rules,open,close,commit,remove,move}){
   let r=structuredClone(current||newTarget()),tab=mode==='candy'?0:1,applyPower=false;
   function draw(){
     const o=r.options,wrap=node('div'),identity=node('div','training-grid');
@@ -37,6 +37,12 @@ export function editTarget({catalog,current,mode,open,close,commit,remove,move})
       r={...r,id,form:null,options:{...o,evolve:'keep',targetDex:0,targetForm:0,fastTargets:[],chargedTargets:[],secondTargets:[]}};draw();
     };
     identity.append(field(r.id?speciesLabel(catalog,r.id):'精灵编号',species),field('每号数量',input(r.qty,v=>r.qty=v,{type:'number',min:1})),speciesList);wrap.append(identity);
+    const hint=node('p','sheet-editor-issue');hint.setAttribute('aria-live','polite');wrap.append(hint);
+    const validate=()=>{
+      let message='';
+      if(r.id){try{compileTarget(r,mode,rules,catalog);}catch(e){message=e.message;}}
+      if(hint.textContent!==message)hint.textContent=message;
+    };
     const tabs=node('div','sheet-edit-tabs');
     if(mode!=='candy')for(const [i,label] of ['给糖','进化与强化','洗技能'].entries()){
       const b=button(label,()=>{tab=i;draw();});b.setAttribute('aria-pressed',String(tab===i));tabs.append(b);
@@ -83,6 +89,7 @@ export function editTarget({catalog,current,mode,open,close,commit,remove,move})
     }
     if(current)more.append(button('上移',()=>move(-1,r)),button('下移',()=>move(1,r)),button('移除目标',remove,'sheet-link'));
     wrap.append(disclosure('更多设置',more));
+    wrap.addEventListener('input',validate);wrap.addEventListener('change',validate);validate();
     open(current?'编辑目标':'添加目标',wrap,'保存目标',()=>{
       if(!catalog.pokemon[r.id]||!Number.isSafeInteger(+r.qty)||+r.qty<1||+r.qty>100)throw Error('请检查精灵编号与每号数量（1–100）');
       for(const k of ['regular','xl']){candyRule(r[k]);if(!Number.isSafeInteger(+r[k+'Reserve'])||+r[k+'Reserve']<0)throw Error('保留量必须是非负整数');r[k+'Reserve']=+r[k+'Reserve'];}

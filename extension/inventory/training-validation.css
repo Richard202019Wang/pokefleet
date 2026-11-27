@@ -1,0 +1,40 @@
+.pf-training .sheet-validation-summary:not(:empty),
+.pf-training .sheet-status:not(:empty) {
+  margin: 8px 0 14px;
+  padding: 10px 14px;
+  border-inline-start: 3px solid var(--blue);
+  border-radius: 4px;
+  background: var(--panel2);
+  color: var(--text);
+  font-size: 13px;
+}
+.pf-training .sheet-validation-summary:not(:empty),
+.pf-training .sheet-status.sheet-error:not(:empty) { border-inline-start-color: var(--red); }
+.pf-training .sheet-validation-summary:not(:empty),
+.sheet-notice-line { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:6px 12px; }
+.pf-training .sheet-validation-summary:empty,
+.pf-training .sheet-status[hidden],
+.sheet-editor-issue:empty { display:none; }
+.pf-training .sheet-status .sheet-link { margin-inline-start:8px; }
+.sheet-notice-detail { overflow-wrap:anywhere; white-space:pre-wrap; max-height:12rem; overflow:auto; }
+.pf-training .sheet-table .sheet-row-invalid td:first-child { box-shadow:inset 3px 0 var(--red); }
+.sheet-row-issue,.sheet-editor-issue { color:var(--red); font-size:13px; line-height:1.55; }
+.sheet-editor-issue { margin:8px 0 0; }
+
+/* The LPM split pane can be narrow even when the desktop window is wide. */
+.pf-training .sheet-config > .sheet-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+.pf-training .sheet-config > .sheet-strip > .training-field {
+  flex: 1.4 1 140px;
+  min-width: 0;
+}
+.pf-training .sheet-config > .sheet-strip > .training-field:last-child {
+  flex: .75 1 110px;
+}
+.pf-training .sheet-strip .training-field > :is(button,select,input) {
+  box-sizing: border-box;
+  max-width: 100%;
+}

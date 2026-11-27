@@ -59,47 +59,61 @@ export function targetPools(catalog,row){
   const pools=mons.map(m=>movePools(catalog,m)).filter(Boolean);
   return Object.fromEntries(['fast','charged','eliteFast','eliteCharged'].map(k=>[k,[...new Set(pools.flatMap(p=>p[k]||[]))]]));
 }
+export function compileTarget(r,mode,rules,catalog){
+  if(!catalog.pokemon[r.id])throw Error('未知精灵编号');
+  const quantity=num(r.qty,1,'每号数量');
+  const s={...r.selection,speciesId:r.id,perAccount:quantity,form:r.form,preferShundo:rules.preferShundo,preferAdvanced:rules.preferAdvanced,policy:rules.policy,maxPriority:rules.maxPriority};
+  s.nonShinyOnly=rules.shiny==='normal'||!!r.selection?.nonShinyOnly;
+  s.shinyOnly=rules.shiny==='shiny'||!!r.selection?.shinyOnly;
+  if(s.nonShinyOnly&&s.shinyOnly)throw Error('本行闪光筛选和培养规则冲突');
+  const rowType=r.maxType||(r.selection?.maxOnly?'either':'any');
+  const exact=t=>['dynamax','gigantamax'].includes(t);
+  if(exact(rowType)&&exact(rules.maxType)&&rowType!==rules.maxType)throw Error('本行极巨化类型和培养规则冲突');
+  const maxType=exact(rowType)||rules.maxType==='any'?rowType:rules.maxType;
+  s.maxOnly=maxType!=='any';
+  const entry={speciesId:r.id,quantity,selection:s,maxType};
+  for(const [key,name] of [['regular','普通彩糖'],['xl','XL 彩糖']]){
+    try{entry[key]=candyRule(r[key]);}catch{throw Error(name+'请填颗数、0–100% 或「全部」');}
+    entry[key+'Reserve']=num(r[key+'Reserve']??0,0,name+'保留量');
+  }
+  const o=trainingOptions({...r.options,attainableMax:true,countExisting:rules.countExisting,secondUnlockedOnly:true});
+  const train=mode!=='candy'&&hasAction(o);
+  if(!train&&![entry.regular,entry.xl].some(rule=>rule&&(rule.mode==='all'||rule.amount>0)))throw Error(mode==='candy'
+    ?'普通彩糖或 XL 彩糖至少填一项：正数、正百分比或「全部」。'
+    :'请选择进化阶段、强化等级或目标技能，也可以在「给糖」里填数量。');
+  if(train&&quantity>100)throw Error('每号数量请填 1–100 的整数');
+  if(train&&o.evolve==='target'&&(!catalog.pokemon[o.targetDex]||Number(r.id)!==o.targetDex&&!evolutionTargets(catalog,{speciesId:r.id,form:r.form||0}).some(t=>t.dex===o.targetDex&&(!o.targetForm||t.form===o.targetForm))))throw Error('目标进化阶段不在所选精灵的进化链上，请修改「进化到」。');
+  if(train&&['fastTargets','chargedTargets','secondTargets'].some(key=>o[key].length)){
+    const pools=targetPools(catalog,r);
+    for(const [key,k,elite] of [['fastTargets','fast','eliteFast'],['chargedTargets','charged','eliteCharged'],['secondTargets','charged','eliteCharged']]){
+      const allowed=[...pools[k],...(o.elite?pools[elite]:[])];
+      if(o[key].length&&!o[key].some(id=>allowed.includes(id)))throw Error('所选形态不能学习'+({fastTargets:'普通技能',chargedTargets:'第一蓄力',secondTargets:'第二蓄力'}[key])+'栏里的目标，请修改技能或形态。');
+    }
+  }
+  return {entry,goal:train?{selection:s,quantity,maxType,options:o}:null};
+}
 export function compileSheet(state,accounts,catalog,smart){
-  if(!accounts?.accountIds?.length)throw Error('请先选择账号并应用');
-  const {mode,rules}=state,concurrency=num(state.concurrency,1,'并发账号数');
+  if(!accounts?.accountIds?.length)throw Object.assign(Error('请先选择账号并应用'),{field:'accounts'});
+  const {mode,rules}=state,concurrency=Number(state.concurrency);
+  if(!Number.isSafeInteger(concurrency)||concurrency<1)throw Object.assign(Error('并发账号数请填大于 0 的整数'),{field:'concurrency'});
   const selection={...accounts,speciesId:state.targets[0]?.id||accounts.speciesId,policy:rules.policy,shinyOnly:rules.shiny==='shiny',nonShinyOnly:rules.shiny==='normal',preferAdvanced:rules.preferAdvanced,preferShundo:rules.preferShundo,maxOnly:rules.maxType!=='any',maxPriority:rules.maxPriority};
   const options=trainingOptions({...TRAINING_DEFAULTS,concurrency,execution:rules.execution,unattended:rules.unattended,partial:true,countExisting:rules.countExisting,skillParallel:rules.skillParallel});
   if(mode==='autoEvolve')return {selection:{...selection,autoEvolve:true,perAccount:1,policy:'iv'},options:{...options,evolve:'target',execution:'rotation'}};
   if(mode==='smart'){
-    if(!smart?.regular.enabled&&!smart?.xl.enabled)throw Error('请至少启用一种彩糖');
+    if(!smart?.regular.enabled&&!smart?.xl.enabled)throw Object.assign(Error('请在分糖预算中启用普通彩糖或 XL 彩糖'),{field:'smart'});
     return {selection:{...selection,nonShinyOnly:smart.smart.nonShiny,shinyOnly:false,maxOnly:true},options:{...options,execution:smart.smart.execution,unattended:smart.smart.unattended},smart};
   }
-  if(!state.targets.length)throw Error('请先添加培养目标');
+  if(!state.targets.length)throw Object.assign(Error('请先添加培养目标'),{field:'targets'});
   if(state.targets.length>100)throw Error('单个方案最多 100 行');
-  for(const budget of Object.values(state.budgets||{}))if(budget!=null&&(!Number.isSafeInteger(budget)||budget<1||budget>1000000))throw Error('整批彩糖上限请填 1–1000000 或留空');
+  for(const budget of Object.values(state.budgets||{}))if(budget!=null&&(!Number.isSafeInteger(budget)||budget<1||budget>1000000))throw Object.assign(Error('整批彩糖上限请填 1–1000000 或留空'),{field:'rules'});
   const entries=[],goals=[];
   for(const [i,r] of state.targets.entries()){
     try{
-      if(!catalog.pokemon[r.id])throw Error('未知精灵编号');
-      const quantity=num(r.qty,1,'每号数量'),s={...r.selection,speciesId:r.id,perAccount:quantity,form:r.form,preferShundo:rules.preferShundo,preferAdvanced:rules.preferAdvanced,policy:rules.policy,shinyOnly:selection.shinyOnly,nonShinyOnly:selection.nonShinyOnly,maxOnly:selection.maxOnly,maxPriority:rules.maxPriority};
-      s.nonShinyOnly=!!(selection.nonShinyOnly||r.selection?.nonShinyOnly);
-      s.shinyOnly=!!(selection.shinyOnly||r.selection?.shinyOnly);
-      if(s.nonShinyOnly&&s.shinyOnly)throw Error('本行闪光筛选和培养规则冲突');
-      const rowType=r.maxType||(r.selection?.maxOnly?'either':'any');
-      const exact=t=>['dynamax','gigantamax'].includes(t);
-      if(exact(rowType)&&exact(rules.maxType)&&rowType!==rules.maxType)throw Error('本行极巨化类型和培养规则冲突');
-      const maxType=exact(rowType)||rules.maxType==='any'?rowType:rules.maxType;
-      s.maxOnly=maxType!=='any';
-      const entry={speciesId:r.id,quantity,selection:s,maxType};
-      for(const k of ['regular','xl']){entry[k]=candyRule(r[k]);entry[k+'Reserve']=num(r[k+'Reserve']??0,0,'彩糖保留量');}
-      const o=trainingOptions({...r.options,attainableMax:true,countExisting:rules.countExisting,secondUnlockedOnly:true});
-      const train=mode!=='candy'&&hasAction(o);
-      if(!train&&![entry.regular,entry.xl].some(rule=>rule&&(rule.mode==='all'||rule.amount>0)))throw Error('请至少设置一个动作');
-      if(train){
-        const pools=targetPools(catalog,r);
-        for(const [key,k,elite] of [['fastTargets','fast','eliteFast'],['chargedTargets','charged','eliteCharged'],['secondTargets','charged','eliteCharged']]){
-          const allowed=[...pools[k],...(o.elite?pools[elite]:[])];
-          if(o[key].length&&!o[key].some(id=>allowed.includes(id)))throw Error('所选形态不能学习已选的目标技能');
-        }
-        goals.push({selection:s,quantity,maxType,options:o});
-      }
-      entries.push(entry);
-    }catch(e){throw Error('第 '+(i+1)+' 行 #'+r.id+'：'+e.message);}
+      const {entry,goal}=compileTarget(r,mode,rules,catalog);
+      entries.push(entry);if(goal)goals.push(goal);
+    }catch(e){
+      throw Object.assign(Error('第 '+(i+1)+' 行 #'+r.id+'：'+e.message),{rowIndex:i});
+    }
   }
   const normalized=goals.length?normalizeTrainingGoals(goals,selection,options,catalog,60):[];
   // Only the outer selection carries the account list. A lane supplies its own

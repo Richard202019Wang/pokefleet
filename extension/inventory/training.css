@@ -84,3 +84,24 @@
 .training-record-more-tools{display:flex;flex-wrap:wrap;gap:6px;padding:6px}
 .pf-training .sheet-bottom .primary{border-radius:9px;background:var(--blue,#2861cd);border-color:var(--blue,#2861cd);color:white}
 @media(max-width:680px){.pf-training .sheet-strip{grid-template-columns:repeat(2,minmax(0,1fr));padding:10px}.pf-training .sheet-strip>.training-field:first-child{grid-column:1/-1}.sheet-batch-summary{font-size:13px}.pf-training .sheet-bottom{gap:6px;padding:8px}.pf-training .training-page-tabs button{flex:0 1 auto}}
+
+.pf-training .training-record-overview{container-type:inline-size}
+.training-progress-summary{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px 14px;margin-top:17px;font-variant-numeric:tabular-nums}
+.training-progress-summary strong{font-size:16px}
+.training-progress-summary span,.training-plan-summary{color:var(--muted);font-size:13px}
+.training-progress-summary+.training-account-progress{margin:8px 0 12px}
+.pf-training .sheet-account-stats{grid-template-columns:repeat(auto-fit,minmax(min(100%,125px),1fr));gap:8px;margin:12px 0 6px}
+.pf-training .sheet-account-stats .training-stat{min-width:0}
+.pf-training .sheet-account-stats .training-stat strong{font-size:19px;line-height:1.2}
+.training-plan-summary{margin:6px 0 12px}
+.training-result-heading{margin:16px 0 9px;font-size:14px;font-weight:650}
+.training-diagnostics{border-top:1px solid var(--line);margin:6px 0;min-width:0}
+.training-diagnostics summary{cursor:pointer;color:var(--text);padding:9px 0;font-size:13px;font-weight:600;line-height:1.45}
+.training-diagnostic-body{padding:0 0 8px;font-size:13px}
+.training-diagnostic-row{font-variant-numeric:tabular-nums;margin:0;padding:6px 0;border-top:1px solid var(--line);line-height:1.5;overflow-wrap:anywhere}
+.training-diagnostic-pager{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:5px 0}
+.training-diagnostic-pager button{min-height:30px;padding:4px 8px}
+.training-cleanup-summary{font-size:13px;overflow-wrap:anywhere}
+.pf-training .training-primary-actions [data-training-action=end-clear]:first-child{border-color:var(--blue,#316db3);color:var(--blue,#316db3)}
+.pf-training .training-record-more-tools{max-width:100%;align-items:center}
+@container(max-width:557px){.pf-training .training-result-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}

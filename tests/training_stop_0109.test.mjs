@@ -85,3 +85,61 @@ test('late capture after account reuse remains retired across restart',async()=>
  await journal.capture({id:'old',stoppedAt:1,session:{cid:'1',phase:'activating'}},'session','job');
  const restarted=trainingStopJournal(f.options),risk=(await restarted.risks())['1'];assert.equal(risk.session,false);assert.equal(risk.activationUnknown,false);assert.ok(risk.releasedAt);
 });
+
+const jobKey='pokefleet_training_v1',sessionKey='pokefleet_training_session_v1';
+function pausedSessions(f,withDebit=false){
+ const ids=['1','2','3'],lanes=ids.map(cid=>{
+  const pending=withDebit&&cid==='1'?{id:'once',key:'tm-1',action:{kind:'tm'},before:{instanceId:'123',credentialId:cid}}:null;
+  return {values:{[jobKey]:{id:'child-'+cid,state:'paused',rows:[],index:0,accountIndex:0,selection:{accountIds:[cid]},options:{},pending},
+   [sessionKey]:{phase:'activating',cid,at:Date.now()}}};
+ });
+ f.data[jobKey]={id:'paused-batch',state:'paused',options:{},log:[],parallel:{limit:3,accountIds:ids,lanes}};
+ return f.data[jobKey].id;
+}
+test('manual cleanup reports each CID once and passes acknowledged-offline through the parallel controller',async()=>{
+ const f=fixture(),id=pausedSessions(f);
+ const first=await f.runner.cleanup({jobId:id});
+ assert.equal(first.sessionCleanup.rows.length,3);
+ assert.ok(first.sessionCleanup.rows.every(row=>row.state==='failed'&&row.error.includes('上线结果不确定')));
+ f.api.sessionStatus=async()=>({max_sessions:54,sessions:[{credential_id:2,status:'offline'}]});
+ const resolved=await f.runner.cleanup({jobId:id,acknowledge:true});
+ assert.equal(resolved.session,null);
+ assert.ok(resolved.sessionCleanup.rows.every(row=>row.state==='released'));
+ assert.deepEqual(f.calls,[]);
+});
+test('clear paused batch while manual cleanup is hung, preserve its debit, allow new batch and fence late logout',async()=>{
+ const f=fixture();const id=pausedSessions(f,true);
+ let unblock,unblockBackground,started=false,background=false;
+ const original=f.api.sessionStatus;
+ f.api.sessionStatus=async()=>{if(!started){started=true;return new Promise(r=>unblock=()=>r({max_sessions:3,sessions:[]}));}return original();};
+ f.api.listTasks=async()=>{background=true;return new Promise(r=>unblockBackground=()=>r([]));};
+ const stale=f.runner.cleanup({jobId:id});await until(()=>started);
+ await assert.rejects(f.runner.clearRecords({jobId:'other',endPaused:true}),/已更新/);
+ const a=f.runner.clearRecords({jobId:id,endPaused:true}),b=f.runner.clearRecords({jobId:id,endPaused:true});
+ assert.equal(await a,null);assert.equal(await b,null);assert.equal(await f.runner.status(),null);assert.equal(f.owner,null);
+ const risk=f.data[TRAINING_RISK_KEY];assert.equal(risk[1].intents[0].id,'once');assert.ok(f.data[TRAINING_HISTORY_KEY][id]);
+ await until(()=>background);
+ f.config.selection.accountIds=['1'];f.config.options.concurrency=1;
+ const next=await f.runner.queue(f.config);
+ await assert.rejects(f.runner.stop({jobId:id}),/批次已变化/);
+ await assert.rejects(f.runner.cleanup({jobId:id,acknowledge:true}),/批次已变化/);
+ await assert.rejects(f.runner.resume({jobId:id}),/批次已变化/);
+ unblock();unblockBackground();
+ await stale;
+ await until(()=>f.data[TRAINING_HISTORY_KEY][id]?.cleanup?.finishedAt);
+ assert.equal((await f.runner.status()).id,next.id);
+ assert.equal(f.data[TRAINING_RISK_KEY][1].intents.length,1);
+ assert.ok(!f.calls.some(([action,cid])=>action==='logout'&&cid===1));
+ await f.runner.stop();
+});
+test('restart finishes archived cleanup without resuming a cleared batch or losing the prior debit',async()=>{
+ const f=fixture(),id='already-cleared',owned={cid:'1',phase:'online'};
+ f.data[TRAINING_RISK_KEY]={'1':{cid:'1',jobId:id,session:true,intents:[{id:'abc'}]}};
+ f.data[TRAINING_HISTORY_KEY]={[id]:{id,stoppedSessions:[owned],stoppedAt:1,cleanup:{rows:[]}}};
+ f.data.pokefleet_training_background_cleanup_v1={[id]:{id,stoppedSessions:[owned]}};
+ f.online.add(1);await f.runner.recover();
+ await until(()=>f.data[TRAINING_HISTORY_KEY][id].cleanup.finishedAt);
+ assert.equal(await f.runner.status(),null);assert.equal(f.data[TRAINING_RISK_KEY][1].intents[0].id,'abc');
+ assert.equal(f.data[TRAINING_HISTORY_KEY][id].cleanup.rows[0].state,'offline');
+ assert.equal(f.online.size,0);assert.deepEqual(f.data.pokefleet_training_background_cleanup_v1,{});
+});

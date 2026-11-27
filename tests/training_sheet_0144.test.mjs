@@ -56,3 +56,33 @@ test('a full LPM can queue; newly available seats join the same batch',async()=>
   const h=fixture();h.capacity(0);await h.engine.queue(compileSheet(plan(),scope,catalog));await h.engine.tick();assert.equal(h.calls.length,0);
   h.capacity(2);await h.engine.tick();const job=await h.engine.status();assert.equal(job.concurrentAccounts,2);assert.equal(job.accountIndex,4);assert.equal(job.state,'done');
 });
+
+test('empty training actions identify the original target row with a repair matching its mode',()=>{
+  const state=migrateDraft();state.targets=parseTargets('529,1,10\n884,3',catalog);
+  for(const mode of ['manual','candy']){
+    state.mode=mode;
+    if(mode==='candy')state.targets[1].options.power='level';
+    assert.throws(()=>compileSheet(state,scope,catalog),error=>{
+      assert.equal(error.rowIndex,1);
+      assert.match(error.message,/第 2 行 #884/);
+      assert.match(error.message,mode==='candy'?/普通彩糖或 XL 彩糖/:/强化等级或目标技能/);
+      return true;
+    });
+    state.targets[1].xl='全部';
+    const payload=compileSheet(state,scope,catalog);
+    assert.equal(payload.smart.smart.batch.entries[1].xl.mode,'all');
+    assert.deepEqual(payload.smart.smart.batch.goals,[]);
+    state.targets[1].xl='0%';
+  }
+});
+
+test('sheet validation identifies the incorrect candy amount and global setting without changing valid actions',()=>{
+  const state=migrateDraft();state.targets=parseTargets('884,1',catalog);state.targets[0].regular='200%';
+  assert.throws(()=>compileSheet(state,scope,catalog),error=>error.rowIndex===0&&/普通彩糖请填/.test(error.message));
+  state.targets[0].regular='10%';state.concurrency=0;
+  assert.throws(()=>compileSheet(state,scope,catalog),error=>error.field==='concurrency');
+  state.concurrency=53;
+  assert.throws(()=>compileSheet(state,{accountIds:[]},catalog),error=>error.field==='accounts');
+  const payload=compileSheet(state,scope,catalog);assert.deepEqual(payload.smart.smart.batch.entries[0].regular,{mode:'percent',amount:10});
+  assert.equal(payload.options.concurrency,53);
+});

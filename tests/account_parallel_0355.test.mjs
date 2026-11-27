@@ -77,7 +77,6 @@ test('unknown training writes remain separate and block replay after restart',as
  let q=await h.worker.status();assert.equal(q.state,'done');
  assert.deepEqual(q.accountIssues.filter(i=>i.outcome==='unknown').map(i=>i.cid).sort(),['1','2']);
  assert.ok(q.rows.every(row=>row.credentialId!=='3'||row.state==='done'));
- await assert.rejects(h.worker.clearRecords({jobId:q.id}),/核对/);
  h.worker=h.create();await h.worker.recover();await h.worker.tick();q=await h.worker.status();
  assert.equal(h.calls.filter(c=>c[0]==='tm'&&c[1]!==3).length,2);
  const issue=q.accountIssues.find(i=>i.cid==='1');await h.worker.inspectIssue({jobId:q.id,id:issue.id});
@@ -85,6 +84,9 @@ test('unknown training writes remain separate and block replay after restart',as
  h.mons.get(1)[0].move_fast=241;await h.worker.inspectIssue({jobId:q.id,id:issue.id});
  assert.ok((await h.worker.status()).accountIssues.find(i=>i.id===issue.id).resolvedAt);
  assert.equal(h.calls.filter(c=>c[0]==='tm'&&c[1]!==3).length,2);
+ await h.worker.clearRecords({jobId:q.id});assert.equal(await h.worker.status(),null);
+ assert.ok(h.data.pokefleet_training_history_v1[q.id]);
+ assert.equal(h.data['pokefleet_training_unknown_v1:2'].length,1,'unresolved debit survives clearing the view');
 });
 test('reservation preemption stops all training lanes without waiting for current debit',async()=>{
  const h=trainer(4,3),g=gate();h.api.useTrainingTM=async(cid,id)=>{h.calls.push(['tm',cid,id]);await g.promise;h.mons.get(cid).find(p=>p.pokemon_id===id).move_fast=241;return {status:'SUCCESS'};};await h.start();const tick=h.worker.tick();await until(()=>h.calls.filter(c=>c[0]==='tm').length===2);const paused=h.worker.preempt('appointment');g.release();await Promise.all([tick,paused]);assert.equal(h.calls.filter(c=>c[0]==='tm').length,2);assert.equal((await h.worker.status()).state,'stopped');assert.equal(await h.worker.preempt('appointment'),false);assert.equal(h.owner,null);assert.deepEqual([...h.online.keys()],[99]);
@@ -281,4 +283,55 @@ test('shared endpoint Retry-After suppresses duplicate network traffic and relea
  const status=await h.worker.status();assert.deepEqual(reads,[1]);assert.equal(status.recoveries[0].status,429);
  assert.ok(status.recoveries[0].nextAt>=start+60000);assert.ok(!h.online.has(1));
  await h.worker.stop();
+});
+
+test('late activation is observed on the same account without discarding its pending login',async()=>{
+ const h=trainer(2,2),activate=h.api.activate;
+ let now=Date.now()-60000;
+ h.options.now=()=>now;h.worker=h.create();
+ h.api.activate=async(cid,...args)=>{
+  if(cid===1){h.calls.push(['activate',cid]);return;}
+  return activate(cid,...args);
+ };
+ await h.worker.queue({selection:{accountIds:['1','2'],speciesId:111,policy:'iv',perAccount:1},options:{concurrency:1,execution:'rotation',fastTargets:[241],unattended:true}});
+ await h.worker.tick();
+ let status=await h.worker.status();
+ assert.deepEqual(status.recoveries.map(r=>[r.credentialId,r.phase]),[['1','read']]);
+ h.online.set(1,{credential_id:1,status:'online'});
+ now+=6500;
+ for(let n=0;n<4;n++)await h.worker.tick();
+ status=await h.worker.status();
+ assert.equal(status.state,'done');assert.equal(status.accountIndex,2);
+ assert.deepEqual(h.calls.filter(c=>c[0]==='activate').map(c=>c[1]),[1,2]);
+ assert.deepEqual(h.calls.filter(c=>c[0]==='tm').map(c=>c[1]),[1,2]);
+});
+
+test('a restored blocked session keeps its own CID but unrelated deferred reads retain their deadline and retry budget',async()=>{
+ const h=trainer(3,3),key='pokefleet_training_v1',sessionKey='pokefleet_training_session_v1';
+ let now=Date.now()-120000,reads=0;
+ h.options.now=()=>now;h.worker=h.create();
+ await h.worker.queue({selection:{accountIds:['1','2','3'],speciesId:111,policy:'iv',perAccount:1},options:{concurrency:1,execution:'rotation',fastTargets:[241],unattended:true}});
+ const store=createTrainingBatchStore(h.storage,key),batch=await store.read(),lane=batch.parallel.lanes[0],job=lane.values[key];
+ batch.state=job.state='paused';batch.parallel.pool=[];job.selection.accountIds=[];
+ lane.values[sessionKey]={cid:'1',phase:'activating',at:now};
+ job.accountIssues=[{cid:'1',id:'stuck-session',outcome:'session',reason:'上线结果不确定'}];
+ job.readDeferrals=['1','2','3'].map(cid=>({cid,phase:'read',attempt:2,nextAt:cid==='3'?now+30000:now-1,reason:'库存暂时不可用'}));
+ await store.save(batch,{[sessionKey]:{parallel:true,owned:[lane.values[sessionKey]]}});
+ const inventory=h.api.syncInventory;
+ h.api.syncInventory=async(cid,...args)=>{
+  if(cid===2){reads++;throw Object.assign(Error('read unavailable'),{status:503});}
+  return inventory(cid,...args);
+ };
+ h.worker=h.create();await h.worker.recover();
+ for(let n=0;n<3;n++)await h.worker.tick();
+ let status=await h.worker.status();
+ assert.equal(reads,1,'the pre-existing retry can run on a genuinely free slot');
+ assert.ok(status.accountIssues.some(i=>i.cid==='2'&&i.attempts===2),'retry budget survived transfer');
+ assert.deepEqual(h.calls.filter(c=>c[0]==='activate').map(c=>c[1]),[2]);
+ now+=35000;
+ for(let n=0;n<4;n++)await h.worker.tick();
+ status=await h.worker.status();
+ assert.equal(status.accountIndex,2);assert.deepEqual(status.recoveries.map(r=>r.credentialId),['1']);
+ assert.deepEqual(h.calls.filter(c=>c[0]==='tm').map(c=>c[1]),[3]);
+ assert.equal(status.session.owned[0].cid,'1');assert.equal(status.state,'paused');
 });

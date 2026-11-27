@@ -106,12 +106,16 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
     const serviceWait=Number(error.status)===429&&error.retryAfterMs>10000;
     const nextAt=serviceWait&&attempt<retryLimit?now()+error.retryAfterMs:nextRetry(error,attempt,now(),cid);
     if(nextAt==null)return false;
+    const owned=coordinated&&phase==='read'?await sessions.status():null;
+    const opening=owned?.phase==='activating'&&String(owned.cid)===cid;
     job.retryCounter={cid,phase,attempt:attempt+1};
-    job.recovery={...job.retryCounter,nextAt,status:Number(error.status)||null,reason:error?.message||String(error),releaseSlot:serviceWait&&!job.pending&&phase!=='cleanup'};
+    job.recovery={...job.retryCounter,nextAt,status:Number(error.status)||null,reason:error?.message||String(error),releaseSlot:serviceWait&&!opening&&!job.pending&&phase!=='cleanup'};
     // Before selection, the CID owns no debit or candidate. Let this lane process
     // other accounts and return when the failed CID is due. A shared rate window
     // remains visible as a wait instead of consuming an entire list of failures.
-    if(coordinated&&(Number(error.status)!==429||error.rateLimitScope==='credential')&&phase==='read'&&job.selection&&
+    // A dispatched login may appear in the next session snapshot. Its owner must
+    // observe it instead of dropping the CID and immediately trying to log it out.
+    if(coordinated&&!opening&&(Number(error.status)!==429||error.rateLimitScope==='credential')&&phase==='read'&&job.selection&&
       job.index>=job.rows.length&&String(job.selection.accountIds[job.accountIndex])===cid&&
       !job.smartAccounts?.[cid]&&!job.attempted?.[cid]?.length&&!job.rows.some(r=>String(r.credentialId)===cid)){
       job.readDeferrals??=[];job.readDeferrals.push({...job.recovery,cid});
