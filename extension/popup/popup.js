@@ -1,3 +1,4 @@
+import { installCoordinateRoutes, parseCoordPoints, coordinateInputError } from './coordinate_routes.js';
 import {committedSearchValue} from '../ui/search-input.js';
 import {accountSearchKey} from '../lib/account_search.js';
 import {installAccountLabels} from '../ui/account-labels.js';
@@ -2968,37 +2969,26 @@ function collectAnchorCfg() {
 
 /* ---------------- 坐标轮换 ---------------- */
 
-/** 解析 "纬度, 经度, 名字" 每行一个。名字可省。 */
-function parseCoordPoints(text) {
-  const out = [];
-  const bad = [];
-  for (const raw of String(text ?? '').split(/[\r\n]+/)) {
-    const line = raw.trim();
-    if (!line || line.startsWith('#')) continue;
-    const parts = line.split(/[,，\t]/).map((v) => v.trim());
-    const lat = Number(parts[0]);
-    const lon = Number(parts[1]);
-    if (!Number.isFinite(lat) || !Number.isFinite(lon)
-        || lat < -90 || lat > 90 || lon < -180 || lon > 180) { bad.push(line); continue; }
-    out.push({ lat, lon, name: (parts[2] ?? '').slice(0, 40) });
-  }
-  return { points: out, bad };
-}
+let coordinateRoutes;
 
 function collectCoordCfg() {
   const on = $('fleet-coord-on').checked;
   if (!on) return { coordEnabled: false, coordPoints: [], coordMode: 'per_batch', coordScan: true };
-  const { points } = parseCoordPoints($('fleet-coord-points').value);
-  if (!points.length) throw new Error('坐标轮换已开启，但没有填入任何有效坐标');
+  const parsed = parseCoordPoints($('fleet-coord-points').value);
+  const error = coordinateInputError(parsed);
+  if (error) throw new Error(error);
+  const points = parsed.points;
+  const concurrency = Number($('fleet-coord-concurrency').value);
+  if (!Number.isSafeInteger(concurrency) || concurrency < 1) throw new Error('坐标并发账号数请填大于 0 的整数');
   const dwell = secToMs($('fleet-coord-dwell').value);
-  if (dwell < 100) throw new Error('坐标停留时间至少 0.1 秒');
+  if (!Number.isFinite(dwell) || dwell < 100 || dwell > 600000) throw new Error('坐标停留时间请填 0.1 到 600 秒');
   return {
     coordEnabled: true,
     coordResearcher: $('fleet-stop-researcher').checked,
     coordPoints: points,
     coordMode: document.querySelector('input[name="fleet-coord-mode"]:checked')?.value ?? 'tour',
     coordOrder: document.querySelector('input[name="fleet-coord-order"]:checked')?.value ?? 'by_account',
-    coordConcurrency:Number($('fleet-coord-concurrency').value||1),
+    coordConcurrency: concurrency,
     coordDwellMs: dwell,
     coordScan: $('fleet-coord-scan').checked,
   };
@@ -3007,14 +2997,17 @@ function collectCoordCfg() {
 function renderCoordHint() {
   const box = $('fleet-coord-box');
   box.hidden = !$('fleet-coord-on').checked;
+  coordinateRoutes?.syncSelection();
   if (box.hidden) return;
-  const { points, bad } = parseCoordPoints($('fleet-coord-points').value);
-  const el = $('fleet-coord-hint');
-  const parts = [`已识别 ${points.length} 个坐标`];
-  if (points.length) parts.push(`第一个：${points[0].name || `${points[0].lat}, ${points[0].lon}`}`);
-  if (bad.length) parts.push(`⚠ ${bad.length} 行格式不对，已忽略`);
-  el.textContent = parts.join(' · ');
-  el.className = bad.length ? 'warn' : 'muted';
+  const parsed = parseCoordPoints($('fleet-coord-points').value);
+  const { points, bad } = parsed;
+  $('fleet-coord-count').textContent = points.length + ' 站';
+  const hint = $('fleet-coord-hint');
+  hint.textContent = bad.length ? coordinateInputError(parsed) : points.length
+    ? '首站 · ' + (points[0].name || points[0].lat + ', ' + points[0].lon)
+    : '每行一个坐标，支持逗号或制表符分隔。';
+  hint.classList.toggle('route-error', bad.length > 0);
+  $('fleet-coord-points').setAttribute('aria-invalid', String(bad.length > 0));
 
   // 巡游模式很花时间，先把账算给用户看，别等跑起来才发现一批要一小时
   const mode = document.querySelector('input[name="fleet-coord-mode"]:checked')?.value ?? 'tour';
@@ -3031,7 +3024,7 @@ function renderCoordHint() {
   const concurrent=Math.max(1,Math.min(nAcc,Number($('fleet-coord-concurrency').value)||1));
   const totalSec = stops * (dwellSec + 0.8) / concurrent;
   const eta = $('fleet-coord-eta');
-  if (!points.length) { eta.textContent = ''; return; }
+  if (!points.length || bad.length || !nAcc) { eta.textContent = ''; return; }
   const mm = Math.floor(totalSec / 60);
   eta.textContent = `每批 ${stops} 站，约 ${mm >= 1 ? `${mm} 分 ${Math.round(totalSec % 60)} 秒` : `${Math.round(totalSec)} 秒`}`;
   eta.className = totalSec > 1800 ? 'warn' : 'muted';
@@ -4143,39 +4136,10 @@ function bindV13() {
     }
   }
   $('fleet-coord-on').addEventListener('change', () => { renderCoordHint(); saveFleetForm(); });
-  $('fleet-uk-route').addEventListener('click', () => {
-    if ($('fleet-coord-points').value.trim() && !window.confirm('用英国 26 站替换当前坐标清单？')) return;
-    $('fleet-coord-points').value = `51.5569,-0.6817
-51.0411,-1.5352
-51.0492,-0.1952
-51.2588,-0.3741
-51.0928,0.4082
-52.0221,-1.0080
-52.2365,0.2440
-52.6849,-2.6671
-52.9431,-0.6176
-52.7997,-1.4558
-53.2709,-1.0518
-52.2718,-2.0832
-53.1830,-1.3196
-52.1410,-0.0498
-53.3828,-2.4001
-54.1095,-1.5818
-53.3382,-2.0544
-54.5516,-5.6018
-52.9377,-3.0917
-50.7913,-3.4575
-50.8110,-2.0316
-51.4156,-2.1170
-51.1051,-2.3179
-51.5617,-3.0279
-50.2171,-5.0337
-51.4405,-2.7116`;
-    document.querySelector('[name="fleet-coord-mode"][value="tour"]').checked = true;
-    $('fleet-stop-researcher').checked = true;
+  coordinateRoutes = installCoordinateRoutes({ changed: () => {
     renderCoordHint();
-    saveFleetForm();
-  });
+    $('fleet-coord-points').dispatchEvent(new Event('change', { bubbles: true }));
+  }, notify: toast });
   $('fleet-stop-researcher').addEventListener('change', saveFleetForm);
   $('fleet-coord-points').addEventListener('input', () => { renderCoordHint(); saveFleetForm(); });
   $('fleet-coord-dwell').addEventListener('input', () => { renderCoordHint(); saveFleetForm(); });
@@ -5131,7 +5095,7 @@ function applyFleetSnapshot(snapshot) {
   // Old pages lack Candy fields: restore safe defaults instead of inheriting the
   // previous page's enabled/execute state. Only the new add-on is reset here.
   if(snapshot['fleet-refill-retry-startup']==null&&snapshot['fleet-refill-retries']!=null)snapshot={...snapshot,'fleet-refill-retry-startup':snapshot['fleet-refill-retries']};
-  snapshot = { ...Object.fromEntries(Object.entries(defaultFleetSnapshot ?? {}).filter(([k]) => k.startsWith('fleet-refill-') || k.startsWith('fleet-recovery-') || k.startsWith('fleet-candy-') || k.startsWith('fleet-smart-') || k.startsWith('fleet-battle-') || ['fleet-window-prelogin', 'fleet-stamp-end', 'fleet-stamp-poll', 'fleet-stamp-concurrency', 'fleet-account-order', 'fleet-coord-concurrency'].includes(k))), ...snapshot };
+  snapshot = { ...Object.fromEntries(Object.entries(defaultFleetSnapshot ?? {}).filter(([k]) => k.startsWith('fleet-coord-') || k === 'fleet-stop-researcher' || k.startsWith('fleet-refill-') || k.startsWith('fleet-recovery-') || k.startsWith('fleet-candy-') || k.startsWith('fleet-smart-') || k.startsWith('fleet-battle-') || ['fleet-window-prelogin', 'fleet-stamp-end', 'fleet-stamp-poll', 'fleet-stamp-concurrency', 'fleet-account-order', 'fleet-coord-concurrency'].includes(k))), ...snapshot };
   for (const slot of Object.keys(ANCHOR_SLOTS)) {
     const sourceName = anchorDef(slot).sourceName;
     for (const value of ['bundle', 'inherit', 'server', 'preset', 'assigned']) {

@@ -5,6 +5,7 @@
   <meta charset="utf-8">
   <title>PokeFleet 控制台</title>
   <link rel="stylesheet" href="popup.css">
+  <link rel="stylesheet" href="coordinate_routes.css">
 
 
 
@@ -1077,35 +1078,50 @@
           <div class="hint muted">上一批严格收干净后，只上号等待，不初始化、不编队、不派任务，也不判断旧任务状态。允许时段到达后复查在线，再开始本批。预登录占用会话名额；独立仓库采集模式不预登录。</div>
         </div>
 
-        <div class="dp-row">
-          <label class="cb-label" title="每批派任务前，为各个账号分别设置指定坐标">
-            <input type="checkbox" id="fleet-coord-on"> 坐标轮换（按账号执行）
-          </label>
+        <div class="route-enable">
+          <label class="cb-label"><input type="checkbox" id="fleet-coord-on"> 启用坐标轮换</label>
         </div>
-        <div id="fleet-coord-box" hidden><button type="button" id="fleet-uk-route">载入英国 26 站 Researcher 路线</button><label><input type="checkbox" id="fleet-stop-researcher"> 每站开启 Researcher，停留结束后停止</label><label>飞坐标执行方式<input id="fleet-coord-concurrency" type="number" min="1" step="1" value="1"></label>
-          <div class="dp-row dp-src">
-            <span class="muted">模式</span>
-            <label class="radio" title="每个号依次走完全部坐标，每站停留设定时间"><input type="radio" name="fleet-coord-mode" value="tour" checked>每号巡游全部坐标</label>
-            <label class="radio" title="本批全员只飞一个点，下一批换下一个"><input type="radio" name="fleet-coord-mode" value="per_batch">每批一个点</label>
-            <label class="radio"><input type="radio" name="fleet-coord-mode" value="per_loop">每轮一个点</label>
-            <label class="radio"><input type="radio" name="fleet-coord-mode" value="fixed">固定第一个</label>
-          </div>
-          <div class="dp-row dp-src" id="fleet-coord-order-row">
-            <span class="muted">巡游顺序</span>
-            <label class="radio" title="号A走完全部坐标，再轮到号B"><input type="radio" name="fleet-coord-order" value="by_account" checked>按号（A走完再B）</label>
-            <label class="radio" title="全部号飞坐标1，再全部飞坐标2"><input type="radio" name="fleet-coord-order" value="by_point">按点（全员到点1再到点2）</label>
-          </div>
-          <div class="dp-row">
-            <label class="inline-num" title="每个号飞到一个点之后停留多久。支持小数，例如 0.5">停留(秒)
-              <input id="fleet-coord-dwell" type="number" value="10" max="600" class="wide" min="0.1" step="0.1" inputmode="decimal">
-            </label>
-            <label class="cb-label"><input type="checkbox" id="fleet-coord-scan" checked> 到点后扫描</label>
-            <span id="fleet-coord-eta" class="muted"></span>
-          </div>
-          <div class="dp-row"><span class="muted">坐标列表，每行一个：<code>纬度, 经度, 名字（可省）</code></span></div>
-          <textarea id="fleet-coord-points" class="coord-area"
-            placeholder="35.71006, 139.81070, 晴空塔&#10;35.65858, 139.74543, 东京塔"></textarea>
-          <div class="dp-row"><span id="fleet-coord-hint" class="muted"></span></div>
+        <div id="fleet-coord-box" hidden>
+          <section class="route-section" aria-labelledby="route-title">
+            <div class="route-heading"><h4 id="route-title">任务路线</h4><span id="fleet-coord-count">0 站</span></div>
+            <div class="route-toolbar">
+              <input type="hidden" id="fleet-coord-route-id" value="">
+              <select id="fleet-coord-picker" aria-label="选择任务路线" data-fleet-transient="1">
+                <option value="">当前任务坐标</option>
+              </select>
+              <button type="button" id="fleet-coord-save">保存为路线</button>
+              <button type="button" id="fleet-coord-delete" hidden>删除路线</button>
+            </div>
+            <label class="route-caption" for="fleet-coord-points">坐标列表 <span>纬度，经度，站名（可选）</span></label>
+            <textarea id="fleet-coord-points" class="coord-area" aria-describedby="fleet-coord-hint" spellcheck="false"
+              placeholder="例如：40.7829, -73.9654, 中央公园"></textarea>
+            <p id="fleet-coord-hint" class="route-hint" role="status"></p>
+          </section>
+          <section class="route-section" aria-labelledby="route-execution-title">
+            <div class="route-heading"><h4 id="route-execution-title">执行设置</h4><span id="fleet-coord-eta"></span></div>
+            <fieldset class="route-options"><legend>坐标分配</legend>
+              <div class="route-modes">
+                <label><input type="radio" name="fleet-coord-mode" value="tour" checked>每号走完全部站</label>
+                <label><input type="radio" name="fleet-coord-mode" value="per_batch">每批换一站</label>
+                <label><input type="radio" name="fleet-coord-mode" value="per_loop">每轮换一站</label>
+                <label><input type="radio" name="fleet-coord-mode" value="fixed">固定用首站</label>
+              </div>
+            </fieldset>
+            <fieldset class="route-options" id="fleet-coord-order-row"><legend>巡游顺序</legend>
+              <div class="route-orders">
+                <label><input type="radio" name="fleet-coord-order" value="by_account" checked>按账号走完全程</label>
+                <label><input type="radio" name="fleet-coord-order" value="by_point">全员到齐再换站</label>
+              </div>
+            </fieldset>
+            <div class="route-numbers">
+              <label for="fleet-coord-concurrency">并发账号数<input id="fleet-coord-concurrency" type="number" min="1" step="1" value="1"></label>
+              <label for="fleet-coord-dwell">每站停留（秒）<input id="fleet-coord-dwell" type="number" value="10" max="600" min="0.1" step="0.1" inputmode="decimal"></label>
+            </div>
+            <div class="route-actions">
+              <label><input type="checkbox" id="fleet-coord-scan" checked><span>到站扫描</span></label>
+              <label><input type="checkbox" id="fleet-stop-researcher"><span>每站运行 Researcher<small>到站开启，停留结束后停止</small></span></label>
+            </div>
+          </section>
         </div>
 
         <div class="dp-row dp-src">

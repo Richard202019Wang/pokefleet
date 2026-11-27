@@ -351,6 +351,13 @@ export const planFields=[
   "label": "读取并发数"
  },
  {
+  "id": "fleet-coord-concurrency",
+  "min": "1",
+  "max": null,
+  "step": "1",
+  "label": "坐标并发账号数"
+ },
+ {
   "id": "fleet-coord-dwell",
   "min": "0.1",
   "max": "600",

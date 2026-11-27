@@ -53,6 +53,11 @@ export function reviewStart(pages, accountLabel, taskLabels = new Map(), options
         lines.splice(4,2,`完成方式：${c.refill.completion==='task'?'任务结束／没票／没粒子，不要求有限场次':c.refill.completion==='wins'?'只算胜利，目标取各号 max_raids':'胜负都算，目标取各号 max_raids'}`,refillRuleText(c.refill));
         lines.push('重试在本页待执行账号派发完后安排；重新派发任务，不接着上次战斗。');
       }
+      if (c.coordEnabled && c.coordPoints?.length) {
+        const first = c.coordPoints[0];
+        const mode = { tour: '每号走完全部站', per_batch: '每批换一站', per_loop: '每轮换一站', fixed: '固定用首站' }[c.coordMode];
+        lines.push(`坐标路线：${c.coordPoints.length} 站 · 首站 ${first.lat}, ${first.lon} · ${mode} · 并发 ${c.coordConcurrency} 个账号 · 每站 ${c.coordDwellMs / 1000} 秒 · 扫描${c.coordScan ? '开启' : '关闭'} · Researcher ${c.coordResearcher ? '开启' : '关闭'}`);
+      }
       const finite=c.bundleConfigs?.raider?.max_raids;
       if(c.taskTypes?.includes('raider'))lines.push(c.configSource==='bundle'?`团战场次目标：${finite>0?finite:'未设置有限上限；以任务完成条件及时间限制为准'}`:'团战目标来自所选预设／账号配置；按场次模式会在上号前校验。');
       lines.push(`预设来源：${({bundle:'导入配置',preset:'指定预设',assigned:'账号分配',server:'服务端配置'})[c.configSource]??c.configSource??'默认'}；任务启动间隔 ${Math.round((c.taskGapMs??0)/1000)} 秒；批间隔 ${Math.round((c.batchGapMs??0)/1000)} 秒`);
