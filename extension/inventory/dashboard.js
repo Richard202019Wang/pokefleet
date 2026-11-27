@@ -6,7 +6,7 @@ import {installInventoryViewState} from './view-state.js';
 import {createRosterCenter} from '../ui/roster_center.js';
 import {createTrainingUI} from './training.js';
 import { createPagination } from "../ui/pagination.js";
-import {installFilterTags,snapshotText} from './filter-tags.js';
+import {installFinderControls,snapshotText} from './filter-tags.js';
 import { parseFinderQuery, parseDexList } from '../lib/inventory_search.js';
 import { installSavedSearches } from './saved-searches.js';
 import { itemRows, itemCategories, bagUsage, loadItemArt } from './items.js';
@@ -338,13 +338,16 @@ async function showAccount(id, page = 1) {
       if (el.type === 'checkbox') el.checked = false;
       else el.value = el.id.endsWith('pvp-rank') ? '100' : '';
     });
-    accountFilterControls.querySelector('select').value = '';
-    accountFilterControls.querySelector('button').disabled = false;
-    accountFilterControls.querySelector('button').addEventListener('click', () => showAccount(accountDialogId, 1));
-    installFilterTags(accountFilterControls,'account-finder',()=>showAccount(accountDialogId,1));
+    accountFilterControls.querySelectorAll('details').forEach(panel=>{panel.open=false;});
+    accountFilterControls.querySelector('#account-finder-pvp').value = '';
+    accountFilterControls.querySelector('#account-finder-saved').value = '';
+    const findButton=accountFilterControls.querySelector('#account-finder-run');
+    findButton.disabled = false;
+    findButton.addEventListener('click', () => showAccount(accountDialogId, 1));
+    installFinderControls(accountFilterControls,'account-finder',()=>showAccount(accountDialogId,1));
     installSavedSearches(accountFilterControls, 'account-finder', () => showAccount(accountDialogId, 1));
     accountFilterControls.querySelector('input[type="search"]').addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') void showAccount(accountDialogId, 1);
+      if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) void showAccount(accountDialogId, 1);
     });
   }
   // The filter nodes stay attached while reading; values survive pagination.
@@ -360,9 +363,8 @@ async function showAccount(id, page = 1) {
     return;
   }
   if (sequence !== accountSearchSequence) return;
-  accountFilterControls.querySelector('#account-finder-snapshot-times').textContent=snapshotText(result);
   if (!snapshot) { body.textContent = '该账号的快照已不存在，请更新仓库'; return; }
-  if (result.page > result.pages) return showAccount(id, result.pages);
+  if (result.total && result.page > result.pages) return showAccount(id, result.pages);
   body.textContent = '';
   const displayAccount=accounts.find(a=>String(a.credentialId)===String(id))??snapshot.account;
   body.append(node('h2', '', `${displayAccount.label || displayAccount.gameAccount} · ${snapshot.account.playerName || '未知训练师名'}`));
@@ -381,7 +383,7 @@ async function showAccount(id, page = 1) {
   if (Number(snapshot.account.inventorySchema ?? 1) < 3) pokemonPane.append(node('p', 'muted', '旧版快照可能缺少 PvP 排名，下次成功采集后补齐。'));
   const grid = node('div', 'pokemon-grid');
   result.rows.forEach((row) => grid.append(pokemonCard(row)));
-  pokemonPane.append(grid, pager(result.page, result.pages, (nextPage) => showAccount(id, nextPage), 'dialog-pager'));
+  pokemonPane.append(grid, pager(result.page, result.pages, (nextPage) => showAccount(id, nextPage), 'dialog-pager'),node('p','muted',snapshotText(result)));
   if(accountTab==='items')renderAccountItems(itemsPane,snapshot);
   body.scrollTop = 0;
 }
@@ -688,7 +690,7 @@ document.querySelectorAll('.nav').forEach((button) => button.addEventListener('c
   if (button.dataset.view === 'finder') renderExclusions();
 }));
 ['account-query', 'health-filter', 'capacity-filter'].forEach((id) => $(id).addEventListener('input', () => { accountPage=1; renderAccounts(); }));
-installFilterTags(document.querySelector('.finder-filters'),'finder',()=>runFinder(1));
+installFinderControls(document.querySelector('.finder-filters'),'finder',()=>runFinder(1));
 installSavedSearches(document.querySelector('.finder-filters'), 'finder', () => runFinder(1));
 $('finder-run').addEventListener('click', () => runFinder(1));
 $('finder-query').addEventListener('keydown', (event) => { if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) void runFinder(1); });

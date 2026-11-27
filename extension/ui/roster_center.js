@@ -14,62 +14,253 @@ function download(name,data){const url=URL.createObjectURL(new Blob([JSON.string
 export function createRosterCenter(host,{initialTab='power',groupId='default',runId=null,onTraining=null,onSelect=null}={}){
  host.classList.add('roster-center');
  if(initialTab==='followup')return createFollowupWorkspace(host,{groupId,runId,onSelect});
- let busy=false,data={power:[]};
- const status=node('p','先读取本地资料或选择运行记录。','roster-status');status.setAttribute('role','status');
- const power=node('section');power.inert=true;
- const button=(text,fn,cls='')=>{const b=node('button',text,'btn ghost '+cls);b.type='button';b.onclick=async()=>{if(busy)return;busy=true;b.disabled=true;try{await fn();}catch(e){status.textContent=e.message;status.dataset.error='true';}finally{busy=false;b.disabled=false;}};return b;};
- const say=t=>{status.textContent=t;delete status.dataset.error;};
- const accountName=(id,fallback='')=>{const a=data.accounts?.find(a=>String(a.credentialId)===String(id));const label=a?.label||fallback,username=a?.gameAccount;return label&&label!==String(id)?label+(username&&username!==label?'（'+username+'）':''):username||'名称未记录';};
- const copyNames=async ids=>{const names=ids.map(id=>{const a=data.accounts?.find(a=>String(a.credentialId)===String(id));return a?.gameAccount||a?.label;});if(names.some(n=>!n))throw Error('部分账号缺少名称，请先刷新账号列表');await navigator.clipboard.writeText(names.join('\n'));say('已复制 '+names.length+' 个账号名称。');};
- host.append(node('h2','属性战力缺口'),node('p','按属性查看哪些账号未达标，直接分析已保存的仓库资料。','muted'),status,power);
 
- // Attribute rules and saved dynamic membership.
- let powerId='',analysis=null,powerDirty=false,powerRevision=0;const picked=new Set();
- const saved=select([['','新建动态名单']]),name=input('属性战力未达标');
- const picker=createRotationAccountPicker({load:async()=>{const current=await call('rosterAccountSelection');const byId=new Map((data.accounts||[]).map(a=>[String(a.credentialId),a]));for(const c of current.credentials)byId.set(String(c.id),{...byId.get(String(c.id)),credentialId:String(c.id),label:c.label,gameAccount:c.auth_username});data.accounts=[...byId.values()];return current;},onChange:()=>{invalidate();saveDraft();}});
- const kind=select([['either','JJH / CJJH 均可'],['dynamax','仅 JJH 极巨化'],['gigantamax','仅 CJJH 超极巨化']]),level=input(50,'number'),quantity=input(1,'number'),percent=input(0,'number');level.min=1;level.max=50;quantity.min=1;quantity.max=3;percent.min=0;percent.max=100;
- const match=select([['missing','所有确定存在缺口的账号'],['candidate','仅有可培养候选的账号']]);
- const nonShiny=input('','checkbox'),unknown=input('','checkbox'),types=node('div',null,'roster-types');
- for(const [key,label]of Object.entries(MAX_TYPES)){const check=input('','checkbox');check.value=key;check.checked=['ground','fire','ghost','steel','grass','rock','fighting','flying','fairy'].includes(key);types.append(field(label,check));}
- const form=node('div',null,'roster-grid');form.append(field('名单名称',name),field('极巨化类型',kind),field('目标等级',level),field('每属性至少几只',quantity),field('最低输出参考 %（0 = 不限制）',percent),field('入选规则',match),field('只看非闪光',nonShiny),field('资料不足账号也进入名单',unknown));
- const preset=select([['','从已保存的智能培养设置导入条件']]);
- power.append(node('h3','保存条件，下次自动重新选号'),field('已保存的动态名单',saved),field('沿用培养设置',preset),form,picker.host,field('需要检查的输出属性',types));
- const readRule=()=>{for(const n of [level,quantity,percent])if(!n.checkValidity())throw Error('请检查等级、数量和参考比例范围');const selectedTypes=[...types.querySelectorAll('input:checked')].map(n=>n.value);if(!selectedTypes.length)throw Error('请至少选择一个属性');return {types:selectedTypes,maxType:kind.value,targetLevel:Number(level.value),quantity:Number(quantity.value),minPercent:Number(percent.value),nonShiny:nonShiny.checked,...picker.read(),match:match.value,includeUnknown:unknown.checked};};
- const setRule=r=>{kind.value=r.maxType||'either';level.value=r.targetLevel||50;quantity.value=r.quantity||1;percent.value=r.minPercent??0;nonShiny.checked=!!r.nonShiny;unknown.checked=!!r.includeUnknown;match.value=r.match||'missing';picker.set(r.picker|| (r.accountNames!=null?{mode:'names',text:r.accountNames.join('\n')} :r.accountIds!=null?{mode:'selected',selectedIds:r.accountIds}:{mode:'all'}));for(const c of types.querySelectorAll('input'))c.checked=(r.types?.length?r.types:Object.keys(MAX_TYPES)).includes(c.value);};
- const invalidate=()=>{powerRevision++;analysis=null;powerDirty=true;picked.clear();powerResults.replaceChildren();typePages.clear();say('条件已修改，请重新分析；保存后下次运行按新条件选号。');};
- for(const n of [form,types])n.addEventListener('input',()=>{invalidate();saveDraft();});
- const powerActions=node('div',null,'roster-actions'),powerResults=node('div',null,'roster-results'),powerFilter=select([['selected','按名单入选规则'],['missing','未达标（全部）'],['candidate','未达标 · 可培养'],['absent','未达标 · 无候选'],['unknown','资料不足'],['ready','已达标'],['all','全部状态']]),typeFilter=select([['','全部所选属性'],...Object.entries(MAX_TYPES)]),search=input('','search');search.placeholder='搜索账号 / LPM 名称';
- powerFilter.value='all';
- const filters=node('div',null,'roster-actions');filters.append(field('状态',powerFilter),field('属性',typeFilter),field('查找账号',search));
- const typePages=new Map(),typeOpen=new Map();
- const stateMatches=t=>powerFilter.value==='all'||powerFilter.value==='selected'&&(t.state===(analysis.rule.match==='candidate'?'candidate':'missing')||t.state==='candidate'||analysis.rule.includeUnknown&&t.state==='unknown')||powerFilter.value==='missing'&&['missing','candidate'].includes(t.state)||powerFilter.value==='absent'&&t.state==='missing'||powerFilter.value===t.state;
- const accountMatches=r=>accountSearchKey(`${r.label} ${r.gameAccount||''}`).includes(accountSearchKey(search.value));
- const typeRows=type=>analysis?.rows.filter(r=>accountMatches(r)&&r.types.some(t=>t.type===type&&stateMatches(t)))??[];
- const filteredPower=()=>analysis?.rows.filter(r=>accountMatches(r)&&r.types.some(t=>(!typeFilter.value||t.type===typeFilter.value)&&stateMatches(t)))??[];
- function renderPower(){for(const g of powerResults.querySelectorAll('.roster-attribute'))typeOpen.set(g.dataset.type,g.open);powerResults.replaceChildren();if(!analysis)return;
-  powerResults.append(node('p',`分析 ${analysis.rows.length} 个账号 · 入选 ${analysis.ids.length} 个 · 勾选 ${picked.size} 个。资料版本：${analysis.referenceVersion}`),node('p',analysis.assumptions+' 达标按等级、输出属性和比例判断；不表示极巨招式已升到 3 级。','muted'));
-  const selectedTypes=analysis.rule.types.filter(t=>!typeFilter.value||t===typeFilter.value);
-  for(const [index,type]of selectedTypes.entries()){const rows=typeRows(type),all=analysis.rows.filter(accountMatches),count=state=>all.filter(r=>r.types.find(t=>t.type===type)?.state===state).length,group=node('details',null,'roster-attribute');group.dataset.type=type;group.open=typeOpen.get(type)??(index===0||!!typeFilter.value);group.ontoggle=()=>{if(group.isConnected)typeOpen.set(type,group.open);};
-   group.append(node('summary',`${MAX_TYPES[type]} · 未达标 ${count('candidate')+count('missing')} · 已达标 ${count('ready')} · 资料不足 ${count('unknown')}`));
-   const actions=node('div',null,'roster-actions');actions.append(button('勾选此属性筛选账号',()=>{rows.filter(r=>!r.protected).forEach(r=>picked.add(r.credentialId));renderPower();}),button('复制此属性账号',()=>copyNames(rows.filter(r=>!r.protected).map(r=>r.credentialId))),button('保存此属性动态名单',async()=>{const item=await call('rosterSavePower',{name:MAX_TYPES[type]+' · '+name.value,rule:{...readRule(),types:[type]}});await refreshLists();say('已保存「'+item.name+'」，培养时只按此属性重新选号。');}));group.append(actions);
-   const pages=Math.max(1,Math.ceil(rows.length/20)),page=Math.min(typePages.get(type)||1,pages);typePages.set(type,page);
-   for(const r of rows.slice((page-1)*20,page*20)){const t=r.types.find(t=>t.type===type),card=node('article',null,'roster-card'),check=input('','checkbox');check.checked=picked.has(r.credentialId);check.disabled=r.protected;check.onchange=()=>{check.checked?picked.add(r.credentialId):picked.delete(r.credentialId);renderPower();};card.append(field(`${accountName(r.credentialId,r.label)}${r.protected?' · 保留账号':''}`,check),node('p','仓库快照：'+time(r.capturedAt),'muted'));
-    const line=node('div',null,'roster-type-row');line.dataset.state=t.state;line.append(node('strong',`${t.state==='unknown'?'资料不足':t.state==='ready'?'已达标':'未达标'} · ${t.state==='unknown'?`已确认达标 ${t.ready}/${analysis.rule.quantity} · 缺口 0–${t.missingMax??analysis.rule.quantity} 只`:`达标 ${t.ready}/${analysis.rule.quantity}${t.missing?' · '+(t.uncertainCount?'至少缺 '+t.missingMin:'缺 '+t.missing)+' 只':''}`}`),node('span',t.reason));if(t.candidates.length){const d=node('details');d.append(node('summary','候选精灵 '+t.candidates.length+' 只（候选可跨属性重叠）'));for(const c of t.candidates)d.append(node('p',`${c.name} · ${c.kind==='gigantamax'?'CJJH':'JJH'} · Lv.${c.level??'?'} · 输出参考 ${c.percent}% · ${c.needs.join('、')||'已满足本属性要求'}`));line.append(d);}if(t.dataIssues?.length&&t.state!=='unknown'){const d=node('details');d.append(node('summary','查看缺失资料'));for(const issue of t.dataIssues)d.append(node('p',issue));line.append(d);}card.append(line);group.append(card);}
-   if(!rows.length)group.append(node('p','此属性、状态下没有账号。'));const pager=createPagination({label:MAX_TYPES[type]+'属性账号分页',onPage:p=>{typePages.set(type,p);renderPower();}});pager.update({page,pages,total:rows.length});group.append(pager);powerResults.append(group);
-  }
+ if(!document.head.querySelector('link[data-power-gap]')){
+  const style=document.createElement('link');
+  style.dataset.powerGap='';style.rel='stylesheet';style.href=new URL('./power-gap.css',import.meta.url).href;document.head.append(style);
  }
- async function analyze(){say('正在分析本地仓库快照…');const revision=powerRevision,result=await call('rosterAnalyze',{rule:readRule()});if(revision!==powerRevision){say('分析时条件已变化，请按新条件重新分析。');return;}analysis=result;picked.clear();analysis.ids.forEach(id=>picked.add(String(id)));typePages.clear();renderPower();say('分析完成。按属性显示已达标、未达标及资料不足；展开账号可查看原因。');}
- powerActions.append(button('读取仓库资料并分析',analyze,'primary'),button('保存动态名单',async()=>{const item=await call('rosterSavePower',{id:powerId||undefined,name:name.value,rule:readRule()});powerId=item.id;powerDirty=false;await refreshLists();saved.value=powerId;saveDraft();say('已保存「'+item.name+'」，下次使用会重新分析已有仓库资料。');}),button('另存为新名单',async()=>{const item=await call('rosterSavePower',{name:name.value,rule:readRule()});powerId=item.id;powerDirty=false;await refreshLists();saved.value=powerId;saveDraft();say('已另存新名单。');}),button('删除此动态名单',async()=>{if(!powerId)return;await call('rosterRemove',{kind:'power',id:powerId});powerId='';await refreshLists();saveDraft();say('已删除规则，仓库资料不受影响。');}));
- const powerUse=node('div',null,'roster-actions');powerUse.append(button('选中当前筛选账号',()=>{picked.clear();filteredPower().filter(r=>!r.protected).forEach(r=>picked.add(r.credentialId));renderPower();}),button('复制勾选账号',()=>copyNames([...picked])),button('导出分析',()=>{if(!analysis)throw Error('请先分析');download('PokeFleet-战力缺口.json',{generatedAt:analysis.generatedAt,referenceVersion:analysis.referenceVersion,attributes:analysis.rule.types.map(type=>({attribute:MAX_TYPES[type],accounts:analysis.rows.map(r=>({name:accountName(r.credentialId,r.label),capturedAt:r.capturedAt,protected:r.protected,...r.types.find(t=>t.type===type),candidates:r.types.find(t=>t.type===type).candidates.map(({key,...c})=>c)}))}))});}),button('刷新勾选账号的仓库',async()=>{if(!picked.size)throw Error('请先勾选账号');say('正在轮换读取所选账号的库存，请稍候…');await call('trainingReadAccounts',{accountIds:[...picked],execution:'rotation'});await analyze();}),button('用此动态名单培养',async()=>{if(!powerId||powerDirty)throw Error('请先保存当前动态名单');if(onTraining)await onTraining(powerId);else{await chrome.storage.local.set({pokefleet_roster_handoff:{powerId}});chrome.tabs.create({url:chrome.runtime.getURL('inventory/dashboard.html#training')});}say('已带入培养选号，检查培养设置后再启动。');}));
- power.append(powerActions,filters,powerUse,powerResults);
- saved.onchange=()=>{powerId=saved.value;const item=data.power.find(l=>l.id===powerId);if(item){name.value=item.name;setRule(item.rule);}invalidate();powerDirty=false;};
- for(const n of [powerFilter,typeFilter,search])n.oninput=()=>{typePages.clear();renderPower();};
+ host.classList.add('power-gap');host.closest('dialog')?.classList.add('power-gap-dialog');
+ const power=node('section',null,'pg-workspace'),status=node('p','','roster-status pg-status');
+ host.append(power);status.setAttribute('role','status');status.hidden=true;
+ let data={power:[],accounts:[]},directory=new Map(),powerId='',analysis=null,powerDirty=false,revision=0,busy=false,hydrated=false;
+ const picked=new Set(),opened=new Map(),pages=new Map(),commands=[];
+ function feedback(message,error=false){status.hidden=!message;status.textContent=message;status.dataset.error=String(error);}
+ function action(label,fn,cls='',enabled=()=>true){
+  const b=node('button',label,'btn pg-button '+cls);b.type='button';commands.push([b,enabled]);
+  b.onclick=async()=>{if(busy||!enabled())return;busy=true;updateCommands();
+   try{await fn();}catch(e){feedback(e.message||String(e),true);}finally{busy=false;updateCommands();}
+  };
+  return b;
+ }
+ function updateCommands(){for(const [b,enabled]of commands)b.disabled=busy||!enabled();}
+ function fold(label,cls){
+  const box=node('details',null,cls),summary=node('summary',label);
+  box.append(summary);return box;
+ }
+ const toolbar=node('header',null,'pg-heading'),title=node('div');
+ title.append(node('h2','属性战力缺口'),node('p','查看每种属性缺几只，哪些账号有精灵可继续培养。'));
+ const scan=action('分析缺口',analyze,'pg-primary',()=>hydrated);
+ toolbar.append(title,scan);power.append(toolbar,status);
 
- async function refreshLists(){data=await call('rosterLists');saved.replaceChildren(new Option('新建动态名单',''),...data.power.map(l=>new Option(l.name,l.id)));saved.value=powerId;}
- const draftKey='pokefleet_power_form_v1:'+groupId;let hydrated=false,draftWrites=Promise.resolve();
- function saveDraft(){if(!hydrated)return;const rule={maxType:kind.value,targetLevel:Number(level.value),quantity:Number(quantity.value),minPercent:Number(percent.value),nonShiny:nonShiny.checked,includeUnknown:unknown.checked,match:match.value,types:[...types.querySelectorAll('input:checked')].map(n=>n.value),picker:picker.settings()};const draft={powerId,name:name.value,rule,powerDirty,filter:powerFilter.value,type:typeFilter.value,search:search.value};draftWrites=draftWrites.catch(()=>{}).then(()=>chrome.storage.local.set({[draftKey]:draft}));draftWrites.catch(e=>say('设置保存失败：'+e.message));}
- host.addEventListener('input',()=>queueMicrotask(saveDraft));host.addEventListener('change',()=>queueMicrotask(saveDraft));
- const ready=(async()=>{await refreshLists();await picker.refresh();const draft=(await chrome.storage.local.get(draftKey))[draftKey];if(draft){powerId=draft.powerId||'';name.value=draft.name||'属性战力未达标';setRule(draft.rule);saved.value=powerId;powerDirty=!!draft.powerDirty;powerFilter.value=draft.filter||'all';typeFilter.value=draft.type||'';search.value=draft.search||'';}hydrated=true;power.inert=false;const presets=(await chrome.storage.local.get('pokefleet_training_presets_v1')).pokefleet_training_presets_v1??[];const smart=presets.filter(p=>p.smartMode&&p.smart);for(const p of smart)preset.append(new Option(p.name,p.id));preset.onchange=()=>{const p=smart.find(p=>p.id===preset.value);if(p){setRule({...p.smart,accountIds:p.picker?.pokemon?.accountIds??null});invalidate();}};})();ready.catch(e=>{power.inert=false;say(e.message);});
- return {ready,refresh:refreshLists};
+ const criteria=fold('检查条件','pg-criteria'),criteriaSummary=criteria.firstChild,
+       brief=node('span',null,'pg-brief'),editHint=node('span','调整','pg-edit');
+ criteriaSummary.append(brief,editHint);
+ const body=node('div',null,'pg-condition-body');criteria.append(body);
+ const saved=select([['','新建动态名单']]),name=input('属性战力未达标');
+ const preset=select([['','选择智能培养预设']]);
+ const kind=select([['either','极巨化或超极巨化'],['dynamax','仅极巨化'],['gigantamax','仅超极巨化']]);
+ const level=input(50,'number'),quantity=input(1,'number'),percent=input(0,'number');
+ level.min=1;level.max=50;quantity.min=1;quantity.max=3;percent.min=0;percent.max=100;
+ for(const n of [level,quantity,percent])n.required=true;
+ const match=select([['missing','有明确缺口'],['candidate','有可培养候选']]),nonShiny=input('','checkbox'),unknown=input('','checkbox');
+ const types=node('div',null,'pg-types');
+ for(const [key,label] of Object.entries(MAX_TYPES)){
+  const check=input('','checkbox');check.value=key;check.checked=['ground','fire','ghost','steel','grass','rock','fighting','flying','fairy'].includes(key);
+  const wrap=node('label',null,'pg-check');wrap.append(check,node('span',label));types.append(wrap);
+ }
+ const form=node('div',null,'pg-grid');form.append(field('极巨化类型',kind),field('目标等级',level),field('每属性至少（只）',quantity),field('最低参考输出（%）',percent));
+ const checks=node('div',null,'pg-checks');
+ const checkbox=(label,c)=>{const l=node('label',null,'pg-check');l.append(c,node('span',label));return l;};
+ checks.append(checkbox('只看非闪光',nonShiny));
+ const picker=createRotationAccountPicker({load:async()=>{
+  const current=await call('rosterAccountSelection');
+  for(const c of current.credentials)directory.set(String(c.id),{...directory.get(String(c.id)),credentialId:String(c.id),label:c.label,gameAccount:c.auth_username});
+  return current;
+ },onChange:()=>{invalidate();saveDraft();}});
+ const scope=fold('账号范围','pg-scope');scope.append(picker.host);
+ body.append(form,checks,node('h3','检查哪些属性'),types,scope,field('从培养预设载入条件',preset));
+ power.append(criteria);
+
+ const result=node('section',null,'pg-results'),resultHead=node('header',null,'pg-result-head'),
+       resultTitle=node('h3','分析结果'),resultMeta=node('span',null,'pg-muted');
+ resultHead.append(resultTitle,resultMeta);
+ const empty=node('div',null,'pg-empty'),emptyTitle=node('strong','还没有分析结果'),emptyHelp=node('p','点击「分析缺口」，使用当前条件检查已保存的仓库快照。');
+ empty.append(emptyTitle,emptyHelp);
+ const filters=node('div',null,'pg-filters'),powerFilter=select([['missing','所有未达标'],['candidate','有可培养候选'],['absent','无可培养候选'],['unknown','资料不足'],['ready','已达标'],['selected','按名单入选规则'],['all','全部状态']]),
+       typeFilter=select([['','全部属性'],...Object.entries(MAX_TYPES)]),search=input('','search');
+ search.placeholder='搜索名称或登录账号';powerFilter.value='missing';
+ filters.append(field('状态',powerFilter),field('属性',typeFilter),field('查找账号',search));
+ const rowsHost=node('div',null,'pg-rows'),operations=node('div',null,'pg-operations'),selectInfo=node('strong'),selectionText=()=>{selectInfo.textContent='已勾选 '+picked.size+' 个账号';};
+ const tools=fold('更多操作','pg-tools'),toolBody=node('div',null,'pg-tool-body');tools.append(toolBody);
+ const ruleInfo=fold('分析依据','pg-rule-info'),assumptions=node('p');ruleInfo.append(assumptions);
+ result.append(resultHead,filters,empty,rowsHost,operations,ruleInfo);power.append(result);
+
+ const lists=fold('动态名单','pg-lists');
+ lists.firstChild.append(node('span','保存条件，下次使用时重新选号','pg-brief'));
+ const listBody=node('div',null,'pg-condition-body'),listFields=node('div',null,'pg-grid'),listFlags=node('div',null,'pg-checks'),listButtons=node('div',null,'pg-list-buttons');
+ listFields.append(field('已保存的动态名单',saved),field('名单名称',name),field('入选规则',match));listFlags.append(checkbox('资料不足也入选',unknown));
+ listBody.append(listFields,listFlags,listButtons);lists.append(listBody);power.append(lists);
+ const typeList=()=>[...types.querySelectorAll('input:checked')].map(c=>c.value);
+ function updateSummary(){
+  const s=picker.settings(),scopeText=s.mode==='range'?'第 '+s.from+'–'+s.to+' 号':s.mode==='selected'?'已勾选 '+s.selectedIds.length+' 个号':s.mode==='names'?'指定名称名单':'全部非保留账号';
+  const parts=[typeList().length+' 种属性','Lv.'+(level.value||'—'),'每属性 '+(quantity.value||'—')+' 只',kind.selectedOptions[0]?.textContent||'未选形态',scopeText];
+  if(nonShiny.checked)parts.push('仅非闪光');if(Number(percent.value)>0)parts.push('输出 ≥ '+percent.value+'%');
+  brief.textContent=parts.join(' · ');
+ }
+ function ruleFields(){return {maxType:kind.value,targetLevel:Number(level.value),quantity:Number(quantity.value),minPercent:Number(percent.value),nonShiny:nonShiny.checked,includeUnknown:unknown.checked,match:match.value,types:typeList(),picker:picker.settings()};}
+ function readRule(){
+  if([level,quantity,percent].some(n=>!n.checkValidity())){criteria.open=true;throw Error('请填写有效的等级（1–50）、数量（1–3）和输出比例（0–100）。');}
+  const rule=ruleFields();if(!rule.types.length){criteria.open=true;throw Error('至少选择一种需要检查的属性。');}
+  try{return {...rule,...picker.read()};}catch(e){criteria.open=true;scope.open=true;throw e;}
+ }
+ function setRule(r={}){
+  kind.value=r.maxType||'either';level.value=r.targetLevel||50;quantity.value=r.quantity||1;percent.value=r.minPercent??0;
+  nonShiny.checked=!!r.nonShiny;unknown.checked=!!r.includeUnknown;match.value=r.match||'missing';
+  picker.set(r.picker||(r.accountNames!=null?{mode:'names',text:r.accountNames.join('\n')}:r.accountIds!=null?{mode:'selected',selectedIds:r.accountIds}:{mode:'all'}));
+  const active=new Set(r.types?.length?r.types:Object.keys(MAX_TYPES));for(const c of types.querySelectorAll('input'))c.checked=active.has(c.value);
+ }
+ function invalidate(){
+  revision++;analysis=null;powerDirty=true;picked.clear();pages.clear();updateSummary();feedback('');
+  emptyTitle.textContent='检查条件已变更';emptyHelp.textContent='点击「分析缺口」，查看这组条件下的最新结果。';renderPower();
+ }
+ for(const n of [form,types,checks,match,unknown])n.addEventListener('input',()=>{invalidate();saveDraft();});
+ name.oninput=()=>{powerDirty=true;updateCommands();saveDraft();};
+ const accountName=(id,fallback='')=>{const a=directory.get(String(id)),label=a?.label||fallback,user=a?.gameAccount;return label&&label!==String(id)?label+(user&&user!==label?'（'+user+'）':''):user||'名称未记录';};
+ async function copyNames(ids){
+  const names=ids.map(id=>{const a=directory.get(String(id));return a?.gameAccount||a?.label;});
+  if(names.some(n=>!n))throw Error('部分账号缺少名称，请先刷新账号列表');
+  await navigator.clipboard.writeText(names.join('\n'));feedback('已复制 '+names.length+' 个账号名称。');
+ }
+ const stateMatches=t=>powerFilter.value==='all'||powerFilter.value==='selected'&&(t.state===(analysis.rule.match==='candidate'?'candidate':'missing')||t.state==='candidate'||analysis.rule.includeUnknown&&t.state==='unknown')||powerFilter.value==='missing'&&['missing','candidate'].includes(t.state)||powerFilter.value==='absent'&&t.state==='missing'||powerFilter.value===t.state;
+ let visibleIds=[];
+ function renderSelection(){
+  for(const c of rowsHost.querySelectorAll('input[data-cid]'))c.checked=picked.has(c.dataset.cid);
+  selectionText();updateCommands();
+ }
+ function rowCard(r,t){
+  const card=node('article',null,'roster-card pg-record'),check=input('','checkbox'),id=String(r.credentialId);
+  check.dataset.cid=id;check.checked=picked.has(id);check.disabled=r.protected;
+  check.onchange=()=>{check.checked?picked.add(id):picked.delete(id);renderSelection();};
+  const head=node('div',null,'pg-record-head');
+  head.append(checkbox(accountName(id,r.label)+(r.protected?' · 保留账号':''),check),node('span','快照 '+time(r.capturedAt),'pg-time'));
+  const line=node('div',null,'pg-type-detail');
+  const count=t.state==='unknown'?'已确认 '+t.ready+'/'+analysis.rule.quantity+' · 缺口 0–'+(t.missingMax??analysis.rule.quantity)+' 只':'达标 '+t.ready+'/'+analysis.rule.quantity+(t.missing?' · '+(t.uncertainCount?'至少缺 '+t.missingMin:'缺 '+t.missing)+' 只':'');
+  line.append(node('strong',count),node('span',t.reason));
+  if(t.candidates.length){
+   const candidates=fold('候选精灵 '+t.candidates.length+' 只','pg-candidates');
+   candidates.ontoggle=()=>{if(candidates.open&&candidates.childElementCount===1){
+    for(const c of t.candidates)candidates.append(node('p',c.name+' · '+(c.kind==='gigantamax'?'CJJH':'JJH')+' · Lv.'+(c.level??'?')+' · 输出参考 '+c.percent+'% · '+(c.needs.join('、')||'已达到本属性要求')));
+   }};line.append(candidates);
+  }
+  if(t.dataIssues?.length&&t.state!=='unknown'){const details=fold('查看缺失资料','pg-candidates');for(const issue of t.dataIssues)details.append(node('p',issue));line.append(details);}
+  card.append(head,line);return card;
+ }
+ function renderPower(){
+  rowsHost.replaceChildren();visibleIds=[];
+  for(const part of [filters,operations,ruleInfo])part.hidden=!analysis;
+  empty.hidden=!!analysis;resultMeta.textContent='';selectionText();
+  if(!analysis){updateCommands();return;}
+  const selectedTypes=analysis.rule.types.filter(t=>!typeFilter.value||t===typeFilter.value);
+  const groups=new Map(selectedTypes.map(key=>[key,{rows:[],missing:0,ready:0,unknown:0}]));
+  const term=accountSearchKey(search.value);let matchCount=0;
+  for(const r of analysis.rows){
+   if(term&&!accountSearchKey((r.label||'')+' '+(r.gameAccount||'')).includes(term))continue;
+   let visible=false;
+   for(const t of r.types){
+    const g=groups.get(t.type);if(!g)continue;
+    g[t.state==='candidate'?'missing':t.state]++;
+    if(stateMatches(t)){g.rows.push([r,t]);visible=true;}
+   }
+   if(visible){matchCount++;if(!r.protected)visibleIds.push(String(r.credentialId));}
+  }
+  resultMeta.textContent='已分析 '+analysis.rows.length+' 个账号 · 当前匹配 '+matchCount+' 个';
+  assumptions.textContent='参考资料 '+analysis.referenceVersion+' · '+(analysis.assumptions||'')+' 达标按等级、输出属性及比例判断；极巨招式等级需另行核对。';
+  if(!matchCount){
+   empty.hidden=false;emptyTitle.textContent=analysis.rows.length?'当前筛选没有匹配账号':'本次范围内没有可分析的账号';
+   emptyHelp.textContent=analysis.rows.length?'可以切换状态查看资料不足或已达标账号，或调整搜索条件。':'展开检查条件，调整账号范围后重新分析。';
+  }
+  let first=true;
+  for(const [type,g]of groups){
+   if(!g.rows.length)continue;
+   const group=fold('','roster-attribute pg-group');group.dataset.type=type;
+   group.firstChild.append(node('strong',MAX_TYPES[type]),node('span',g.rows.length+' 个账号','pg-count'),node('small','未达标 '+g.missing+' · 资料不足 '+g.unknown+' · 已达标 '+g.ready,'pg-states'));
+   group.open=opened.get(type)??first;first=false;
+   const groupBody=node('div',null,'pg-group-body');group.append(groupBody);
+   function drawGroup(){
+    groupBody.replaceChildren();
+    const pageCount=Math.max(1,Math.ceil(g.rows.length/20)),page=Math.min(pages.get(type)||1,pageCount);
+    const groupOps=node('div',null,'pg-group-actions');
+    const eligible=g.rows.filter(([r])=>!r.protected).map(([r])=>String(r.credentialId));
+    groupOps.append(groupAction('勾选此属性筛选账号',()=>{for(const id of eligible)picked.add(id);renderSelection();},!eligible.length),
+     groupAction('复制此属性账号',()=>copyNames(eligible),!eligible.length),groupAction('保存此属性动态名单',async()=>{
+      const item=await call('rosterSavePower',{name:MAX_TYPES[type]+' · '+name.value,rule:{...readRule(),types:[type]}});await refreshLists();feedback('已保存「'+item.name+'」。');
+     }));
+    groupBody.append(groupOps);
+    for(const [r,t] of g.rows.slice((page-1)*20,page*20))groupBody.append(rowCard(r,t));
+    if(pageCount>1){const pager=createPagination({label:MAX_TYPES[type]+'属性账号分页',onPage:p=>{pages.set(type,p);drawGroup();}});pager.update({page,pages:pageCount,total:g.rows.length});groupBody.append(pager);}
+   }
+   group.ontoggle=()=>{if(!group.isConnected)return;opened.set(type,group.open);if(group.open&&!groupBody.childElementCount)drawGroup();};
+   if(group.open)drawGroup();rowsHost.append(group);
+  }
+  updateCommands();
+ }
+ async function analyze(){
+  const rule=readRule(),start=revision;feedback('正在读取本地仓库快照…');
+  const value=await call('rosterAnalyze',{rule});
+  if(revision!==start){feedback('分析期间条件已变更，请重新分析。');return;}
+  analysis=value;picked.clear();for(const id of value.ids)picked.add(String(id));pages.clear();renderPower();
+  feedback('分析完成 · '+time(analysis.generatedAt));
+ }
+ function groupAction(label,fn,disabled=false){
+  const b=node('button',label,'btn pg-button');b.type='button';b.disabled=disabled;
+  b.onclick=async()=>{if(busy)return;busy=true;updateCommands();b.disabled=true;try{await fn();}catch(e){feedback(e.message,true);}finally{busy=false;b.disabled=disabled;updateCommands();}};
+  return b;
+ }
+ async function saveList(asNew){
+  const rule=readRule(),r=revision,draftName=name.value;
+  const item=await call('rosterSavePower',{...(powerId&&!asNew?{id:powerId}:{}),name:draftName,rule});
+  powerId=item.id;powerDirty=r!==revision||name.value!==draftName;await refreshLists();saveDraft();feedback('已保存「'+item.name+'」。');
+ }
+ listButtons.append(action('保存动态名单',()=>saveList(false),'',()=>hydrated),action('另存为新名单',()=>saveList(true),'',()=>hydrated&&!!powerId),
+  action('用此动态名单培养',async()=>{
+   if(onTraining)await onTraining(powerId);else{await chrome.storage.local.set({pokefleet_roster_handoff:{powerId}});await chrome.tabs.create({url:chrome.runtime.getURL('inventory/dashboard.html#training')});}
+   feedback('已带入培养选号，检查培养设置后即可启动。');
+  },'',()=>!!powerId&&!powerDirty),action('删除此动态名单',async()=>{
+   await call('rosterRemove',{kind:'power',id:powerId});powerId='';powerDirty=true;await refreshLists();saveDraft();feedback('动态名单已删除。');
+  },'pg-danger',()=>!!powerId));
+ const pickAll=action('勾选当前筛选账号',()=>{for(const id of visibleIds)picked.add(id);renderSelection();},'',()=>visibleIds.some(id=>!picked.has(id)));
+ const clear=action('清空勾选',()=>{picked.clear();renderSelection();},'',()=>!!picked.size);
+ operations.append(selectInfo,pickAll,clear,tools);
+ toolBody.append(action('复制勾选账号',()=>copyNames([...picked]),'',()=>!!picked.size),
+  action('导出分析',()=>download('PokeFleet-战力缺口.json',{generatedAt:analysis.generatedAt,referenceVersion:analysis.referenceVersion,attributes:analysis.rule.types.map(type=>({attribute:MAX_TYPES[type],accounts:analysis.rows.map(r=>{
+   const t=r.types.find(item=>item.type===type);return {name:accountName(r.credentialId,r.label),capturedAt:r.capturedAt,protected:r.protected,...t,candidates:t.candidates.map(({key,...c})=>c)};
+  })}))}),'',()=>!!analysis),
+  action('刷新勾选账号的仓库',async()=>{feedback('正在轮换读取所选账号的库存…');await call('trainingReadAccounts',{accountIds:[...picked],execution:'rotation'});await analyze();},'',()=>!!picked.size));
+ saved.onchange=()=>{powerId=saved.value;const item=data.power.find(l=>l.id===powerId);if(item){name.value=item.name;setRule(item.rule);}invalidate();powerDirty=false;updateCommands();saveDraft();};
+ function filterChanged(){pages.clear();renderPower();saveDraft();}
+ powerFilter.onchange=typeFilter.onchange=filterChanged;
+ search.oninput=e=>{if(!e.isComposing)filterChanged();};
+ search.oncompositionend=filterChanged;
+ async function refreshLists(){data=await call('rosterLists');for(const a of data.accounts||[])directory.set(String(a.credentialId),a);saved.replaceChildren(new Option('新建动态名单',''),...data.power.map(l=>new Option(l.name,l.id)));saved.value=powerId;}
+ const draftKey='pokefleet_power_form_v1:'+groupId;let lastDraft='',writes=Promise.resolve();
+ function saveDraft(){
+  if(!hydrated)return;
+  const draft={powerId,name:name.value,rule:ruleFields(),powerDirty,filter:powerFilter.value,type:typeFilter.value,search:search.value};
+  const json=JSON.stringify(draft);if(json===lastDraft)return;lastDraft=json;
+  writes=writes.catch(()=>{}).then(()=>chrome.storage.local.set({[draftKey]:draft})).catch(e=>{if(lastDraft===json)lastDraft='';feedback('设置保存失败：'+e.message,true);});
+ }
+ let smart=[];
+ preset.onchange=()=>{const p=smart.find(p=>p.id===preset.value);if(p){setRule({...p.smart,accountIds:p.picker?.pokemon?.accountIds??null});invalidate();saveDraft();}preset.value='';};
+ async function hydrate(){
+  power.inert=true;feedback('正在载入账号范围和名单…');
+  try{
+   await refreshLists();await picker.refresh();
+   const store=await chrome.storage.local.get([draftKey,'pokefleet_training_presets_v1']),draft=store[draftKey];
+   if(draft){
+    powerId=data.power.some(x=>x.id===draft.powerId)?draft.powerId:'';
+    name.value=draft.name||'属性战力未达标';setRule(draft.rule);saved.value=powerId;powerDirty=!!draft.powerDirty;
+    powerFilter.value=draft.filter||'missing';typeFilter.value=draft.type||'';search.value=draft.search||'';
+    if(!powerFilter.value)powerFilter.value='missing';
+   }
+   smart=(store.pokefleet_training_presets_v1||[]).filter(p=>p.smartMode&&p.smart);
+   preset.replaceChildren(new Option('选择智能培养预设',''),...smart.map(p=>new Option(p.name,p.id)));
+   hydrated=true;feedback('');retry.hidden=true;updateSummary();renderPower();
+  }catch(e){retry.hidden=false;feedback('无法载入检查条件：'+e.message,true);throw e;}
+  finally{power.inert=false;updateCommands();}
+ }
+ const retry=action('重新载入',hydrate);retry.hidden=true;status.after(retry);
+ criteria.ontoggle=()=>{editHint.textContent=criteria.open?'收起':'调整';};
+ updateSummary();renderPower();
+ const ready=hydrate();ready.catch(()=>{});return {ready,refresh:refreshLists};
 }
 export function openRosterDialog(options={}){const d=node('dialog',null,'roster-dialog'),close=node('button','关闭','btn roster-close');close.onclick=()=>d.close();const host=node('div');d.append(close,host);document.body.append(d);d.onclose=()=>d.remove();createRosterCenter(host,options);d.showModal();return d;}

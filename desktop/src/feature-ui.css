@@ -170,3 +170,19 @@ html.desktop-root:not([data-theme=dark]){
 .report-result button{flex:none}.report-actions{padding:12px 18px;background:var(--desktop-soft);border-top:1px solid var(--desktop-line)}
 .desktop-page .overview-stats button.overview-stat{font:inherit;text-align:left;color:var(--desktop-text);cursor:pointer}
 .desktop-page .overview-stats button.overview-stat[aria-pressed=true]{border-color:var(--desktop-accent);background:var(--desktop-tint)}
+
+/* Align the eight inventory destinations to the actual warehouse pane in LPM split view. */
+
+.desktop-inventory main>nav.warehouse-page-nav{
+  display:flex;flex-wrap:wrap;gap:3px;padding:4px;margin-block:12px 14px;align-items:stretch
+}
+.warehouse-tab-group{flex:1 1 356px;min-width:0;display:flex;flex-wrap:wrap;gap:3px}
+.warehouse-tab-pair{flex:1 1 164px;min-width:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px}
+.desktop-inventory main>nav.warehouse-page-nav button.nav{
+  padding:6px 3px;min-width:0;min-height:33px;white-space:normal;line-height:1.3;
+  font-size:13px;background:transparent;color:var(--desktop-muted);border-radius:7px
+}
+.desktop-inventory main>nav.warehouse-page-nav button.nav.active{
+  color:var(--desktop-accent);background:var(--desktop-tint);font-weight:650
+}
+.desktop-inventory main>nav.warehouse-page-nav button.nav:hover:not(.active){background:var(--desktop-soft);color:var(--desktop-text)}

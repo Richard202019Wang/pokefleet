@@ -164,25 +164,48 @@ html[data-theme="dark"] .shiny { color:#fff0a1; }
 #capture-bar {width:100%;height:8px;accent-color:var(--accent)}
 #capture-errors {margin-top:12px}
 /* Warehouse search and selection workspaces. The native split pane can be narrower than the viewport. */
-#view-finder .finder-filters {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:12px 20px;padding:18px}
-#view-finder .finder-primary {display:grid;grid-template-columns:minmax(150px,1fr) minmax(110px,160px) auto;gap:8px;align-items:stretch;grid-column:1/-1}
-#view-finder .finder-primary input {min-width:0;width:100%}
-#view-finder .finder-primary button {margin:0;white-space:nowrap}
-.wh-finder-chips {display:flex;gap:6px;flex-wrap:wrap;align-items:center;grid-column:1/-1}
-#view-finder .wh-choice {padding:5px 10px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;border-radius:20px;background:var(--panel2)}
-#view-finder .wh-choice input {margin:0;width:14px;height:14px;accent-color:var(--desktop-accent,var(--blue))}
-#view-finder .wh-choice:has(input:checked) {border-color:var(--blue);color:var(--blue);background:var(--panel3)}
-#view-finder .finder-filters>details {min-width:0;font-size:13px;padding:0;margin:0}
-#view-finder .finder-filters>details:where([open]) {grid-column:1/-1}
+/* Use the same controls inside the warehouse and the single-account search. */
+.panel.filters.finder-filters{display:grid;grid-template-columns:minmax(0,1fr);gap:13px;align-items:start;padding:18px 20px}
+.panel.finder-filters .finder-primary{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 12px;margin:0;padding:0}
+.panel.finder-filters .finder-field{display:grid;align-content:start;align-items:start;gap:5px;min-width:0;margin:0;padding:0;background:none;border:0;border-radius:0}
+.finder-filters .finder-field>span,.finder-filters .finder-field-title{color:var(--desktop-muted,var(--muted));font-size:12px;font-weight:650;line-height:1.4}
+.panel.finder-filters .finder-field>input,.panel.finder-filters .finder-field>select{min-width:0;width:100%;max-width:100%;box-sizing:border-box;margin:0;min-height:35px;padding:6px 9px;font-size:13px}
+.panel.finder-filters .finder-primary .finder-field:first-child{flex:3 1 200px}
+.panel.finder-filters .finder-primary .finder-field:nth-child(2){flex:1 1 100px}
+.panel.finder-filters .finder-primary button{min-width:0;min-height:35px;padding:6px 16px;margin:0;white-space:nowrap;background:#245dcc;color:#fff;border-color:transparent;border-radius:8px}
+.panel.finder-filters .finder-primary #finder-card-id,.panel.finder-filters #finder-pvp-rank,.panel.finder-filters #account-finder-pvp-rank{width:100%;min-width:0;flex:none}
+.finder-facet-row,.wh-finder-chips,.finder-options{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.finder-facet-row{gap:8px 12px}.finder-filters .finder-field-title{margin:0;flex:none}
+.panel.finder-filters label.wh-choice{position:relative;display:inline-flex;flex:0 0 auto;align-items:center;border:0;margin:0;padding:0;gap:0;border-radius:7px;background:none;cursor:pointer}
+/* The desktop shell decorates visible switches with a moving thumb. These native
+   checkboxes cover the chip's hit area; only their adjacent label is painted. */
+.panel.finder-filters label.wh-choice>input[type=checkbox]{appearance:none;-webkit-appearance:none;position:absolute;top:0;left:0;z-index:1;opacity:0;width:100%;min-width:0;max-width:none;height:100%;min-height:0;max-height:none;padding:0;margin:0;border:0;background:none;cursor:pointer}
+.panel.finder-filters label.wh-choice>input[type=checkbox]::before,.panel.finder-filters label.wh-choice>input[type=checkbox]::after{content:none;display:none;transform:none}
+.panel.finder-filters label.wh-choice>span{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:29px;padding:3px 9px;background:var(--panel2);border:1px solid var(--line);border-radius:7px;font-size:13px;font-weight:600;line-height:1.3;white-space:nowrap;color:var(--text)}
+.panel.finder-filters label.wh-choice>input:checked+span{background:var(--desktop-tint,var(--panel3));border-color:var(--blue);color:var(--blue);font-weight:600}
+.panel.finder-filters label.wh-choice>span::before{content:'';visibility:hidden;display:inline-block;box-sizing:border-box;width:6px;height:10px;margin:-2px 2px 0 1px;transform:rotate(42deg);border:solid currentColor;border-width:0 2px 2px 0}
+.panel.finder-filters label.wh-choice>input:checked+span::before{visibility:visible}
+.panel.finder-filters label.wh-choice:hover>span{border-color:var(--blue)}
+.panel.finder-filters label.wh-choice:focus-within>span{outline:2px solid var(--blue);outline-offset:2px}
+@supports selector(:focus-visible){.panel.finder-filters label.wh-choice:focus-within>span{outline:0}.panel.finder-filters label.wh-choice>input:focus-visible+span{outline:2px solid var(--blue);outline-offset:2px}}
+.panel.finder-filters .finder-options{gap:8px 16px;padding-top:8px;border-top:1px solid var(--line)}
+.panel.finder-filters .finder-options button{display:inline-flex;align-items:center;gap:7px;min-height:27px;padding:2px 0;margin:0;background:none;color:var(--muted);border:0;box-shadow:none;border-radius:3px;font-size:12px;font-weight:600}
+.finder-options .finder-disclosure::after{content:'';width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg)}
+.panel.finder-filters .finder-options button[aria-expanded=true]{color:var(--blue)}
+.finder-options .finder-disclosure[aria-expanded=true]::after{transform:translateY(2px) rotate(225deg)}
+.panel.finder-filters .finder-options .finder-reset{margin-left:auto;color:var(--blue)}
+.finder-extra-count{font-weight:700}
+.panel.finder-filters>details{min-width:0;padding:0;border:0;background:none;margin:0}
+.panel.finder-filters>details:not([open]),.panel.finder-filters>details>summary[hidden]{display:none}
+.finder-advanced-body,.panel.finder-filters .saved-search-controls{padding:12px;border:1px solid var(--line);background:var(--panel2);border-radius:9px}
+.finder-advanced-body{display:grid;gap:12px}
+.finder-number-fields,.finder-league-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));grid-template-columns:repeat(auto-fit,minmax(min(100%,125px),1fr));gap:8px 12px}
+.panel.finder-filters .saved-search-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:10px;align-items:end}
+.panel.finder-filters .saved-search-controls button{margin:0 6px 0 0;font-size:12px;padding:6px 10px}
+#view-finder .result-row{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;margin:14px 0 10px}
+#view-finder .result-row{justify-content:flex-start}#view-finder .result-row .pager{margin-left:auto}
+#view-finder .result-row h2{font-size:17px;margin:0}#view-finder .result-row p{margin:0}
 #view-finder summary,#view-accounts .wh-threshold>summary {font-size:13px;font-weight:650;cursor:pointer}
-#view-finder .finder-filter-grid {display:flex;align-items:end;gap:10px;flex-wrap:wrap;padding:10px 0 0}
-#view-finder .finder-filter-grid label {display:grid;gap:4px;padding:0;border:0;background:none;font-size:12px;color:var(--muted)}
-#view-finder .finder-filter-grid input {width:140px;max-width:100%}
-#view-finder .finder-advanced[open]>.wh-finder-chips,#view-finder .wh-saved[open]>.saved-search-controls {margin-top:12px}
-#view-finder .saved-search-controls input,#view-finder .saved-search-controls select {min-width:0}
-#finder-tags {grid-column:1/-1;align-items:center}
-#finder-tags:has(>button:only-child:disabled) {display:none}
-#finder-tags button {margin:0}
 .wh-scope {display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
 #view-finder .wh-scope>details.panel {flex:1 1 190px;padding:10px 14px}
 #view-finder .wh-scope>details[open] {flex-basis:100%}
@@ -208,10 +231,13 @@ html[data-theme="dark"] .shiny { color:#fff0a1; }
 #view-scores .wh-list-tools button[hidden] {display:none}
 #view-backup .panel button {margin:4px}
 #view-backup #capture-report {margin-top:16px}
-@media(max-width:800px){#view-finder .finder-filters{grid-template-columns:1fr}#view-finder .finder-primary{grid-template-columns:minmax(0,1fr) auto}#finder-query{grid-column:1/-1}}
-body[data-pane-size=compact] #view-finder .finder-filters {grid-template-columns:1fr}
-body[data-pane-size=compact] #view-finder .finder-primary {grid-template-columns:minmax(0,1fr) auto}
-body[data-pane-size=compact] #finder-query {grid-column:1/-1}
+@media(max-width:640px){
+ .panel.filters.finder-filters{padding:12px;gap:10px}
+ .panel.finder-filters .finder-primary .finder-field:first-child{flex-basis:100%}
+}
+@container (max-width:470px){
+ .panel.finder-filters .finder-primary .finder-field:first-child{flex-basis:100%}
+}
 body[data-pane-size=compact] #view-scores .vf-actions {position:static}
 body[data-pane-size=compact] #view-scores .vf-result {grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 body[data-pane-size=compact] #view-scores .vf-bag {grid-column:1/-1;text-align:left}

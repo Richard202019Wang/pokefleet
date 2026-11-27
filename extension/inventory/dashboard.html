@@ -117,14 +117,58 @@
 
     <section id="view-finder" class="view" hidden>
       <section class="panel filters finder-filters" aria-label="精灵查找条件">
-        <div class="finder-primary"><input id="finder-query" type="search" placeholder="精灵名称、账号名或图鉴编号（如 #150）" aria-label="搜索精灵"><input id="finder-card-id" type="number" min="1" step="1" placeholder="背卡编号，例如 332" aria-label="背卡编号（Location Card）"><button id="finder-run">查找精灵</button></div>
-        <div class="wh-finder-chips"><label class="wh-choice"><input id="finder-shiny" type="checkbox"><span>闪光</span></label><label class="wh-choice"><input id="finder-legendary" type="checkbox"><span>传说</span></label><label class="wh-choice"><input id="finder-card" type="checkbox"><span>有背景</span></label><label class="wh-choice"><input id="finder-dynamax" type="checkbox"><span>极巨化</span></label><label class="wh-choice"><input id="finder-gmax" type="checkbox"><span>超极巨化</span></label><label class="wh-choice"><input id="finder-perfect" type="checkbox"><span>满 IV</span></label></div>
-        <div id="finder-tags" class="filter-tags" aria-label="当前精灵筛选条件"></div>
-        <details class="finder-advanced"><summary>更多形态、数值与 PvP 筛选</summary>
-          <div class="wh-finder-chips"><label class="wh-choice"><input id="finder-shadow" type="checkbox"><span>暗影</span></label><label class="wh-choice"><input id="finder-costume" type="checkbox"><span>装扮</span></label><label class="wh-choice"><input id="finder-emax" type="checkbox"><span>无极巨化</span></label><label class="wh-choice"><input id="finder-xxl" type="checkbox"><span>XXL</span></label><label class="wh-choice"><input id="finder-xxs" type="checkbox"><span>XXS</span></label></div>
-          <div class="finder-filter-grid"><label>最低 IV<input id="finder-iv" type="number" min="0" max="100" placeholder="最低 IV"></label><label>最低 CP<input id="finder-cp" type="number" min="0" placeholder="最低 CP"></label><label>排除图鉴编号<input id="finder-excluded-dex" type="text" placeholder="排除编号，例如 150,384" aria-label="排除图鉴编号"></label><label>PvP 联盟 <select id="finder-pvp"><option value="">不限</option><option value="gl">GL · 超级联盟</option><option value="ul">UL · 高级联盟</option><option value="either">GL 或 UL</option></select></label><label>排名前 <input id="finder-pvp-rank" type="number" min="1" step="1" value="100" aria-label="PvP 排名前 N"> 名</label></div>
-        </details>
-        <details class="wh-saved"><summary>常用搜索</summary><div class="saved-search-controls"><select id="finder-saved" aria-label="已保存搜索"><option value="">选择常用搜索</option></select><input id="finder-save-name" placeholder="常用搜索名称" maxlength="60" aria-label="常用搜索名称"><button id="finder-save" type="button">保存条件</button><button id="finder-load" type="button">载入条件</button><button id="finder-delete" type="button">删除条件</button><span id="finder-search-status" role="status"></span></div></details>
+        <div class="finder-primary">
+          <label class="finder-field"><span>精灵名称、图鉴编号或账号</span><input id="finder-query" type="search" placeholder="例如 铁哑铃 或 #374"></label>
+          <label class="finder-field"><span>背景卡编号</span><input id="finder-card-id" type="number" min="1" step="1" placeholder="不限"></label>
+          <button id="finder-run" type="button">查找精灵</button>
+        </div>
+        <div class="finder-facet-row">
+          <strong class="finder-field-title">特征</strong>
+          <div class="wh-finder-chips" role="group" aria-label="精灵特征">
+            <label class="wh-choice"><input id="finder-shiny" type="checkbox"><span>闪光</span></label>
+            <label class="wh-choice"><input id="finder-legendary" type="checkbox"><span>传说</span></label>
+            <label class="wh-choice"><input id="finder-card" type="checkbox"><span>有背景</span></label>
+            <label class="wh-choice"><input id="finder-dynamax" type="checkbox"><span>极巨化</span></label>
+            <label class="wh-choice"><input id="finder-gmax" type="checkbox"><span>超极巨化</span></label>
+            <label class="wh-choice"><input id="finder-perfect" type="checkbox"><span>满 IV</span></label>
+          </div>
+        </div>
+        <div class="finder-options">
+          <button class="finder-disclosure" data-finder-open="advanced" type="button" aria-expanded="false">更多筛选<span class="finder-extra-count" hidden></span></button>
+          <button class="finder-disclosure" data-finder-open="saved" type="button" aria-expanded="false">常用搜索</button>
+          <button id="finder-clear" class="finder-reset" type="button" disabled>清除条件</button>
+        </div>
+          <details id="finder-advanced" class="finder-advanced">
+            <summary hidden>更多筛选</summary>
+            <div class="finder-advanced-body">
+              <div class="finder-facet-row"><strong class="finder-field-title">形态与体型</strong><div class="wh-finder-chips" role="group" aria-label="形态与体型">
+            <label class="wh-choice"><input id="finder-shadow" type="checkbox"><span>暗影</span></label>
+            <label class="wh-choice"><input id="finder-costume" type="checkbox"><span>装扮</span></label>
+            <label class="wh-choice"><input id="finder-emax" type="checkbox"><span>无极巨化</span></label>
+            <label class="wh-choice"><input id="finder-xxl" type="checkbox"><span>XXL</span></label>
+            <label class="wh-choice"><input id="finder-xxs" type="checkbox"><span>XXS</span></label>
+              </div></div>
+              <div class="finder-number-fields">
+                <label class="finder-field"><span>最低 IV（%）</span><input id="finder-iv" type="number" min="0" max="100" placeholder="不限"></label>
+                <label class="finder-field"><span>最低 CP</span><input id="finder-cp" type="number" min="0" placeholder="不限"></label>
+                <label class="finder-field"><span>排除图鉴编号</span><input id="finder-excluded-dex" type="text" placeholder="例如 150,384"></label>
+              </div>
+              <div class="finder-league-fields">
+                <label class="finder-field"><span>PvP 联盟</span><select id="finder-pvp"><option value="">不限</option><option value="gl">GL · 超级联盟</option><option value="ul">UL · 高级联盟</option><option value="either">GL 或 UL</option></select></label>
+                <label class="finder-field"><span>排名上限（名）</span><input id="finder-pvp-rank" type="number" min="1" step="1" value="100"></label>
+              </div>
+            </div>
+          </details>
+          <details id="finder-saved-panel" class="wh-saved">
+            <summary hidden>常用搜索</summary>
+            <div class="saved-search-controls">
+              <label class="finder-field"><span>已保存的搜索</span><select id="finder-saved"><option value="">选择常用搜索</option></select></label>
+              <div><button id="finder-load" class="ghost" type="button">载入条件</button><button id="finder-delete" class="ghost" type="button">删除条件</button></div>
+              <label class="finder-field"><span>保存当前条件</span><input id="finder-save-name" maxlength="60" placeholder="为这组条件起名"></label>
+              <div><button id="finder-save" class="ghost" type="button">保存条件</button></div>
+              <span id="finder-search-status" role="status"></span>
+            </div>
+          </details>
       </section>
       <div class="wh-scope">      <details id="include-panel" class="panel">
         <summary>仅搜索指定账号</summary>
@@ -148,11 +192,8 @@
         <button id="exclude-clear" class="ghost">清空排除名单</button>
       </details>
 </div>
-      <p id="finder-snapshot-times" class="muted search-help"></p>
-      <p id="assets-state" class="muted" role="status"></p>
-      <p id="schema-warning" class="muted" hidden></p>
       <div class="result-row">
-        <p id="finder-result" class="muted">输入条件后查找，结果会自动分页。</p>
+        <h2 class="finder-results-title">查找结果</h2><p id="finder-result" class="muted" role="status">选择条件后点击查找精灵。</p>
         <div id="finder-pager" class="pager" hidden>
           <button id="finder-prev" class="ghost">上一页</button>
           <span id="finder-page">第 1 / 1 页</span>
@@ -160,6 +201,10 @@
         </div>
       </div>
       <div id="pokemon-list" class="pokemon-grid"></div>
+      <p id="finder-snapshot-times" class="muted search-help"></p>
+      <p id="assets-state" class="muted" role="status"></p>
+      <p id="schema-warning" class="muted" hidden></p>
+
         <details id="finder-search-help" class="search-help muted"><summary>搜索语法与示例</summary>
           <p><strong>单一图鉴编号：</strong><code>#636</code> 只找燃烧虫。直接输入 <code>636</code> 是模糊搜索，也会匹配账号编号、账号名等字段，可能出现其他精灵。</p>
           <p><strong>多个图鉴编号：</strong><code>636,637</code> 或 <code>#636 #637</code>，逗号、空格、换行均可，匹配其中任一种。</p>
