@@ -37,7 +37,7 @@ export function installValuePanel({list,pager,identity,onPin,onSelection,inspect
   confirm.className='primary';feedback.setAttribute('role','status');panel.append(head,fields,preview,feedback,confirm);
   const summary=button('看这批有什么',inspectSelection),invite=button('发好友申请',()=>open('valueInvite'));
   const count=node('strong'),pickPage=button('选本页',()=>choose(visible)),pickAll=button('',()=>choose(matches));
-  const clear=button('清空',()=>{selected.clear();changed();});
+  const clear=button('取消全部勾选',()=>{selected.clear();changed();});
   const inspect=button('查看名单',()=>open('inspect'));
   const top=node('input');top.type='number';top.min='1';top.step='1';top.value='10';top.setAttribute('aria-label','排行前几名');
   const topPick=button('选前 N 个',()=>{if(top.value&&top.reportValidity())choose(matches.slice(0,Number(top.value)));});
@@ -45,7 +45,7 @@ export function installValuePanel({list,pager,identity,onPin,onSelection,inspect
   bulk.append(pickPage,pickAll,top,topPick);toolbar.append(count,summary,inspect,clear,pin,unpin,invite);
   let pinned=new Set(),viewMatches=new Set();
   function choose(rows){for(const r of rows)selected.add(r.id);changed();}
-  function changed(){onSelection?.(selected);selectionChanged=true;panel.hidden=true;layout.classList.remove('vf-open');mode='';sync();}
+  function changed(persist=true){onSelection?.(selected,persist);selectionChanged=true;panel.hidden=true;layout.classList.remove('vf-open');mode='';sync();}
   function sync(){
     const outside=[...selected].filter(id=>!viewMatches.has(id)).length;
     count.textContent='已选 '+selected.size+' 个'+(outside?' · 当前结果外 '+outside+' 个':'');
@@ -130,9 +130,12 @@ export function installValuePanel({list,pager,identity,onPin,onSelection,inspect
       for(const id of [...ids,...previous])selected.add(String(id));
       changed();
     },
-    retain(eligible){
-      const previous=selected.size;for(const id of selected)if(!eligible.has(id))selected.delete(id);
-      if(previous!==selected.size)changed();
+    restoreSelection(ids,eligible){
+      const available=ids.filter(id=>eligible.has(id));
+      if(selected.size===available.length&&[...selected].every((id,i)=>id===available[i]))return;
+      selected.clear();
+      for(const id of available)selected.add(id);
+      changed(false);
     },
     update(rows,slice,options={}){
       matches=rows;visible=slice;viewMatches=new Set(rows.map(r=>r.id));pinned=options.pinned??new Set();

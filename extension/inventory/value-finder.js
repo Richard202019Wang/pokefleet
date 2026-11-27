@@ -20,6 +20,16 @@ let pinned=new Set(),source='rank',bucket='all';
 let page=1,matches=null,busy=false,ready=false,loading,opening,saveQueue=Promise.resolve();
 const scoreText=n=>Number(n.toFixed(3)).toString();
 const identity=id=>catalogDirectory.byId.get(String(id));
+// Desktop workspaces have separate origins. Commit the checked CIDs before navigation.
+const selectionKey='value-finder-checked-cids-v1';
+const pinJournal='value-finder-pending-pins-v1';
+function readIds(key){
+  const raw=localStorage.getItem(key);
+  if(raw===null)return null;
+  const ids=JSON.parse(raw);
+  if(!Array.isArray(ids))throw Error('账号名单格式错误');
+  return ids.map(String);
+}
 let factsLoaded=false;
 async function refreshDirectory(refreshFacts=false){
   try{
@@ -27,8 +37,8 @@ async function refreshDirectory(refreshFacts=false){
     if(accounts){inventory=new Map(accounts.map(a=>[String(a.credentialId),a]));factsLoaded=true;matches=null;}
     directory=activeDirectory(rows);
     for(const a of inventory.values())if(!snapshotEligible(a))directory.delete(String(a.credentialId));
-    catalogDirectory=rosterDirectory(rows,directory);actions.retain(directory);
-  }catch(e){directory=new Set();catalogDirectory=rosterDirectory([],directory);actions.retain(directory);throw e;}
+    catalogDirectory=rosterDirectory(rows,directory);actions.restoreSelection(readIds(selectionKey)??[],directory);
+  }catch(e){directory=new Set();catalogDirectory=rosterDirectory([],directory);actions.restoreSelection([],directory);throw e;}
 }
 let selectedIds=new Set();
 const scoreBar=el('div'),limitLabel=el('label','已选账号 · 分数低于 '),limit=el('input'),scoreNote=el('small');
@@ -38,7 +48,27 @@ limit.oninput=()=>{if(limit.validity.valid)localStorage.setItem('vf-selected-sco
 limitLabel.append(limit);scoreBar.append(limitLabel,scoreNote);$('list').before(scoreBar);
 const matchSummary=installMatchSummary({before:$('list'),speciesName:dex=>byId.get(dex)||'#'+dex,
   identity,shinyFor:row=>shinyDetail(row,byId),reviewSelected:()=>{navigate('selected');limit.focus();},select:ids=>actions.include(ids,true)});
-const actions=installValuePanel({list:$('list'),pager:$('pages'),identity,onPin:setPinned,onSelection:ids=>{selectedIds=new Set(ids);matchSummary.selection(ids);if(ready&&(source==='selected'||source==='pin'))render();},inspectSelection:()=>matchSummary.showSelected()});
+const actions=installValuePanel({list:$('list'),pager:$('pages'),identity,onPin:setPinned,onSelection:selectionChanged,inspectSelection:()=>matchSummary.showSelected()});
+function selectionChanged(ids,persist){
+  selectedIds=new Set(ids);
+  if(persist){
+    try{localStorage.setItem(selectionKey,JSON.stringify([...ids]));}
+    catch(e){status('本次勾选未能保存：'+e.message);}
+  }
+  matchSummary.selection(ids);
+  if(!ready)return;
+  if(source==='selected'||source==='pin')render();
+  else{
+    const tab=$('tabs').querySelector('[data-source="selected"]');
+    if(tab)tab.textContent='已选账号 '+ids.size;
+  }
+}
+window.addEventListener('storage',event=>{
+  if(event.key===selectionKey&&ready)actions.restoreSelection(readIds(selectionKey)??[],directory);
+  if(event.key===pinJournal&&event.newValue!==null&&ready){
+    pinned=new Set(JSON.parse(event.newValue).map(String));render();
+  }
+});
 for(const [k,name] of Object.entries(resources)){
   const l=el('label',name+' ≥ '),i=el('input');i.type='number';i.min=0;i.step=1;i.placeholder='不限';
   i.oninput=()=>change();inputs[k]=i;l.append(i);$('resources').append(l);
@@ -137,7 +167,7 @@ $('rule-form').onsubmit=ev=>{
   }catch(e){$('rule-error').textContent=e.message;}
 };
 function navButton(host,title,on,fn){
-  const b=el('button',title);b.type='button';b.className='ghost';b.setAttribute('aria-pressed',String(on));b.onclick=fn;host.append(b);
+  const b=el('button',title);b.type='button';b.className='ghost';b.setAttribute('aria-pressed',String(on));b.onclick=fn;host.append(b);return b;
 }
 function navigate(next){
   source=next;bucket='all';page=1;$('query').value='';render();
@@ -152,9 +182,19 @@ $('import').onclick=async()=>{
   catch(e){render();status(e.message);}
   finally{trigger.disabled=busy||!ready;}
 };
+function persistPins(){
+  const next=[...pinned],snapshot=JSON.stringify(next);
+  // Keep the intent even if this page closes before IndexedDB commits.
+  localStorage.setItem(pinJournal,snapshot);
+  saveQueue=saveQueue.catch(()=>{}).then(async()=>{
+    if(localStorage.getItem(pinJournal)!==snapshot)return;
+    await setMeta('value-finder-pinned-cids',next);
+    if(localStorage.getItem(pinJournal)===snapshot)localStorage.removeItem(pinJournal);
+  }).catch(e=>status('指定名单保存失败：'+e.message));
+}
 function setPinned(ids,on){
   for(const id of ids){if(on)pinned.add(String(id));else pinned.delete(String(id));}
-  const next=[...pinned];saveQueue=saveQueue.catch(()=>{}).then(()=>setMeta('value-finder-pinned-cids',next)).catch(e=>status(e.message));render();
+  try{persistPins();render();}catch(e){status('指定名单保存失败：'+e.message);}
 }
 function render(){
   const list=$('list'),pager=$('pages');list.replaceChildren();pager.replaceChildren();
@@ -188,11 +228,17 @@ function render(){
   const ranks=new Map(ranked.map((r,i)=>[r.id,i+1]));
   const tabs=$('tabs');tabs.replaceChildren();
   for(const [key,title,arr] of [['rank','候选排行',ranked],['pin','指定名单',specified],['dir','全部账号',allRows],['selected','已选账号',picked]])
-    navButton(tabs,title+' '+arr.length,source===key,()=>navigate(key));
+    navButton(tabs,title+' '+arr.length,source===key,()=>navigate(key)).dataset.source=key;
   const filterBar=$('diagnostics');filterBar.replaceChildren();filterBar.hidden=source!=='pin';
   const filters={all:['全部',()=>true],unpicked:['本次未勾选',r=>!selectedIds.has(r.id)],outside:['未通过当前筛选',r=>r.complete&&!eligibleForRank(r)],must:['缺必选',r=>r.requiredMissing.length>0],low:['缺项较多',r=>r.missing.length>=Number($('threshold').value||3)],zero:['零命中',r=>r.zero],unknown:['未读取 / 不完整',r=>!r.complete]};
   if(source==='pin')for(const [key,[title,pred]] of Object.entries(filters)){
     navButton(filterBar,title+' '+specified.filter(pred).length,bucket===key,()=>{bucket=key;page=1;render();});
+  }
+  if(source==='pin'){
+    const clear=el('button','清空指定名单（'+pinned.size+'）');
+    clear.type='button';clear.className='ghost';clear.disabled=!pinned.size;
+    clear.onclick=()=>{setPinned([...pinned],false);};
+    filterBar.append(clear);
   }
   const query=$('query').value.trim().toLowerCase();
   const ordinal=query.match(/^#?(\d+)$/),cid=query.match(/^cid\s*[:：]?\s*(\d+)$/i);
@@ -298,14 +344,17 @@ async function open(){
         const [catalog,identityMap,cfg,saved,index,pins]=await Promise.all([json('catalogs/collection.json'),json('catalogs/identity.json'),
           getMeta('value-finder-current'),getMeta('value-finder-presets'),getMeta('cultivation-picker-index-v1'),getMeta('value-finder-pinned-cids')]);
         for(const s of catalog.species){byId.set(s.id,s.zh||s.en);for(const v of [s.id,s.zh,s.zhHant,s.en].filter(Boolean))byName.set(String(v).toLowerCase(),s.id);}
-        pinned=new Set((pins??[]).map(String));formIds=identityMap.forms;presets=saved||{};report=index;presetOptions();apply(cfg);void actions.restore();
+        const pending=readIds(pinJournal);
+        pinned=new Set(pending??(pins??[]).map(String));
+        if(pending!==null)persistPins();
+        formIds=identityMap.forms;presets=saved||{};report=index;presetOptions();apply(cfg);void actions.restore();
       })();
       await loading;
       const marker=await getMeta('warehouse-rank-published');
       const changed=!!marker && marker.at>(report?.at??0);
       if(changed){report=await getMeta('cultivation-picker-index-v1');matches=null;page=1;}
       await refreshDirectory(changed);ready=true;$('import').disabled=$('controls').disabled=$('run').disabled=false;render();
-    }catch(e){loading=null;ready=false;$('import').disabled=$('controls').disabled=$('run').disabled=true;directory=new Set();render();status(e.message);}
+    }catch(e){loading=null;ready=false;$('import').disabled=$('controls').disabled=$('run').disabled=true;directory=new Set();catalogDirectory=rosterDirectory([],directory);actions.restoreSelection([],directory);render();status(e.message);}
     finally{opening=null;}
   })();
   return opening;
