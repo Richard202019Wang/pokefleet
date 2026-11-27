@@ -87,3 +87,12 @@
 .vf-shiny-detail {padding:10px 12px;margin:4px 0 10px;background:var(--panel2);border:1px solid var(--line);border-radius:8px}
 .vf-shiny-detail ul {list-style:none;display:flex;flex-wrap:wrap;gap:5px 8px;margin:8px 0 0;padding:0}
 .vf-shiny-detail li {background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:2px 7px}
+
+.vf-owner-tools label {display:inline-flex;align-items:center;gap:4px}
+.vf-owner-tools input {width:5.5em}
+.vf-match-owners .vf-owner-tools {justify-content:flex-start;margin:8px 0}
+.vf-match-owners .vf-owner-line {align-items:flex-start;border-top:1px solid var(--line);padding:6px 0}
+.vf-owner-line details {flex:1;min-width:0;overflow-wrap:anywhere}
+.vf-owner-line details summary {font-weight:500}
+.vf-owner-line details p {margin:4px 0}
+.vf-match-owners button[aria-pressed=true] {background:var(--blue);color:white}

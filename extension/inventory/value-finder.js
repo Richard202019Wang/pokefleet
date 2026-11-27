@@ -1,3 +1,4 @@
+import {scoreOrder} from './account-order.js';
 import {belowScore,qualifies} from './selection-review.js';
 import {shinyDetail} from './shiny-detail.js';
 import {installMatchSummary} from './match-summary.js';
@@ -36,14 +37,14 @@ limit.value=localStorage.getItem('vf-selected-score-limit')??'';
 limit.oninput=()=>{if(limit.validity.valid)localStorage.setItem('vf-selected-score-limit',limit.value);page=1;render();};
 limitLabel.append(limit);scoreBar.append(limitLabel,scoreNote);$('list').before(scoreBar);
 const matchSummary=installMatchSummary({before:$('list'),speciesName:dex=>byId.get(dex)||'#'+dex,
-  identity,reviewSelected:()=>{navigate('selected');limit.focus();},select:ids=>actions.include(ids,true)});
+  identity,shinyFor:row=>shinyDetail(row,byId),reviewSelected:()=>{navigate('selected');limit.focus();},select:ids=>actions.include(ids,true)});
 const actions=installValuePanel({list:$('list'),pager:$('pages'),identity,onPin:setPinned,onSelection:ids=>{selectedIds=new Set(ids);matchSummary.selection(ids);if(ready&&(source==='selected'||source==='pin'))render();},inspectSelection:()=>matchSummary.showSelected()});
 for(const [k,name] of Object.entries(resources)){
   const l=el('label',name+' ≥ '),i=el('input');i.type='number';i.min=0;i.step=1;i.placeholder='不限';
   i.oninput=()=>change();inputs[k]=i;l.append(i);$('resources').append(l);
 }
 const minimum=()=>Object.fromEntries(Object.entries(inputs).map(([key,i])=>[key,i.value===''?null:Number(i.value)]));
-const config=()=>({version:2,choices:structuredClone(choices),mode:$('mode').value,order:$('sort').value,minimum:minimum(),include:$('include').checked,threshold:Number($('threshold').value)||3});
+const config=()=>({version:2,choices:structuredClone(choices),mode:$('mode').value,order:$('sort').value,listOrder:$('list-order').value,minimum:minimum(),include:$('include').checked,threshold:Number($('threshold').value)||3});
 function remember(){
   const next=config();
   saveQueue=saveQueue.catch(()=>{}).then(()=>setMeta('value-finder-current',next)).catch(e=>status('保存筛选失败：'+e.message));
@@ -78,6 +79,7 @@ function apply(cfg,fromPreset=false){
     const builtin=shortcuts.findIndex(rule=>sameRule(rule,c.rule));
     c.weight=place>=0?Math.max(1,10-2*place):(defaults[builtin]??5);
   }
+  $('list-order').value=cfg?.listOrder==='ordinal'?'ordinal':'score';
   $('mode').value=cfg?.mode==='all'?'all':'any';
   $('sort').value=[...$('sort').options].some(o=>o.value===cfg?.order)?cfg.order:'groups';
   for(const [key,i] of Object.entries(inputs))i.value=cfg?.minimum?.[key]??'';
@@ -181,8 +183,8 @@ function render(){
   const uncertain=picked.filter(r=>!r.complete).length;
   const review=limit.validity.badInput||!limit.validity.valid?[]:limit.value===''?picked:low;
   if(source==='selected')scoreNote.textContent=limit.validity.valid?'　显示 '+review.length+' / 已选 '+picked.length+' 个 · 快照未读取或不完整 '+uncertain+' 个':'　请输入非负分数';
-  const tieValue=r=>order==='groups'?0:order==='quantity'?r.rankQuantity:(r[order]??-1);
-  ranked.sort((a,b)=>b.collectionScore-a.collectionScore||tieValue(b)-tieValue(a)||identity(a.id).ordinal-identity(b.id).ordinal);
+  const byScore=scoreOrder(identity,order);
+  ranked.sort(byScore);
   const ranks=new Map(ranked.map((r,i)=>[r.id,i+1]));
   const tabs=$('tabs');tabs.replaceChildren();
   for(const [key,title,arr] of [['rank','候选排行',ranked],['pin','指定名单',specified],['dir','全部账号',allRows],['selected','已选账号',picked]])
@@ -199,11 +201,14 @@ function render(){
     if(ordinal)return c.ordinal===Number(ordinal[1]);if(cid)return r.id===String(Number(cid[1]));
     return [c.label,c.username].some(v=>v.toLowerCase().includes(query));
   });
+  const sortByScore=$('list-order').value==='score';
+  if(!sortByScore)rows.sort((a,b)=>identity(a.id).ordinal-identity(b.id).ordinal);
+  else if(source!=='rank')rows.sort(byScore);
   const pages=Math.max(1,Math.ceil(rows.length/pageSize));page=Math.min(page,pages);
   const slice=rows.slice((page-1)*pageSize,page*pageSize);
   $('total').textContent=({rank:'候选排行',pin:'指定名单',dir:'全部账号',selected:'已选账号'})[source]+' · '+rows.length;
-  $('order-label').hidden=source!=='rank';actions.update(rows,slice,{pinned,ranked:source==='rank'});
-  matchSummary.update(active.map(c=>c.rule.name),source==='rank'?rows:ranked,byCid);
+  $('order-label').hidden=!sortByScore;actions.update(rows,slice,{pinned,ranked:true});
+  matchSummary.update(active.map(c=>c.rule.name),source==='rank'?rows:ranked,byCid,byScore);
   const fmt=n=>n==null?'未读取':n.toLocaleString('zh-CN');
   for(const r of slice){
     const c=identity(r.id),row=el('div'),who=el('label'),name=el('span'),evidence=el('div'),bag=el('div'),details=el('details'),summary=el('summary','明细');
@@ -281,7 +286,7 @@ $('save').onclick=async()=>{
   }catch(e){status(e.message);}
 };
 $('presets').onchange=()=>{const name=$('presets').value;if(name){$('name').value=name;apply(presets[name],true);remember();}};
-$('mode').onchange=$('sort').onchange=$('include').onchange=()=>change();
+$('list-order').onchange=$('mode').onchange=$('sort').onchange=$('include').onchange=()=>change();
 $('threshold').onchange=()=>{if(!$('threshold').value||!$('threshold').validity.valid)$('threshold').value=3;change();};
 $('query').oninput=()=>{page=1;render();};$('run').onclick=scan;
 async function open(){
