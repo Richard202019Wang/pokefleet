@@ -1,3 +1,4 @@
+import {shinyDetail} from './shiny-detail.js';
 import {installMatchSummary} from './match-summary.js';
 import {rosterDirectory,diagnoseRoster} from './value-roster.js';
 import {installRosterImport} from './value-roster-import.js';
@@ -204,6 +205,15 @@ function render(){
     bag.className='vf-bag';bag.append(el('span','星尘 '+fmt(r.dust)),el('small','彩糖 '+fmt(r.candy)+' · XL '+fmt(r.xl)));
     details.append(summary);details.ontoggle=()=>{if(details.open&&details.children.length===1){
       const info=el('div');info.className='vf-detail';
+      const shiny=shinyDetail(r,byId);
+      const section=el('section');section.className='vf-shiny-detail';
+      section.append(el('strong','仓库闪光'),el('small',shiny.title));
+      if(shiny.entries.length){
+        const list=el('ul');
+        for(const entry of shiny.entries)list.append(el('li',entry));
+        section.append(list);
+      }
+      info.append(section);
       if(r.satisfied){
         for(const part of r.breakdown){
           const name=byId.get(part.dex)||'#'+part.dex;
