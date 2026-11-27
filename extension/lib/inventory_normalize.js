@@ -1,3 +1,4 @@
+import {accountSearchKey} from '../lib/account_search.js';
 import { extractCollectionData } from './collection_data.js';
 import { isLegendary, parseFinderQuery, parseDexList } from './inventory_search.js';
 /* PokeFleet v1.11 — LPM inventory payload normalizer.
@@ -330,7 +331,7 @@ export function matchesPokemon(row, filters = {}) {
   if (speciesIds && !speciesIds.includes(Number(row.speciesId))) return false;
   if (parseDexList(filters.excludedSpeciesIds?.join?.(',') ?? filters.excludedSpeciesIds).includes(Number(row.speciesId))) return false;
   if (filters.legendary && !isLegendary(row)) return false;
-  const rawQuery = parsed.query.toLocaleLowerCase();
+  const rawQuery = accountSearchKey(parsed.query);
   // Exact shortcuts; other text remains an ordinary name/account search.
   const shortcuts = { 'legendary': { legendary: true }, '传说': { legendary: true }, '傳說': { legendary: true }, 'shadow': { shadow: true }, '暗影': { shadow: true }, '4*': { perfect: true }, '4★': { perfect: true },
     'costume': { costume: true }, '装扮': { costume: true }, '裝扮': { costume: true },
@@ -344,7 +345,7 @@ export function matchesPokemon(row, filters = {}) {
     row.name, row.nickname, row.speciesId, row.credentialId, row.locationCardName, row.locationCardId,
     row.locationCardAsset, row.account?.label, row.account?.gameAccount, row.account?.playerName,
   ]
-    .some((v) => String(v ?? '').toLocaleLowerCase().includes(q))) return false;
+    .some((v) => accountSearchKey(v).includes(q))) return false;
   if (filters.shiny && !row.shiny) return false;
   if (filters.shadow && !row.shadow) return false;
   if (filters.costume && !hasCostume(row)) return false;

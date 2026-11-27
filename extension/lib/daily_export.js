@@ -1,8 +1,9 @@
+import {accountSearchKey} from '../lib/account_search.js';
 import {friendshipGroup,matchesFriendship,compareFriendship} from './friendship_levels.js';
 // Export all filtered rows, independent of pagination and execution eligibility.
 export function dailyFriendVisible(row,view='pending',query='',friendship='all'){
  const matches=view==='all'||view==='levels'&&!row.absent||view===row.interaction||view==='unmatched'&&row.match!=='matched'||view==='lucky'&&row.isLucky===true&&!row.absent;
- return matches&&matchesFriendship(row,friendship)&&[row.label,row.username,row.codename].some(v=>String(v??'').toLowerCase().includes(String(query).trim().toLowerCase()));
+ return matches&&matchesFriendship(row,friendship)&&[row.label,row.username,row.codename].some(v=>accountSearchKey(v).includes(accountSearchKey(query)));
 }
 export function dailyPlainNames(list,{view='pending',query='',field='username',scope='filtered',selectedIds=[],friendship='all',mainId='all'}={}){
  if(!['username','codename'].includes(field)||!['filtered','selected'].includes(scope))throw Error('名单导出设置无效');

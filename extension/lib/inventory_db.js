@@ -154,7 +154,7 @@ export async function searchPokemon(filters = {}, limit = 200) {
   return (await searchPokemonPage(filters, 1, limit)).rows;
 }
 
-export async function searchPokemonPage(filters = {}, page = 1, pageSize = 60) {
+export async function searchPokemonPage(filters = {}, page = 1, pageSize = 60, displayAccounts) {
   const parsed = parseFinderQuery(filters.query);
   filters = { ...filters, ...parsed, speciesIds: filters.speciesIds ?? parsed.speciesIds,
     excludedSpeciesIds: parseDexList(filters.excludedSpeciesIds?.join?.(',') ?? filters.excludedSpeciesIds) };
@@ -163,7 +163,7 @@ export async function searchPokemonPage(filters = {}, page = 1, pageSize = 60) {
   const safePage = Math.max(1, Math.trunc(Number(page)) || 1);
   const safeSize = Math.min(200, Math.max(12, Math.trunc(Number(pageSize)) || 60));
   const offset = (safePage - 1) * safeSize;
-  const accounts = await getAccounts();
+  const accounts = displayAccounts ?? await getAccounts();
   const byId = new Map(accounts.map((row) => [String(row.credentialId), row]));
   const db = await openInventoryDb();
   const tx = db.transaction('pokemon', 'readonly');

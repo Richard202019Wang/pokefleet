@@ -1,3 +1,5 @@
+import '../ui/search-input.js';
+import {accountSearchKey} from '../lib/account_search.js';
 import {preserveView} from '../inventory/preserve-view.js';
 import {selectRotationAccounts,lookupRotationAccounts,rotationSelectionFromSaved} from '../lib/account_selection.js';
 async function downloadText(filename,text,mime='text/plain'){if(globalThis.pfDesktop&&mime==='application/json')return pfDesktop.call('files.saveDiagnostic',{filename,text});const url=URL.createObjectURL(new Blob([text],{type:mime}));const a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);}
@@ -49,8 +51,8 @@ function renderResultsContent(){
  const counts={};for(const r of q.rows)counts[r.status]=(counts[r.status]||0)+1;
  $('progress').textContent=`${labels[q.state]||q.state} · ${q.rows.length} 个账号 · ${q.concurrentAccounts>1?`并发 ${q.concurrentAccounts}`:'串行'} · 成功 ${counts.success||0} · 失败 ${counts.failed||0} · 跳过 ${counts.skipped||0} · ${q.message||''}`;
  if(q.id!==resultIdentity){resultIdentity=q.id;resultPage=0;lastRows=lastEvents='';}
- const query=$('result-search').value.trim().toLowerCase();
- const rows=q.rows.filter(r=>($('filter').value==='all'||r.status===$('filter').value)&&(!query||[r.cid,r.username,r.label,r.beforeName,r.currentName].some(v=>String(v||'').toLowerCase().includes(query))));
+ const query=accountSearchKey($('result-search').value);
+ const rows=q.rows.filter(r=>($('filter').value==='all'||r.status===$('filter').value)&&(!query||[r.cid,r.username,r.label,r.beforeName,r.currentName].some(v=>accountSearchKey(v).includes(query))));
  resultPage=Math.min(resultPage,Math.max(0,Math.ceil(rows.length/100)-1));
  $('result-page').textContent=`第 ${resultPage+1} / ${Math.max(1,Math.ceil(rows.length/100))} 页 · ${rows.length} 个账号`;
  $('result-prev').disabled=resultPage===0;$('result-next').disabled=(resultPage+1)*100>=rows.length;

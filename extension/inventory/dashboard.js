@@ -1,3 +1,5 @@
+import '../ui/search-input.js';
+import {accountSearchKey,withDirectoryNames} from '../lib/account_search.js';
 import {installCaptureProgress} from './capture-progress.js';
 import {readDirectory} from './value-groups.js';
 import {installInventoryViewState} from './view-state.js';
@@ -204,11 +206,11 @@ function accountCard(account) {
 }
 
 function renderAccounts() {
-  const q = $('account-query').value.trim().toLocaleLowerCase();
+  const q = accountSearchKey($('account-query').value);
   const health = $('health-filter').value;
   const capacity = $('capacity-filter').value;
   const rows = accounts.filter((account) => {
-    if (q && ![account.credentialId, account.label, account.gameAccount, account.playerName].some((value) => String(value ?? '').toLocaleLowerCase().includes(q))) return false;
+    if (q && ![account.credentialId, account.label, account.gameAccount, account.playerName].some((value) => accountSearchKey(value).includes(q))) return false;
     const state = effectiveAccountHealth(account, thresholds);
     if (health === 'unhealthy' ? !['near-full', 'full', 'overflow'].includes(state) : health && state !== health) return false;
     if (capacity === 'pokemon-limit' && !capacityHealth(account).pokemonFull) return false;
@@ -332,7 +334,7 @@ async function showAccount(id, page = 1) {
   try {
     [snapshot, result] = await Promise.all([
       getAccountPokemonPage(id, 1, 12),
-      searchPokemonPage({ ...finderFilters('account-finder'), credentialId: String(id) }, accountDialogPage, PAGE_SIZE),
+      searchPokemonPage({ ...finderFilters('account-finder'), credentialId: String(id) }, accountDialogPage, PAGE_SIZE, accounts),
     ]);
   } catch (error) {
     if (sequence === accountSearchSequence) { body.textContent = ''; body.append(accountFilterControls, node('p', 'muted', `读取失败：${error.message}`)); }
@@ -343,7 +345,8 @@ async function showAccount(id, page = 1) {
   if (!snapshot) { body.textContent = '该账号的快照已不存在，请更新仓库'; return; }
   if (result.page > result.pages) return showAccount(id, result.pages);
   body.textContent = '';
-  body.append(node('h2', '', `${snapshot.account.label || snapshot.account.gameAccount} · ${snapshot.account.playerName || '未知训练师名'}`));
+  const displayAccount=accounts.find(a=>String(a.credentialId)===String(id))??snapshot.account;
+  body.append(node('h2', '', `${displayAccount.label || displayAccount.gameAccount} · ${snapshot.account.playerName || '未知训练师名'}`));
   body.append(node('p', 'muted', `CID ${id}`),missing);
   const tabs=node('div','inventory-account-tabs');
   tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','账号仓库');
@@ -539,7 +542,7 @@ function candyPanel(row, sequence) {
 async function runFinder(page = 1, { scroll = true, filters = null } = {}) {
   const searchFilters=filters??finderFilters();
   const sequence = ++finderSearchSequence;
-  const stale = (await getAccounts()).filter((a) => Number(a.inventorySchema ?? 1) < 3).length;
+  const stale = accounts.filter((a) => Number(a.inventorySchema ?? 1) < 3).length;
   if (sequence !== finderSearchSequence) return;
   $('schema-warning').hidden = !stale;
   $('schema-warning').textContent = `${stale} 个账号为旧版快照，可能缺少 PvP 或体型字段。下一次成功采集会补齐，现有库存保留。`;
@@ -551,7 +554,7 @@ async function runFinder(page = 1, { scroll = true, filters = null } = {}) {
     const allowed = await readDirectory();
     const liveFilters = {...searchFilters, includedCredentialIds: searchFilters.includedCredentialIds == null
       ? [...allowed] : searchFilters.includedCredentialIds.filter(id => allowed.has(String(id)))};
-    const result = await searchPokemonPage(liveFilters, finderPage, PAGE_SIZE);
+    const result = await searchPokemonPage(liveFilters, finderPage, PAGE_SIZE, accounts);
     if (sequence !== finderSearchSequence) return;
     if (result.total && result.page > result.pages) return runFinder(result.pages,{scroll,filters:searchFilters});
     $('finder-snapshot-times').textContent=snapshotText(result);
@@ -599,12 +602,28 @@ function pollInventory(){
   if(signature!==lastCheckedSignature){lastCheckedSignature=signature;markPendingUpdate();}
  })().finally(()=>{pollWork=null;});return pollWork;
 }
+let directoryNames=null, directoryRequest=0;
+async function cachedNames(){
+  if(directoryNames)return directoryNames;
+  const cached=await chrome.storage.local.get('pokefleet_validation_context_v1').catch(()=>({}));
+  return directoryNames??cached.pokefleet_validation_context_v1?.credentials??[];
+}
+async function updateDirectoryNames(){
+  const request=++directoryRequest;
+  const reply=await send({cmd:'getSearchDirectory'}).catch(()=>null);
+  if(request!==directoryRequest || !Array.isArray(reply?.data))return;
+  directoryNames=reply.data;
+  await displayWork;
+  if(request!==directoryRequest)return;
+  const updated=withDirectoryNames(accounts,directoryNames);
+  if(updated.some((a,i)=>a!==accounts[i]))await refresh();
+}
 function refresh(){
  if(displayWork)return displayWork;
  const revision=pendingRevision;++displayLoadSerial;
  displayWork=(async()=>{
-  const [rows,stats,status]=await Promise.all([getAccounts(),inventoryStats(),send({cmd:'getInventoryOverview'})]);
-  accounts=rows;trainingUI.refresh();lastCheckedSignature=accountSignature(rows);
+  const [rows,stats,status,directory]=await Promise.all([getAccounts(),inventoryStats(),send({cmd:'getInventoryOverview'}),cachedNames()]);
+  accounts=withDirectoryNames(rows,directory);trainingUI.refresh();lastCheckedSignature=accountSignature(rows);
   updateCaptureStatus(status);
   $('account-count').textContent=stats.accounts.toLocaleString();
   $('pokemon-count').textContent=stats.pokemon.toLocaleString();
@@ -615,6 +634,7 @@ function refresh(){
  })().finally(()=>{displayWork=null;});return displayWork;
 }
 async function applyVisibleUpdates(){
+ void updateDirectoryNames().catch(()=>{});
  const buttons=[$('apply-inventory-updates'),$('apply-account-updates')];for(const button of buttons)button.disabled=true;
  const scrolls=[document.scrollingElement,...document.querySelectorAll('dialog[open],dialog[open] *')].filter(e=>e&&e.scrollHeight>e.clientHeight).map(e=>[e,e.scrollTop,e.scrollLeft]);
  try{
@@ -692,7 +712,8 @@ $('save-gap').addEventListener('click', async () => { const response = await sen
 if(globalThis.pfAppearance)void pfAppearance.ready.then(()=>pfAppearance.apply());
 else document.documentElement.dataset.theme = localStorage.getItem('inventory-theme') || 'dark';
 $('theme').textContent = document.documentElement.dataset.theme === 'dark' ? '☀' : '☾';
-chrome.runtime.onMessage.addListener(message=>{if(['inventoryCaptured','collectionDiagnosticUpdated'].includes(message?.evt)){markPendingUpdate();void pollInventory().catch(()=>{});}});
+chrome.runtime.onMessage.addListener(message=>{if(message?.evt==='job' && message.job?.kind==='valueLabel' && ['done','failed','stopped'].includes(message.job.state)){void updateDirectoryNames().catch(()=>{});}
+  if(['inventoryCaptured','collectionDiagnosticUpdated'].includes(message?.evt)){markPendingUpdate();void pollInventory().catch(()=>{});}});
 async function refreshAssets(force = false) {
   $('refresh-assets').disabled = true;
   try {
@@ -739,6 +760,7 @@ $('archive-file').addEventListener('change', async () => {
 // A slow image host must not delay installing the Drive button handlers below.
 void refreshAssets();
 await Promise.all([refresh(), refreshBackupState()]);
+void updateDirectoryNames().catch(()=>{});
 
 let driveBusy = false;
 async function refreshDrive(fill = false) {
@@ -778,7 +800,7 @@ setInterval(() => { if (!$('view-backup').hidden && !driveBusy) { void refreshDr
 
 function renderExclusions() {
   renderInclusions();
-  const q = $('exclude-query').value.trim().toLocaleLowerCase();
+  const q = accountSearchKey($('exclude-query').value);
   const excluded = new Set(excludedCredentialIds);
   $('exclude-count').textContent = `已排除 ${excluded.size} 个账号`;
   const list = $('exclude-list'); list.textContent = '';
@@ -786,7 +808,7 @@ function renderExclusions() {
   for (const account of accounts) {
     const id = String(account.credentialId); known.add(id);
     const label = `${account.label || account.gameAccount || '账号'} · ${account.gameAccount || ''} · CID ${id}`;
-    if (q && !label.toLocaleLowerCase().includes(q)) continue;
+    if (q && !accountSearchKey(label).includes(q)) continue;
     const row = node('label'); row.style.display = 'block';
     const check = node('input'); check.type = 'checkbox'; check.checked = excluded.has(id);
     check.addEventListener('change', () => {
@@ -812,9 +834,9 @@ function saveExclusions(ids) {
 $('exclude-query').addEventListener('input', renderExclusions);
 $('exclude-clear').addEventListener('click', () => saveExclusions([]));
 function inclusionMatches() {
-  const q = $('include-query').value.trim().toLocaleLowerCase();
+  const q = accountSearchKey($('include-query').value);
   return accounts.filter(account => [account.credentialId, account.label, account.gameAccount, account.playerName]
-    .some(value => value != null && String(value).toLocaleLowerCase().includes(q)));
+    .some(value => value != null && accountSearchKey(value).includes(q)));
 }
 function renderInclusions() {
   const selected = new Set(includedCredentialIds), excluded = new Set(excludedCredentialIds);

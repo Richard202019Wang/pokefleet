@@ -1848,6 +1848,11 @@ const handlers = {
     return buildState();
   },
 
+  async getSearchDirectory() {
+    await restoreToken();
+    return (await api.listCredentials()).map(({id,label,auth_username})=>({id,label,auth_username}));
+  },
+
   async getInventoryOverview() {
     return inventoryCapture.captureStatus();
   },

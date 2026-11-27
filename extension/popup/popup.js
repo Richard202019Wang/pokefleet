@@ -1,3 +1,5 @@
+import {committedSearchValue} from '../ui/search-input.js';
+import {accountSearchKey} from '../lib/account_search.js';
 import {installAccountLabels} from '../ui/account-labels.js';
 import {parallelCount} from '../lib/account_parallel.js';
 import {installAdventureConfig,adventureForm} from '../ui/adventure_config.js';
@@ -601,13 +603,13 @@ document.addEventListener('pokefleet:account-action',e=>{
 function applyFilter() {
   // 与参照版一致：不猜“数字是 label 还是第 N 行”，只做简单子串查询。
   // 轮换页的 #序号查询仍由 renderFleetLookup 处理，并使用同一份排序后的账号数组。
-  const q = $('search').value.trim().toLowerCase();
+  const q = accountSearchKey(committedSearchValue($('search')));
   if(S.filterQuery!==q){S.filterQuery=q;$('vlist').scrollTop=0;}
   S.filtered = !q
     ? S.credentials
     : S.credentials.filter((c) =>
-        String(c.label ?? '').toLowerCase().includes(q)
-        || String(c.auth_username ?? '').toLowerCase().includes(q));
+        accountSearchKey(c.label).includes(q)
+        || accountSearchKey(c.auth_username).includes(q));
   if(globalThis.pfDesktop&&desktopAccountFilter!=='all')S.filtered=S.filtered.filter(c=>{
     const online=isOnline(S.sessions.get(c.id));
     return desktopAccountFilter==='online'?online:desktopAccountFilter==='offline'?!online:desktopAccountFilter==='kept'?S.keepProtected.has(c.id):!!c.account_status&&!/^(active|ok|normal|good)$/i.test(c.account_status);
@@ -5519,11 +5521,11 @@ function anchorPickerParts(slot) {
 function renderAnchorPicker(slot) {
   const { select, search, info } = anchorPickerParts(slot);
   const selected = select.value;
-  const q = search.value.trim().toLowerCase();
+  const q = accountSearchKey(committedSearchValue(search));
   const matches = S.credentials.filter((c, index) => {
     if (!q) return true;
-    return String(c.label ?? '').toLowerCase().includes(q)
-      || String(c.auth_username ?? '').toLowerCase().includes(q)
+    return accountSearchKey(c.label).includes(q)
+      || accountSearchKey(c.auth_username).includes(q)
       || `#${index + 1}`.includes(q)
       || String(index + 1) === q.replace(/^#/, '');
   });
@@ -5576,16 +5578,16 @@ function renderFleetAnchors() {
 let lookupHit = -1; // 命中的 0 基下标，-1 = 没查到
 
 function renderFleetLookup() {
-  const q = $('fleet-lookup-q').value.trim();
+  const q = accountSearchKey(committedSearchValue($('fleet-lookup-q')));
   const el = $('fleet-lookup-result');
   lookupHit = -1;
   let note = '';
 
   if (q) {
     const low = q.toLowerCase();
-    const pick = (fn) => S.credentials.reduce((acc, c, i) => (fn(c) ? [...acc, i] : acc), []);
-    const eq = (v) => String(v ?? '').toLowerCase() === low;
-    const has = (v) => String(v ?? '').toLowerCase().includes(low);
+    const pick = fn => { const hits = []; S.credentials.forEach((c,i) => { if (fn(c)) hits.push(i); }); return hits; };
+    const eq = (v) => accountSearchKey(v) === low;
+    const has = (v) => accountSearchKey(v).includes(low);
     const byIndex = () => {
       const idx = +q.replace('#', '') - 1;
       return (idx >= 0 && idx < S.credentials.length) ? idx : -1;
@@ -5878,6 +5880,7 @@ function init() {
     });
   });
 
+  $('search').placeholder='搜索 LPM 名称 / 登录账号';
   let searchTimer = null;
   $('search').addEventListener('input', () => {
     clearTimeout(searchTimer);

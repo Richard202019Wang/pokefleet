@@ -1,3 +1,4 @@
+import {deferSearchRedraw} from '/core/ui/search-input.js';
 import {allowedElapsed,inAnyWindow} from '/core/lib/windows.js';
 import {installRunTools,queueView,rememberQueueState,diagnosticButton,exportAccountDiagnostic,command} from './run-tools.js';
 import { avatar } from './pokemon-identity.js';
@@ -69,7 +70,8 @@ export function createLiveBoard(host,{compact=false}={}){
     if(msg?.evt==='inventoryOnlyProgress' && current?.inventoryProgress && current.id===msg.progress.id && !terminal.has(current.state))
       renderInventory(msg.progress);
   });
-  return f=>{
+  return function updateBoard(f){
+    if(deferSearchRedraw(host,()=>updateBoard(f)))return;
     current=f;host.hidden=!f;if(!f)return;
     if(f.inventoryProgress){renderInventory(f.inventoryProgress);return;}
     layout.hidden=check.hidden=false;metricLabels.online.textContent='在线';

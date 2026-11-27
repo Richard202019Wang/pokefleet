@@ -1,3 +1,4 @@
+import {accountSearchKey} from '../lib/account_search.js';
 import {smartCandyControls} from './smart-candy-controls.js';
 import { createPagination } from "../ui/pagination.js";
 import { capacityCandidates, capacityHealth } from '../lib/inventory_capacity.js';
@@ -57,7 +58,7 @@ export function installCapacity({ getAccounts, refresh, send, showAccount, getTh
   for(const [key,label] of CANDY_RULES){const l=document.createElement('label');l.textContent=label;const input=document.createElement('input');input.id=`capacity-weight-${key}`;input.type='number';input.min='0';input.max='10000';l.append(input);$('capacity-weights').append(l);}
   const message=text=>$('capacity-message').textContent=text;
   const filters=()=>({kind:kind(),full:$('capacity-full').checked,thresholdEnabled:$('capacity-percent-on').checked,threshold:Number($('capacity-percent').value)});
-  const candidates=()=>{const q=$('capacity-query').value.trim().toLowerCase();return capacityCandidates(getAccounts(),filters()).filter(a=>!q||[a.label,a.gameAccount,a.credentialId].some(v=>String(v).toLowerCase().includes(q)));};
+  const candidates=()=>{const q=accountSearchKey($('capacity-query').value);return capacityCandidates(getAccounts(),filters()).filter(a=>!q||[a.label,a.gameAccount,a.credentialId].some(v=>accountSearchKey(v).includes(q)));};
   const capacityPager=createPagination({label:'容量整理分页',idPrefix:'capacity',onPage:next=>{page=next;render();}});
   host.querySelector('.capacity-pager').replaceChildren(capacityPager);
   const render=()=>{try{

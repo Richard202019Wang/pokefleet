@@ -1,3 +1,4 @@
+import {accountSearchKey} from '../lib/account_search.js';
 import {friendshipFields} from './friendship_levels.js';
 import {createDailyGifts} from './daily_gifts.js';
 import {createDailyNameSessions} from './daily_name_sessions.js';
@@ -24,8 +25,8 @@ export function matchDailyFriends(friends,credentials,{protectedIds=[],mainIds=[
 }
 // Lucky is the current friendship flag, never the cumulative lucky trade count.
 export function dailyLuckyRows(list,query=''){
- const q=String(query).trim().toLowerCase();
- return (list?.mains??[]).flatMap(m=>m.status==='ready'?m.rows.filter(r=>r.isLucky===true&&!r.absent&&`${r.codename} ${r.username} ${r.label}`.toLowerCase().includes(q)).map(r=>({mainName:m.playerName||m.label,mainUsername:m.username||'',gameName:r.codename,username:r.username||'',lpmName:r.label,match:r.match,excluded:!!r.excluded,capturedAt:m.capturedAt})):[]);
+ const q=accountSearchKey(query);
+ return (list?.mains??[]).flatMap(m=>m.status==='ready'?m.rows.filter(r=>r.isLucky===true&&!r.absent&&accountSearchKey(`${r.codename} ${r.username} ${r.label}`).includes(q)).map(r=>({mainName:m.playerName||m.label,mainUsername:m.username||'',gameName:r.codename,username:r.username||'',lpmName:r.label,match:r.match,excluded:!!r.excluded,capturedAt:m.capturedAt})):[]);
 }
 export function dailyPending(list,selected=null){const wanted=selected==null?null:new Set(selected.map(Number));return uniq((list?.mains??[]).flatMap(m=>m.status==='ready'?m.rows.filter(r=>r.interaction==='pending'&&r.match==='matched'&&!r.excluded&&!r.smallOpenExcluded&&(!wanted||wanted.has(r.cid))).map(r=>r.cid):[]));}
 export async function syncDailyRun(storage,fleet){if(!fleet.daily||!terminal(fleet))return;await updateDaily(storage,lists=>{const l=lists.find(l=>l.id===fleet.daily.listId);if(l?.activeRun?.token===fleet.daily.token&&['starting','running'].includes(l.activeRun.state)){l.activeRun={...l.activeRun,runId:fleet.id,state:'verify',endedAt:Date.now()};l.message='轮换已结束，等待重新核对大号互动';}});}

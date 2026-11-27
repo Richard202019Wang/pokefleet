@@ -1,3 +1,4 @@
+import {installWorkspaceLayout} from './workspace-layout.js';
 import {openIndependent,installIndependent,INDEPENDENT_GROUP} from './independent.js';
 import {installObservability} from './observability.js';
 import './renderer-adapter.js';
@@ -83,6 +84,7 @@ compactExplanations();
 bindAppearance();
 installLpmPanel(sidebar,{detached:detachedInventory});
 installObservability(sidebar,page);
+installWorkspaceLayout(sidebar);
 
 async function refreshDesktopStatus() {
   try {

@@ -1,3 +1,4 @@
+import {accountSearchKey} from '../lib/account_search.js';
 import {createRotationAccountPicker} from './rotation_account_picker.js';
 import {MAX_TYPES} from '../lib/max_reference.js';
 import {FOLLOWUP_CATEGORIES,followupCategory} from '../lib/followup_lists.js';
@@ -42,7 +43,7 @@ export function createRosterCenter(host,{initialTab='power',groupId='default',ru
  const filters=node('div',null,'roster-actions');filters.append(field('状态',powerFilter),field('属性',typeFilter),field('查找账号',search));
  const typePages=new Map(),typeOpen=new Map();
  const stateMatches=t=>powerFilter.value==='all'||powerFilter.value==='selected'&&(t.state===(analysis.rule.match==='candidate'?'candidate':'missing')||t.state==='candidate'||analysis.rule.includeUnknown&&t.state==='unknown')||powerFilter.value==='missing'&&['missing','candidate'].includes(t.state)||powerFilter.value==='absent'&&t.state==='missing'||powerFilter.value===t.state;
- const accountMatches=r=>`${r.label} ${r.gameAccount||''}`.toLowerCase().includes(search.value.toLowerCase());
+ const accountMatches=r=>accountSearchKey(`${r.label} ${r.gameAccount||''}`).includes(accountSearchKey(search.value));
  const typeRows=type=>analysis?.rows.filter(r=>accountMatches(r)&&r.types.some(t=>t.type===type&&stateMatches(t)))??[];
  const filteredPower=()=>analysis?.rows.filter(r=>accountMatches(r)&&r.types.some(t=>(!typeFilter.value||t.type===typeFilter.value)&&stateMatches(t)))??[];
  function renderPower(){for(const g of powerResults.querySelectorAll('.roster-attribute'))typeOpen.set(g.dataset.type,g.open);powerResults.replaceChildren();if(!analysis)return;

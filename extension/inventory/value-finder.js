@@ -1,3 +1,5 @@
+import '../ui/search-input.js';
+import {accountSearchKey} from '../lib/account_search.js';
 import {scoreOrder} from './account-order.js';
 import {belowScore,qualifies} from './selection-review.js';
 import {shinyDetail} from './shiny-detail.js';
@@ -240,12 +242,12 @@ function render(){
     clear.onclick=()=>{setPinned([...pinned],false);};
     filterBar.append(clear);
   }
-  const query=$('query').value.trim().toLowerCase();
+  const query=accountSearchKey($('query').value);
   const ordinal=query.match(/^#?(\d+)$/),cid=query.match(/^cid\s*[:：]?\s*(\d+)$/i);
   const rows=(source==='rank'?ranked:source==='pin'?specified.filter(filters[bucket][1]):source==='selected'?review:allRows).filter(r=>{
     if(!query)return true;const c=identity(r.id);
     if(ordinal)return c.ordinal===Number(ordinal[1]);if(cid)return r.id===String(Number(cid[1]));
-    return [c.label,c.username].some(v=>v.toLowerCase().includes(query));
+    return [c.label,c.username].some(v=>accountSearchKey(v).includes(query));
   });
   const sortByScore=$('list-order').value==='score';
   if(!sortByScore)rows.sort((a,b)=>identity(a.id).ordinal-identity(b.id).ordinal);

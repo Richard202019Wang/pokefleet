@@ -1,3 +1,4 @@
+import {accountSearchKey} from '../lib/account_search.js';
 // Resolve names to identities. Similar spellings are suggestions, never execution targets.
 export const cleanAccountName=value=>String(value??'').replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g,'').trim();
 export function parseAccountNames(text){
@@ -48,11 +49,12 @@ export function rotationSelectionFromSaved(saved={}){
 }
 export function selectRotationAccounts(input,credentials,protectedIds=[]){
  const sorted=sortAccountCredentials(credentials),blocked=new Set(protectedIds.map(Number));
+ const ordinals=new Map(sorted.map((c,i)=>[Number(c.id),i+1]));
  const allowed=c=>!blocked.has(Number(c.id))&&!c.locked&&!c.is_locked;
  let chosen;
  if(input.mode==='names'){
   const result=resolveAccountSelection(input,sorted,protectedIds);
-  chosen=result.ids.map(id=>sorted.find(c=>Number(c.id)===id)).filter(Boolean);
+  chosen=result.ids.map(id=>sorted[ordinals.get(id)-1]).filter(Boolean);
  }else if(input.mode==='range'){
   const from=Number(input.from),to=Number(input.to);
   if(!Number.isInteger(from)||!Number.isInteger(to)||from<1||to<from||from>sorted.length)throw Error('请输入有效的起止序号（按完整 LPM 列表）');
@@ -63,14 +65,14 @@ export function selectRotationAccounts(input,credentials,protectedIds=[]){
  else throw Error('请选择账号池');
  if(!chosen.length)throw Error('所选范围没有可运行账号');
  if(input.order==='reverse')chosen.reverse();
- return chosen.map(c=>({...c,ordinal:sorted.findIndex(x=>Number(x.id)===Number(c.id))+1}));
+ return chosen.map(c=>({...c,ordinal:ordinals.get(Number(c.id))}));
 }
 
 export function lookupRotationAccounts(credentials,query){
- const rows=sortAccountCredentials(credentials).map((c,i)=>({...c,ordinal:i+1})),q=String(query||'').trim(),low=q.toLowerCase();if(!q)return [];
+ const rows=sortAccountCredentials(credentials).map((c,i)=>({...c,ordinal:i+1})),q=accountSearchKey(query),low=q;if(!q)return [];
  if(/^#\d+$/.test(q))return rows.filter(c=>c.ordinal===Number(q.slice(1)));
  if(/^cid\s*[:：]?\s*\d+$/i.test(q))return rows.filter(c=>Number(c.id)===Number(q.replace(/^cid\s*[:：]?\s*/i,'')));
- let hits=rows.filter(c=>String(c.label||'').toLowerCase()===low);if(!hits.length)hits=rows.filter(c=>String(c.auth_username||'').toLowerCase()===low);
+ let hits=rows.filter(c=>accountSearchKey(c.label)===low);if(!hits.length)hits=rows.filter(c=>accountSearchKey(c.auth_username)===low);
  if(!hits.length&&/^\d+$/.test(q))hits=rows.filter(c=>c.ordinal===Number(q));
- return hits.length?hits:rows.filter(c=>[c.label,c.auth_username].some(v=>String(v||'').toLowerCase().includes(low)));
+ return hits.length?hits:rows.filter(c=>[c.label,c.auth_username].some(v=>accountSearchKey(v).includes(low)));
 }

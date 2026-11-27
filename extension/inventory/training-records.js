@@ -1,3 +1,5 @@
+import {deferSearchRedraw} from '../ui/search-input.js';
+import {accountSearchKey} from '../lib/account_search.js';
 import {preserveView} from './preserve-view.js';
 import {createGoalReportView} from './training-goal-report.js';
 import {moveLabel,speciesLabel} from '../lib/training_plan.js';
@@ -8,7 +10,7 @@ const stateNames={stopped:'批次已停止',queued:'已排队',running:'培养�
 const rowNames={done:'成功',partial:'部分完成',failed:'失败',skipped:'跳过',running:'培养中',queued:'待执行'};
 const time=value=>value?new Date(value).toLocaleString():'—';
 const resources=c=>`星尘 ${Number(c?.dust||0).toLocaleString()} · 糖果 ${c?.candy||0} · XL ${c?.xl||0}${Object.entries(c?.items||{}).map(([id,n])=>` · ${{1301:'普通彩糖',1302:'彩糖 XL'}[id]||'道具 #'+id} ×${n}`).join('')}`;
-export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettings,onRetry}){
+export function createTrainingRecords({host,getAccounts=()=>[],getCatalog,onAction,onClear,onSettings,onRetry}){
   let job=null,identity=null,filter='all',query='',limit=50,hiddenKeys=new Set(),afterLog=null,expanded=new Set(),logOpen=true,accountsOpen=false,searchTimer=null,diagnosticLimit=50,smartExpanded=new Set();
   const reportHost=node('section','training-goal-reports'),reportView=createGoalReportView({host:reportHost,getCatalog,onRetry});
   const isLater=e=>!afterLog||(afterLog.sequence==null&&e.sequence!=null)||(afterLog.sequence!=null&&e.sequence!=null?e.sequence>afterLog.sequence:e.at>afterLog.at);
@@ -19,7 +21,7 @@ export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettin
     if(nextId!==identity){identity=nextId;filter='all';query='';limit=50;hiddenKeys.clear();afterLog=null;expanded.clear();smartExpanded.clear();diagnosticLimit=50;}
     job=next;draw();
   }
-  function draw(){return preserveView(host,drawContent);}
+  function draw(){if(deferSearchRedraw(host,draw))return;return preserveView(host,drawContent);}
   function drawContent(){
     const focused=host.contains(document.activeElement)&&document.activeElement?.name==='trainingRecordSearch';
     const cursor=focused?document.activeElement.selectionStart:null;
@@ -85,11 +87,13 @@ export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettin
 
     const tools=node('div','training-record-tools'),filters=node('div','training-record-filters');
     for(const [value,label]of [['all','全部'],['done','成功'],['partial','部分完成'],['skipped','跳过'],['failed','失败']]){const b=button(label,()=>{filter=value;limit=50;draw();});b.dataset.recordFilter=value;b.setAttribute('aria-pressed',String(filter===value));filters.append(b);}
-    const search=node('input');search.type='search';search.name='trainingRecordSearch';search.placeholder='搜索账号 CID / 精灵 / ID';search.setAttribute('aria-label','搜索培养记录');search.value=query;search.oninput=()=>{query=search.value;limit=50;clearTimeout(searchTimer);searchTimer=setTimeout(draw,180);};tools.append(filters,search);host.append(tools);
-    const q=query.trim().toLowerCase();const matching=rows.filter(r=>!hiddenKeys.has(r.key)&&(filter==='all'||r.state===filter)&&(!q||[r.credentialId,r.name,r.original?.name,r.current?.name,r.instanceId,r.original?.instanceId,r.message].join(' ').toLowerCase().includes(q))).slice().reverse();
+    const search=node('input');search.type='search';search.name='trainingRecordSearch';search.placeholder='搜索 LPM 名称 / 登录账号 / CID / 精灵';search.setAttribute('aria-label','搜索培养记录');search.value=query;search.oninput=()=>{query=search.value;limit=50;clearTimeout(searchTimer);searchTimer=setTimeout(draw,180);};tools.append(filters,search);host.append(tools);
+    const q=accountSearchKey(query);
+    const names=new Map(q?getAccounts().map(a=>[String(a.credentialId),[a.label,a.gameAccount,a.playerName].filter(Boolean).join(' ')]):[]);
+    const matching=rows.filter(r=>!hiddenKeys.has(r.key)&&(filter==='all'||r.state===filter)&&(!q||accountSearchKey([r.credentialId,names.get(String(r.credentialId)),r.name,r.original?.name,r.current?.name,r.instanceId,r.original?.instanceId,r.message].join(' ')).includes(q))).slice().reverse();
     if(job.smartAccounts){
       const report=node('section','training-smart-diagnostics');report.append(node('h3','','每账号糖果分配明细'));
-      const accounts=Object.entries(job.smartAccounts).filter(([cid,a])=>a.diagnostics&&(!q||[cid,...a.diagnostics.allocations.map(d=>d.name)].join(' ').toLowerCase().includes(q))).reverse();
+      const accounts=Object.entries(job.smartAccounts).filter(([cid,a])=>a.diagnostics&&(!q||accountSearchKey([cid,names.get(String(cid)),...a.diagnostics.allocations.map(d=>d.name)].join(' ')).includes(q))).reverse();
       for(const[cid,a]of accounts.slice(0,diagnosticLimit)){
         const d=a.diagnostics,card=node('details','training-account-results'),summary=node('summary','',`CID ${cid} · 普通计划 ${a.actions.filter(x=>x.itemId===1301).reduce((n,x)=>n+x.count,0)} / XL 计划 ${a.actions.filter(x=>x.itemId===1302).reduce((n,x)=>n+x.count,0)} · 预计背包剩余 普通 ${d.stockAfterPlan?.regular??d.remaining.regular} / XL ${d.stockAfterPlan?.xl??d.remaining.xl}`),body=node('div');card.dataset.smartAccount=cid;card.dataset.viewKey='smart-'+cid;card.append(summary,body);
         const fill=()=>{body.replaceChildren();const confirmed=rows.filter(r=>String(r.credentialId)===String(cid)).reduce((a,r)=>({regular:a.regular+Number(r.confirmedSpent?.items?.[1301]||0),xl:a.xl+Number(r.confirmedSpent?.items?.[1302]||0)}),{regular:0,xl:0});body.append(node('p','',`已确认实际给糖：普通 ${confirmed.regular} / XL ${confirmed.xl}`));body.append(node('p','muted',`这是读取时的分配计划；实际扣除以成功记录为准。背包彩糖：普通 ${d.stock?.regular??'?'} / XL ${d.stock?.xl??'?'}`));

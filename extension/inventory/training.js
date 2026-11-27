@@ -35,7 +35,7 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
   const content=node('div'),footer=node('div','sheet-bottom');
   const policy=disclosure('仓库读取策略',node('p','muted','预览在本地生成。账号上线后同时读取精灵和道具，按清单连续培养。回执足够就更新本次余额和个体；缺少技能或形态结果时补读。'));
   const runBtn=button('预览本批 →',preview,'primary');footer.append(policy,button('培养方案',presets,'sheet-link'),runBtn);controls.append(strip,content,footer);
-  const recordView=createTrainingRecords({host:records,getCatalog:()=>catalog,onSettings:()=>page('settings'),onAction:async(cmd,args)=>{try{receive(await call(cmd,args));}catch(e){notice(e.message,true);}},onClear:async args=>{try{await call('trainingClearRecords',args);receive(null);page('settings');}catch(e){notice(e.message,true);}},onRetry:retryMissing});
+  const recordView=createTrainingRecords({host:records,getAccounts,getCatalog:()=>catalog,onSettings:()=>page('settings'),onAction:async(cmd,args)=>{try{receive(await call(cmd,args));}catch(e){notice(e.message,true);}},onClear:async args=>{try{await call('trainingClearRecords',args);receive(null);page('settings');}catch(e){notice(e.message,true);}},onRetry:retryMissing});
 
   function notice(s,bad=false){status.textContent=s||'';status.classList.toggle('sheet-error',bad);if(bad)toast?.(s);}
   function show(name,contents,confirm,fn){

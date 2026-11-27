@@ -1,8 +1,10 @@
+import '../ui/search-input.js';
+import {accountSearchKey} from '../lib/account_search.js';
 import {getAccounts,getAccountSnapshot,getMeta,setMeta} from '../lib/inventory_db.js';
 import {createPagination} from '../ui/pagination.js';
 import {defaults,evaluate,forms,hasCard,shape} from './account-score.js';
 
-import {readDirectory} from './value-groups.js';
+import {activeDirectory,readDirectoryCredentials} from './value-groups.js';
 let eligible = new Set();
 const $=id=>document.getElementById(id);
 const make=(tag,text)=>{const node=document.createElement(tag); if(text!=null) node.textContent=text; return node;};
@@ -46,8 +48,8 @@ function detailName(hit) {
 }
 
 function render(){
-  const key=$('score-order').value, query=$('score-search').value.trim().toLowerCase();
-  const filtered=rows.filter(r=>r.label.toLowerCase().includes(query)).sort((a,b)=>(b[key]??-Infinity)-(a[key]??-Infinity)||a.label.localeCompare(b.label));
+  const key=$('score-order').value, query=accountSearchKey($('score-search').value);
+  const filtered=rows.filter(r=>accountSearchKey([r.label,r.searchAliases].join(' ')).includes(query)).sort((a,b)=>(b[key]??-Infinity)-(a[key]??-Infinity)||a.label.localeCompare(b.label));
   const pages=Math.max(1,Math.ceil(filtered.length/pageSize));page=Math.min(page,pages);
   const list=$('score-list');list.replaceChildren();
   for(const row of filtered.slice((page-1)*pageSize,page*pageSize)){
@@ -75,8 +77,16 @@ function render(){
 
 const resultKey='account-score-result-v1';
 let report=null;
+let namesByCid=new Map();
+function useDirectory(credentials){
+  eligible=activeDirectory(credentials);
+  namesByCid=new Map(credentials.map(c=>[String(c.id),[c.label,c.auth_username].filter(Boolean).join(' · ')]));
+}
 function showReport(){
-  rows=(report?.rows??[]).filter(row=>eligible.has(row.cid??row.label.match(/CID (\d+)$/)?.[1]));page=1;render();
+  rows=(report?.rows??[]).filter(row=>eligible.has(String(row.cid??row.label.match(/CID (\d+)$/)?.[1]))).map(row=>{
+    const cid=String(row.cid??row.label.match(/CID (\d+)$/)?.[1]);
+    const name=namesByCid.get(cid);return name?{...row,label:name+' · CID '+cid,searchAliases:row.label}:row;
+  });page=1;render();
   $('score-status').textContent=report
     ? '上次评估 '+new Date(report.at).toLocaleString()+' · '+rows.length+' 个账号 · 跳过异常快照 '+report.excluded+' 个 · 已移出账号 '+report.missing+' 个'+
       (JSON.stringify(report.config)!==JSON.stringify(settings)?' · 规则已更改，点「重新评估」应用':'')
@@ -89,7 +99,7 @@ async function scan(){
     const reply=await new Promise(resolve=>chrome.runtime.sendMessage({cmd:'getState'},r=>resolve(chrome.runtime.lastError?null:r)));
     if(!reply?.ok||!reply.data?.loggedIn||!Array.isArray(reply.data.credentials))throw Error('无法核对当前账号状态，请登录 LPM 后重试');
     const directory=new Map(reply.data.credentials.map(c=>[String(c.id),c]));
-    eligible = new Set([...directory].filter(([,c])=>!c.account_status||/^(active|ok|normal|good)$/i.test(c.account_status)).map(([id])=>id));
+    useDirectory(reply.data.credentials);
     let excluded=0,missing=0;
     const accounts=(await getAccounts()).filter(a=>{
       const credential=directory.get(String(a.credentialId));
@@ -133,7 +143,7 @@ $('score-form').onsubmit=async event=>{
 $('score-refresh').onclick=()=>{if(settings)void scan();};
 for(const id of ['score-search','score-order'])$(id).oninput=()=>{page=1;render();};
 document.querySelector('[data-view="scores"]').addEventListener('click',async()=>{
-  try {eligible=await readDirectory();}catch(error){eligible=new Set();showReport();$('score-status').textContent=error.message;return;}
+  try {useDirectory(await readDirectoryCredentials());}catch(error){eligible=new Set();showReport();$('score-status').textContent=error.message;return;}
   if(initialized){showReport();return;}initialized=true;
   try{
     settings=await getMeta(settingsKey)??defaults;
