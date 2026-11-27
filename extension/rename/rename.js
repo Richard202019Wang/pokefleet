@@ -6,6 +6,15 @@ async function downloadText(filename,text,mime='text/plain'){if(globalThis.pfDes
 const $=id=>document.getElementById(id),node=(tag,text)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;return n;};
 const labels={running:'改名中',paused:'已暂停',done:'已结束',review:'待核对',success:'成功',failed:'失败',skipped:'跳过',queued:'待处理',checking:'待核对'};
 let data=null,draft=null,current=null,selectedIds=[],working=false,previewPage=0,resultPage=0,resultIdentity=null,lastRows='',lastEvents='';
+let pane='settings',paneChosen=false;
+function showPane(name){
+ pane=name;const setup=name==='settings';
+ $('rename-settings').hidden=!setup;$('rename-records').hidden=setup;
+ $('preview-box').hidden=!setup||!draft;
+ $('rename-setup-tab').setAttribute('aria-pressed',String(setup));$('rename-results-tab').setAttribute('aria-pressed',String(!setup));
+}
+$('rename-setup-tab').onclick=()=>{paneChosen=true;showPane('settings');};
+$('rename-results-tab').onclick=()=>{paneChosen=true;showPane('records');};
 async function send(cmd,args={},timeoutMs=300000){
  let timer;try{const r=await Promise.race([chrome.runtime.sendMessage({cmd,...args}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('等待引擎响应超时（'+cmd+'）。预览未确认，请重试；执行中的改名请先核对结果。')),timeoutMs);})]);if(!r?.ok)throw Error(r?.error||'引擎返回了空响应');return r.data;}finally{clearTimeout(timer);}
 }
@@ -29,7 +38,7 @@ function renderSelection(){
 }
 async function action(fn,label='正在处理操作'){
  if(working){$('action-status').textContent='当前操作仍在进行，请等待下方计时结束。';return;}
- working=true;$('error').textContent='';const started=Date.now();note(label);$('preview-log-box').open=true;
+ working=true;$('error').textContent='';const started=Date.now();note(label);
  const update=()=>{$('action-status').textContent=label+' · 已等待 '+Math.floor((Date.now()-started)/1000)+' 秒';};update();
  $('preview').textContent='处理中…';renderResults();const timer=setInterval(update,1000);
  try{await fn();$('action-status').textContent=current?.state==='running'?'改名正在后台执行，请在下方查看进度。':current?.state==='paused'?'改名已暂停，点击“继续改名”处理剩余账号。':current?.state==='review'?'后续改名已暂停，仍有结果或会话待核对，请查看下方原因。':label+'：完成';note(label+'：完成');}
@@ -73,7 +82,7 @@ $('search').oninput=()=>{$('hits').replaceChildren();if(!data)return;for(const c
 $('preview').onclick=()=>action(async()=>{draft=null;previewPage=0;$('preview-box').hidden=true;const selection=settings(),opts=options();const count=selectRotationAccounts(selection,data.credentials,data.protectedIds).length;note(`生成 ${count} 个账号的候选名字，每号最多 ${opts.attempts} 个；使用已加载列表，无需重新请求账号`);draft=await send('renamePreview',{selection,options:opts,snapshotId:data.snapshotId},45000);renderPreview();},'正在生成改名预览');
 $('preview-prev').onclick=()=>{if(previewPage>0){previewPage--;renderPreview();}};
 $('preview-next').onclick=()=>{if(draft&&(previewPage+1)*100<draft.rows.length){previewPage++;renderPreview();}};
-$('start').onclick=()=>action(async()=>{if(!draft)throw Error('请重新预览');current=await send('renameStart',{draftId:draft.id});draft=null;$('preview-box').hidden=true;renderResults();$('rename-records').scrollIntoView({block:'start'});},'正在启动改名批次');
+$('start').onclick=()=>action(async()=>{if(!draft)throw Error('请重新预览');current=await send('renameStart',{draftId:draft.id});draft=null;showPane('records');renderResults();$('rename-records').scrollIntoView({block:'start'});},'正在启动改名批次');
 $('stop').onclick=()=>action(async()=>{current=await send('renameStop');},'正在暂停：等待当前请求核对并清理会话');$('resume').onclick=()=>action(async()=>{current=await send('renameResume');},'正在继续剩余账号');$('reconcile').onclick=()=>action(async()=>{current=await send('renameReconcile');},'正在核对改名结果');
 $('ack').onclick=()=>action(async()=>{if(confirm('仅在你已到 LPM 确认该账号没有改名后使用。此操作跳过该号，不再次提交改名。'))await send('renameReconcile',{acknowledgeUnchanged:true});});
 $('filter').onchange=$('result-search').oninput=()=>{resultPage=0;renderResults();};
@@ -82,5 +91,10 @@ const csv=v=>'"'+String(v??'').replace(/^[=+@-]/,"'$&").replaceAll('"','""')+'"'
 $('export').onclick=()=>action(async()=>{const r=await send('exportProfileCsv');await downloadText(r.filename,r.content,'text/csv;charset=utf-8');});
 $('diagnostic').onclick=()=>action(async()=>{const d=await send('renameDiagnostic');await downloadText('pokefleet-rename-diagnostic.json',JSON.stringify(d,null,2),'application/json');},'正在导出异常诊断');
 $('report').onclick=()=>action(async()=>{if(!current)return;const rows=[['CID','LPM 标签','登录账号','改名前','改名后 / 保留名字','结果','原因'],...current.rows.map(r=>[r.cid,r.label||'',r.username,r.beforeName||(r.status==='success'?'旧版本未记录':''),r.status==='success'||r.previouslyRenamed?r.currentName:'',labels[r.status],r.message])];await downloadText('pokefleet-rename-results.csv','\uFEFF'+rows.map(r=>r.map(csv).join(',')).join('\r\n'),'text/csv;charset=utf-8');});
-await action(async()=>{await refreshAccounts();await refreshStatus();await refreshArchives();},'正在读取账号与改名状态');
-let polling=false;setInterval(async()=>{if(working||polling)return;polling=true;try{await refreshStatus();}catch(e){reportError(e,{scroll:false});}finally{polling=false;}},2500);
+await action(async()=>{await refreshAccounts();await refreshStatus();if(!paneChosen&&['running','review','paused'].includes(current?.state))showPane('records');await refreshArchives();},'正在读取账号与改名状态');
+let polling=false;
+async function pollVisible(){
+ if(document.hidden||working||polling)return;polling=true;
+ try{await refreshStatus();}catch(e){reportError(e,{scroll:false});}finally{polling=false;}
+}
+setInterval(pollVisible,2500);document.addEventListener('visibilitychange',()=>{if(!document.hidden)void pollVisible();});

@@ -9,10 +9,10 @@ export function followupCategory(r){
  if(['resource','skipped'].includes(r.outcome))return 'skipped';
  return 'unfinished';
 }
-export function createFollowupList(report,{name,categories=['unfinished','unknown','pending'],cids=null,groupId='default',plan=null},now=Date.now()){
+export function createFollowupList(report,{name,categories=['unfinished','unknown','pending'],cids=null,outcome='',groupId='default',plan=null},now=Date.now()){
  if(!report||!['done','stopped','error'].includes(report.state))throw Error('请等本轮结束或停止后再提取名单');
  const chosen=cids==null?null:new Set(cids.map(Number));
- const rows=report.rows.filter(r=>categories.includes(followupCategory(r))&&(!chosen||chosen.has(Number(r.cid))));
+ const rows=report.rows.filter(r=>categories.includes(followupCategory(r))&&(!outcome||r.outcome===outcome)&&(!chosen||chosen.has(Number(r.cid))));
  if(!rows.length)throw Error('所选分类没有待补跑账号');
  const events=report.diagnostic?.events??[];
  const items=rows.map(r=>{const last=events.filter(e=>followupRowKey(e)===followupRowKey(r)).at(-1);return {key:followupRowKey(r),cid:Number(r.cid),ordinal:r.ordinal??null,label:safeText(r.label),page:r.page??1,loop:r.loop??1,outerLoop:r.outerLoop??1,pageName:safeText(r.pageName),status:'pending',originalOutcome:r.outcome,originalReason:safeText(r.reason),outcome:r.outcome,reason:safeText(r.reason),lastStage:last?.stage??r.lastStage??null,lastActivity:last?.activity??r.lastActivity??null,lastProgressAt:last?.lastProgressAt??r.lastProgressAt??null,lastReadAt:last?.at??r.lastReadAt??null,countProgress:r.countProgress??null,attempts:[]};});

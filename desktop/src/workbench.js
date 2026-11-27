@@ -8,13 +8,13 @@ export function installWorkbench() {
   const heading=el('div','desktop-page-heading');heading.innerHTML='<div><span class="eyebrow">WORKSPACE / PLANS</span><h1>轮换方案</h1><p>账号 · 编队 · 任务 · 收队</p></div>';
   host.prepend(heading);
   const run=el('section','tab workbench-run');run.id='tab-run';run.hidden=true;
-  run.innerHTML='<div class="desktop-page-heading"><div><span class="eyebrow">WORKSPACE / RUN</span><h1>运行中心</h1><p>当前工作组 · 实时进度</p></div><div class="heading-actions"><button id="run-edit" class="btn">编辑方案</button><button id="run-stop" class="btn danger" disabled>停止本组</button></div></div><div id="run-empty" class="run-welcome"><div class="run-welcome-icon" aria-hidden="true">↗</div><h2>准备好下一轮</h2><p>从方案开始，确认账号范围和任务。每个分组的进度都会显示在这里。</p><button id="run-create" class="btn primary solid">前往方案</button></div><div id="run-current"></div><section id="run-recent" class="workbench-card"><h2>已保存的方案</h2><p class="muted">载入到草稿后检查，再决定何时启动。</p><div id="run-recent-list"></div></section>';
+  run.innerHTML='<div class="desktop-page-heading"><div><h1>运行中心</h1><p>当前工作组 · 实时进度</p></div><div class="heading-actions"><button id="run-edit" class="btn">编辑方案</button></div></div><div id="run-empty" class="run-welcome"><div class="run-welcome-icon" aria-hidden="true">↗</div><h2>准备好下一轮</h2><p>从方案开始，确认账号范围和任务。每个分组的进度都会显示在这里。</p><button id="run-create" class="btn primary solid">前往方案</button></div><div id="run-current"></div><section id="run-recent" class="workbench-card"><h2>已保存的方案</h2><p class="muted">载入到草稿后检查，再决定何时启动。</p><div id="run-recent-list"></div></section>';
   $('view-main').append(run);
   const runTab=el('button','tab-btn','运行');runTab.dataset.tab='run';$('tabs').prepend(runTab);
   $('run-current').append($('fleet-checkpoint'), $('fleet-status'));
   const stamp=el('details');stamp.id='fleet-stamp-progress';stamp.hidden=true;stamp.innerHTML='<summary id="fleet-stamp-progress-title">集章进度</summary><div id="fleet-stamp-progress-rows"></div>';$('fleet-status').append(stamp);
   const go=tab=>document.querySelector(`#tabs [data-tab="${tab}"]`)?.click();
-  $('run-edit').onclick=$('run-create').onclick=()=>go('fleet');$('run-stop').onclick=()=>$('btn-fleet-stop').click();
+  $('run-edit').onclick=$('run-create').onclick=()=>go('fleet');
   const subnav=el('nav','workbench-subnav');subnav.setAttribute('aria-label','当前工作区页面');$('confirm-bar').before(subnav);
   const updateTabs=name=>{
     document.body.dataset.consoleView=name;
@@ -48,7 +48,8 @@ export function installWorkbench() {
   const coord=card('plan-coordinates',sections.formation,'坐标安排');
   const tasks=card('plan-task-card',sections.tasks,'本页任务','开关选择任务，箭头调整实际启动顺序。');
   const search=el('input');search.id='plan-task-search';search.type='search';search.dataset.fleetTransient='1';search.placeholder='查找任务…';search.setAttribute('aria-label','查找任务');tasks.append(search);
-  search.oninput=()=>{for(const row of $('fleet-tasks').children)row.classList.toggle('task-search-hidden',!row.textContent.toLowerCase().includes(search.value.toLowerCase().trim()));};
+  const filterTasks=()=>{const term=search.value.trim().toLowerCase();for(const row of $('fleet-tasks').children)row.classList.toggle('task-search-hidden',!!term&&!row.textContent.toLowerCase().includes(term));};
+  search.addEventListener('input',e=>{if(!e.isComposing)filterTasks();});search.addEventListener('compositionend',filterTasks);
   const source=card('plan-source',sections.tasks,'任务配置来源');
   const stamps=card('plan-stamps',sections.tasks,'集章','领取奖励与盖满站点是两种目标；请按需要选择。');
   const research=card('plan-research',sections.tasks,'研究任务');
@@ -146,7 +147,7 @@ export function installWorkbench() {
     $('plan-footer-summary').textContent=`${data[0][1]} · ${data[1][1]} · ${taskNames.length} 个通用任务`;
     $('plan-summary-check').disabled=$('btn-fleet-start').disabled;
     }
-    $('run-stop').disabled=$('btn-fleet-stop').disabled;
+    if ($('tab-run').hidden) return;
     $('run-empty').hidden=!$('fleet-status').hidden;
     const options=[...$('scheme-select').options].filter(o=>o.value);
     const sig=JSON.stringify(options.map(o=>[o.value,o.textContent]));
@@ -155,7 +156,8 @@ export function installWorkbench() {
   let frame;
   function scheduleSummary(){if(frame)return;frame=requestAnimationFrame(()=>{frame=null;updateSummary();});}
   form.addEventListener('input',scheduleSummary);form.addEventListener('change',scheduleSummary);
-  setInterval(()=>{if(!document.hidden)updateSummary();},1000);
+  document.addEventListener('pokefleet:tab',scheduleSummary);
+  setInterval(()=>{if(!document.hidden&&(!$('tab-run').hidden||!$('tab-fleet').hidden))scheduleSummary();},1000);
   updateSummary();updateTabs('run');
   installPageLayouts();
   installLiveDashboard();
@@ -183,15 +185,7 @@ export function organizeWarehouse(){
   const heading=el('div','desktop-page-heading');heading.innerHTML='<div><span class="eyebrow">WORKSPACE / INVENTORY</span><h1>仓库中心</h1><p>查库存、看容量，按需要整理道具和备份。</p></div>';
   main.prepend(heading);
   installWarehouseConsole();
-  for(const [view,label]of [['accounts','账号与容量'],['finder','精灵查找'],['capacity','道具整理'],['backup','备份与存储']])document.querySelector(`[data-view="${view}"]`).textContent=label;
-  const finder=document.querySelector('#view-finder'),filters=document.querySelector('.finder-filters');
-  const guidance=el('details','finder-help panel');guidance.append(el('summary',null,'筛选规则与素材状态'));
-  const assets=$('assets-state');if(assets){if(assets.previousElementSibling?.tagName==='P')guidance.append(assets.previousElementSibling);guidance.append(assets);finder.append(guidance);}
-  if(filters){
-    const primary=el('div','finder-primary'),advanced=el('details','finder-advanced');advanced.append(el('summary',null,'更多筛选 · 属性、形态与 PvP'));const rows=el('div','finder-filter-grid');advanced.append(rows);
-    const visible=[];for(const node of [...filters.children])if(['finder-query','finder-card-id','finder-run'].includes(node.id))primary.append(node);else if(['finder-search-help','finder-tags','finder-snapshot-times'].includes(node.id))visible.push(node);else rows.append(node);
-    filters.append(primary,...visible,advanced);
-  }
+  for(const [view,label]of [['accounts','账号与容量'],['finder','精灵查找'],['capacity','道具整理'],['backup','采集与备份']])document.querySelector(`[data-view="${view}"]`).textContent=label;
   for(const button of document.querySelectorAll('main > nav .nav'))button.addEventListener('click',()=>sessionStorage.setItem('pf-warehouse-view',button.dataset.view));
   // Core listeners are installed after this module; restore once they are ready.
   addEventListener('load',()=>document.querySelector(`main > nav [data-view="${location.hash==='#training'?'training':sessionStorage.getItem('pf-warehouse-view')||'accounts'}"]`)?.click());
@@ -224,6 +218,20 @@ function installPageLayouts(){
   heading($('tab-inventory'),'采集概览','查看已采集数据与队列，完整库存请进入仓库中心。');
   const presetHost=$('tab-presets');let presetSection=null;
   for(const child of [...presetHost.children]){if(child.classList.contains('desktop-page-heading'))continue;if(child.classList.contains('section-head')){presetSection=el('section','preset-section');presetHost.insertBefore(presetSection,child);}if(presetSection)presetSection.append(child);}
-  const jobs=$('tab-jobs');heading(jobs,'任务与日志','查看独立任务和运行记录，异常信息保留完整上下文。');
+  organizePresetSections(presetHost);
+  const jobs=$('tab-jobs');heading(jobs,'任务与日志','查看作业进度，或只看需要处理的日志。');
+}
+
+function organizePresetSections(host){
+  const groups=[['preset-list','本地预设'],['preset-page-select','配置页'],['bundle-text','导入预设'],['assign-summary','账号分配']];
+  const nav=el('nav','workspace-view-tabs');nav.setAttribute('aria-label','预设库分类');
+  function activate(target){
+    for(const [id] of groups)$(id).closest('.preset-section').hidden=id!==target;
+    for(const b of nav.children)b.setAttribute('aria-pressed',String(b.dataset.target===target));
+  }
+  for(const [id,label] of groups){
+    const b=el('button',null,label);b.type='button';b.dataset.target=id;b.onclick=()=>activate(id);nav.append(b);
+  }
+  host.querySelector('.desktop-page-heading').after(nav);activate('preset-list');
 }
 

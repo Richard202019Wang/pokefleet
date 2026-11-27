@@ -11,3 +11,106 @@
 .daily-gift-mains { max-height:160px; overflow:auto; }
 .daily-gift-mains p { margin:4px 0; }
 .daily-gift-monitor[hidden] { display:none; }
+
+/* Recovery and regional relay share the same desktop dialog vocabulary. */
+.followup-dialog,.followup-confirm,.relay-dialog {
+  --flow-panel:var(--desktop-panel,var(--panel,var(--card,#fff)));
+  --flow-soft:var(--desktop-soft,var(--panel2,var(--bg,#f5f8fc)));
+  --flow-line:var(--desktop-line,var(--border,#dbe4ee));
+  --flow-ink:var(--desktop-text,var(--text,#172b47));
+  --flow-muted:var(--desktop-muted,var(--muted,#526982));
+  --flow-accent:var(--desktop-accent,var(--primary,#2463d8));
+  background:var(--flow-panel);color:var(--flow-ink);border:1px solid var(--flow-line);
+  border-radius:17px;box-shadow:0 22px 76px #14263f38;padding:0;
+  width:min(1000px,95vw);max-width:95vw;max-height:91vh;isolation:isolate;
+}
+.followup-dialog>.roster-close,.relay-dialog>.roster-close {
+  float:right;position:relative;z-index:2;top:auto;margin:18px 22px 0 0;
+}
+.followup-dialog>.roster-center,.relay-dialog>.roster-center,.followup-confirm>.roster-center {padding:22px 26px 0;--roster-line:var(--flow-line);color:var(--flow-ink)}
+.followup-confirm>.roster-center {padding-bottom:20px}
+.followup-dialog h2,.relay-dialog h2,.followup-confirm h2 {font-size:24px;line-height:1.3;letter-spacing:-.02em;color:var(--flow-ink);margin:0 0 12px}
+.followup-dialog .workflow-tabs,.relay-dialog .workflow-tabs {
+  display:flex;gap:19px;border-bottom:1px solid var(--flow-line);margin:0 0 16px;clear:both;
+}
+.followup-dialog .workflow-tabs>button,.relay-dialog .workflow-tabs>button {
+  font:inherit;font-weight:650;border:0!important;box-shadow:none!important;border-bottom:3px solid transparent!important;
+  border-radius:0!important;background:transparent!important;color:var(--flow-muted)!important;padding:9px 2px;
+}
+.followup-dialog .workflow-tabs>button[aria-pressed=true],.relay-dialog .workflow-tabs>button[aria-pressed=true]{color:var(--flow-accent)!important;border-bottom-color:var(--flow-accent)!important}
+.followup-dialog .roster-center .btn,.followup-confirm .roster-center .btn,.relay-dialog .roster-center .btn {
+  border:1px solid var(--flow-line);background:var(--flow-panel);color:var(--flow-ink);box-shadow:none;border-radius:8px;padding:7px 12px;line-height:1.4;
+}
+.followup-dialog .roster-center .btn.primary,.followup-confirm .roster-center .btn.primary,.relay-dialog .roster-center .btn.primary {
+  background:var(--desktop-accent,#245edb)!important;border-color:var(--desktop-accent,#245edb)!important;color:white!important;
+}
+.followup-dialog button:disabled,.relay-dialog button:disabled {opacity:.5;cursor:not-allowed}
+.followup-dialog button:focus-visible,.relay-dialog button:focus-visible,.followup-dialog summary:focus-visible,.relay-dialog summary:focus-visible {
+  outline:3px solid var(--flow-accent);outline-offset:2px;
+}
+.followup-workspace .workflow-scope,.relay-dialog .workflow-scope {
+  padding:8px 12px;border:1px solid var(--flow-line);background:var(--flow-soft);border-radius:11px;
+}
+.followup-workspace .workflow-scope{grid-template-columns:minmax(105px,.65fr) minmax(160px,1.6fr) auto;align-items:end}
+.followup-workspace .workflow-scope>.btn{margin:0 0 6px}
+.followup-dialog .roster-status,.relay-dialog .roster-status {
+  background:var(--flow-soft);border-left:3px solid var(--flow-accent);color:var(--flow-muted);border-radius:7px;
+  padding:8px 11px;margin:12px 0;font-size:13px;
+}
+.followup-dialog .roster-status[data-error=true],.relay-dialog .roster-status[data-error=true]{border-left-color:var(--err,#d9585f);color:var(--flow-ink)}
+.followup-workspace h3,.relay-dialog .roster-center h3 {font-size:17px;margin:18px 0 8px}
+.followup-workspace .workflow-filters,.followup-workspace .workflow-selection {display:flex;gap:8px 12px;align-items:center;flex-wrap:wrap}
+.followup-workspace .workflow-filters .workflow-check {
+  display:inline-flex;flex-direction:row-reverse;justify-content:flex-end;gap:6px;border:1px solid var(--flow-line);border-radius:7px;align-items:center;margin:0;padding:6px 9px;background:var(--flow-soft);cursor:pointer;
+}
+.followup-workspace .workflow-filters .workflow-reason{display:flex;flex-direction:row;align-items:center;gap:8px}
+.followup-workspace .workflow-filters select{width:auto}
+.followup-workspace .workflow-selection{margin:12px 0 8px}
+.followup-workspace .workflow-selection>small,.followup-workspace .workflow-stats{margin:0 auto 0 0;color:var(--flow-muted)}
+.followup-workspace .workflow-selection>button {font-size:12px;padding:5px 8px}
+.followup-workspace .workflow-list{border:1px solid var(--flow-line);border-radius:10px;overflow:hidden}
+.followup-workspace .workflow-record{display:grid;grid-template-columns:17px minmax(0,1fr) auto;gap:10px;align-items:center;padding:9px 12px;cursor:pointer}
+.followup-workspace .workflow-item + .workflow-item,.followup-workspace .workflow-list>label+label{border-top:1px solid var(--flow-line)}
+.followup-workspace .workflow-record input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:var(--flow-accent)}
+.followup-workspace .workflow-record strong,.followup-workspace .workflow-record small{display:block;overflow-wrap:anywhere}
+.followup-workspace .workflow-record small{color:var(--flow-muted);font-size:12px;margin-top:3px}
+.followup-workspace .workflow-outcome{border-radius:6px;background:var(--flow-soft);padding:3px 7px;font-size:12px;color:var(--flow-muted);overflow-wrap:anywhere;max-width:15em}
+.followup-workspace .workflow-item>details{margin:0 12px 10px 39px}
+.followup-workspace .workflow-item summary,.followup-workspace .workflow-more summary,.relay-dialog summary{cursor:pointer;font-weight:600}
+.followup-workspace .workflow-item summary{font-size:12px;color:var(--flow-muted)}
+.followup-workspace .workflow-more{margin:13px 0}
+.followup-workspace .workflow-more .btn{margin:8px 8px 0 0}
+.workflow-empty{text-align:center;padding:24px 12px;color:var(--flow-muted,var(--muted));margin:0}
+.followup-workspace .workflow-footer,.relay-dialog .relay-footer {
+  position:sticky;bottom:0;z-index:1;display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid var(--flow-line);
+  margin:14px -26px 0;background:var(--flow-panel);padding:12px 26px;
+}
+.followup-workspace .workflow-footer>:first-child,.relay-dialog .relay-footer-state{margin-right:auto}
+.followup-workspace .workflow-footer>div>strong,.followup-workspace .workflow-footer>div>span{display:block}
+.followup-workspace .workflow-footer .muted{font-size:12px}
+.followup-workspace .workflow-footer .roster-field {margin:0;display:flex;flex-direction:row;align-items:center}
+.followup-workspace .workflow-footer .roster-field>span{white-space:nowrap}.followup-workspace .workflow-footer input{width:130px}
+.relay-dialog .relay-picker .roster-field{display:flex;flex-direction:row;align-items:center;gap:12px}
+.relay-dialog .relay-picker .roster-field span{flex:none}.relay-dialog .relay-picker select{width:min(330px,100%)}
+.relay-dialog .relay-editor>summary{display:none}
+.relay-dialog .relay-overview{padding:0 0 6px}
+.relay-dialog .relay-stations{counter-reset:station}
+.relay-dialog .relay-simple-row{counter-increment:station;background:var(--flow-panel);border:1px solid var(--flow-line);border-radius:12px;padding:0 14px 12px}
+.relay-dialog .relay-station-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;background:var(--flow-soft);border-radius:11px 11px 0 0;border-bottom:1px solid var(--flow-line);margin:0 -14px 8px;padding:8px 12px}
+.relay-dialog .relay-station-head>b::before{content:counter(station);display:inline-grid;place-items:center;background:var(--flow-panel);color:var(--flow-accent);border-radius:6px;min-width:21px;height:21px;margin-right:7px;font-size:12px}
+.relay-dialog .relay-station-head .roster-actions{gap:5px;margin:0}.relay-dialog .relay-station-head .btn{padding:4px 8px;font-size:12px}
+.relay-dialog .relay-footer-state{font-size:13px;font-weight:650;color:var(--flow-muted)}
+.relay-dialog .relay-footer .relay-more{margin-left:0}.relay-dialog .relay-simple-preview{overflow-wrap:anywhere}
+.relay-dialog .relay-footer .relay-more[open]{flex-basis:100%}
+@media(max-width:670px){
+ .followup-dialog>.roster-center,.relay-dialog>.roster-center,.followup-confirm>.roster-center{padding-left:13px;padding-right:13px}
+ .followup-workspace .workflow-footer,.relay-dialog .relay-footer{margin-left:-13px;margin-right:-13px;padding:10px 13px}
+ .followup-workspace .workflow-scope{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.followup-workspace .workflow-scope>.btn{justify-self:start}
+ .followup-workspace .workflow-record{padding:8px;gap:7px}.followup-workspace .workflow-outcome{max-width:7em}
+ .followup-workspace .workflow-footer .roster-field input{width:92px}
+}
+@media(max-height:550px){.followup-workspace .workflow-footer,.relay-dialog .relay-footer{position:static}}
+/* Content arrives after the dialog opens. Center using its final size, including on short windows. */
+dialog.followup-dialog[open],dialog.followup-confirm[open],dialog.relay-dialog[open] {
+  position:fixed;left:50%;top:50%;right:auto;bottom:auto;margin:0!important;transform:translate(-50%,-50%);
+}

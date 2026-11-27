@@ -25,16 +25,16 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
   const settingsTab=button('培养设置',()=>page('settings')),recordsTab=button('运行记录',()=>{page('records');void poll();});
   settingsTab.dataset.trainingTab='settings';recordsTab.dataset.trainingTab='records';tabs.append(settingsTab,recordsTab);
   const mode=list(Object.entries(modes),state.mode,v=>{state.mode=v;render();save();});mode.name='trainingWorkMode';mode.setAttribute('aria-label','培养方式');
-  head.append(title,mode);shell.append(tabs,head,status,controls,records);container.append(shell);
+  tabs.setAttribute('aria-label','精灵培养页面');head.append(title);shell.append(head,tabs,status,controls,records);container.append(shell);
   const modal=node('dialog','pf-training-modal'),dialogTitle=node('h3'),body=node('div','sheet-dialog-body'),error=node('p','sheet-error'),actions=node('div','sheet-actions');
   error.setAttribute('role','alert');modal.setAttribute('aria-labelledby','pf-training-dialog-title');dialogTitle.id='pf-training-dialog-title';
   const modalHead=node('header');modalHead.append(dialogTitle,button('关闭',()=>modal.close(),'sheet-link'));modal.append(modalHead,body,error,actions);shell.append(modal);
   const pickerHost=node('div'),smartHost=node('div'),advancedSmart=node('div'),pickerHint=node('p','muted');
   const countBtn=button('选择账号',()=>show('选择账号',pickerHost));const parallel=input(1,v=>{state.concurrency=v;save();},{type:'number',min:1});parallel.name='concurrency';parallel.setAttribute('aria-label','并发账号数');
-  const strip=node('div','sheet-strip'),divider=node('i');strip.append(countBtn,divider,field('并发',parallel));
-  const content=node('div'),footer=node('div','sheet-bottom');
+  const strip=node('div','sheet-strip');strip.append(field('培养方式',mode),field('作用账号',countBtn),field('账号并发上限',parallel));
+  const content=node('div'),footer=node('div','sheet-bottom'),batchSummary=node('span','sheet-batch-summary');
   const policy=disclosure('仓库读取策略',node('p','muted','预览在本地生成。账号上线后同时读取精灵和道具，按清单连续培养。回执足够就更新本次余额和个体；缺少技能或形态结果时补读。'));
-  const runBtn=button('预览本批 →',preview,'primary');footer.append(policy,button('培养方案',presets,'sheet-link'),runBtn);controls.append(strip,content,footer);
+  const runBtn=button('预览本批 →',preview,'primary');footer.append(batchSummary,button('培养方案',presets,'sheet-link'),runBtn);controls.append(strip,content,policy,footer);
   const recordView=createTrainingRecords({host:records,getAccounts,getCatalog:()=>catalog,onSettings:()=>page('settings'),onAction:async(cmd,args)=>{try{receive(await call(cmd,args));}catch(e){notice(e.message,true);}},onClear:async args=>{try{await call('trainingClearRecords',args);receive(null);page('settings');}catch(e){notice(e.message,true);}},onRetry:retryMissing});
 
   function notice(s,bad=false){status.textContent=s||'';status.classList.toggle('sheet-error',bad);if(bad)toast?.(s);}
@@ -44,7 +44,7 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
     if(!modal.open)modal.showModal();
   }
   function page(v){
-    view=v;controls.hidden=v!=='settings';records.hidden=v!=='records';mode.hidden=v!=='settings';title.textContent=v==='settings'?'精灵培养':'运行记录';
+    view=v;controls.hidden=v!=='settings';records.hidden=v!=='records';mode.hidden=v!=='settings';title.textContent='精灵培养';
     settingsTab.setAttribute('aria-pressed',String(v==='settings'));recordsTab.setAttribute('aria-pressed',String(v==='records'));if(v==='records')recordView.render(job);
   }
   function value(){
@@ -54,7 +54,11 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
     if(loading||!visible)return;
     clearTimeout(saveTimer);saveTimer=setTimeout(()=>{const snapshot=clone(value());write=write.catch(()=>{}).then(()=>chrome.storage.local.set({[DRAFT]:snapshot})).catch(e=>notice('培养设置保存失败 · '+e.message,true));},160);
   }
-  function syncAccount(){countBtn.textContent=accounts?.accountIds.length?fmt(accounts.accountIds.length)+' 个账号　⌄':'选择账号　⌄';}
+  function syncAccount(){
+    const n=accounts?.accountIds.length||0;
+    countBtn.textContent=n?'修改选号 · '+fmt(n)+' 个账号':'选择账号';
+    batchSummary.textContent=[n?fmt(n)+' 个账号':'尚未选号',state.mode==='smart'||state.mode==='autoEvolve'?modes[state.mode]:state.targets.length+' 项培养目标'].join(' · ');
+  }
   function rowEditor(i=-1){
     editTarget({catalog,current:state.targets[i],mode:state.mode,open:show,close:()=>modal.close(),commit:(r,all)=>{
       if(i<0)state.targets.push(r);else state.targets[i]=r;

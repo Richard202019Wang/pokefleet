@@ -62,3 +62,25 @@
 .training-speed-stages span {display:inline-flex;align-items:baseline;gap:4px;opacity:.74;}
 .training-speed-stages .has-work {opacity:1;font-weight:600;}
 .training-speed-stages b {font-variant-numeric:tabular-nums;}
+
+/* Configuration scope, per-target actions and the final preview each have one home. */
+.pf-training{width:100%;min-width:0}
+.pf-training .sheet-title{margin:6px 0 13px}
+.pf-training .training-page-tabs{display:flex;gap:18px;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:0;background:transparent;margin-bottom:18px}
+.pf-training .training-page-tabs button{padding:9px 3px;border:0;border-radius:0;border-bottom:3px solid transparent}
+.pf-training .training-page-tabs button[aria-pressed=true]{background:transparent;color:var(--blue);border-bottom-color:var(--blue);box-shadow:none}
+.pf-training .sheet-strip{display:grid;grid-template-columns: minmax(140px,1.4fr) minmax(140px,1.4fr) minmax(110px,.75fr);padding:12px 16px;background:var(--panel2);border:1px solid var(--line);border-radius:12px;gap:12px;margin:0 0 15px}
+.pf-training .sheet-strip .training-field{display:grid;gap:5px;align-items:start;align-content:start;font-size:12px;min-width:0}
+.pf-training .sheet-strip :is(select,input,button){width:100%;background:var(--panel);color:var(--text);text-align:left;min-height:36px;font-size:13px}
+.pf-training .sheet-strip button{border:1px solid var(--line);border-radius:8px}
+.sheet-config>.sheet-disclosure{margin:13px 2px}
+.pf-training .sheet-bottom{position:sticky;bottom:0;z-index:2;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 -3px 12px #20314a09;padding:10px 14px;align-items:center}
+.sheet-batch-summary{font-weight:650;flex:1 1 auto}
+.pf-training .training-primary-actions{align-items:center;top:0;z-index:3;background:var(--panel);padding:8px 10px;gap:6px}
+.pf-training .training-primary-actions button,.pf-training .training-primary-actions button:first-child{font-size:13px;padding:7px 11px;min-height:34px;border:1px solid var(--line);background:var(--panel);color:var(--text)}
+.pf-training .training-primary-actions .training-stop-action:first-child{border-color:var(--red,#bb4658);color:var(--red,#bb4658)}
+.training-record-more{margin-left:auto}
+.training-record-more>summary{cursor:pointer;color:var(--muted);font-size:13px;padding:7px 4px}
+.training-record-more-tools{display:flex;flex-wrap:wrap;gap:6px;padding:6px}
+.pf-training .sheet-bottom .primary{border-radius:9px;background:var(--blue,#2861cd);border-color:var(--blue,#2861cd);color:white}
+@media(max-width:680px){.pf-training .sheet-strip{grid-template-columns:repeat(2,minmax(0,1fr));padding:10px}.pf-training .sheet-strip>.training-field:first-child{grid-column:1/-1}.sheet-batch-summary{font-size:13px}.pf-training .sheet-bottom{gap:6px;padding:8px}.pf-training .training-page-tabs button{flex:0 1 auto}}

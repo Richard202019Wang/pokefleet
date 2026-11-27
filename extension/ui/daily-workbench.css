@@ -1,0 +1,99 @@
+/* Daily interaction has one scroll surface, with its target and action kept in view. */
+dialog.daily-workbench {
+  --daily-ink:var(--desktop-text,var(--fg,#182a44));
+  --daily-muted:var(--desktop-muted,var(--muted,#62718a));
+  --daily-rule:var(--desktop-line,var(--border,#dee6ef));
+  --daily-paper:var(--desktop-panel,var(--card,#fff));
+  --daily-soft:var(--desktop-soft,var(--bg,#f5f7fb));
+  --daily-tint:var(--desktop-tint,#eaf0fd);
+  --daily-accent:var(--desktop-accent,#315fc5);
+  box-sizing:border-box;width:min(990px,95vw);max-width:95vw;max-height:92vh;
+  margin:auto;padding:0;border:1px solid var(--daily-rule);border-radius:16px;
+  overflow:hidden;background:var(--daily-paper);color:var(--daily-ink);
+  box-shadow:0 20px 80px #132c4e35;
+}
+.daily-workbench .daily-layout {
+  box-sizing:border-box;display:flex;flex-direction:column;width:100%;max-height:91vh;
+  padding:0;min-height:0;margin:0;color:var(--daily-ink);
+}
+.daily-workbench .daily-titlebar,.daily-workbench .daily-mode-tabs,
+.daily-workbench .daily-footer,.daily-workbench .daily-footer-actions,
+.daily-workbench .daily-result-head,.daily-workbench .daily-state-tabs,
+.daily-workbench .daily-scope-line,.daily-workbench .daily-main-row {
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+}
+.daily-workbench .daily-titlebar {padding:18px 24px 11px;flex:none}
+.daily-workbench .daily-titlebar h2 {margin:0;font-size:24px;font-weight:700;line-height:1.3}
+.daily-workbench .daily-titlebar button {margin-inline-start:auto}
+.daily-workbench .daily-mark {display:grid;place-items:center;width:38px;height:38px;border-radius:11px;background:var(--daily-tint);color:var(--daily-accent)}
+.daily-workbench .daily-mark svg {width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
+.daily-workbench .daily-mode-tabs {flex:none;gap:24px;padding:0 24px;border-bottom:1px solid var(--daily-rule)}
+.daily-workbench .daily-mode-tabs button {padding:10px 1px;border:0;border-bottom:3px solid transparent;border-radius:0;background:transparent!important;color:var(--daily-muted)!important}
+.daily-workbench .daily-mode-tabs button[aria-pressed=true] {border-bottom-color:var(--daily-accent);color:var(--daily-accent)!important}
+.daily-workbench .daily-scroll {overflow:auto;overscroll-behavior:contain;min-height:0;padding:16px 24px;scroll-padding:14px}
+.daily-workbench .daily-scope {background:var(--daily-soft);border:1px solid var(--daily-rule);border-radius:11px;padding:11px 14px}
+.daily-workbench .daily-scope-line {gap:12px}
+.daily-workbench .daily-scope-line>.roster-field {display:flex;align-items:center;flex-direction:row;gap:10px;margin:0;flex:1 1 230px}
+.daily-workbench .daily-scope-line>.roster-field>span {white-space:nowrap}
+.daily-workbench .daily-scope-line select {width:auto;max-width:min(100%,290px);min-width:0}
+.daily-workbench .roster-field input:not([type=checkbox]),.daily-workbench .roster-field textarea,
+.daily-workbench .roster-field select {border:1px solid var(--daily-rule);background:var(--daily-paper);color:var(--daily-ink);border-radius:8px}
+.daily-workbench .daily-scope .daily-fold {border:0;margin:6px 0 0;padding:0}
+.daily-workbench .daily-fold {border-top:1px solid var(--daily-rule);margin:8px 0 0;padding:8px 0 0}
+.daily-workbench .daily-fold>summary {display:list-item;padding:4px 0;cursor:pointer;font-weight:600;font-size:13px;color:var(--daily-muted)}
+.daily-workbench .daily-fold[open]>summary {color:var(--daily-ink);margin-bottom:8px}
+.daily-workbench .daily-scroll h3 {margin:14px 0 7px;font-size:17px}
+.daily-workbench .daily-result-head {justify-content:space-between;margin:16px 0 8px}
+.daily-workbench .daily-result-head h3 {margin:0}
+.daily-workbench .daily-state-tabs {gap:6px}
+.daily-workbench .daily-state-tabs button {padding:5px 10px}
+.daily-workbench button:focus-visible,.daily-workbench summary:focus-visible,
+.daily-workbench input:focus-visible,.daily-workbench select:focus-visible {outline:2px solid var(--daily-accent);outline-offset:2px}
+.daily-workbench .roster-center button {background:var(--daily-paper);color:var(--daily-ink);border:1px solid var(--daily-rule);border-radius:8px;padding:7px 11px;font-weight:600;cursor:pointer}
+.daily-workbench .roster-center button[aria-pressed=true]:not(.daily-mode-tabs button) {background:var(--daily-tint);border-color:var(--daily-accent);color:var(--daily-accent)}
+.daily-workbench .roster-center button:disabled {cursor:default;opacity:.5}
+.daily-workbench .roster-center button.primary {background:#255ed6!important;border-color:#255ed6!important;color:white!important}
+.daily-workbench .daily-mode-tabs button {border:0;border-bottom:3px solid transparent;border-radius:0;padding:10px 1px}
+.daily-workbench .daily-mode-tabs button[aria-pressed=true] {border-bottom-color:var(--daily-accent)}
+.daily-workbench .daily-toolbar {align-items:flex-end;gap:7px;margin:8px 0 12px}
+.daily-workbench .daily-toolbar .roster-field {min-width:0;flex:1 1 102px;margin:0;font-size:12px;gap:3px}
+.daily-workbench .daily-toolbar .roster-field:nth-child(2) {flex:1.6 1 135px}
+.daily-workbench .daily-toolbar .roster-field select,.daily-workbench .daily-toolbar .roster-field input {width:100%;min-width:0}
+.daily-workbench .daily-table,.daily-workbench .daily-gift-accounts {border:1px solid var(--daily-rule);border-radius:10px;overflow:hidden}
+.daily-workbench .daily-row {display:grid;grid-template-columns:20px minmax(90px,1.5fr) minmax(70px,1fr) minmax(60px,1fr) minmax(86px,1fr);align-items:center;gap:8px;padding:7px 12px;min-height:45px}
+.daily-workbench .daily-row+.daily-row,.daily-workbench .daily-main-row+.daily-main-row {border-top:1px solid var(--daily-rule)}
+.daily-workbench .daily-row>* {min-width:0;overflow-wrap:anywhere}
+.daily-workbench .daily-row.daily-picked {background:var(--daily-tint)}
+.daily-workbench .daily-table-head {min-height:30px;background:var(--daily-soft);font-size:12px;color:var(--daily-muted)}
+.daily-workbench .daily-nick strong,.daily-workbench .daily-nick small,.daily-workbench .daily-count {display:block}
+.daily-workbench .daily-nick small,.daily-workbench .daily-count {font-size:12px;color:var(--daily-muted)}
+.daily-workbench .daily-main-name,.daily-workbench .daily-level,.daily-workbench .daily-row-more {font-size:13px}
+.daily-workbench .daily-row-more>summary {color:var(--daily-accent);cursor:pointer}
+.daily-workbench .daily-row-more[open] {grid-column:2/-1;padding:4px 0}
+.daily-workbench .daily-row-more p {font-size:12px;margin:5px 0}
+.daily-workbench .daily-row input[type=checkbox] {width:16px;height:16px;margin:0;accent-color:var(--daily-accent)}
+.daily-workbench .daily-lucky {color:#a07619}
+.daily-workbench .daily-count {padding:6px 0}
+.daily-workbench .daily-empty {border:1px dashed var(--daily-rule);padding:18px;border-radius:9px;text-align:center;color:var(--daily-muted)}
+.daily-workbench .daily-empty p {margin:5px 0 0}
+.daily-workbench .daily-warning {padding:9px 12px;border-left:3px solid #c0821f;background:var(--daily-soft)}
+.daily-workbench .roster-status {margin:9px 0;padding:7px 10px;border-left:3px solid var(--daily-accent);background:var(--daily-soft)}
+.daily-workbench .roster-status:empty {display:none}
+.daily-workbench .roster-status[data-error=true] {border-left-color:#cf5352}
+.daily-workbench .daily-main-row {padding:9px 14px;justify-content:space-between;min-height:43px}
+.daily-workbench .daily-main-row .roster-field {flex-direction:row-reverse;align-items:center;margin:0}
+.daily-workbench .daily-footer {justify-content:space-between;flex:none;padding:12px 24px;background:var(--daily-soft);border-top:1px solid var(--daily-rule)}
+.daily-workbench .daily-footer strong,.daily-workbench .daily-footer small {display:block}
+.daily-workbench .daily-footer small {font-size:12px;color:var(--daily-muted);margin-top:3px}
+.daily-workbench .daily-footer-actions {gap:8px}
+@media(max-width:650px) {
+ .daily-workbench .daily-titlebar,.daily-workbench .daily-mode-tabs,.daily-workbench .daily-scroll,.daily-workbench .daily-footer {padding-inline:12px}
+ .daily-workbench .daily-row {grid-template-columns:16px minmax(60px,1.4fr) minmax(50px,.9fr) minmax(55px,1fr);gap:5px;padding-inline:7px}
+ .daily-workbench .daily-level,.daily-workbench .daily-table-head>span:nth-child(4) {display:none}
+ .daily-workbench .daily-toolbar button {flex:0 1 auto}
+}
+@media(max-height:520px) {
+ .daily-workbench .daily-titlebar,.daily-workbench .daily-footer {padding-block:5px}
+}
+.daily-workbench .daily-state-tabs select {width:auto;min-height:32px;padding:5px 8px;border:1px solid var(--daily-rule);border-radius:8px;background:var(--daily-paper);color:var(--daily-muted);font-size:13px}
+.daily-workbench .daily-toolbar .roster-field:first-child {flex:1.8 1 160px}

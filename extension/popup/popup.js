@@ -478,6 +478,7 @@ async function hydrateLogs() {
   const frag = document.createDocumentFragment();
   for (const line of S.logs) frag.appendChild(buildLogLine(line));
   view.appendChild(frag);
+  updateLogFilter();
   scrollLogToBottom(true);
   renderStatusbar();
 }
@@ -1759,6 +1760,15 @@ function renderJobs() {
 
 /* ---------------- 日志 ---------------- */
 
+function updateLogFilter() {
+  const level = $('log-level-filter').value;
+  const view = $('log-view');
+  if (view.dataset.level !== level) view.dataset.level = level;
+  $('log-filter-empty').hidden = level === 'all' || !!view.querySelector(
+    level === 'error' ? '.lv-error' : '.lv-warn,.lv-error'
+  );
+}
+
 function buildLogLine(line) {
   const el = document.createElement('div');
   el.className = `log-line lv-${line.level || 'info'}`;
@@ -1788,6 +1798,7 @@ function onLogEvent(line) {
     S.logs.shift();
     if (view.firstChild) view.firstChild.remove();
   }
+  if (view.dataset.level && view.dataset.level !== 'all') updateLogFilter();
   if (nearBottom) scrollLogToBottom();
   renderStatusbar();
 }
@@ -5920,9 +5931,11 @@ function init() {
 
   $('login-form').addEventListener('submit', handleLogin);
   $('btn-refresh').addEventListener('click', () => loadState({ viaRefresh: true }));
+  $('log-level-filter').addEventListener('change',updateLogFilter);
   $('btn-clear-log').addEventListener('click', async () => {
     S.logs.length = 0;
     $('log-view').textContent = '';
+    updateLogFilter();
     document.dispatchEvent(new CustomEvent('pokefleet:logs',{detail:[]}));
     renderStatusbar();
     const resp = await send({ cmd: 'clearLog' });

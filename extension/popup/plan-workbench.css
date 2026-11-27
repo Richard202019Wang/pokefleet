@@ -1,0 +1,73 @@
+/* Existing form controls remain the source of the saved rotation and appointment. */
+.guided-plan, #schedule-panel, .scheme-version-dialog, .independent-create {
+  --pw-ink: var(--desktop-text, var(--text, #1c304a));
+  --pw-muted: var(--desktop-muted, var(--muted, #60748b));
+  --pw-line: var(--desktop-line, var(--line, #dbe4ee));
+  --pw-paper: var(--desktop-panel, var(--card, white));
+  --pw-soft: var(--desktop-bg, var(--bg, #f4f7fb));
+  --pw-active: var(--desktop-accent, var(--accent, #245edb));
+  --pw-tint: var(--desktop-tint, #eaf1ff);
+}
+.reference-design .guided-plan>.scheme-bar {
+  display:flex;flex-wrap:wrap;align-items:center;gap:8px;
+  background:var(--pw-paper);border:1px solid var(--pw-line);border-radius:12px;
+  padding:9px 12px;margin:0 0 8px;
+}
+.guided-plan>.scheme-bar select{flex:0 1 235px;min-width:110px;max-width:100%}
+.guided-plan>.scheme-bar #scheme-status:empty{display:none}
+.reference-design .guided-plan .guided-scheme-tools,
+.reference-design .guided-plan .guided-scheme-tools[open]{border:0;padding:0;background:transparent;position:relative}
+.guided-scheme-tools summary,.reservation-tools summary,.reservation-details summary,.version-ref-section summary,.independent-management summary{cursor:pointer;font-weight:600}
+.reference-design .guided-scheme-tools>summary{border:1px solid var(--pw-line);border-radius:8px;color:var(--pw-muted);padding:6px 9px}
+.guided-utility-menu{position:absolute;z-index:8;right:0;top:calc(100% + 4px);display:grid;gap:4px;background:var(--pw-paper);border:1px solid var(--pw-line);border-radius:10px;padding:7px;box-shadow:0 10px 22px #18263b20;min-width:118px}
+.guided-utility-menu .btn{text-align:left}
+.reference-design .guided-plan .plan-steps{gap:3px;padding:0;margin:0;border:0;border-bottom:1px solid var(--pw-line)}
+.reference-design .guided-plan .plan-steps button{border-radius:8px 8px 0 0!important;border-bottom:3px solid transparent!important;min-height:37px;gap:6px}
+.reference-design .guided-plan .plan-steps button[aria-selected=true]{border-bottom-color:var(--pw-active)!important;background:var(--pw-tint)!important}
+.reference-design .guided-plan .plan-steps button span{display:none}
+.reference-design .guided-plan .plan-steps button b{font-size:13px!important;line-height:1.35;text-align:center}
+.guided-plan #guided-task-nav{align-items:center;padding:6px 0;border-bottom:1px solid var(--pw-line)}
+.guided-plan #guided-task-nav label{font-size:12px;color:var(--pw-muted);display:inline-flex;align-items:center;gap:8px;margin:0}
+.guided-plan #guided-task-nav select{width:auto;max-width:100%;font:inherit}
+.reference-design .guided-plan .guided-summary{padding:16px;border-radius:13px}
+.reference-design .guided-plan .guided-summary-block{border:0;border-top:1px solid var(--pw-line);border-radius:0;padding:10px 0;margin:0}
+.reference-design .guided-plan .guided-summary-heading{margin:0 0 7px}
+.reference-design .guided-plan .guided-summary-block button{padding:3px 5px}
+.reference-design .guided-plan .guided-status{background:transparent;text-align:start;line-height:1.6;font:inherit;font-size:12px;opacity:1;width:100%}
+.reference-design .guided-plan .guided-status:enabled{text-decoration:underline;text-underline-offset:3px}
+#schedule-panel .reservation-tabs{display:flex;align-items:center;gap:20px;flex:none;padding:0 22px;border-bottom:1px solid var(--pw-line);background:var(--pw-paper)}
+#schedule-panel .reservation-tabs button{cursor:pointer;border:0;border-bottom:3px solid transparent;background:transparent;color:var(--pw-muted);font:inherit;font-weight:650;border-radius:0;padding:9px 2px}
+#schedule-panel .reservation-tabs button[aria-pressed=true]{color:var(--pw-active);border-bottom-color:currentColor}
+#schedule-panel .reservation-layout{display:block}
+#schedule-panel .reservation-editor{border:0;padding:0;max-width:680px;margin:0 auto;min-width:0}
+#schedule-panel .reservation-editor .feature-section-head{margin-bottom:10px}
+#schedule-panel .reservation-card{margin:0;padding:13px 15px;border:1px solid var(--pw-line);border-radius:12px;overflow-wrap:anywhere}
+#schedule-panel .reservation-card+.reservation-card{margin-top:8px}
+#schedule-panel .reservation-when{font-weight:600;color:var(--pw-ink);margin:7px 0 6px}
+#schedule-panel .reservation-details{font-size:12px;color:var(--pw-muted)}
+#schedule-panel .reservation-details>summary{padding:4px 0}
+#schedule-panel .reservation-tools>summary{padding:5px 7px;font-size:12px}
+#schedule-panel .reservation-controls{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:4px}
+#schedule-panel .reservation-actions{justify-content:flex-start;align-items:flex-start;flex-wrap:wrap}
+#schedule-panel .reservation-actions .btn:not(.danger-text){color:var(--pw-ink);background:var(--pw-paper);border:1px solid var(--pw-line)}
+#schedule-panel [hidden],.scheme-version-dialog .dialog-actions [hidden]{display:none!important}
+.scheme-version-dialog .version-comparison{margin:14px 0 10px}
+.scheme-version-dialog .version-comparison h3{font-size:15px;margin:0 0 8px}
+.scheme-version-dialog .version-ref-section{border-top:1px solid var(--pw-line);padding:12px 0}
+.scheme-version-dialog .version-ref-section>summary{color:var(--pw-muted);font-size:13px}
+.scheme-version-dialog .version-references{padding-top:8px}
+dialog.independent-create{width:min(480px,calc(100vw - 36px));padding:22px;background:var(--pw-paper);color:var(--pw-ink);border:1px solid var(--pw-line);border-radius:15px;box-sizing:border-box}
+.independent-create h2{margin:0 0 8px}.independent-create p{line-height:1.6;color:var(--pw-muted)}
+.independent-budget{padding:12px;border:1px solid var(--pw-line);background:var(--pw-soft);border-radius:9px}
+.independent-create .dialog-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:16px}
+.independent-managed-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.independent-managed-head strong{color:var(--desktop-accent);font-size:13px}
+.independent-management details{padding-top:8px}.independent-management details summary{font-size:12px;color:var(--desktop-muted)}
+.independent-management [role=status]:empty{display:none}
+@media(max-width:760px){
+  .reference-design .guided-plan>.scheme-bar{padding:6px;gap:5px}
+  .guided-plan>.scheme-bar select{flex:1 1 140px}
+  .reference-design .guided-plan .plan-steps{gap:0}
+  .reference-design .guided-plan .plan-steps button b{font-size:12px!important}
+  #schedule-panel .reservation-tabs{padding:0 14px}
+}

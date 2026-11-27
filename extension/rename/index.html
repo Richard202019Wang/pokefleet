@@ -1,6 +1,8 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PokeFleet · 批量改名</title><link rel="stylesheet" href="rename.css"><script type="module" src="rename.js"></script></head>
-<body><main class="rename-main"><header><h1>批量改名</h1><p>可选保留数字编号，或完全随机生成游戏名字。登录账号保持不变。</p></header>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PokeFleet · 游戏训练师改名</title><link rel="stylesheet" href="rename.css"><script type="module" src="rename.js"></script></head>
+<body><main class="rename-main"><header><h1>游戏训练师改名</h1><p>选择账号，预览候选游戏名字后开始。LPM 显示名称可在「账号」页修改。</p></header>
+<nav class="rename-pages" aria-label="游戏改名页面"><button type="button" id="rename-setup-tab" aria-pressed="true" aria-controls="rename-settings">改名设置</button><button type="button" id="rename-results-tab" aria-pressed="false" aria-controls="rename-records">运行与结果</button></nav>
+<div class="rename-feedback"><p id="action-status" role="status" aria-live="polite">读取账号后可预览。</p><p id="error" role="alert"></p></div>
 <section id="rename-settings"><h2>选择账号</h2><div class="rename-grid">
 <label>账号池<select id="pool"><option value="range">序号范围</option><option value="all">全部非保留账号</option><option value="names">名称名单</option><option value="selected">沿用轮换勾选账号</option></select></label>
 <label>执行顺序<select id="order"><option value="forward">正序</option><option value="reverse">倒序</option></select></label>
@@ -8,20 +10,18 @@
 <div id="names-box" hidden><label>每行一个登录账号或 LPM 标签<textarea id="names" rows="5"></textarea></label><label><input id="skip" type="checkbox">跳过未找到或有冲突的名称</label></div>
 <div class="rename-actions"><button id="reuse">沿用轮换选号</button><button id="refresh">刷新账号列表</button></div>
 <label>查找账号<input id="search" type="search" placeholder="名称 / #序号 / CID 13025"></label><div id="hits"></div><p id="selection-info" role="status">正在读取账号…</p>
-<label>账号执行方式<input id="rename-concurrency" type="number" min="1" step="1" value="1"></label><p>并发受可用登录名额限制；同一账号逐个尝试名字，成功后不重复改。</p><h2>新名字规则</h2><label>取名模式<select id="name-mode"><option value="numbered">保留登录账号数字编号</option><option value="random">完全随机名字（无需数字编号）</option></select></label><p id="random-name-help" hidden>随机生成 10–12 位英文字母，不取原游戏名、LPM 标签或登录账号的字母和数字。没有数字编号的账号也能改名；本批次及历史候选去重，可用性由服务器确认。</p><div class="rename-grid"><label>每号最多候选数<input id="attempts" type="number" min="1" max="20" value="10"></label><label data-numbered-rule>前缀来源<select id="prefix-mode"><option value="generated">自动字母组合（特征 + 随机）</option><option value="custom">使用我的字母组合列表</option></select></label></div>
+<label>并发账号数<input id="rename-concurrency" type="number" min="1" step="1" value="1"></label><p>并发受可用登录名额限制；同一账号逐个尝试名字，成功后不重复改。</p><h2 class="rename-subhead">新名字规则</h2><label>取名模式<select id="name-mode"><option value="numbered">保留登录账号数字编号</option><option value="random">完全随机名字（无需数字编号）</option></select></label><p id="random-name-help" hidden>随机生成 10–12 位英文字母，不取原游戏名、LPM 标签或登录账号的字母和数字。没有数字编号的账号也能改名；本批次及历史候选去重，可用性由服务器确认。</p><div class="rename-grid"><label>每号最多候选数<input id="attempts" type="number" min="1" max="20" value="10"></label><label data-numbered-rule>前缀来源<select id="prefix-mode"><option value="generated">自动字母组合（特征 + 随机）</option><option value="custom">使用我的字母组合列表</option></select></label></div>
 <label data-numbered-rule id="prefix-box" hidden>前缀列表（每行一个，仅英文字母；加数字尾号后最多 12 位）<textarea id="prefixes" rows="5" placeholder="Maple&#10;River&#10;Cloud"></textarea></label>
-<p id="rename-policy"><strong>成功的不再改，失败或没改过的继续改。</strong>按软件核对成功或用户明确确认的完成记录判断，不检查旧名字前缀，也不要求游戏名与登录名相同。结果待核对的请求会先核对，避免重复提交。</p>
 <div data-numbered-rule class="rename-grid"><label>数字排列<select id="name-layout"><option value="interleaved">数字穿插字母（保留数字顺序）</option><option value="suffix">数字连续放末尾（原方式）</option></select></label><label>字母风格<select id="letter-style"><option value="feature">原标识特征 + 随机字母</option><option value="random">完全随机字母</option></select></label></div>
 <label data-numbered-rule>字母特征来源（可选）<input id="feature-source" maxlength="40" placeholder="留空：优先取 LPM 标签中的字母，其次登录账号；也可填写 shadowk"></label>
+<details class="rename-help"><summary>命名示例与已有记录</summary><p id="rename-policy"><strong>成功的不再改，失败或没改过的继续改。</strong>按软件核对成功或用户明确确认的完成记录判断，不检查旧名字前缀，也不要求游戏名与登录名相同。结果待核对的请求会先核对，避免重复提交。</p>
 <p data-numbered-rule>例如 shadowk 可抽取 sha、dow、shadow，也可选取并打乱成 sdk 等，再混入随机字母。数字分段穿插，顺序和前导零保留。5 位编号对应全名 10–12 位；相邻自动候选长度变化，总长最多 12 位。是否可用仍由服务器确认。</p>
 <p>搜索原编号仍可找到账号；结果和 CSV 保留登录账号、旧名与新名。字母组合在本批次与历史候选中去重，不承诺全游戏唯一。</p>
 <p id="manual-rename-note">已确认排除：CID 24902 · yaJW42600 · 000shadow42600 → M4a2c600（用户手动完成）。仅排除改名，不影响培养或用糖。</p>
-<div class="rename-actions"><button id="preview" class="primary">生成改名预览</button></div>
-<p id="action-status" role="status" aria-live="polite">准备就绪后可生成预览；预览不会修改游戏名字。</p>
-<p id="error" role="alert"></p>
+</details><div class="rename-preview-action"><button id="preview" class="primary">生成改名预览</button></div>
 <details id="preview-log-box"><summary>页面操作记录</summary><div id="preview-log"></div></details></section>
 <section id="preview-box" tabindex="-1" hidden><h2>确认本次改名</h2><p id="preview-summary"></p><div class="rename-actions"><button id="preview-prev">上一页</button><span id="preview-page"></span><button id="preview-next">下一页</button></div><div class="table-scroll"><table><thead><tr><th>序号 / CID</th><th>登录账号</th><th>拟用游戏名字</th><th>候选数 / 说明</th></tr></thead><tbody id="preview-rows"></tbody></table></div><button id="start" class="primary">按预览开始改名</button></section>
-<section id="rename-records" tabindex="-1"><h2>本次改名记录与名字对照</h2><p id="progress">尚未开始</p><div id="blockers" role="status"></div><div class="rename-actions rename-run-actions"><button id="stop">暂停改名</button><button id="reconcile">核对结果 / 清理会话</button><button id="resume">继续改名</button><button id="archive">结束并归档批次</button><button id="export">导出当前名字与登录账号</button><button id="diagnostic">导出改名诊断</button><button id="report">导出改名前后对照 CSV</button></div>
+<section id="rename-records" tabindex="-1" hidden><h2>本次改名记录与名字对照</h2><p id="progress">尚未开始</p><div id="blockers" role="status"></div><div class="rename-actions rename-run-actions"><button id="stop">暂停改名</button><button id="reconcile">核对结果 / 清理会话</button><button id="resume">继续改名</button><button id="archive">结束并归档批次</button></div><details class="rename-exports"><summary>导出名单与诊断</summary><div class="rename-actions"><button id="export">当前名字与登录账号</button><button id="report">改名前后对照 CSV</button><button id="diagnostic">改名诊断</button></div></details>
 <p>暂停会等待已发出的请求核对并清理会话；继续时处理剩余账号并重试失败项。批次结束后可点“重试失败账号”，也可重新选择全部账号生成预览，成功账号自动跳过。旧版本未保存的改名前名字会标为“旧版本未记录”。</p>
 <details><summary>已归档批次</summary><p>成功记录继续保留；未确认结果的登录账号隔离，后续预览会跳过，避免再次改名。归档仅在相关账号离线、任务结束后解除占用。</p><div id="archives"></div></details><button id="ack" hidden>我已在 LPM 确认未改名，跳过此号</button>
 <div class="rename-actions"><label>结果<select id="filter"><option value="all">全部</option><option value="success">成功</option><option value="failed">失败</option><option value="skipped">跳过</option><option value="queued">待处理</option><option value="checking">待核对</option></select></label><label>账号搜索<input id="result-search" type="search" placeholder="CID / 登录名 / 标签 / 改名前后名字"></label></div>

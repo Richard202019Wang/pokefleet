@@ -5,3 +5,16 @@
 #events{max-height:320px;overflow:auto;overflow-anchor:none}.table-scroll{overflow-anchor:none}#rename-records:focus{outline:none}
 
 .rename-run-actions{position:sticky;top:0;z-index:3;background:var(--desktop-panel,#fff);padding:10px 0}
+.desktop-rename .rename-main{max-width:1150px;min-width:0;box-sizing:border-box;padding:clamp(16px,3vw,30px)}
+.rename-main>header h1{font-size:27px;letter-spacing:-.03em}.rename-main>header p{margin:4px 0 14px;font-size:13px}
+.rename-main .rename-pages{display:flex;gap:20px;border-bottom:1px solid var(--desktop-line,#ced9e6);margin:0}
+.rename-main .rename-pages button{border:0;border-bottom:3px solid transparent;background:transparent;border-radius:0;padding:7px 3px;color:var(--desktop-muted,#5c7089);font-size:14px}
+.rename-main .rename-pages button[aria-pressed=true]{color:var(--desktop-accent,#2565b6);border-bottom-color:currentColor}
+.rename-main .rename-feedback p{margin:6px 0}.rename-main #action-status{font-size:13px;font-weight:500}.rename-main #error:empty{display:none}
+.rename-main :is(#rename-settings,#rename-records,#preview-box){padding:clamp(14px,2vw,22px);margin:13px 0}
+.rename-main .rename-subhead{border-top:1px solid var(--desktop-line,#dbe4f0);padding-top:16px;margin-top:18px}
+.rename-main .rename-help,.rename-main .rename-exports{background:var(--desktop-shell,#f0f4f9);color:var(--desktop-text,#1b2f48);border-radius:9px;padding:9px 12px;font-size:13px;margin:10px 0}
+.rename-main summary{cursor:pointer;font-weight:600}
+.rename-main .rename-preview-action{display:flex;justify-content:flex-end;margin:16px 0 5px}
+.rename-main button:focus-visible,.rename-main summary:focus-visible{outline:2px solid #417adc;outline-offset:2px}
+@media(max-width:650px){.desktop-rename .rename-main{padding:10px}.rename-main .rename-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:7px}.rename-main input,.rename-main select{min-width:0}.rename-main .rename-run-actions{position:static}}

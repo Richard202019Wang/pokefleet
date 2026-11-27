@@ -42,7 +42,18 @@ export function installValuePanel({list,pager,identity,onPin,onSelection,inspect
   const top=node('input');top.type='number';top.min='1';top.step='1';top.value='10';top.setAttribute('aria-label','排行前几名');
   const topPick=button('选前 N 个',()=>{if(top.value&&top.reportValidity())choose(matches.slice(0,Number(top.value)));});
   const pin=button('加入指定名单',()=>onPin([...selected],true)),unpin=button('移出指定名单',()=>onPin([...selected],false));
-  bulk.append(pickPage,pickAll,top,topPick);toolbar.append(count,summary,inspect,clear,pin,unpin,invite);
+  const countField=field('按当前排序选前',top);
+  topPick.textContent='选中';
+  pickAll.className='wh-select-all';
+  bulk.append(pickPage,pickAll,countField,topPick);
+  const more=node('details'), moreLabel=node('summary','名单操作 ▾'), menu=node('div');
+  more.className='wh-list-tools';
+  menu.append(pin,unpin,invite,clear);
+  more.append(moreLabel,menu);
+  toolbar.append(count,summary,inspect,more);
+  menu.addEventListener('click',event=>{if(event.target.closest('button'))more.open=false;});
+  document.addEventListener('click',event=>{if(more.open&&!more.contains(event.target))more.open=false;});
+  more.onkeydown=event=>{if(event.key==='Escape'){more.open=false;moreLabel.focus();}};
   let pinned=new Set(),viewMatches=new Set();
   function choose(rows){for(const r of rows)selected.add(r.id);changed();}
   function changed(persist=true){onSelection?.(selected,persist);selectionChanged=true;panel.hidden=true;layout.classList.remove('vf-open');mode='';sync();}

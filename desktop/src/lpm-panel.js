@@ -49,8 +49,8 @@ export function installLpmPanel(sidebar,{detached=false}={}){
    if(cover&&!node.inert){node.inert=true;node.dataset.lpmInert='true';}else if(!cover&&node.dataset.lpmInert){node.inert=false;delete node.dataset.lpmInert;}}
  }
  function schedule(){if(!layoutScheduled){layoutScheduled=true;requestAnimationFrame(layout);}}
- function render(next){if(!next||disposed)return;state=next;panel.hidden=state.mode==='off';button.classList.toggle('lpm-active',!panel.hidden);
-  button.setAttribute('aria-expanded',String(!panel.hidden));$('lpm-auto').checked=state.auto;$('lpm-space').textContent=[state.profileName,state.identity].filter(Boolean).join(' · ');
+ function render(next){if(!next||disposed)return;const wasOff=state.mode==='off';state=next;if(wasOff&&state.mode!=='off')observeDialogs();else if(!wasOff&&state.mode==='off')dialogs.disconnect();panel.hidden=state.mode==='off';button.classList.toggle('lpm-active',!panel.hidden);
+  panel.dataset.load=state.error?'error':state.loading?'loading':'ready';button.setAttribute('aria-expanded',String(!panel.hidden));$('lpm-auto').checked=state.auto;$('lpm-space').textContent=[state.profileName,state.identity].filter(Boolean).join(' · ');
   $('lpm-back').disabled=!state.canBack;$('lpm-forward').disabled=!state.canForward;$('lpm-refresh').textContent=state.error||state.loading?'重新加载':'立即刷新';
   $('lpm-load-state').textContent=state.error||(state.loading?'正在加载 LPM…':state.pending?(state.dirty?'待同步 · 页面有输入，保存后可点立即刷新':state.focused?'待同步 · 正在输入':state.auto?'账号或任务已变化，等待合并同步':'有新变化 · 自动同步已关闭'):(state.auto?'自动同步已开启':'自动同步已关闭'));
   $('lpm-last-sync').textContent=state.lastLoadedAt?'最近加载 '+new Date(state.lastLoadedAt).toLocaleTimeString():'尚未加载';
@@ -64,8 +64,8 @@ export function installLpmPanel(sidebar,{detached=false}={}){
  sidebar.addEventListener('click',event=>{if(event.target.closest('[data-open]')&&state.mode==='full')void run(()=>call('lpm.mode',{mode:'off'}));},true);
  const receive=event=>{if(event.type==='lpm')render(event.state);};pfDesktop.on.addListener(receive);
  const resize=new ResizeObserver(schedule);resize.observe(panel);resize.observe($('lpm-view-slot'));resize.observe(sidebar);
- const dialogs=new MutationObserver(records=>{if(records.some(r=>r.target.tagName==='DIALOG'||r.target.classList?.contains('pop-panel')||[...r.addedNodes,...r.removedNodes].some(n=>n.nodeType===1&&(n.matches('dialog,.pop-panel')||n.querySelector('dialog,.pop-panel')))))schedule();});
- dialogs.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['open','hidden']});
+ const dialogs=new MutationObserver(records=>{if(state.mode==='off')return;if(records.some(r=>r.target.tagName==='DIALOG'||r.target.classList?.contains('pop-panel')||[...r.addedNodes,...r.removedNodes].some(n=>n.nodeType===1&&(n.matches('dialog,.pop-panel')||n.querySelector('dialog,.pop-panel')))))schedule();});
+ function observeDialogs(){dialogs.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['open','hidden']});}
  addEventListener('resize',schedule);document.addEventListener('visibilitychange',schedule);
  addEventListener('beforeunload',()=>{disposed=true;resize.disconnect();dialogs.disconnect();pfDesktop.on.removeListener(receive);},{once:true});
  void run(()=>call('lpm.status'));

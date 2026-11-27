@@ -5,3 +5,18 @@
 .pf-label-dialog textarea{width:min(450px,70vw);resize:vertical}.pf-label-dialog table{width:100%;border-collapse:collapse;margin:12px 0;font-variant-numeric:tabular-nums}
 .pf-label-dialog td,.pf-label-dialog th{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line,#c5d3e0);overflow-wrap:anywhere}
 .pf-label-dialog>div:last-child{display:flex;justify-content:flex-end;gap:8px}.pf-label-dialog [hidden]{display:none!important}
+.pf-label-dialog{width:min(710px,94vw);padding:0;scrollbar-gutter:stable}
+.pf-label-dialog header,.pf-label-dialog>h3,.pf-label-dialog>details,.pf-label-dialog>.pf-label-settings,.pf-label-dialog>div[aria-labelledby],.pf-label-dialog>p{padding-inline:20px}
+.pf-label-dialog header{padding-block:16px 10px;background:var(--panel2,var(--desktop-bg,#f2f5fa));border-bottom:1px solid var(--line,#d7e1ec)}
+.pf-label-dialog header h2{font-size:21px}.pf-label-dialog header p{font-size:13px;margin:5px 0;color:var(--muted,#60748a)}
+.pf-label-dialog>details{margin-block:12px}.pf-label-dialog>details>summary{cursor:pointer;font-weight:600;color:var(--blue,#2363aa)}
+.pf-label-dialog .pf-label-numbers{display:flex;gap:9px;flex-wrap:wrap}.pf-label-dialog .pf-label-custom label{display:grid}.pf-label-dialog .pf-label-custom textarea{width:100%}
+.pf-label-dialog h3{font-size:15px;margin:14px 0 2px}.pf-label-dialog table{font-size:13px;margin:6px 0 12px}.pf-label-dialog th{background:var(--panel2,#f1f5fa);color:var(--muted,#60748a)}.pf-label-dialog td:last-child{color:var(--blue,#2363aa);font-weight:650}
+.pf-label-dialog>div:last-child{position:sticky;bottom:0;padding:12px 20px;background:var(--panel,Canvas);border-top:1px solid var(--line,#d7e1ec)}
+.pf-label-dialog>div:last-child .primary{color:#fff;background:#295fc7;border-color:#295fc7}
+#tab-accounts .pf-account-tools{font-size:13px;flex:none}
+#tab-accounts .pf-account-tools>summary{display:list-item;cursor:pointer;color:var(--text,inherit);padding:6px 8px;font-weight:600}
+#tab-accounts .pf-account-tools[open]{flex-basis:100%;background:var(--panel2,var(--desktop-bg,#f2f5fa));border:1px solid var(--line,#d7e1ec);border-radius:8px}
+#tab-accounts .pf-account-tools>div{display:flex;gap:8px 18px;flex-wrap:wrap;padding:0 8px 8px}
+#tab-accounts .pf-account-tools>div>div{display:flex;align-items:center;flex-wrap:wrap;gap:5px}
+#tab-accounts .pf-account-tools strong{font-size:12px;color:var(--muted,#65758b)}

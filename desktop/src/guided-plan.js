@@ -1,4 +1,3 @@
-import {mascot} from './pokemon-identity.js';
 import {taskIcon} from './task-icons.js';
 
 const $ = id => document.getElementById(id);
@@ -41,29 +40,45 @@ export function installGuidedPlan() {
   if(symHead){const heading=make('div',symHead.className);heading.append(...symHead.childNodes);symHead.replaceWith(heading);}
   sym.append(...previousSym.childNodes);previousSym.replaceWith(sym);
   const files=make('section','workbench-card guided-files');files.id='guided-advanced';files.append(make('h3',null,'配置文件'));
-  const assistant=$('config-assistant');if(assistant.tagName==='DETAILS')assistant.open=true;
-  const fileDetails=assistant.querySelector('details');if(fileDetails)fileDetails.open=true;
+  const assistant=$('config-assistant');
   files.append(assistant);
   source.querySelector('h3').textContent='预设库来源';
   taskCard.before(source,sym);$('plan-tasks').append(files);
   const taskNav=make('nav','guided-task-nav');taskNav.id='guided-task-nav';taskNav.setAttribute('aria-label','任务配置区域');
-  for(const [target,label]of [[source,'预设库来源'],[taskCard,'通用任务'],[rolePanel,'角色任务'],[sym,'共生任务页'],[files,'配置文件']]){
-    const b=make('button','btn',label);b.type='button';b.onclick=()=>target.scrollIntoView({block:'start'});taskNav.append(b);
+  const jumpLabel=make('label',null,'任务设置'),jumpSelect=make('select');
+  jumpSelect.dataset.fleetTransient='true';jumpSelect.setAttribute('aria-label','定位任务设置');
+  jumpSelect.add(new Option('前往设置区域…',''));
+  for (const [target,label] of [[taskCard,'通用任务与预设'],[rolePanel,'角色任务'],[source,'预设库来源'],[sym,'共生任务页'],[files,'导入或导出配置']]) {
+    jumpSelect.add(new Option(label,target.id));
   }
+  jumpSelect.onchange=()=>{
+    const target=$(jumpSelect.value);
+    if (!target) return;
+    if (target===files && assistant.tagName==='DETAILS') assistant.open=true;
+    target.scrollIntoView({block:'start'});jumpSelect.value='';
+  };
+  jumpLabel.append(jumpSelect);taskNav.append(jumpLabel);
   document.querySelector('.plan-steps').after(taskNav);
   // The original selectors remain in the form for serialization; visible selects
   // send their changes back to them and never create another saved config layer.
   $('fleet-preset-rows').classList.add('guided-native-presets');
   const scheme = form.querySelector('.scheme-bar');form.before(scheme);
-  const schemeTools = make('details', 'guided-scheme-tools');schemeTools.append(make('summary', null, '更多'));
-  for (const id of ['scheme-del','scheme-default','scheme-export','scheme-import','scheme-file']) schemeTools.append($(id));scheme.append($('btn-schedule'),schemeTools);
+  const schemeTools = make('details', 'guided-scheme-tools');schemeTools.append(make('summary', null, '方案工具'));
+  const utilities=make('div','guided-utility-menu');
+  for (const id of ['scheme-export','scheme-import','scheme-file','scheme-default','scheme-del']) utilities.append($(id));
+  schemeTools.append(utilities);scheme.append($('btn-schedule'),schemeTools);
+  $('scheme-select').setAttribute('aria-label','已保存的轮换方案');
+  $('scheme-load').textContent='载入方案';$('scheme-save').textContent='保存修改';$('btn-schedule').textContent='预约启动';
+  document.addEventListener('click',event=>{if(schemeTools.open&&!schemeTools.contains(event.target))schemeTools.open=false;});
+  schemeTools.addEventListener('keydown',event=>{if(event.key==='Escape'){schemeTools.open=false;schemeTools.querySelector('summary').focus();}});
+
 
   const summary = document.querySelector('.plan-summary');summary.classList.add('guided-summary');
   const compatibility = $('plan-summary-check');compatibility.hidden = true;
   summary.replaceChildren();
-  const sh = make('div', 'guided-summary-heading');sh.append(make('h2', null, '将这样执行'), make('span', 'guided-live', '实时预览'));summary.append(sh);
+  const sh = make('div', 'guided-summary-heading');sh.append(make('h2', null, '执行预览'));summary.append(sh);
   const summaryBody = make('div');summaryBody.id = 'guided-summary-body';summary.append(summaryBody);
-  const status = make('p', 'guided-status');status.id = 'guided-plan-status';status.setAttribute('aria-live', 'polite');summary.append(status, mascot(133, 'guided-eevee'), compatibility);
+  const status = make('button', 'guided-status');status.type='button';status.id = 'guided-plan-status';status.setAttribute('aria-live', 'polite');summary.append(status, compatibility);
   const footer = form.querySelector('.fleet-actions');
   const prev = make('button', 'btn guided-prev', '‹ 上一步'), next = make('button', 'btn guided-next');prev.type = next.type = 'button';
   const pageSave=make('button','btn primary','保存当前共生页');pageSave.id='guided-save-page';pageSave.type='button';
@@ -73,10 +88,12 @@ export function installGuidedPlan() {
   footer.prepend(prev, next, pageSave, saveStatus);
   const save = $('scheme-saveas');save.textContent = '保存为新方案';save.classList.add('guided-save');$('btn-fleet-start').before(save);
   $('btn-fleet-start').textContent = '检查并启动';
-  const stepKeys = ['accounts','formation','finish','tasks'], stepNames = ['账号范围','编队与角色','结束规则','任务与配置'];
+  const stepKeys = ['accounts','formation','tasks','finish'], stepNames = ['账号范围','编队与角色','任务与配置','收队规则'];
+  const stepbar=document.querySelector('.plan-steps');
+  stepKeys.forEach((key,i)=>{const b=stepbar.querySelector('[data-plan-step="'+key+'"]');b.querySelector('span').textContent=String(i+1).padStart(2,'0');b.querySelector('b').textContent=stepNames[i];stepbar.append(b);});
   let active = sessionStorage.getItem('pf-plan-step') || 'accounts';
   function go(key) {document.querySelector(`[data-plan-step="${key}"]`)?.click();}
-  function navigation() {pageSave.hidden=active!=='tasks';saveStatus.hidden=active!=='tasks';taskNav.hidden=active!=='tasks';const i = stepKeys.indexOf(active);prev.disabled = i <= 0;next.hidden = i === 3;next.textContent = '下一步：' + stepNames[i + 1];}
+  function navigation() {pageSave.hidden=active!=='tasks';saveStatus.hidden=active!=='tasks';taskNav.hidden=active!=='tasks';const i = stepKeys.indexOf(active);prev.disabled = i <= 0;next.hidden = i === 3;next.textContent = i < 3 ? '下一步 · ' + stepNames[i + 1] : '下一步';}
   prev.onclick = () => go(stepKeys[Math.max(0, stepKeys.indexOf(active) - 1)]);
   next.onclick = () => go(stepKeys[Math.min(3, stepKeys.indexOf(active) + 1)]);
   document.addEventListener('pokefleet:plan-step', e => {active = e.detail;navigation();refresh();});navigation();
@@ -86,7 +103,7 @@ export function installGuidedPlan() {
   function refresh() {
     if (refreshing) return;refreshing = true;
     requestAnimationFrame(() => {
-      refreshing = false;syncRoles();
+      refreshing = false;if(document.hidden||host.hidden)return;syncRoles();
       for(const row of rolePanel.querySelectorAll('.task-grid label')){const cb=row.querySelector('input[type=checkbox]');if(cb&&!row.querySelector('.guided-task-icon'))row.append(taskIcon(cb.value));}
       for (const row of taskBox.children) {
         const cb = row.querySelector('input[type="checkbox"]');if (!cb) continue;
@@ -148,10 +165,22 @@ export function installGuidedPlan() {
     if($('fleet-sym-enabled').checked)blocks[2][2].push('共生已开启 · 此处仅显示当前任务页');
     const signature=JSON.stringify(blocks);
     if(summaryBody.dataset.signature!==signature){summaryBody.dataset.signature=signature;summaryBody.replaceChildren();for(const [title,step,lines]of blocks){const box=make('section','guided-summary-block'),head=make('div');head.append(make('h3',null,title));const edit=make('button',null,'编辑');edit.type='button';edit.onclick=()=>go(step);head.append(edit);box.append(head);for(const line of lines)box.append(make('p',null,line));summaryBody.append(box);}}
-    status.textContent=facts.error?'有设置需要修改，点击定位：'+facts.error:'草稿已填写 · 启动前还会检查账号与任务';status.style.cursor=facts.error?'pointer':'';status.onclick=()=>{document.getElementById('plan-check-panel')?.setAttribute('open','');document.getElementById('plan-check-panel')?.scrollIntoView({block:'start'});};status.dataset.valid=String(!facts.error);
+    status.disabled=!facts.error;const statusText=facts.error?'有设置需要修改，点击定位：'+facts.error:'草稿已填写 · 启动时检查账号与任务';if(status.textContent!==statusText)status.textContent=statusText;status.style.cursor=facts.error?'pointer':'';status.onclick=()=>{document.getElementById('plan-check-panel')?.setAttribute('open','');document.getElementById('plan-check-panel')?.scrollIntoView({block:'start'});};status.dataset.valid=String(!facts.error);
   }
-  form.addEventListener('input',refresh);form.addEventListener('change',refresh);
+  let typingTimer;
+  function changed(event) {
+    if (event.target.dataset.fleetTransient || event.isComposing) return;
+    clearTimeout(typingTimer);
+    if (event.type==='input' && event.target.matches('textarea,input[type=text],input[type=search]')) {
+      typingTimer=setTimeout(refresh,160);
+    } else refresh();
+  }
+  form.addEventListener('input',changed);form.addEventListener('change',changed);
+  form.addEventListener('compositionend',changed);
   new MutationObserver(refresh).observe(taskBox,{childList:true});
   new MutationObserver(refresh).observe($('fleet-preset-rows'),{childList:true,subtree:true});
-  setInterval(()=>{if(!document.hidden&&!host.hidden)refresh();},1000);refresh();
+  new MutationObserver(refresh).observe($('fleet-pool-selected-n'),{childList:true,characterData:true,subtree:true});
+  new MutationObserver(refresh).observe(host,{attributes:true,attributeFilter:['hidden']});
+  document.addEventListener('pokefleet:refresh',refresh);
+  document.addEventListener('visibilitychange',refresh);refresh();
 }

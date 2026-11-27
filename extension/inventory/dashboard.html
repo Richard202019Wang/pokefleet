@@ -32,19 +32,19 @@
       <div><strong id="account-count">0</strong><span>账号快照</span></div>
       <div><strong id="pokemon-count">0</strong><span>宝可梦已索引</span></div>
       <div><strong id="queue-count">0</strong><span>后台待采集</span></div>
-      <div><strong id="health-count">0</strong><span>Healthy</span></div>
+      <div><strong id="health-count">0</strong><span>状态正常</span></div>
     </section>
 
     <button id="capacity-warning" class="capacity-warning" hidden><span id="capacity-warning-text"></span></button>
     <nav>
-      <button class="nav active" data-view="accounts">Account Health</button>
+      <button class="nav active" data-view="accounts">账号与容量</button>
       <button class="nav" data-view="scores">找有价值的号</button>
       <button class="nav" data-view="rosters">属性战力缺口</button>
       <button class="nav" data-view="training">批量精灵培养</button>
-      <button class="nav" data-view="finder">Smart Finder</button>
+      <button class="nav" data-view="finder">精灵查找</button>
       <button class="nav" data-view="collection">图鉴与统计</button>
       <button class="nav" data-view="capacity">容量整理</button>
-      <button class="nav" data-view="backup">备份与存储</button>
+      <button class="nav" data-view="backup">采集与备份</button>
     </nav>
 
     <section id="view-scores" class="view" hidden>
@@ -81,14 +81,14 @@
     <section id="view-rosters" class="view" hidden></section>
     <section id="view-training" class="view" hidden></section>
     <section id="view-accounts" class="view">
-      <div class="panel capacity-thresholds">
-        <strong>Unhealthy 容量阈值</strong>
+      <details class="panel wh-threshold"><summary>容量预警与清理</summary><div class="capacity-thresholds">
+        <strong>容量阈值</strong>
         <label>精灵占用 ≥ <input id="health-pokemon-threshold" type="number" min="1" max="100" step="0.1" value="95"> %</label>
         <label>道具占用 ≥ <input id="health-item-threshold" type="number" min="1" max="100" step="0.1" value="95"> %</label>
         <button id="health-clean-pokemon" class="ghost">筛选并清理精灵</button>
         <button id="health-clean-items" class="ghost">筛选并整理道具</button>
         <span id="health-threshold-message" class="muted" role="status">达到阈值即标记；修改后自动保存。</span>
-      </div>
+      </div></details>
       <div class="filters">
         <input id="account-query" type="search" placeholder="搜索 LPM 名称 / 游戏账号 / 训练师名 / ID">
         <select id="health-filter">
@@ -112,10 +112,21 @@
       </div>
       <p id="account-result" class="muted"></p>
       <div id="account-list" class="account-grid"></div>
+      <div id="health-pages"></div>
     </section>
 
     <section id="view-finder" class="view" hidden>
-      <details id="include-panel" class="panel">
+      <section class="panel filters finder-filters" aria-label="精灵查找条件">
+        <div class="finder-primary"><input id="finder-query" type="search" placeholder="精灵名称、账号名或图鉴编号（如 #150）" aria-label="搜索精灵"><input id="finder-card-id" type="number" min="1" step="1" placeholder="背卡编号，例如 332" aria-label="背卡编号（Location Card）"><button id="finder-run">查找精灵</button></div>
+        <div class="wh-finder-chips"><label class="wh-choice"><input id="finder-shiny" type="checkbox"><span>闪光</span></label><label class="wh-choice"><input id="finder-legendary" type="checkbox"><span>传说</span></label><label class="wh-choice"><input id="finder-card" type="checkbox"><span>有背景</span></label><label class="wh-choice"><input id="finder-dynamax" type="checkbox"><span>极巨化</span></label><label class="wh-choice"><input id="finder-gmax" type="checkbox"><span>超极巨化</span></label><label class="wh-choice"><input id="finder-perfect" type="checkbox"><span>满 IV</span></label></div>
+        <div id="finder-tags" class="filter-tags" aria-label="当前精灵筛选条件"></div>
+        <details class="finder-advanced"><summary>更多形态、数值与 PvP 筛选</summary>
+          <div class="wh-finder-chips"><label class="wh-choice"><input id="finder-shadow" type="checkbox"><span>暗影</span></label><label class="wh-choice"><input id="finder-costume" type="checkbox"><span>装扮</span></label><label class="wh-choice"><input id="finder-emax" type="checkbox"><span>无极巨化</span></label><label class="wh-choice"><input id="finder-xxl" type="checkbox"><span>XXL</span></label><label class="wh-choice"><input id="finder-xxs" type="checkbox"><span>XXS</span></label></div>
+          <div class="finder-filter-grid"><label>最低 IV<input id="finder-iv" type="number" min="0" max="100" placeholder="最低 IV"></label><label>最低 CP<input id="finder-cp" type="number" min="0" placeholder="最低 CP"></label><label>排除图鉴编号<input id="finder-excluded-dex" type="text" placeholder="排除编号，例如 150,384" aria-label="排除图鉴编号"></label><label>PvP 联盟 <select id="finder-pvp"><option value="">不限</option><option value="gl">GL · 超级联盟</option><option value="ul">UL · 高级联盟</option><option value="either">GL 或 UL</option></select></label><label>排名前 <input id="finder-pvp-rank" type="number" min="1" step="1" value="100" aria-label="PvP 排名前 N"> 名</label></div>
+        </details>
+        <details class="wh-saved"><summary>常用搜索</summary><div class="saved-search-controls"><select id="finder-saved" aria-label="已保存搜索"><option value="">选择常用搜索</option></select><input id="finder-save-name" placeholder="常用搜索名称" maxlength="60" aria-label="常用搜索名称"><button id="finder-save" type="button">保存条件</button><button id="finder-load" type="button">载入条件</button><button id="finder-delete" type="button">删除条件</button><span id="finder-search-status" role="status"></span></div></details>
+      </section>
+      <div class="wh-scope">      <details id="include-panel" class="panel">
         <summary>仅搜索指定账号</summary>
         <label><input id="include-enabled" type="checkbox"> 启用指定账号范围</label>
         <p class="muted">勾选账号，或粘贴账号名单。启用后只搜索这些账号的已保存库存；未选任何账号时结果为空。原排除名单仍优先生效。</p>
@@ -128,47 +139,16 @@
         <button id="include-select-filtered" class="ghost">选择筛选出的全部账号</button>
         <button id="include-clear" class="ghost">清空选择</button>
       </details>
-      <details class="panel">
+      <details id="exclude-panel" class="panel">
         <summary>排除账号（仅影响搜索结果）</summary>
-        <p>勾选不想出现在 Smart Finder 中的账号，自动保存；取消勾选即可恢复。不会删除库存或改变轮换。</p>
+        <p>勾选不想出现在 精灵查找 中的账号，自动保存；取消勾选即可恢复。不会删除库存或改变轮换。</p>
         <input id="exclude-query" type="search" placeholder="筛选账号名、游戏账号或 CID">
         <span id="exclude-count" class="muted"></span>
         <div id="exclude-list" style="max-height:240px;overflow:auto"></div>
         <button id="exclude-clear" class="ghost">清空排除名单</button>
       </details>
-      <div class="filters finder-filters">
-        <input id="finder-query" type="search" placeholder="名称 / 账号 / #150 / 150,384,487 / legendary" aria-label="搜索精灵">
-        <input id="finder-excluded-dex" type="text" placeholder="排除编号，例如 150,384" aria-label="排除图鉴编号">
-        <label><input id="finder-legendary" type="checkbox"> Legendary 传说</label>
-        <input id="finder-iv" type="number" min="0" max="100" placeholder="最低 IV">
-        <input id="finder-cp" type="number" min="0" placeholder="最低 CP">
-        <label><input id="finder-shiny" type="checkbox"> Shiny</label>
-        <label><input id="finder-shadow" type="checkbox"> Shadow 暗影</label>
-        <label><input id="finder-costume" type="checkbox"> Costume 装扮</label>
-        <label><input id="finder-perfect" type="checkbox"> 4★ · 15/15/15</label>
-        <label><input id="finder-dynamax" type="checkbox"> Dynamax</label>
-        <label><input id="finder-gmax" type="checkbox"> Gigantamax</label>
-        <label><input id="finder-emax" type="checkbox"> Eternamax</label>
-        <label><input id="finder-xxl" type="checkbox"> XXL</label>
-        <label><input id="finder-xxs" type="checkbox"> XXS</label>
-        <label><input id="finder-card" type="checkbox"> Location Card</label>
-        <input id="finder-card-id" type="number" min="1" step="1" placeholder="背卡编号，例如 332" aria-label="背卡编号（Location Card）">
-        <label>PvP 联盟 <select id="finder-pvp"><option value="">不限</option><option value="gl">GL · 超级联盟</option><option value="ul">UL · 高级联盟</option><option value="either">GL 或 UL</option></select></label>
-        <label>排名前 <input id="finder-pvp-rank" type="number" min="1" step="1" value="100" aria-label="PvP 排名前 N"> 名</label>
-        <button id="finder-run">查找</button>
-        <details id="finder-search-help" class="search-help muted"><summary>搜索方法：指定编号的闪光请输入 #636，并勾选 Shiny</summary>
-          <p><strong>单一图鉴编号：</strong><code>#636</code> 只找燃烧虫。直接输入 <code>636</code> 是模糊搜索，也会匹配账号编号、账号名等字段，可能出现其他精灵。</p>
-          <p><strong>多个图鉴编号：</strong><code>636,637</code> 或 <code>#636 #637</code>，逗号、空格、换行均可，匹配其中任一种。</p>
-          <p><strong>组合筛选：</strong>输入 <code>#636</code> 后勾选 Shiny，只找编号 636 的闪光；输入 <code>636,637</code> 并勾选 Shiny，只找这两种的闪光。再勾选其他条件时也必须满足。</p>
-          <p><strong>名称或账号：</strong>输入名称、昵称、账号编号或账号名片段。搜索框不支持把 <code>636 shiny</code> 当成组合表达式，请使用旁边的筛选开关。</p>
-          <p><strong>快捷词：</strong>单独输入 <code>shiny</code>、<code>legendary</code>、<code>shadow</code>、<code>4*</code>、<code>costume</code>、<code>dynamax</code>、<code>gigantamax</code>、<code>xxl</code>、<code>xxs</code>、<code>gl</code> 或 <code>ul</code>。Legendary 不含幻之宝可梦和究极异兽。</p>
-          <p><strong>背卡编号：</strong>在“背卡编号”填 <code>332</code>，只查找这张背卡；无需勾选 Location Card。留空表示不限。可与图鉴编号、闪光等条件组合。</p>
-          <p><strong>排除编号：</strong>在“排除编号”栏填入要排除的编号；常用组合可保存为搜索条件。</p>
-        </details>
-        <div id="finder-tags" class="filter-tags" aria-label="当前精灵筛选条件"></div><p id="finder-snapshot-times" class="muted search-help"></p>
-        <div class="saved-search-controls"><select id="finder-saved" aria-label="已保存搜索"><option value="">选择常用搜索</option></select><input id="finder-save-name" placeholder="常用搜索名称" maxlength="60" aria-label="常用搜索名称"><button id="finder-save" type="button">保存条件</button><button id="finder-load" type="button">载入条件</button><button id="finder-delete" type="button">删除条件</button><span id="finder-search-status" role="status"></span></div>
-      </div>
-      <p class="muted">同类多选匹配任一种，与 Shiny、Shadow、4★ 等条件同时满足。PvP 使用 LPM 返回的 IV 排名，目标可能是进化后的精灵；没有排名的数据不算匹配。</p>
+</div>
+      <p id="finder-snapshot-times" class="muted search-help"></p>
       <p id="assets-state" class="muted" role="status"></p>
       <p id="schema-warning" class="muted" hidden></p>
       <div class="result-row">
@@ -180,11 +160,52 @@
         </div>
       </div>
       <div id="pokemon-list" class="pokemon-grid"></div>
+        <details id="finder-search-help" class="search-help muted"><summary>搜索语法与示例</summary>
+          <p><strong>单一图鉴编号：</strong><code>#636</code> 只找燃烧虫。直接输入 <code>636</code> 是模糊搜索，也会匹配账号编号、账号名等字段，可能出现其他精灵。</p>
+          <p><strong>多个图鉴编号：</strong><code>636,637</code> 或 <code>#636 #637</code>，逗号、空格、换行均可，匹配其中任一种。</p>
+          <p><strong>组合筛选：</strong>输入 <code>#636</code> 后勾选「闪光」，只找编号 636 的闪光；输入 <code>636,637</code> 并勾选「闪光」，只找这两种的闪光。再勾选其他条件时也必须满足。</p>
+          <p><strong>名称或账号：</strong>输入名称、昵称、账号编号或账号名片段。搜索框不支持把 <code>636 shiny</code> 当成组合表达式，请使用旁边的筛选开关。</p>
+          <p><strong>快捷词：</strong>单独输入 <code>shiny</code>、<code>legendary</code>、<code>shadow</code>、<code>4*</code>、<code>costume</code>、<code>dynamax</code>、<code>gigantamax</code>、<code>xxl</code>、<code>xxs</code>、<code>gl</code> 或 <code>ul</code>。Legendary 不含幻之宝可梦和究极异兽。</p>
+          <p><strong>背卡编号：</strong>在“背卡编号”填 <code>332</code>，只查找这张背卡；无需勾选「有背景」。留空表示不限。可与图鉴编号、闪光等条件组合。</p>
+          <p><strong>排除编号：</strong>在“排除编号”栏填入要排除的编号；常用组合可保存为搜索条件。</p>
+        </details>
+
     </section>
 
     <section id="view-collection" class="view" hidden></section>
     <section id="view-capacity" class="view" hidden></section>
     <section id="view-backup" class="view backup" hidden>
+      <article class="panel capture-controls" id="capture-run">
+        <h2>仅采集仓库</h2>
+        <p>按账号管理页的序号采集。保持 PokeFleet 开启即可切换页面。采集完成后，已保存的仓库会更新到账号排名。</p>
+        <div class="capture-fields">
+          <label>起始序号 <input id="capture-start" type="number" min="1" step="1" value="1"></label>
+          <label>结束序号 <input id="capture-end" type="number" min="1" step="1" value="1"></label>
+          <label>采集并发 <select id="capture-mode"><option value="auto">用满可用名额</option><option value="fixed">固定并发</option></select></label>
+          <label id="capture-fixed" hidden>同时账号数 <input id="capture-batch" type="number" min="1" step="1" value="54"></label>
+          <button id="capture-only" type="button">开始后台采集</button>
+        </div>
+        <p id="capture-only-state" class="muted" role="status">尚无本次采集记录</p>
+        <section id="capture-report" hidden aria-label="本次采集进度">
+          <div class="capture-counts">
+            <div><span>已保存 / 总数</span><strong id="capture-saved">0 / 0</strong></div>
+            <div><span>正在读取</span><strong id="capture-reading">0</strong></div>
+            <div><span>待采</span><strong id="capture-pending">0</strong></div>
+            <div><span>失败</span><strong id="capture-failed">0</strong></div>
+          </div>
+          <progress id="capture-bar" aria-label="已处理账号" max="1" value="0"></progress>
+          <p id="capture-summary" class="muted"></p>
+          <div class="capture-actions">
+            <button id="capture-end-run" type="button" class="ghost">停止本次采集</button>
+            <button id="capture-retry" type="button" class="ghost" hidden>重试未采账号</button>
+            <button id="capture-rank" type="button" class="ghost" hidden>查看账号排名</button>
+          </div>
+          <details id="capture-errors" hidden><summary>失败账号与原因</summary><ul id="capture-error-list"></ul>
+            <button type="button" id="capture-prev" class="ghost">上一页</button>
+            <span id="capture-page"></span> <button type="button" id="capture-next" class="ghost">下一页</button>
+          </details>
+        </section>
+      </article>
       <article class="panel">
         <h2>浏览器存储</h2>
         <p>数据保存在本扩展的 IndexedDB，只保存每个账号最后一次完整成功快照。采集失败、离线或站点维护都不会覆盖旧数据。</p>
@@ -235,37 +256,7 @@
         <label>读取请求及账号间隔（毫秒） <input id="capture-gap" type="number" min="250" max="60000" step="250"></label>
         <button id="save-gap">保存间隔</button>
       </article>
-      <article class="panel capture-controls" id="capture-run">
-        <h2>仅采集仓库</h2>
-        <p>按账号管理页的序号采集。保持 PokeFleet 开启即可切换页面。采集完成后，已保存的仓库会更新到账号排名。</p>
-        <div class="capture-fields">
-          <label>起始序号 <input id="capture-start" type="number" min="1" step="1" value="1"></label>
-          <label>结束序号 <input id="capture-end" type="number" min="1" step="1" value="1"></label>
-          <label>采集并发 <select id="capture-mode"><option value="auto">用满可用名额</option><option value="fixed">固定并发</option></select></label>
-          <label id="capture-fixed" hidden>同时账号数 <input id="capture-batch" type="number" min="1" step="1" value="54"></label>
-          <button id="capture-only" type="button">开始后台采集</button>
-        </div>
-        <p id="capture-only-state" class="muted" role="status">尚无本次采集记录</p>
-        <section id="capture-report" hidden aria-label="本次采集进度">
-          <div class="capture-counts">
-            <div><span>已保存 / 总数</span><strong id="capture-saved">0 / 0</strong></div>
-            <div><span>正在读取</span><strong id="capture-reading">0</strong></div>
-            <div><span>待采</span><strong id="capture-pending">0</strong></div>
-            <div><span>失败</span><strong id="capture-failed">0</strong></div>
-          </div>
-          <progress id="capture-bar" aria-label="已处理账号" max="1" value="0"></progress>
-          <p id="capture-summary" class="muted"></p>
-          <div class="capture-actions">
-            <button id="capture-end-run" type="button" class="ghost">停止本次采集</button>
-            <button id="capture-retry" type="button" class="ghost" hidden>重试未采账号</button>
-            <button id="capture-rank" type="button" class="ghost" hidden>查看账号排名</button>
-          </div>
-          <details id="capture-errors" hidden><summary>失败账号与原因</summary><ul id="capture-error-list"></ul>
-            <button type="button" id="capture-prev" class="ghost">上一页</button>
-            <span id="capture-page"></span> <button type="button" id="capture-next" class="ghost">下一页</button>
-          </details>
-        </section>
-      </article>
+
     </section>
   </main>
 

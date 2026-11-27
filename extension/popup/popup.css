@@ -1399,3 +1399,9 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
 .scheme-version-dialog .version-diff{overflow:auto;max-height:36vh}.scheme-version-dialog table{width:100%;border-collapse:collapse;table-layout:fixed}
 .scheme-version-dialog th,.scheme-version-dialog td{text-align:left;vertical-align:top;padding:8px;border-bottom:1px solid var(--border);overflow-wrap:anywhere}.scheme-version-dialog th:first-child{width:44%}
 .scheme-version-dialog .version-references{max-height:24vh;overflow-y:auto}.scheme-version-dialog .version-references label{display:flex;align-items:center;padding:5px 0}.scheme-version-dialog .version-references input{width:auto;flex:none}
+
+/* Filter the retained rows so copying and exporting still use the full history. */
+#log-view[data-level="attention"] .log-line:not(.lv-warn):not(.lv-error),
+#log-view[data-level="error"] .log-line:not(.lv-error){display:none}
+.log-scope{display:flex;align-items:center;gap:8px;padding:8px 16px;font-size:12px}
+#log-filter-empty{padding:0 16px 14px}

@@ -12,14 +12,14 @@ const rowNames={done:'成功',partial:'部分完成',failed:'失败',skipped:'�
 const time=value=>value?new Date(value).toLocaleString():'—';
 const resources=c=>`星尘 ${Number(c?.dust||0).toLocaleString()} · 糖果 ${c?.candy||0} · XL ${c?.xl||0}${Object.entries(c?.items||{}).map(([id,n])=>` · ${{1301:'普通彩糖',1302:'彩糖 XL'}[id]||'道具 #'+id} ×${n}`).join('')}`;
 export function createTrainingRecords({host,getAccounts=()=>[],getCatalog,onAction,onClear,onSettings,onRetry}){
-  let job=null,identity=null,filter='all',query='',limit=50,hiddenKeys=new Set(),afterLog=null,expanded=new Set(),logOpen=true,accountsOpen=false,searchTimer=null,diagnosticLimit=50,smartExpanded=new Set();
+  let job=null,identity=null,filter='all',query='',limit=50,hiddenKeys=new Set(),afterLog=null,expanded=new Set(),logOpen=false,accountsOpen=false,searchTimer=null,diagnosticLimit=50,smartExpanded=new Set();
   const reportHost=node('section','training-goal-reports'),reportView=createGoalReportView({host:reportHost,getCatalog,onRetry});
   const isLater=e=>!afterLog||(afterLog.sequence==null&&e.sequence!=null)||(afterLog.sequence!=null&&e.sequence!=null?e.sequence>afterLog.sequence:e.at>afterLog.at);
-  let lastRender=null,retryOpen=false;
+  let lastRender=null,retryOpen=false,maintenanceOpen=false;
   function render(next){
     const signature=next?.updatedAt?[next.id,next.updatedAt,next.state,next.logSequence,next.cleanup?.updatedAt,next.activeAccounts?.length,next.accountIndex,JSON.stringify(next.performance)].join('|'):JSON.stringify(next);if(signature===lastRender)return;lastRender=signature;
     const nextId=next?.id??null;
-    if(nextId!==identity){identity=nextId;filter='all';query='';limit=50;hiddenKeys.clear();afterLog=null;expanded.clear();smartExpanded.clear();diagnosticLimit=50;}
+    if(nextId!==identity){identity=nextId;filter='all';query='';limit=50;hiddenKeys.clear();afterLog=null;expanded.clear();smartExpanded.clear();diagnosticLimit=50;logOpen=false;accountsOpen=false;maintenanceOpen=false;retryOpen=false;}
     job=next;draw();
   }
   function draw(){if(deferSearchRedraw(host,draw))return;return preserveView(host,drawContent);}
@@ -84,23 +84,40 @@ export function createTrainingRecords({host,getAccounts=()=>[],getCatalog,onActi
       stop.disabled=true;stop.textContent='已停止派发，正在收队…';const status=overview.querySelector('.training-record-top strong');if(status)status.textContent='已停止新操作，正在自动收队';
       const hint=host.querySelector('.training-live-step');if(hint)hint.textContent='停止请求已发出，正在自动收队；已发送的远端操作无法撤销，不再派发后续步骤。';
       try{await onAction('trainingStop');}finally{if(stop.isConnected){stop.disabled=false;stop.textContent='停止培养并收队';}}
-    });stop.disabled=!!job.pausePending;actions.append(stop);} 
+    });stop.className='training-stop-action';stop.disabled=!!job.pausePending;actions.prepend(stop);} 
     if(job.id&&!job.pausePending&&['paused','waiting'].includes(job.state)&&!job.pending)actions.append(button('继续剩余计划',()=>onAction('trainingResume')));
+    const more=node('details','training-record-more'),toolsPanel=node('div','training-record-more-tools');
+    more.open=maintenanceOpen;more.ontoggle=()=>{if(more.isConnected)maintenanceOpen=more.open;};
+    more.append(node('summary','','记录与会话工具'),toolsPanel);
     if(job.pending&&!job.stoppedAt)actions.append(button('重新读取并核对结果',()=>onAction('trainingReconcile')));
     if(job.pending?.checkedAt&&!job.stoppedAt){const ack=node('label','training-toggle'),input=node('input');input.type='checkbox';const close=button('结束此计划',()=>onAction('trainingCloseReviewed',{acknowledge:true}));close.disabled=true;input.onchange=()=>close.disabled=!input.checked;ack.append(input,node('span','','我已在 LPM 核对本次结果'));actions.append(ack,close);}
     if(job.stoppedAt&&(job.cleanup?.error||job.cleanup?.rows?.some(r=>r.state==='failed')))actions.append(button('重试异常账号下线',()=>onAction('trainingCleanup')));
     if(job.session&&!job.stoppedAt){actions.append(button('清理培养会话',()=>onAction('trainingCleanup')));if(job.session.phase==='activating'){const ack=node('label','training-toggle'),input=node('input');input.type='checkbox';const clear=button('解除会话待核对',()=>onAction('trainingCleanup',{acknowledge:true}));clear.disabled=true;input.onchange=()=>clear.disabled=!input.checked;ack.append(input,node('span','','我已在 LPM 确认该账号离线'));actions.append(ack,clear);}}
-    const clear=button(job.stoppedAt?'释放本次培养并返回设置':job.state==='paused'?'结束暂停计划并清空记录':'清空本次记录',()=>onClear({jobId:job.id,endPaused:job.state==='paused'}));clear.disabled=!job.id||!job.stoppedAt&&(!!job.pending||!!job.session||!['done','closed','paused'].includes(job.state));actions.append(clear);
-    if(active||job.state==='paused'||job.state==='review')actions.append(button('只看后续记录',()=>{for(const r of rows)if(finished.has(r.state))hiddenKeys.add(r.key);const last=job.log?.at(-1);afterLog=last?{at:last.at,sequence:last.sequence}:null;draw();}));
-    if(hiddenKeys.size||afterLog)actions.append(button('显示本批全部',()=>{hiddenKeys.clear();afterLog=null;draw();}));
+    const clear=button(job.stoppedAt?'释放本次培养并返回设置':job.state==='paused'?'结束暂停计划并清空记录':'清空本次记录',()=>onClear({jobId:job.id,endPaused:job.state==='paused'}));clear.disabled=!job.id||!job.stoppedAt&&(!!job.pending||!!job.session||!['done','closed','paused'].includes(job.state));(clear.disabled?toolsPanel:actions).append(clear);
+    if(active||job.state==='paused'||job.state==='review')toolsPanel.append(button('只看后续记录',()=>{for(const r of rows)if(finished.has(r.state))hiddenKeys.add(r.key);const last=job.log?.at(-1);afterLog=last?{at:last.at,sequence:last.sequence}:null;draw();}));
+    if(hiddenKeys.size||afterLog)toolsPanel.append(button('显示本批全部',()=>{hiddenKeys.clear();afterLog=null;draw();}));
+    if(toolsPanel.childElementCount)actions.append(more);
     host.insertBefore(actions,overview);host.append(node('p','muted training-record-note',hiddenKeys.size||afterLog?`已隐藏 ${hiddenKeys.size} 条旧结果，只显示后续记录；本批统计仍完整保留。`:'开始新批次后，这里只显示新批次。清空仅删除培养记录，不删除背包或配置。'));
 
     if(job.goalReports?.length){host.append(reportHost);reportView.render(job.goalReports,{canRetry:!active&&!job.pending&&!job.session&&['done','closed'].includes(job.state)});}
-    const journal=node('details','training-journal');journal.open=logOpen;journal.ontoggle=()=>{if(journal.isConnected)logOpen=journal.open;};
-    const entries=(job.log||[]).filter(isLater).slice().reverse();journal.append(node('summary','',`操作记录 · 最近 ${entries.length} 条（最新在前）`));
-    const events=node('div','training-event-list');events.dataset.scrollKey='training-log';events.setAttribute('aria-label','本次培养操作记录');
-    for(const entry of entries){const line=node('div','training-event');line.dataset.kind=entry.kind||'info';line.dataset.viewKey='event-'+(entry.sequence??entry.at+'-'+entry.text);line.append(node('time','',new Date(entry.at).toLocaleTimeString()),node('span','',entry.text));events.append(line);}
-    if(!entries.length)events.append(node('p','muted','等待新的操作记录…'));journal.append(events);host.append(journal);events.scrollTop=logScroll;
+    const journal=node('details','training-journal'),log=job.log||[];
+    journal.open=logOpen;
+    const count=afterLog?log.reduce((n,e)=>n+Number(isLater(e)),0):log.length;
+    journal.append(node('summary','',`操作记录 · 最近 ${count} 条（最新在前）`));
+    const events=node('div','training-event-list');events.dataset.scrollKey='training-log';events.setAttribute('aria-label','本次培养操作记录');journal.append(events);
+    const drawEvents=()=>{
+      if(events.childElementCount)return;
+      const fragment=document.createDocumentFragment();
+      for(let i=log.length-1;i>=0;i--){
+        const entry=log[i];if(!isLater(entry))continue;
+        const line=node('div','training-event');line.dataset.kind=entry.kind||'info';line.dataset.viewKey='event-'+(entry.sequence??entry.at+'-'+entry.text);
+        line.append(node('time','',new Date(entry.at).toLocaleTimeString()),node('span','',entry.text));fragment.append(line);
+      }
+      if(!count)fragment.append(node('p','muted','等待新的操作记录…'));events.append(fragment);
+    };
+    if(logOpen)drawEvents();
+    journal.ontoggle=()=>{if(!journal.isConnected)return;logOpen=journal.open;if(logOpen)drawEvents();else events.replaceChildren();};
+    host.append(journal);events.scrollTop=logScroll;
 
     const tools=node('div','training-record-tools'),filters=node('div','training-record-filters');
     for(const [value,label]of [['all','全部'],['done','成功'],['partial','部分完成'],['skipped','跳过'],['failed','失败']]){const b=button(label,()=>{filter=value;limit=50;draw();});b.dataset.recordFilter=value;b.setAttribute('aria-pressed',String(filter===value));filters.append(b);}
@@ -126,14 +143,16 @@ export function createTrainingRecords({host,getAccounts=()=>[],getCatalog,onActi
     const list=node('div','training-record-list');
     const visibleRows=matching.slice(0,limit);for(const r of matching.slice(limit))if(expanded.has(r.key))visibleRows.push(r);
     for(const r of visibleRows){
-      const card=node('details','training-record-row');card.dataset.state=r.state;card.dataset.recordKey=r.key;card.dataset.viewKey='record-'+r.key;card.open=expanded.has(r.key);card.ontoggle=()=>{if(card.isConnected){if(card.open)expanded.add(r.key);else expanded.delete(r.key);}};
+      const card=node('details','training-record-row');card.dataset.state=r.state;card.dataset.recordKey=r.key;card.dataset.viewKey='record-'+r.key;card.open=expanded.has(r.key);card.ontoggle=()=>{if(card.isConnected){if(card.open){expanded.add(r.key);fillDetail();}else{expanded.delete(r.key);detail.replaceChildren();}}};
       const summary=node('summary'),line=node('div','training-record-row-title');line.append(node('strong','',`CID ${r.credentialId} · ${r.name||r.original?.name||r.key}`),node('span','training-result-badge',rowNames[r.state]||r.state));summary.append(line,node('span','training-record-reason',r.message||r.error||r.phase||'等待执行'),node('small','muted',`ID …${String(r.original?.instanceId||r.instanceId||'').slice(-8)} · ${time(r.finishedAt||r.startedAt)}`));card.append(summary);
-      const detail=node('div','training-record-detail'),before=r.original,after=r.current;
+      const detail=node('div','training-record-detail');
+      const fillDetail=()=>{if(detail.childElementCount)return;const before=r.original,after=r.current;
       if(before)detail.append(node('p','',`培养前：${speciesLabel(cat,before.speciesId,before.form)} · Lv.${before.level??'?'} · CP ${before.cp??'?'}`));
       if(after){detail.append(node('p','',`当前：${speciesLabel(cat,after.speciesId,after.form)} · Lv.${after.level??'?'} · CP ${after.cp??'?'}`));detail.append(node('p','muted',`Fast：${moveLabel(cat,after.moveFast)}；Charge：${moveLabel(cat,after.moveCharged1)}${after.moveCharged2?' / '+moveLabel(cat,after.moveCharged2):''}`));}
       detail.append(node('p','muted',`${r.confirmedSpent?'已核对消耗':'提交预算（旧记录可能未区分结果）'}：${resources(r.confirmedSpent||r.spent)} · Fast 提交 ${r.used?.fast||0} 次 · Charge 提交 ${r.used?.charged||0} 次`));
       if((job.pendingRequests||[job.pending]).some(p=>p?.key===r.key))detail.append(node('p','error','本只存在待核对请求，尚未计入已核对消耗。'));
-      for(const e of r.events||[])detail.append(node('p','training-step-event',`${new Date(e.at).toLocaleTimeString()} · ${e.text}`));card.append(detail);list.append(card);
+      for(const e of r.events||[])detail.append(node('p','training-step-event',`${new Date(e.at).toLocaleTimeString()} · ${e.text}`));
+      };if(card.open)fillDetail();card.append(detail);list.append(card);
     }
     if(!matching.length)list.append(node('div','training-empty',rows.length?'当前筛选没有记录。':'本批尚未选择到需要培养的精灵。'));host.append(list);
     if(matching.length>limit)host.append(button(`再显示 50 条（共 ${matching.length} 条）`,()=>{limit+=50;draw();}));

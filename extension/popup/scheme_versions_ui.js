@@ -34,24 +34,30 @@ export async function openSchemeVersions({id,name,call,loadDraft}){
   const selectors=node('div','','version-selectors'),before=makeSelect(),after=makeSelect();
   if(versions.length>1)before.selectedIndex=1;
   for(const [label,input] of [['对比起点',before],['查看版本',after]]){const field=node('label',label);field.append(input);selectors.append(field);}
-  const diff=node('div'),refs=node('div','','version-references');body.append(selectors,diff,node('h3','使用本方案的预约'),refs);
+  const diff=node('section','','version-comparison'),refs=node('div','','version-references');
+  const refSection=node('details','','version-ref-section');
+  const refTitle=node('summary','引用此方案的预约 · '+references.length);refSection.append(refTitle,refs);body.append(selectors,diff,refSection);
   const restore=button('载入此版为草稿'),apply=button('更新勾选预约','primary');actions.append(restore,apply);
   let tick=0;
   function renderRefs(){
+    const selected=new Set([...refs.querySelectorAll('input:checked')].map(input=>input.value));
     refs.replaceChildren();if(!references.length)refs.append(node('p','暂无引用此方案的预约。'));
     for(const r of references){
       const label=node('label'),cb=node('input');cb.type='checkbox';cb.value=r.id;
       cb.disabled=r.status!=='pending'||Number(r.revision)===Number(after.value);
+      cb.checked=!cb.disabled&&selected.has(String(r.id));
       cb.onchange=sync;label.append(cb,node('span',r.name+' · '+(r.revision?'v'+r.revision:'旧快照')+' · '+(r.enabled?values[r.status]||r.status:'已停用')));refs.append(label);
     }sync();
   }
   function sync(){const version=versions.find(v=>v.revision===Number(after.value));apply.disabled=!!version?.cfgError||!refs.querySelector('input:checked');}
   async function refresh(){
     const n=++tick;status.textContent='';diff.textContent='正在读取版本…';renderRefs();
-    try{const rows=await call('compareSchemeVersions',{id,from:Number(before.value),to:Number(after.value)});if(n===tick)diff.replaceChildren(differences(rows));}
+    try{const rows=await call('compareSchemeVersions',{id,from:Number(before.value),to:Number(after.value)});if(n===tick)diff.replaceChildren(node('h3',rows.length?'改动 '+rows.length+' 项':'配置对比'),differences(rows));}
     catch(e){if(n===tick){diff.replaceChildren();status.textContent=e.message;}}
   }
   before.onchange=after.onchange=refresh;
+  function syncApplyVisibility(){apply.hidden=!refSection.open;}
+  refSection.ontoggle=syncApplyVisibility;syncApplyVisibility();
   restore.onclick=async()=>{restore.disabled=true;try{const sc=await call('getSchemeVersion',{id,revision:Number(after.value)});await loadDraft(sc);dialog.close();}catch(e){status.textContent=e.message;}finally{restore.disabled=false;}};
   apply.onclick=async()=>{
     const ids=new Set([...refs.querySelectorAll('input:checked')].map(el=>el.value)),revision=Number(after.value);
@@ -59,7 +65,7 @@ export async function openSchemeVersions({id,name,call,loadDraft}){
     apply.disabled=before.disabled=after.disabled=true;
     try{
       const result=await call('applySchemeVersion',{id,revision,targets});
-      const fresh=await call('getSchemeHistory',{id});references.splice(0,references.length,...fresh.references);
+      const fresh=await call('getSchemeHistory',{id});references.splice(0,references.length,...fresh.references);refTitle.textContent='引用此方案的预约 · '+references.length;
       renderRefs();status.textContent=result.count+' 项预约已采用 v'+revision+'，原预约名单、顺序和时间已保留。';
     }catch(e){status.textContent=e.message;}finally{before.disabled=after.disabled=false;sync();}
   };

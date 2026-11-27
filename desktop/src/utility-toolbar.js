@@ -20,9 +20,12 @@ export function installUtilityToolbar(){
   const closeOverflow=()=>{overflow.hidden=true;more.setAttribute('aria-expanded','false');};
   more.onclick=e=>{e.stopPropagation();overflow.hidden=!overflow.hidden;more.setAttribute('aria-expanded',String(!overflow.hidden));if(!overflow.hidden)overflow.querySelector('[hidden="false"],button:not([hidden]),[role="button"]')?.focus();};
   overflow.addEventListener('click',()=>closeOverflow());
+  let wasCompact;
   const narrow=()=>{
     const small=header.clientWidth<1000;tools.classList.toggle('is-compact',small);more.hidden=!small||['keep-chip','btn-diag','btn-notify'].every(id=>$(id).hidden);
-    for(const id of ['keep-chip','btn-diag','btn-notify']) (small?overflow:main).append($(id));
+    if(small===wasCompact)return;
+    wasCompact=small;
+    if(small){for(const id of ['keep-chip','btn-diag','btn-notify'])overflow.append($(id));}
     if(!small){for(const id of ['keep-chip','btn-theme','btn-diag','btn-notify','btn-refresh'])main.append($(id));closeOverflow();}
   };
   new ResizeObserver(narrow).observe(header);narrow();

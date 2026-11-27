@@ -2,13 +2,15 @@ export const INDEPENDENT_GROUP='g_00000000000000000000000000000094';
 const call=async(cmd,args={})=>{const r=await chrome.runtime.sendMessage({cmd,...args});if(!r.ok)throw Error(r.error||'操作失败');return r.data;};
 export async function openIndependent(){
   if(new URL(location.href).searchParams.get('group')===INDEPENDENT_GROUP){document.querySelector('#tabs [data-tab=fleet]')?.click();return;}
-  const dialog=document.createElement('dialog');dialog.style.cssText='max-width:520px;width:90%;padding:28px;border-radius:16px;border:1px solid #8195ad;background:var(--desktop-panel,#fff);color:var(--desktop-text,#18283b)';
-  dialog.innerHTML='<h2>独立小号轮换</h2><p>单独的账号池、预设、运行状态与启停。普通轮换继续使用原来的方案。</p><p role="status">正在读取分组…</p><div style="display:flex;gap:12px;margin-top:20px"><button class="btn primary" type="button" disabled>创建并打开</button><button class="btn" type="button">关闭</button></div>';
+  const existing=document.querySelector('dialog.independent-create[open]');if(existing){existing.focus();return;}
+  const dialog=document.createElement('dialog');dialog.className='pf-dialog independent-create';dialog.setAttribute('aria-labelledby','independent-create-title');
+  dialog.innerHTML='<h2 id="independent-create-title">独立小号轮换</h2><p>为这批小号分配名额，然后单独选择账号和任务预设。</p><p class="independent-budget" role="status">正在读取可用名额…</p><div class="dialog-actions"><button class="btn ghost" type="button">返回</button><button class="btn primary" type="button" disabled>创建独立轮换</button></div>';
   document.body.append(dialog);dialog.showModal();dialog.addEventListener('close',()=>dialog.remove());
-  const status=dialog.querySelector('[role=status]'),[open,close]=dialog.querySelectorAll('button');close.onclick=()=>dialog.close();
+  const status=dialog.querySelector('[role=status]'),[close,open]=dialog.querySelectorAll('button');close.onclick=()=>dialog.close();
   const enter=async()=>{sessionStorage.setItem('pf-desktop-console-tab','fleet');sessionStorage.setItem('pf-plan-step','accounts');await pfDesktop.call('groups.select',{id:INDEPENDENT_GROUP});dialog.close();};
   try{
     const catalog=await call('listFleetGroups');
+    if(!dialog.open)return;
     if(catalog.groups.some(g=>g.id===INDEPENDENT_GROUP)){await enter();return;}
     if(catalog.capacity.error)throw Error(catalog.capacity.error);
     const room=catalog.enabled?catalog.capacity.available:catalog.capacity.max-catalog.capacity.reserved-1;
@@ -26,10 +28,10 @@ export function installIndependent(){
   document.body.classList.add('independent-workspace');
   const heading=document.querySelector('#tab-fleet .desktop-page-heading');
   if(heading){heading.querySelector('h1').textContent='独立小号轮换';heading.querySelector('p').textContent='本页单独保存、单独启动；普通轮换和固定大号继续运行。';}
-  const management=document.createElement('section');management.className='workbench-card';management.innerHTML='<h3>独立轮换管理</h3><p data-capacity>正在读取名额…</p><button type="button" class="btn danger">关闭独立轮换并释放名额</button><p role="status">关闭会停止本组并等待下线，保留选号与预设；名额归还普通组，下次启动普通组时生效。</p>';
+  const management=document.createElement('section');management.className='workbench-card independent-management';management.innerHTML='<div class="independent-managed-head"><h3>本组名额</h3><strong data-capacity>正在读取…</strong></div><details><summary>管理与释放名额</summary><p>关闭后本组自动收队。下线确认后归还名额，下次启动普通组时生效。选号与预设会保留。</p><button type="button" class="btn danger">关闭独立轮换并释放名额</button><p role="status"></p></details>';
   heading?.after(management);
   const button=management.querySelector('button'),status=management.querySelector('[role=status]');
-  call('listFleetGroups').then(data=>{const group=data.groups.find(g=>g.id===INDEPENDENT_GROUP);management.querySelector('[data-capacity]').textContent=`当前预留 ${group?.slots??0} 个名额`;}).catch(e=>{status.textContent=e.message;});
+  call('listFleetGroups').then(data=>{const group=data.groups.find(g=>g.id===INDEPENDENT_GROUP);management.querySelector('[data-capacity]').textContent=`当前预留 ${group?.slots??0} 个名额`;}).catch(e=>{management.querySelector('[data-capacity]').textContent='名额读取失败';management.querySelector('details').open=true;status.textContent=e.message;});
   button.onclick=async()=>{
     button.disabled=true;status.textContent='正在停止独立小号，等待确认下线；其他组继续运行…';
     try{

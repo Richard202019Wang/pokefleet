@@ -27,3 +27,11 @@ test('repeated report is idempotent and later correction cannot resurrect a succ
 test('persisted retry history survives reload, simultaneous writes do not lose lists',async()=>{const db={},storage={get:async k=>({[k]:structuredClone(db[k])}),set:async v=>Object.assign(db,structuredClone(v))};await Promise.all([updateFollowupLists(storage,ls=>ls.push({id:'a'})),updateFollowupLists(storage,ls=>ls.push({id:'b'}))]);assert.deepEqual(db[FOLLOWUP_KEY].map(l=>l.id),['a','b']);const l=createFollowupList(report,{plan});await updateFollowupLists(storage,ls=>ls.push(l));assert.deepEqual(db[FOLLOWUP_KEY].at(-1).items,l.items);});
 test('legacy report can be extracted but cannot replay without saved config; active extraction is rejected',()=>{assert.throws(()=>buildFollowupRun(createFollowupList(report,{})),/旧运行/);assert.throws(()=>createFollowupList({...report,state:'running'},{plan}));});
 test('roster service saves valid rules and returns empty membership without turning it into all accounts',async()=>{const db={},storage={get:async k=>Array.isArray(k)?Object.fromEntries(k.map(x=>[x,db[x]])):{[k]:db[k]},set:async v=>Object.assign(db,v)};const s=createRosterService({storage,getAccounts:async()=>[],getSnapshot:async()=>null,protectedIds:async()=>new Set(),loadCatalog:async()=>catalog,loadReference:async()=>reference});const a=await s.savePower({name:'测试',rule});assert.deepEqual((await s.resolve({id:a.id})).ids,[]);assert.equal((await s.list()).power.length,1);await s.remove({kind:'power',id:a.id});await assert.rejects(s.resolve({id:a.id}));});
+
+test('saving an outcome-filtered followup preserves the selected task rows for repeated accounts',()=>{
+ const rows=[{cid:7,page:1,outcome:'failed'},{cid:7,page:2,outcome:'timeout'},{cid:8,page:1,outcome:'failed'}];
+ const report={state:'stopped',rows};
+ const selection={cids:['7'],categories:['unfinished']};
+ assert.deepEqual(createFollowupList(report,{...selection,outcome:'failed'}).items.map(i=>[i.cid,i.page]),[[7,1]]);
+ assert.deepEqual(createFollowupList(report,selection).items.map(i=>i.page),[1,2]);
+});

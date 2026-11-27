@@ -246,7 +246,7 @@
     <section id="tab-accounts" class="tab">
       <p id="disconnect-all-status" class="muted" role="status" hidden></p>
       <div class="toolbar">
-        <input id="search" type="search" placeholder="搜索 序号 / 用户名…" spellcheck="false">
+        <input id="search" type="search" placeholder="搜索 LPM 名称、登录账号或序号…" spellcheck="false">
         <button id="btn-select-all" class="btn tiny" title="选中全部账号（含当前过滤结果之外的）">全选</button>
         <button id="btn-select-filtered" class="btn tiny" title="把当前过滤结果加入选中">选中过滤结果</button>
         <button id="btn-select-invert" class="btn tiny" title="仅反转当前过滤结果内的选中状态">反选</button>
@@ -449,7 +449,11 @@
         <button id="btn-copy-log" class="btn ghost tiny" title="复制全部日志到剪贴板">复制</button>
         <button id="btn-clear-log" class="btn tiny">清空</button>
       </div>
+      <label class="log-scope" for="log-level-filter">显示日志
+        <select id="log-level-filter"><option value="all">全部级别</option><option value="attention">警告与错误</option><option value="error">仅错误</option></select>
+      </label>
       <div id="log-view"></div>
+      <p id="log-filter-empty" class="muted" hidden>当前没有符合此级别的日志。</p>
     </section>
 
     <!-- Tab: 轮换 -->
