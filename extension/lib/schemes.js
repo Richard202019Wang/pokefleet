@@ -11,6 +11,22 @@
 
 import { repairSchemeRoleReferences } from './role_plan_repair.js';
 
+import {equivalent,schemeContent} from './scheme_versions.js';
+const historyKey=id=>'pokefleet_scheme_history_'+id;
+let schemeWrites=Promise.resolve();
+function mutate(fn){const next=schemeWrites.then(fn);schemeWrites=next.catch(()=>{});return next;}
+const revision=s=>s.revision||1;
+async function versionRecords(id){
+  const key=historyKey(id),stored=await chrome.storage.local.get([SCHEME_KEY,key]);
+  const current=(stored[SCHEME_KEY]||[]).find(s=>s.id===id);if(!current)throw Error('方案不存在');
+  return [...(stored[key]||[]),current];
+}
+export async function schemeHistory(id){
+  return (await versionRecords(id)).map(s=>({revision:revision(s),updatedAt:s.updatedAt,cfgError:s.cfgError||null})).reverse();
+}
+export async function getSchemeVersion(id,wanted){
+  const found=(await versionRecords(id)).find(s=>revision(s)===Number(wanted));if(!found)throw Error('找不到所选方案版本，请重新打开版本对比');return repairSchemeRoleReferences(found);
+}
 const SCHEME_KEY = 'pokefleet_schemes_v1';
 const SCHEDULE_KEY = 'pokefleet_schedules_v1';
 export const SCHEDULE_ALARM = 'pokefleet_schedule';
@@ -39,8 +55,8 @@ async function writeSchemes(list) {
 
 export async function listSchemes() {
   // 只回元信息，不回整份快照 —— popup 的下拉列表不需要，省一次大对象序列化
-  return (await readSchemes()).map(({ id, name, updatedAt, note, pageCount, cfgError }) => ({
-    id, name, updatedAt, note, pageCount, cfgError: cfgError ?? null,
+  return (await readSchemes()).map(({ id, name, updatedAt, note, pageCount, cfgError, revision:version }) => ({
+    id, name, updatedAt, note, pageCount, revision:version||1, cfgError: cfgError ?? null,
     runnable: !cfgError && !!(id),
   }));
 }
@@ -53,7 +69,8 @@ export async function getScheme(id) {
  * 保存方案。同名覆盖，不同名新建 —— 这样"另存为"就是改个名字再点保存，不用两个按钮。
  * @param {{id?:string, name:string, snapshot:object, symbiosis:object, note?:string}} scheme
  */
-export async function saveScheme({ id, name, snapshot, symbiosis, note = '', cfgError = null }) {
+export const saveScheme=args=>mutate(()=>saveUnlocked(args));
+async function saveUnlocked({ id, name, snapshot, symbiosis, note = '', cfgError = null, expectedRevision }) {
   const clean = String(name ?? '').trim();
   if (!clean) throw new Error('方案名不能为空');
   const list = await readSchemes();
@@ -62,7 +79,10 @@ export async function saveScheme({ id, name, snapshot, symbiosis, note = '', cfg
   let idx = id ? list.findIndex((s) => s.id === id) : -1;
   if (idx < 0) idx = list.findIndex((s) => s.name === clean);
 
+  const old=list[idx];
+  if(expectedRevision!=null && Number(expectedRevision)!==(old?revision(old):0))throw Error('方案已在其他窗口修改，请重新查看版本差异。');
   const rec = {
+    revision:old?revision(old)+1:1,
     id: idx >= 0 ? list[idx].id : `sch_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
     name: clean,
     note: String(note ?? '').slice(0, 200),
@@ -74,15 +94,23 @@ export async function saveScheme({ id, name, snapshot, symbiosis, note = '', cfg
     cfgError: cfgError ? String(cfgError).slice(0, 300) : null,
     updatedAt: Date.now(),
   };
-  if (idx >= 0) list[idx] = rec; else list.unshift(rec);
-  await writeSchemes(list);
-  return { id: rec.id, name: rec.name, replaced: idx >= 0 };
+  if(old&&equivalent(schemeContent(old),schemeContent(rec)))return {id:old.id,name:old.name,replaced:true,unchanged:true,revision:revision(old)};
+  if(!old&&list.length>=MAX_SCHEMES)throw Error('方案库已满，请先删除不用的方案');
+  const update={};
+  if(old){
+    const key=historyKey(old.id),past=(await chrome.storage.local.get(key))[key]||[];
+    update[key]=[...past,{...old,revision:revision(old)}];list[idx]=rec;
+  }else list.unshift(rec);
+  update[SCHEME_KEY]=list;await chrome.storage.local.set(update);
+  return { id: rec.id, name: rec.name, replaced: !!old, revision:rec.revision };
 }
 
-export async function deleteScheme(id) {
+export const deleteScheme=id=>mutate(()=>deleteUnlocked(id));
+async function deleteUnlocked(id) {
   const list = await readSchemes();
   const next = list.filter((s) => s.id !== id);
   await writeSchemes(next);
+  await chrome.storage.local.remove(historyKey(id));
   // 方案被删了，指向它的预约也要清掉，否则到点会静默失败
   const schedules = await readSchedules();
   const orphaned = schedules.filter((s) => s.schemeId === id);
@@ -128,35 +156,17 @@ export async function importSchemes(data, overwrite = false) {
   if (!data || data.format !== 'pokefleet.schemes' || !Array.isArray(data.schemes)) {
     throw new Error('文件格式不对：不是 PokeFleet 方案导出文件');
   }
-  const list = await readSchemes();
-  const existing = new Set(list.map((s) => s.name));
-  let added = 0;
-  let replaced = 0;
-
-  for (const raw of data.schemes) {
-    const name = String(raw?.name ?? '').trim();
-    if (!name || !raw?.snapshot) continue;
-    const rec = {
-      id: `sch_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
-      name,
-      note: String(raw.note ?? '').slice(0, 200),
-      snapshot: raw.snapshot,
-      symbiosis: raw.symbiosis ?? null,
-      pageCount: raw.symbiosis?.pages?.length ?? 0,
-      updatedAt: Date.now(),
-    };
-    const hit = list.findIndex((s) => s.name === name);
-    if (hit >= 0) {
-      if (overwrite) { rec.id = list[hit].id; list[hit] = rec; replaced += 1; }
-      else { rec.name = `${name}（导入）`; list.unshift(rec); added += 1; }
-    } else {
-      list.unshift(rec);
-      existing.add(name);
-      added += 1;
+  return mutate(async()=>{
+    const names=new Set((await readSchemes()).map(s=>s.name));let added=0,replaced=0;
+    for(const raw of data.schemes){
+      const orig=String(raw?.name||'').trim();if(!orig||!raw.snapshot)continue;
+      const hit=names.has(orig);let name=orig;
+      if(hit&&!overwrite){name=orig+'（导入）';let i=2;while(names.has(name))name=orig+'（导入 '+i+++'）';}
+      await saveUnlocked({...raw,id:null,expectedRevision:undefined,name});names.add(name);
+      if(hit&&overwrite)replaced++;else added++;
     }
-  }
-  await writeSchemes(list);
-  return { added, replaced, total: list.length };
+    return {added,replaced,total:names.size};
+  });
 }
 
 // ——————————————————————— 预约调度 ———————————————————————

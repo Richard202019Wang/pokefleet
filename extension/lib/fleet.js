@@ -937,9 +937,9 @@ async function prepareCfg(rawCfg, creds, protectedSet, pageName = '', configCach
    */
   const validatePresetTasks = async (label, taskTypes, presetIds) => {
     if (presetMap === null) {
-      presetMap = cfg.presetPageId
+      presetMap = cfg.pinnedPresets ?? (cfg.presetPageId
         ? ((await presets.readPresetPage(cfg.presetPageId))?.presets ?? {})
-        : await presets.listPresetsMap();
+        : await presets.listPresetsMap());
     }
     for (const t of taskTypes) {
       const pid = presetIds?.[t];
@@ -1146,6 +1146,7 @@ async function beginFleet(rawCfg, epoch) {
   }
   const fleet = {
     id: fleetId,
+    schemeVersion:rawCfg?._schemeVersion??null,
     reservationId:String(rawCfg?._reservationId??'')||null,
     daily:rawCfg?._daily?structuredClone(rawCfg._daily):null,
     relay:rawCfg?._relay?structuredClone(rawCfg._relay):null,
@@ -3610,7 +3611,12 @@ async function confirmTaskStarted(credId, taskType, taskId, sinceTaskIds = null)
  * 载入第 2 页就把第 1 页的冲掉了。
  */
 async function resolveWithPage(cfg, credIds, taskType, opts) {
-  const rows=await presets.resolveFromPage(opts?.config != null ? '' : cfg?.presetPageId || '', credIds, taskType, opts);
+  let rows;
+  if(opts?.presetId&&cfg.pinnedPresets){
+    const saved=cfg.pinnedPresets[opts.presetId];
+    if(saved?.taskType!==taskType)throw Error('方案版本缺少 '+taskType+' 的预设');
+    rows=credIds.map(id=>({id,config:structuredClone(saved.config)}));
+  }else rows=await presets.resolveFromPage(opts?.config != null ? '' : cfg?.presetPageId || '', credIds, taskType, opts);
   if(!cfg.relayCoordinates)return rows;
   let stored;
   for(const row of rows){

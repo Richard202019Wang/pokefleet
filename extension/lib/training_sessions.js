@@ -5,7 +5,7 @@ import {ONLINE_STATUSES,TASK_TERMINAL_STATUSES} from './api.js';
 export const TRAINING_SESSION_KEY='pokefleet_training_session_v1';
 export const TRAINING_OWNER='training';
 export function createTrainingSessions({api,storage,isProtected=async()=>false,
-  sessionKey=TRAINING_SESSION_KEY,activityLabel='培养',delay=ms=>new Promise(r=>setTimeout(r,ms)),now=()=>Date.now(),notify=()=>{}}){
+  sessionKey=TRAINING_SESSION_KEY,activityLabel='培养',pollAttempts=45,pollInterval=2000,delay=ms=>new Promise(r=>setTimeout(r,ms)),now=()=>Date.now(),notify=()=>{}}){
   const read=async()=>(await storage.get(sessionKey))[sessionKey];
   const save=async value=>storage.set({[sessionKey]:value});
   const issue=(message,code='TRAINING_SESSION_REVIEW')=>Object.assign(Error(message),{code});
@@ -23,9 +23,9 @@ export function createTrainingSessions({api,storage,isProtected=async()=>false,
       throw issue(`CID ${cid} 仍有任务运行，等待任务结束后再轮换`,'TRAINING_BUSY');
   }
   async function waitFor(cid,predicate){
-    for(let n=0;n<45;n++){
+    for(let n=0;n<pollAttempts;n++){
       const session=find(await status(),cid);if(predicate(session))return session;
-      await delay(2000);
+      if(n+1<pollAttempts)await delay(pollInterval);
     }
     throw issue(`CID ${cid} 会话结果尚未确认；继续核对状态，不会重复上线`,'TRAINING_SESSION_PENDING');
   }

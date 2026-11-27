@@ -1,3 +1,4 @@
+import {addRetryView} from './training-retry-view.js';
 import {deferSearchRedraw} from '../ui/search-input.js';
 import {accountSearchKey} from '../lib/account_search.js';
 import {preserveView} from './preserve-view.js';
@@ -14,9 +15,9 @@ export function createTrainingRecords({host,getAccounts=()=>[],getCatalog,onActi
   let job=null,identity=null,filter='all',query='',limit=50,hiddenKeys=new Set(),afterLog=null,expanded=new Set(),logOpen=true,accountsOpen=false,searchTimer=null,diagnosticLimit=50,smartExpanded=new Set();
   const reportHost=node('section','training-goal-reports'),reportView=createGoalReportView({host:reportHost,getCatalog,onRetry});
   const isLater=e=>!afterLog||(afterLog.sequence==null&&e.sequence!=null)||(afterLog.sequence!=null&&e.sequence!=null?e.sequence>afterLog.sequence:e.at>afterLog.at);
-  let lastRender=null;
+  let lastRender=null,retryOpen=false;
   function render(next){
-    const signature=next?.updatedAt?[next.id,next.updatedAt,next.state,next.logSequence,next.cleanup?.updatedAt,next.activeAccounts?.length,next.accountIndex].join('|'):JSON.stringify(next);if(signature===lastRender)return;lastRender=signature;
+    const signature=next?.updatedAt?[next.id,next.updatedAt,next.state,next.logSequence,next.cleanup?.updatedAt,next.activeAccounts?.length,next.accountIndex,JSON.stringify(next.performance)].join('|'):JSON.stringify(next);if(signature===lastRender)return;lastRender=signature;
     const nextId=next?.id??null;
     if(nextId!==identity){identity=nextId;filter='all';query='';limit=50;hiddenKeys.clear();afterLog=null;expanded.clear();smartExpanded.clear();diagnosticLimit=50;}
     job=next;draw();
@@ -40,14 +41,29 @@ export function createTrainingRecords({host,getAccounts=()=>[],getCatalog,onActi
       const activeIds=new Set((job.activeAccounts||[]).map(String)),done=job.accountIndex||0;
       const grid=node('div','training-result-stats sheet-account-stats');
       const pending=Math.max(0,job.selection.accountIds.length-done-activeIds.size);
-      for(const [name,value] of [['占用位置',activeIds.size+' / '+(job.concurrentAccounts??1)],['待处理账号',job.stoppedAt?0:pending],['已处理账号',done],['结果待确认',job.pendingRequests?.length??(job.pending?1:0)]]){
+      for(const [name,value] of [['调度中的账号',activeIds.size+' / '+(job.concurrentAccounts??1)],['待处理账号',job.stoppedAt?0:pending],['已处理账号',done],['结果待确认',job.pendingRequests?.length??(job.pending?1:0)]]){
         const cell=node('div','training-stat');cell.append(node('small','muted',name),node('strong','',value));grid.append(cell);
       }
       overview.append(grid);
     }
+    if(job.performance){
+      const m=job.performance;
+      const section=node('section','training-speed');
+      section.setAttribute('aria-label','培养速度');
+      const bar=node('div','training-speed-heading');
+      bar.append(node('strong','','培养速度'),node('span','muted',`近 10 分钟已处理 ${m.completed10m} 个账号`));
+      const strip=node('div','training-speed-stages');
+      const labels={opening:'上号',reading:'读取',writing:'执行操作',closing:'下线',backoff:'等待重试',preparing:'准备中'};
+      for(const [key,name] of Object.entries(labels)){
+        const count=m.stages[key]||0;
+        const chip=node('span',count?'has-work':'');chip.append(node('b','',count),document.createTextNode(name));strip.append(chip);
+      }
+      section.append(bar,strip,node('small','muted',`自 ${new Date(m.startedAt).toLocaleTimeString()} 起 · 读精灵盒 ${m.boxReads} 次（其中同号补读 ${m.extraBoxes} 次） · 操作或库存接口限流 ${m.rateLimits} 次`));
+      overview.append(section);
+    }
     if(job.concurrentAccounts>1){
       const ids=job.activeAccounts||[],waiting=job.recoveries?.length||0;
-      overview.append(node('p','training-concurrency-summary',`处理中 ${ids.length} / ${job.concurrentAccounts} 个账号 · 等待重试 ${waiting} · 结果未确认 ${(job.pendingRequests||[]).length}`));
+      overview.append(node('p','training-concurrency-summary',`调度中 ${ids.length} / ${job.concurrentAccounts} 个账号 · 等待重试 ${waiting} · 结果未确认 ${(job.pendingRequests||[]).length}`));
       const details=node('details','training-active-accounts');details.append(node('summary','',`查看当前 ${ids.length} 个账号`),node('p','muted',ids.join('、')||'无'));overview.append(details);
     }
     if(job.selection){const progress=node('progress','training-account-progress');progress.max=job.selection.accountIds.length||1;progress.value=job.accountIndex||0;progress.setAttribute('aria-label','账号处理进度');overview.append(progress);}
@@ -63,6 +79,7 @@ export function createTrainingRecords({host,getAccounts=()=>[],getCatalog,onActi
     if(job.concurrentAccounts>1)for(const r of job.recoveries||[])overview.append(node('p','training-recovery',`CID ${r.credentialId} · 值守恢复第 ${r.attempt} 次 · 下次 ${time(r.nextAt)} · ${r.reason}`));
     if(job.recovery&&!(job.concurrentAccounts>1))overview.append(node('p','training-recovery',`值守恢复 · 第 ${job.recovery.attempt} 次 · 下次 ${time(job.recovery.nextAt)} · ${job.recovery.reason}${job.pending?' · 仅核对，不重发消耗请求':''}`));
     const actions=node('div','training-actions training-primary-actions');
+    addRetryView({job,host,actions,onAction,open:retryOpen,onToggle:value=>{retryOpen=value;}});
     if(active||job.state==='review'){const stop=button(job.pausePending?'正在收队…':'停止培养并收队',async()=>{
       stop.disabled=true;stop.textContent='已停止派发，正在收队…';const status=overview.querySelector('.training-record-top strong');if(status)status.textContent='已停止新操作，正在自动收队';
       const hint=host.querySelector('.training-live-step');if(hint)hint.textContent='停止请求已发出，正在自动收队；已发送的远端操作无法撤销，不再派发后续步骤。';

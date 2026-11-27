@@ -1,3 +1,4 @@
+import {installSessionOutlook} from './session-outlook.js';
 import {avatar} from './pokemon-identity.js';
 const call = async (cmd, args = {}) => {
   const reply = await chrome.runtime.sendMessage({ cmd, ...args });
@@ -29,6 +30,7 @@ export function installWorkspaces(sidebar, page) {
     const add = node('button', '管理 LPM'); add.type = 'button'; add.addEventListener('click', () => pfDesktop.open('settings').catch(showError));
     loginBox.append(loginSelect, add); document.querySelector('#topbar').append(loginBox);
     installGroups();
+    installSessionOutlook(call);
   }
   async function refresh() {
     const status = await pfDesktop.call('desktop.status');
@@ -84,7 +86,7 @@ function installGroups() {
     if (refreshing) return; refreshing = true;
     try {
       catalog = await call('listFleetGroups');
-      document.dispatchEvent(new CustomEvent('pokefleet:groups',{detail:{current,groups:catalog.groups}}));
+      document.dispatchEvent(new CustomEvent('pokefleet:groups',{detail:{current,groups:catalog.groups,capacity:catalog.capacity}}));
       const c = catalog.capacity;
       document.querySelector('#desktop-group-budget').textContent = c.error || (catalog.enabled ? `此 LPM：已分配 ${c.allocated} / ${c.max} · 保留号 ${c.reserved} · 未分配 ${c.available}` : '当前为单组模式。设置默认组的固定名额后，即可添加更多车头。');
       const list = document.querySelector('#desktop-group-list');

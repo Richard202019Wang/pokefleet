@@ -78,7 +78,7 @@ export function runReport(f,now=Date.now()){
   omitted=missing-added;
  }
  const queued=f.refill?[...f.refill.pending,...f.refill.retry]:(f.cfg.poolIds??[]).slice(f.cursor??0);
- return {version:2,runId:f.id,state:f.state,startedAt:f.startedAt,endedAt:terminal?(f.insights?.endedAt??now):null,generatedAt:now,group:f.group?.name??'默认组',counts,rows,totalPlanned,omittedRows:omitted,pending:terminal?(counts.pending??0):queued.length,truncated:!!f.insights?.truncated||omitted>0,stats:f.stats,
+ return {version:2,schemeVersion:f.schemeVersion??null,runId:f.id,state:f.state,startedAt:f.startedAt,endedAt:terminal?(f.insights?.endedAt??now):null,generatedAt:now,group:f.group?.name??'默认组',counts,rows,totalPlanned,omittedRows:omitted,pending:terminal?(counts.pending??0):queued.length,truncated:!!f.insights?.truncated||omitted>0,stats:f.stats,
  diagnostic:terminal?{events:(f.insights?.events??[]).slice(-5000),rules:diagnosticRules(f)}:undefined,
  note:'按共生外层轮次／任务页／页内轮次／账号统计；重试后更新同一条。总数覆盖完整计划；明细最多 20000 条，超出保留范围的结果标为未记录。仅保留最近 3 次总结，诊断事件最多 5000 条。'};
 }

@@ -234,6 +234,7 @@ export class LpmApi {
       Object.assign(failure, {requestPath:path.split('?')[0], requestMethod:method,
         credentialId:credentialId ?? body?.credential_id ?? null});
       this.#failedTokens.set(failure, sentToken);
+      if(res.status===429&&['account','credential'].includes(err?.scope??json?.rate_limit_scope))failure.rateLimitScope='credential';
       failure.retryAfterMs = Math.max(retryAfterMs(res.headers?.get?.('retry-after')), retryAfterMs(err?.retry_after));
       throw failure;
     }

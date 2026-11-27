@@ -1,3 +1,4 @@
+import {trainingBatchAccountIds} from './lib/training_batch_store.js';
 import {inviteWindow,labelDirectoryCheck,inviteReceipts,valueActionPage} from './lib/invite_capacity.js';
 import {sendValueInvites,friendCodes} from './lib/value_actions.js';
 import {createTrainingSessions} from './lib/training_sessions.js';
@@ -13,6 +14,8 @@ import {getAccountSnapshot} from './lib/inventory_db.js';
 import {parallelCount,createAccountParallel} from './lib/account_parallel.js';
 import {createRenameNames} from './lib/rename_names.js';
 import {createTrainerRename,RENAME_ALARM} from './lib/trainer_rename.js';
+import {captureSchemeConfig} from './lib/scheme_preset_snapshot.js';
+import {equivalent,schemeDifferences} from './lib/scheme_versions.js';
 import {bindPresetConfig} from './lib/preset_binding.js';
 import {createMaxReference} from './lib/max_reference.js';
 import {createDisconnectAll,DISCONNECT_ALARM} from './lib/disconnect_all.js';
@@ -42,7 +45,8 @@ import {
 } from './lib/jobs.js';
 import * as presets from './lib/presets.js';
 import * as fleet from './lib/fleet.js';
-import { FleetGroups, GROUP_OWNER, needsCleanup } from './lib/fleet_groups.js';
+import {buildOutlook,occupancySessionKeys} from './lib/session_outlook.js';
+import { FleetGroups, GROUP_OWNER, needsCleanup, refreshDefaultBudget } from './lib/fleet_groups.js';
 import * as keep from './lib/keep.js';
 import * as notify from './lib/notify.js';
 import * as schemes from './lib/schemes.js';
@@ -655,6 +659,7 @@ const groups = new FleetGroups({
 });
 
 const reservations=new Reservations({
+ captureConfig:cfg=>captureSchemeConfig(cfg,presets,cfg),
  freezeAccounts:async cfg=>{
   await restoreToken();
   const credentials=await api.listCredentials();
@@ -1790,7 +1795,7 @@ const bannedCleanup=createBannedCleanup({
     const activeKey={training:'pokefleet_training_v1','trainer-rename':'pokefleet_trainer_rename_v1'}[operation?.owner];
     if(activeKey){
       const work=(await chrome.storage.local.get(activeKey))[activeKey];
-      add(work?.parallel?.accountIds);add(work?.selection?.accountIds);
+      add(await trainingBatchAccountIds(chrome.storage.local,activeKey,work));add(work?.selection?.accountIds);
       add(work?.rows?.map(r=>r.credentialId??r.cid));
     }
     add(status.sessions.map(s=>s.credential_id));
@@ -1907,10 +1912,12 @@ const handlers = {
   async trainingRefreshMetadata() { return training.refreshMetadata(); },
   async trainingPreview(args) { await restoreToken(); return training.preview(await resolveTrainingRoster(args)); },
   async trainingStart(args) { await restoreToken(); return training.start(args); },
-  async trainingStatus() { return training.status(); },
+  async trainingStatus(msg) { return training.status(msg?.known); },
   async trainingClearRecords(args) { return training.clearRecords(args); },
   async trainingStop() { return training.stop(); },
   async trainingResume() { await restoreToken(); return training.resume(); },
+  async trainingInspectIssue(args) { await restoreToken(); return training.inspectIssue(args); },
+  async trainingRetryFailures(args) { await restoreToken(); return training.retryFailures(args); },
   async trainingReconcile() { await restoreToken(); return training.reconcile(); },
   async trainingCloseReviewed(args) { return training.closeReviewed(args); },
 
@@ -2234,9 +2241,20 @@ const handlers = {
   // ——— 方案库 ———
   async listSchemes() { return schemes.listSchemes(); },
   async getScheme({ id }) { return schemes.getScheme(id); },
-  async saveScheme({ name, id, snapshot, symbiosis, note, cfgError }) {
-    if(snapshot?._resolvedCfg){try{snapshot={...snapshot,_resolvedCfg:await bindPresetConfig(snapshot._resolvedCfg,presets,{onRepair:message=>log('warn',message)})};cfgError=null;}catch(e){cfgError=e.message;}}
-    const r = await schemes.saveScheme({ id, name, snapshot, symbiosis, note, cfgError });
+  async getSchemeHistory({id}){await reservations.initialize();return {versions:await schemes.schemeHistory(id),references:await reservations.references(id)};},
+  async getSchemeVersion({id,revision}){return schemes.getSchemeVersion(id,revision);},
+  async compareSchemeVersions({id,from,to}){const [a,b]=await Promise.all([schemes.getSchemeVersion(id,from),schemes.getSchemeVersion(id,to)]);return schemeDifferences(a,b);},
+  async prepareSchemeVersion({draft,source}){
+    const reference=source?await schemes.getSchemeVersion(source.id,source.revision):null;
+    if(draft.snapshot?._resolvedCfg){try{draft.snapshot._resolvedCfg=await captureSchemeConfig(draft.snapshot._resolvedCfg,presets,reference?.snapshot?._resolvedCfg);draft.cfgError=null;}catch(e){draft.cfgError=e.message;}}
+    const same=draft.id?await schemes.getScheme(draft.id):(await schemes.listSchemes()).find(s=>s.name===draft.name);
+    const previous=same?await schemes.getScheme(same.id):null;
+    return {draft,expectedRevision:previous?(previous.revision||1):0,changes:previous?schemeDifferences(previous,draft):[]};
+  },
+  async applySchemeVersion({id,revision,targets}){await reservations.initialize();return reservations.changeVersion(await schemes.getSchemeVersion(id,revision),targets);},
+  async saveScheme({ name, id, snapshot, symbiosis, note, cfgError, expectedRevision }) {
+    if(snapshot?._resolvedCfg&&(!cfgError||expectedRevision==null)){try{snapshot={...snapshot,_resolvedCfg:expectedRevision==null?await captureSchemeConfig(snapshot._resolvedCfg,presets):await bindPresetConfig(snapshot._resolvedCfg,presets,{onRepair:message=>log('warn',message)})};cfgError=null;}catch(e){cfgError=e.message;}}
+    const r = await schemes.saveScheme({ id, name, snapshot, symbiosis, note, cfgError, expectedRevision });
     r.cfgError=cfgError;
     await log('info', `方案「${r.name}」已${r.replaced ? '更新' : '保存'}`);
     return r;
@@ -2627,6 +2645,22 @@ const handlers = {
 
   // ——— 编队轮换 / 保留账号（SPEC §1） ———
 
+  async sessionOutlook() {
+    await restoreToken();
+    const [status,fleets,queue,protectedIds,operations]=await Promise.all([
+      api.sessionStatus({noAuthRetry:true,timeoutMs:8000}),groups.raw(),reservations.read(),keep.protectedIds(),operationLock.allOperations()
+    ]);
+    const at=Date.now(),catalog=groups.catalog.map(g=>({...g}));
+    if(Number.isSafeInteger(Number(status?.max_sessions)))refreshDefaultBudget(catalog,Number(status.max_sessions),protectedIds.size);
+    const extra=(status?.sessions??[]).map(s=>'pokefleet_value_invite_session_'+Number(s.credential_id));
+    const context='pokefleet_validation_context_v1';
+    const [sessionLogs,inventory]=await Promise.all([
+      chrome.storage.local.get([...Object.keys(occupancySessionKeys),...extra,context]),
+      fleets.some(r=>r.fleet?.cfg?.inventoryStream&&needsCleanup(r.fleet))?getMeta(INVENTORY_RUN_KEY):null
+    ]);
+    return buildOutlook({status,protectedIds,catalog,fleets,queue,sessionLogs,
+      credentials:sessionLogs[context]?.credentials??[],operation:operations.session,inventory,at});
+  },
   async listFleetGroups() { return groups.list(); },
   async saveFleetGroup(args) { return groups.save(args); },
   async removeFleetGroup({ id }) { return groups.remove(id); },
@@ -2634,7 +2668,13 @@ const handlers = {
   async stopAllFleets() { await relay.pause({reason:'已手动停止所有工作组'});const pause=reservations.control({action:'pause',value:true,reason:'手动停止任务后暂停，避免旧预约立即重启任务'});const result=await groups.stopAll();await pause;return result; },
   async stopFleetGroup({ id }) {await relay.pause({groupId:id,reason:'已手动停止工作组'});const pause=reservations.control({action:'pause',value:true,reason:'手动停止任务后暂停，避免旧预约立即重启任务'});const result=await groups.stop(id);await pause;return result;},
 
-  async startFleet({ cfg, groupId = 'default' }) {
+  async startFleet({ cfg, groupId = 'default',source }) {
+    if(source){
+      const version=await schemes.getSchemeVersion(source.id,source.revision);
+      const saved=version.snapshot?._resolvedCfg;
+      cfg=await captureSchemeConfig(cfg,presets,saved);
+      cfg._schemeVersion={id:version.id,name:version.name,revision:version.revision||1,modified:!equivalent(saved,cfg)};
+    }
     await relay.pause({groupId,reason:'手动启动其他方案，接力已暂停'});
     await groups.ready;
     if (groups.catalog.length || groupId !== 'default') return groups.start(groupId, cfg);
@@ -2759,7 +2799,7 @@ function keepAlive() {
 const LONG_COMMANDS = new Set([
   'previewPagePresetReplacement','previewPresetDeletion','deletePresetGroups','undoPresetDeletion',
   'rosterAccountSelection','renameAccounts','renamePreview','renameStart','renameStop','renameResume','renameReconcile',
-  'trainingReadAccounts', 'trainingAccounts', 'trainingQueue', 'trainingPreview','trainingReconcile','trainingRefreshMetadata','trainingCleanup',
+  'trainingReadAccounts', 'trainingAccounts', 'trainingQueue', 'trainingPreview','trainingRetryFailures','trainingInspectIssue','trainingReconcile','trainingRefreshMetadata','trainingCleanup',
   'dailyGiftStart', 'dailyGiftPreview', 'adventureStop', 'dailyNameStart', 'dailyNameResume', 'dailyNameStatus', 'relaySave', 'relayControl', 'relayPause', 'dailyScan', 'dailyPreview', 'dailyStart', 'dailyStop', 'rosterAnalyze', 'rosterFollowupStart', 'startFleet', 'stopFleet', 'confirmFleetOffline', 'resumeFleet', 'controlRefill', 'controlRun', 'killAll',
   'refresh', 'getState', 'diagnose', 'batchActivate', 'batchDeactivate',
   'dispatchTask', 'stopTasks', 'importAccounts', 'retryFailed',
@@ -2794,7 +2834,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     sendResponse({ ok: false, error: '请从仓库中心执行容量整理' }); return false;
   }
 
-  if (msg.groupId && msg.groupId !== 'default' && ['saveSchedule','toggleSchedule'].includes(cmd)) { sendResponse({ ok: false, error: '预约属于默认组，请切换默认组管理；本组使用独立启动和停止' }); return false; }
+  if (msg.groupId && msg.groupId !== 'default' && ['saveSchedule','toggleSchedule','applySchemeVersion'].includes(cmd)) { sendResponse({ ok: false, error: '预约属于默认组，请切换默认组管理；本组使用独立启动和停止' }); return false; }
   const stop = LONG_COMMANDS.has(cmd) ? keepAlive() : null;
   Promise.resolve().then(async()=>{if(await disconnectAll.isHeld() && /^(start|resume|batch|dispatch|restart|rename(Start|Resume)|training(Start|Queue|Resume)|inventoryCandy(Use|CapacityStart)|inventoryCleanupStart)/.test(cmd))throw Error('全部断开保护中，请先到账号页解除断开保护');return invokeCommand(cmd,msg);})
     .then((data) => { stop?.(); sendResponse({ ok: true, data }); })

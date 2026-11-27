@@ -68,6 +68,7 @@ export function saveRolePreset({ id, name, plan, presetPageId = '' }) {
 // Resuming a checkpoint never reloads a changed shared preset mid-run.
 export async function resolveRolePresets(raw, cache = new Map()) {
   const cfg = structuredClone(raw ?? {});
+  if(cfg.pinnedRolePlans===true)return cfg;
   const read = async (ref, tasks) => {
     const key = ref.startsWith('page:') ? JSON.stringify([ref, tasks]) : ref;
     if (!cache.has(key)) cache.set(key, await readRolePreset(ref, tasks));

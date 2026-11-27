@@ -54,3 +54,11 @@
 @media(max-width:650px){.sheet-title{margin-top:16px}.sheet-links,.sheet-card-head,.sheet-subbar{flex-wrap:wrap}.sheet-table :is(th,td){font-size:12px;padding:8px 4px}.sheet-table :first-child:is(th,td){padding-left:10px}.sheet-table :last-child:is(th,td){padding-right:8px}.sheet-dex{display:none}.sheet-dialog-body .training-grid{grid-template-columns:1fr}.pf-training{padding:8px}}
 .sheet-dex{position:relative;overflow:hidden}.sheet-dex img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:var(--panel2)}
 .sheet-account-stats{margin:16px 0}.sheet-account-stats .training-stat{background:var(--panel2)}
+
+.training-speed {margin:12px 0;padding:12px 14px;border:1px solid var(--border,#c6d2e2);border-radius:10px;}
+.training-speed-heading,.training-speed-stages {display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;}
+.training-speed-heading {justify-content:space-between;}
+.training-speed-stages {margin:9px 0;}
+.training-speed-stages span {display:inline-flex;align-items:baseline;gap:4px;opacity:.74;}
+.training-speed-stages .has-work {opacity:1;font-weight:600;}
+.training-speed-stages b {font-variant-numeric:tabular-nums;}

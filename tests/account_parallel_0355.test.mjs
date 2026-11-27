@@ -1,3 +1,4 @@
+import {createTrainingBatchStore} from '../extension/lib/training_batch_store.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -70,7 +71,20 @@ test('training overlaps different accounts, serializes each account and keeps re
  await h.worker.clearRecords({jobId:q.id});assert.equal(await h.worker.status(),null);
 });
 test('unknown training writes remain separate and block replay after restart',async()=>{
- const h=trainer(2,3);h.api.useTrainingTM=async(cid,id)=>{h.calls.push(['tm',cid,id]);throw Error('lost response');};await h.start();await h.worker.tick();let q=await h.worker.status();assert.equal(q.pendingRequests.length,2);await assert.rejects(h.worker.clearRecords({jobId:q.id}),/核对/);h.worker=h.create();await h.worker.recover();await h.worker.tick();assert.equal(h.calls.filter(c=>c[0]==='tm').length,2);assert.equal((await h.worker.status()).pendingRequests.length,2);
+ const h=trainer(3,3),tm=h.api.useTrainingTM;
+ h.api.useTrainingTM=async(cid,id,...args)=>{if(cid===3)return tm(cid,id,...args);h.calls.push(['tm',cid,id]);throw Error('lost response');};
+ await h.start(); for(let i=0;i<8;i++)await h.worker.tick();
+ let q=await h.worker.status();assert.equal(q.state,'done');
+ assert.deepEqual(q.accountIssues.filter(i=>i.outcome==='unknown').map(i=>i.cid).sort(),['1','2']);
+ assert.ok(q.rows.every(row=>row.credentialId!=='3'||row.state==='done'));
+ await assert.rejects(h.worker.clearRecords({jobId:q.id}),/核对/);
+ h.worker=h.create();await h.worker.recover();await h.worker.tick();q=await h.worker.status();
+ assert.equal(h.calls.filter(c=>c[0]==='tm'&&c[1]!==3).length,2);
+ const issue=q.accountIssues.find(i=>i.cid==='1');await h.worker.inspectIssue({jobId:q.id,id:issue.id});
+ assert.equal((await h.worker.status()).accountIssues.find(i=>i.id===issue.id).resolvedAt,undefined);
+ h.mons.get(1)[0].move_fast=241;await h.worker.inspectIssue({jobId:q.id,id:issue.id});
+ assert.ok((await h.worker.status()).accountIssues.find(i=>i.id===issue.id).resolvedAt);
+ assert.equal(h.calls.filter(c=>c[0]==='tm'&&c[1]!==3).length,2);
 });
 test('reservation preemption stops all training lanes without waiting for current debit',async()=>{
  const h=trainer(4,3),g=gate();h.api.useTrainingTM=async(cid,id)=>{h.calls.push(['tm',cid,id]);await g.promise;h.mons.get(cid).find(p=>p.pokemon_id===id).move_fast=241;return {status:'SUCCESS'};};await h.start();const tick=h.worker.tick();await until(()=>h.calls.filter(c=>c[0]==='tm').length===2);const paused=h.worker.preempt('appointment');g.release();await Promise.all([tick,paused]);assert.equal(h.calls.filter(c=>c[0]==='tm').length,2);assert.equal((await h.worker.status()).state,'stopped');assert.equal(await h.worker.preempt('appointment'),false);assert.equal(h.owner,null);assert.deepEqual([...h.online.keys()],[99]);
@@ -182,7 +196,8 @@ test('49 simultaneous training intents share a durable checkpoint before dispatc
   tick:async()=>{
    const j=(await storage.get(key))[key];j.pending={cid:j.id};
    await storage.set({[key]:j});
-   assert.ok(h.data[key].parallel.lanes.some(l=>l.values[key]?.pending?.cid===j.id),'intent is durable before sending');
+   const disk=await createTrainingBatchStore(h.storage,key).read();
+   assert.ok(disk.parallel.lanes.some(l=>l.values[key]?.pending?.cid===j.id),'intent is durable before sending');
    h.calls.push(j.id);j.pending=null;j.state='done';await storage.set({[key]:j});
   }
  });
@@ -190,4 +205,80 @@ test('49 simultaneous training intents share a durable checkpoint before dispatc
  await engine.queue({selection:{accountIds:h.creds.map(c=>String(c.id))},options:{execution:'rotation',concurrency:n}});
  saves=0;await engine.tick();
  assert.equal(new Set(h.calls).size,n);assert.ok(saves<10,'physical batch checkpoints: '+saves);
+});
+
+test('one requested slot: a stranded owned logout leaves the next accounts runnable on genuinely free capacity',async()=>{
+ const h=trainer(3,3),close=h.api.deactivate;let stuck=true;
+ h.api.deactivate=async(cid,...args)=>{if(cid===1&&stuck)throw Error('logout not visible');return close(cid,...args);};
+ await h.worker.queue({selection:{accountIds:['1','2','3'],speciesId:111,policy:'iv',perAccount:1},options:{concurrency:1,execution:'rotation',fastTargets:[241]}});
+ for(let i=0;i<8;i++)await h.worker.tick();
+ let job=await h.worker.status(),issue=job.accountIssues.find(i=>i.outcome==='session');
+ assert.equal(issue.cid,'1',JSON.stringify(job.accountIssues));assert.ok(h.online.has(1));
+ assert.deepEqual(h.calls.filter(c=>c[0]==='tm').map(c=>c[1]),[1,2,3]);assert.ok(h.maxOnline<=3);
+ assert.ok(job.accountIssues.every(i=>i.cid!=='2'));
+ stuck=false;await h.worker.inspectIssue({jobId:job.id,id:issue.id});
+ await h.worker.tick();job=await h.worker.status();
+ assert.equal(job.state,'done',job.message);assert.deepEqual([...h.online.keys()],[99]);
+ assert.equal(h.calls.filter(c=>c[0]==='tm').length,3);
+});
+
+test('failed-only rerun while honoring live quotas uses original CID list and leaves successful accounts alone',async()=>{
+ const h=trainer(3,4),inventory=h.api.syncInventory;let broken=true;
+ h.api.syncInventory=async(cid,...args)=>{if(cid===2&&broken)throw Object.assign(Error('inventory temporarily unavailable'),{status:503});return inventory(cid,...args);};
+ await h.worker.queue({selection:{accountIds:['1','2','3'],speciesId:111,policy:'iv',perAccount:1},options:{concurrency:1,execution:'rotation',fastTargets:[241]}});
+ for(let i=0;i<9;i++)await h.worker.tick();
+ let job=await h.worker.status();assert.equal(job.state,'done');assert.deepEqual(job.accountIssues.map(i=>[i.cid,i.retryable]),[['2',true]]);
+ assert.deepEqual(h.calls.filter(c=>c[0]==='tm').map(c=>c[1]),[1,3]);
+ broken=false;await h.worker.retryFailures({jobId:job.id,cids:['1','2','3']});
+ for(let i=0;i<9;i++)await h.worker.tick();
+ job=await h.worker.status();assert.equal(job.state,'done');assert.ok(job.accountIssues[0].requeuedAt);
+ assert.deepEqual(h.calls.filter(c=>c[0]==='tm').map(c=>c[1]),[1,3,2]);assert.equal(job.accountIndex,3);
+ await assert.rejects(h.worker.retryFailures({jobId:job.id,cids:['2']}),/没有可安全重跑/);
+});
+
+test('preselection read fails three times maximum; a second CID finishes before its retry is due',async()=>{
+ const h=trainer(2,2),inventory=h.api.syncInventory,reads=[];
+ let clock=Date.now()-60000;h.options.now=()=>clock;h.worker=h.create();
+ h.api.syncInventory=async(cid,...args)=>{reads.push(cid);if(cid===1)throw Object.assign(Error('warehouse unavailable'),{status:503});return inventory(cid,...args);};
+ await h.worker.queue({selection:{accountIds:['1','2'],speciesId:111,policy:'iv',perAccount:1},options:{concurrency:1,execution:'rotation',fastTargets:[241],unattended:true}});
+ for(let n=0;n<5;n++)await h.worker.tick();
+ assert.deepEqual(h.calls.filter(c=>c[0]==='tm').map(c=>c[1]),[2]);assert.equal(reads.filter(id=>id===1).length,1);
+ for(let n=0;n<4;n++){clock+=6000;for(let t=0;t<3;t++)await h.worker.tick();}
+ const status=await h.worker.status();assert.equal(status.state,'done');assert.equal(reads.filter(id=>id===1).length,3);
+ assert.equal(status.accountIssues[0].attempts,2);assert.equal(status.accountIssues[0].cid,'1');
+});
+
+test('stranded logout: no replacement over capacity, then targeted cleanup wakes the deferred FIFO',async()=>{
+ const h=trainer(3,2),close=h.api.deactivate;let stuck=true;
+ h.api.deactivate=async(cid,...args)=>{if(cid===1&&stuck)throw Error('cannot close');return close(cid,...args);};
+ await h.worker.queue({selection:{accountIds:['1','2','3'],speciesId:111,policy:'iv',perAccount:1},options:{concurrency:1,execution:'rotation',fastTargets:[241]}});
+ for(let n=0;n<5;n++)await h.worker.tick();
+ let status=await h.worker.status();
+ assert.equal(status.state,'waiting',JSON.stringify(status));assert.deepEqual(h.calls.filter(c=>c[0]==='tm').map(c=>c[1]),[1]);
+ assert.ok(h.online.has(1));stuck=false;
+ await h.worker.inspectIssue({jobId:status.id,id:status.accountIssues.find(i=>i.outcome==='session').id});
+ for(let n=0;n<5;n++)await h.worker.tick();status=await h.worker.status();
+ assert.equal(status.state,'done');assert.equal(h.maxOnline,2);assert.deepEqual(h.calls.filter(c=>c[0]==='tm').map(c=>c[1]),[1,2,3]);
+});
+
+test('credential Retry-After yields the sole worker, retaining its earliest allowed time',async()=>{
+ const h=trainer(2,2),inventory=h.api.syncInventory,requests=[];
+ h.api.syncInventory=async(cid,...args)=>{requests.push(cid);if(cid===1)throw Object.assign(Error('wait 30 seconds'),{status:429,rateLimitScope:'credential',retryAfterMs:30000});return inventory(cid,...args);};
+ const start=Date.now();
+ await h.worker.queue({selection:{accountIds:['1','2'],speciesId:111,policy:'iv',perAccount:1},options:{concurrency:1,execution:'rotation',fastTargets:[241],unattended:true}});
+ for(let n=0;n<5;n++)await h.worker.tick();
+ const status=await h.worker.status();assert.equal(requests.filter(cid=>cid===1).length,1);assert.deepEqual(h.calls.filter(c=>c[0]==='tm').map(c=>c[1]),[2]);
+ assert.ok(status.recoveries.some(r=>r.credentialId==='1'&&r.nextAt>=start+30000));
+ await h.worker.stop();
+});
+
+test('shared endpoint Retry-After suppresses duplicate network traffic and releases an idle slot',async()=>{
+ const h=trainer(2,3),reads=[];
+ h.api.syncInventory=async cid=>{reads.push(cid);throw Object.assign(Error('wait 60 seconds'),{status:429,retryAfterMs:60000});};
+ const start=Date.now();
+ await h.worker.queue({selection:{accountIds:['1','2'],speciesId:111,policy:'iv',perAccount:1},options:{concurrency:1,execution:'rotation',fastTargets:[241],unattended:true}});
+ for(let n=0;n<5;n++)await h.worker.tick();
+ const status=await h.worker.status();assert.deepEqual(reads,[1]);assert.equal(status.recoveries[0].status,429);
+ assert.ok(status.recoveries[0].nextAt>=start+60000);assert.ok(!h.online.has(1));
+ await h.worker.stop();
 });

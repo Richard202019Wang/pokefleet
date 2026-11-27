@@ -13,8 +13,12 @@ export function resolveEvolvedPokemon(rows,intent,catalog=null){
  const atTarget=r=>Number(r.speciesId)===Number(branch.target_dex_id)&&trainingFormMatches(catalog,r.speciesId,r.form,branch.target_form);
  const same=rows.find(r=>String(r.instanceId)===String(before.instanceId));
  if(same)return same;
- if(intent.resultInstanceId){const exact=rows.find(r=>String(r.instanceId)===intent.resultInstanceId);if(exact&&atTarget(exact))return exact;}
  const known=new Set(intent.beforeInstanceIds??[]);
+ if(intent.resultInstanceId){
+  if(intent.resultInstanceId!==String(before.instanceId)&&known.has(intent.resultInstanceId))throw Error('进化回执引用了另一只既有精灵，无法确认本次结果');
+  const exact=rows.find(r=>String(r.instanceId)===intent.resultInstanceId);
+  if(exact&&atTarget(exact))return exact;
+ }
  // A pre-existing second-stage specimen must never replace the one just evolved.
  // Without an exact response ID, require a new unique specimen with the same IVs/level.
  const invariant=['attackIv','defenseIv','staminaIv','level'];

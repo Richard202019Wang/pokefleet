@@ -12,7 +12,7 @@ export function installReservationsUI({send}){
   s.items.forEach((r,i)=>{const row=node('article','reservation-card','');row.dataset.status=r.status;const head=node('div','reservation-card-head','');head.append(node('span','reservation-order',String(i+1)),node('strong','',r.name),node('span','reservation-badge',r.enabled?labels[r.status]??r.status:labels[r.status]==='等待执行'?'已停用':labels[r.status]??'已停用'));row.append(head);
    const info=node('dl','reservation-meta','');const add=(label,text)=>info.append(node('dt','',label),node('dd','',text));
    add('启动',r.mode==='after'?'全部当前任务结束后，按队列顺序':new Date(r.at).toLocaleString(undefined,{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})+' · '+({none:'仅一次',daily:'每天',weekly:'每周'})[r.repeat]);
-   add('方案快照',r.schemeName+' · '+(r.snapshotSummary?.pages||1)+' 个任务页'+(r.snapshotAt?' · '+new Date(r.snapshotAt).toLocaleDateString():''));
+   add('方案快照',r.schemeName+(r.schemeRevision?' · v'+r.schemeRevision:' · 旧快照')+' · '+(r.snapshotSummary?.pages||1)+' 个任务页'+(r.snapshotAt?' · '+new Date(r.snapshotAt).toLocaleDateString():''));
    if(r.snapshotSummary?.frozen)add('账号顺序','已固定，按预约时的账号和顺序执行');
    add('切换',r.preempt?'到点先收队，再启动；未完成部分仅记录':'等待全部工作组、共生页及独立作业结束');
    if(r.mode==='time')add('错过时间',r.missed==='skip'?'超过 1 分钟即跳过':r.missed==='expire'?'允许延迟 '+r.expiryMs/60000+' 分钟，超时跳过':'恢复后执行');row.append(info);if(r.message)row.append(node('p','reservation-message',r.message));

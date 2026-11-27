@@ -22,7 +22,7 @@ export function trainingStopJournal({storage,api,isProtected=async()=>false,time
    const cid=String(s?.cid||p?.before?.credentialId||j?.rows?.find(r=>r.key===p?.key)?.credentialId||'');if(!cid)continue;
    const old=risks[cid]||{cid,intents:[]};
    if(old.jobId!==job.id){generations.set(cid,(generations.get(cid)||0)+1);if(!lastUse.has(cid)||Number(job.stoppedAt)>lastUse.get(cid))released.delete(cid);}
-   if(p&&!old.intents.some(i=>i.id===p.id))old.intents.push({...p,jobId:job.id,outcome:'unknown'});
+   for(const debit of [p,p?.companion])if(debit&&!debit.rejected&&!old.intents.some(i=>i.id===debit.id))old.intents.push({...debit,jobId:job.id,outcome:'unknown'});
    const reusedAt=Math.max(lastUse.get(cid)||0,old.releasedAt||0),retired=reusedAt>Number(job.stoppedAt||0);
    risks[cid]={...old,jobId:job.id,session:retired?false:!!s||old.session,activationUnknown:retired?false:s?.phase==='activating'||old.activationUnknown,...retired?{releasedAt:reusedAt}:{},updatedAt:Date.now()};
   }});return [...new Map(owned.map(s=>[String(s.cid),s])).values()];

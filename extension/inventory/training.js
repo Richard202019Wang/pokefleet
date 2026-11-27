@@ -167,7 +167,11 @@ export function createTrainingUI({send,toast,container,getAccounts,getSnapshot})
   function receive(next){job=next;stamp++;if(view==='records'&&!container.hidden&&catalog)recordView.render(job);runBtn.textContent=job&&['queued','running','waiting','review'].includes(job.state)?'查看运行 →':'预览本批 →';}
   async function poll(){
     if(pollBusy||container.hidden||!visible)return;pollBusy=true;const before=stamp;
-    try{const next=await call('trainingStatus');if(stamp===before&&(next?.id!==job?.id||next?.updatedAt!==job?.updatedAt||next?.state!==job?.state))receive(next);}
+    try{const known=job?.id?{id:job.id,updatedAt:job.updatedAt,state:job.state,cleanupAt:job.cleanup?.updatedAt??null}:null;
+      const next=await call('trainingStatus',{known});
+      if(stamp!==before)return;
+      if(next?.unchanged){if(next.id===job?.id&&next.performance&&JSON.stringify(next.performance)!==JSON.stringify(job.performance))receive({...job,performance:next.performance});}
+      else receive(next);}
     catch(e){notice(e.message,true);}finally{pollBusy=false;}
   }
   async function init(){

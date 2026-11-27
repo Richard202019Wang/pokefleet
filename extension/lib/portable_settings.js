@@ -5,11 +5,11 @@ export const PORTABLE_KEYS=['pokefleet_adventure_config_v1','pokefleet_power_lis
  'pokefleet_groups_v1','pokefleet_schemes_v1','pokefleet_schedules_v1','pokefleet_fleet_form','pokefleet_symbiosis_pages_v1',
  'pokefleet_capacity_candy_config_v1','pokefleet_keep','pokefleet_theme','pokefleet_inventory_capture_settings_v1',
  'pokefleet_inventory_excluded_accounts_v1','pokefleet_inventory_included_accounts_v1'];
-export const isPortableKey = key => PORTABLE_KEYS.includes(key) || /^pokefleet_(fleet_form|symbiosis_pages_v1)_group_g_[a-f0-9]{32}$/.test(key);
+export const isPortableKey = key => PORTABLE_KEYS.includes(key) || /^pokefleet_scheme_history_sch_[a-z0-9_]+$/.test(key) || /^pokefleet_(fleet_form|symbiosis_pages_v1)_group_g_[a-f0-9]{32}$/.test(key);
 export function exportPortableSettings(values) {
  const settings=Object.fromEntries(Object.keys(values).filter(isPortableKey).map(k=>[k,structuredClone(values[k])]));
  if (settings.pokefleet_groups_v1) settings.pokefleet_groups_v1 = settings.pokefleet_groups_v1.map(({id,name,slots})=>({id,name,slots}));
- if(settings.pokefleet_reservations_v2){settings.pokefleet_reservations_v2={paused:true,items:(settings.pokefleet_reservations_v2.items??[]).map(({id,name,schemeId,schemeName,cfg,mode,at,repeat,preempt,missed,expiryMs})=>({id,name,schemeId,schemeName,cfg,mode,at,repeat,preempt,missed,expiryMs,enabled:false,status:'pending'}))};}
+ if(settings.pokefleet_reservations_v2){settings.pokefleet_reservations_v2={paused:true,items:(settings.pokefleet_reservations_v2.items??[]).map(({id,name,schemeId,schemeName,schemeRevision,snapshotAt,cfg,mode,at,repeat,preempt,missed,expiryMs})=>({id,name,schemeId,schemeName,schemeRevision,snapshotAt,cfg,mode,at,repeat,preempt,missed,expiryMs,enabled:false,status:'pending'}))};}
  return {format:'PokeFleetSettings',version:1,exportedAt:Date.now(),settings};
 }
 export function importPortableSettings(input) {

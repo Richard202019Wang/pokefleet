@@ -8,6 +8,7 @@ import { installPresetReplacement } from './preset_replace.js';
 import {smartCandyControls} from '../inventory/smart-candy-controls.js';
 import {installPlanDiagnostics} from './plan_diagnostics_ui.js';
 import {installBulkTimes} from './bulk_times.js';
+import {reviewSchemeSave,openSchemeVersions} from './scheme_versions_ui.js';
 import {installReservationsUI} from './reservations_ui.js';
 import {openRosterDialog} from '../ui/roster_center.js';
 import {installAccountListUI} from './account_lists.js';
@@ -3730,6 +3731,8 @@ function bindV17() {
 }
 
 /* ================= 方案库 ================= */
+let loadedSchemeVersion=null;
+let historicalSchemeDraft=false;
 
 async function refreshSchemeSelect(keepId = null) {
   const resp = await send({ cmd: 'listSchemes' });
@@ -3844,27 +3847,22 @@ async function doSaveScheme(saveAs) {
     snapshot._selectedIds = [];
   }
 
-  const resp = await send({
-    cmd: 'saveScheme',
-    id: (saveAs || !cur) ? null : cur.id,
-    name,
-    snapshot,
-    symbiosis: symState,
-    cfgError,
-  });
+  const prepared=await versionCall('prepareSchemeVersion',{source:historicalSchemeDraft?loadedSchemeVersion:null,draft:{id:(saveAs||!cur)?null:cur.id,name,snapshot,symbiosis:symState,cfgError}});
+  if(prepared.expectedRevision&&prepared.changes.length&&!await reviewSchemeSave(name,prepared.expectedRevision,prepared.changes))return;
+  const resp=await send({cmd:'saveScheme',...prepared.draft,expectedRevision:prepared.expectedRevision});
   if (!resp.ok) {
     // 到这一步还失败就是真的存储层问题，把原文给出来别吞掉
     toast(`保存失败（存储层）：${resp.error}`, 'err');
     return;
   }
-  cfgError=resp.data.cfgError||cfgError;
+  cfgError=resp.data.cfgError||cfgError;loadedSchemeVersion={id:resp.data.id,revision:resp.data.revision};historicalSchemeDraft=false;
   await refreshSchemeSelect(resp.data.id);
   $('scheme-select').value = resp.data.id;
   renderSchemeStatus();
   if (cfgError) {
     toast(`方案「${name}」已保存 ⚠ 但当前配置不能直接启动：${cfgError}`, 'warn');
   } else {
-    toast(`方案「${name}」已${resp.data.replaced ? '更新' : '保存'}`, 'ok');
+    toast(`方案「${name}」v${resp.data.revision} · ${resp.data.unchanged?'配置相同':resp.data.replaced?'已更新':'已保存'}`, 'ok');
   }
 }
 
@@ -3876,13 +3874,14 @@ function renderSchemeStatus() {
   const el = $('scheme-status');
   if (!el) return;
   const sc = S.schemes.find((x) => x.id === $('scheme-select').value);
+  $('scheme-versions').disabled=!sc;
   if (!sc) { el.textContent = ''; el.className = 'muted'; el.title = ''; return; }
   if (sc.cfgError) {
     el.textContent = '⚠ 不能预约';
     el.className = 'err-text';
     el.title = `此方案保存时配置不完整，预约到点会启动失败：\n${sc.cfgError}\n\n修法：载入它 → 把上面的问题改好 → 再点保存。`;
   } else {
-    el.textContent = '✓ 可预约';
+    el.textContent = 'v'+(sc.revision||1)+' · 可预约';
     el.className = 'ok-text';
     el.title = '此方案配置完整，预约到点能直接启动';
   }
@@ -3893,7 +3892,11 @@ async function doLoadScheme() {
   if (!id) { toast('请先选一个方案'); return; }
   const resp = await send({ cmd: 'getScheme', id });
   if (!resp.ok || !resp.data) { toast('载入失败'); return; }
-  const sc = resp.data;
+  loadSchemeDraft(resp.data);toast(`已载入方案「${resp.data.name}」`, 'ok');
+}
+async function versionCall(cmd,args){const r=await send({cmd,...args});if(!r.ok)throw Error(r.error);return r.data;}
+function loadSchemeDraft(sc,history=false){
+  loadedSchemeVersion={id:sc.id,revision:sc.revision||1}; historicalSchemeDraft=history;
   if (sc.symbiosis) {
     symState = sc.symbiosis;
     persistSymState();
@@ -3903,11 +3906,11 @@ async function doLoadScheme() {
   renderAnchorTaskBox();
   renderCoordHint();
   saveFleetForm();
-  toast(`已载入方案「${sc.name}」`, 'ok');
 }
 
 async function restoreBuiltInDefaults() {
   if (!defaultFleetSnapshot) return;
+  loadedSchemeVersion=null;historicalSchemeDraft=false;
   const snapshot = structuredClone(defaultFleetSnapshot);
   const page = {
     id: `sym_${Date.now().toString(36)}`,
@@ -4060,6 +4063,9 @@ function bindV13() {
   normalizeAnchorBundleState();
   for (const slot of Object.keys(ANCHOR_SLOTS)) bindAnchorBundle(slot);
   bindLeaderBundle();
+  $('scheme-versions').onclick=()=>{const sc=S.schemes.find(s=>s.id===$('scheme-select').value);if(sc)openSchemeVersions({id:sc.id,name:sc.name,call:versionCall,loadDraft:record=>{
+    loadSchemeDraft(record,true);$('scheme-select').value='';renderSchemeStatus();toast('已载入 v'+(record.revision||1)+' 草稿，可另存为新方案','ok');
+  }}).catch(e=>toast(e.message,'err'));};
   $('scheme-select').addEventListener('change', renderSchemeStatus);
   $('scheme-load').addEventListener('click', doLoadScheme);
   $('scheme-save').addEventListener('click', () => withButtons(['scheme-save','scheme-saveas'], () => doSaveScheme(false), e => toast(`保存失败：${e}`)));
@@ -4996,7 +5002,7 @@ async function fleetStart() {
 
   const submit = async () => {
   btn.disabled = true;
-  const resp = await send({ cmd: 'startFleet', cfg });
+  const resp = await send({ cmd: 'startFleet', cfg,source:loadedSchemeVersion });
   if (!resp.ok) {
     btn.disabled = false;
     toast(`启动轮换失败：${resp.error}`);
