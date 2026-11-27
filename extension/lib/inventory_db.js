@@ -284,7 +284,14 @@ export async function applyTrainingSnapshot(snapshot,keys,delta=null) {
   const next={...previous,...snapshot.account,credentialId:cid,items:snapshot.items,itemsUpdatedAt:snapshot.capturedAt,trainingUpdatedAt:snapshot.capturedAt};
   for(const k of ['label','gameAccount','playerName'])if(!next[k]&&previous?.[k])next[k]=previous[k];
   if(previous?.collection)next.collection=previous.collection;
+  if(previous)for(const k of ['banned','suspended','warned','accountStatus','isActive','health','lpmIndex']){
+    if(previous[k]!=null)next[k]=previous[k];
+  }
+  for(const k of ['level','team','maxPokemonStorage','maxItemStorage','stardust'])if(next[k]==null&&previous?.[k]!=null)next[k]=previous[k];
   accounts.put(next);
+  if(previous&&delta?.itemsOnly&&previous.trainingUpdatedAt===delta.baseAt&&previous.capturedAt===delta.baseAt){
+    await finished;db.close();return;
+  }
   const changed=delta && previous?.trainingUpdatedAt===delta.baseAt && previous.capturedAt===delta.baseAt
     && snapshot.pokemon.find(row=>row.key===delta.newKey);
   if(changed){

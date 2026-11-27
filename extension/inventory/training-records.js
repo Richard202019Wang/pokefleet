@@ -14,7 +14,7 @@ export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettin
   const isLater=e=>!afterLog||(afterLog.sequence==null&&e.sequence!=null)||(afterLog.sequence!=null&&e.sequence!=null?e.sequence>afterLog.sequence:e.at>afterLog.at);
   let lastRender=null;
   function render(next){
-    const signature=JSON.stringify(next);if(signature===lastRender)return;lastRender=signature;
+    const signature=next?.updatedAt?[next.id,next.updatedAt,next.state,next.logSequence,next.cleanup?.updatedAt,next.activeAccounts?.length,next.accountIndex].join('|'):JSON.stringify(next);if(signature===lastRender)return;lastRender=signature;
     const nextId=next?.id??null;
     if(nextId!==identity){identity=nextId;filter='all';query='';limit=50;hiddenKeys.clear();afterLog=null;expanded.clear();smartExpanded.clear();diagnosticLimit=50;}
     job=next;draw();
@@ -32,7 +32,17 @@ export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettin
     const total=Object.values(counts).reduce((a,b)=>a+b,0),running=rows.find(r=>job.pending&&r.key===job.pending.key)||rows.find(r=>r.state==='running')||rows[job.index];
     const overview=node('section','training-record-overview');
     const heading=node('div','training-record-top');heading.append(node('strong','',stateNames[job.state]||job.state),node('span','muted',`开始 ${time(job.createdAt)}${job.finishedAt&&['done','closed'].includes(job.state)?' · 结束 '+time(job.finishedAt):''}`));overview.append(heading);
-    if(job.selection){overview.append(node('p','muted',`账号 ${job.accountIndex||0} / ${job.selection.accountIds.length} 已处理 · 跳过账号 ${(job.accountResults||[]).filter(a=>a.outcome==='skipped').length} 个 · ${job.smart?'智能分配 · 规划每属性 '+job.smart.smart.quantity+' 只':'每号'} ${job.smart?'':job.selection.policy==='all'?'全部匹配精灵':job.selection.perAccount+' 只'} · ${(job.smart?job.smart.smart.nonShiny:job.selection.nonShinyOnly)?'仅非闪光 · ':''}${job.smart?({either:'极巨化 / 超极巨化',dynamax:'仅极巨化',gigantamax:'仅超极巨化'}[job.smart.smart.maxType]||''):job.selection.maxOnly?'仅极巨化 / 超极巨化':''}`));}
+    if(job.smart?.smart?.batch?.entries){overview.append(node('p','muted',`账号 ${job.accountIndex||0} / ${job.selection.accountIds.length} 已处理 · 按清单顺序 · ${job.smart.smart.batch.entries.length} 项目标`));}
+    else if(job.selection){overview.append(node('p','muted',`账号 ${job.accountIndex||0} / ${job.selection.accountIds.length} 已处理 · 跳过账号 ${(job.accountResults||[]).filter(a=>a.outcome==='skipped').length} 个 · ${job.smart?'智能分配 · 规划每属性 '+job.smart.smart.quantity+' 只':'每号'} ${job.smart?'':job.selection.policy==='all'?'全部匹配精灵':job.selection.perAccount+' 只'} · ${(job.smart?job.smart.smart.nonShiny:job.selection.nonShinyOnly)?'仅非闪光 · ':''}${job.smart?({either:'极巨化 / 超极巨化',dynamax:'仅极巨化',gigantamax:'仅超极巨化'}[job.smart.smart.maxType]||''):job.selection.maxOnly?'仅极巨化 / 超极巨化':''}`));}
+    if(job.selection){
+      const activeIds=new Set((job.activeAccounts||[]).map(String)),done=job.accountIndex||0;
+      const grid=node('div','training-result-stats sheet-account-stats');
+      const pending=Math.max(0,job.selection.accountIds.length-done-activeIds.size);
+      for(const [name,value] of [['占用位置',activeIds.size+' / '+(job.concurrentAccounts??1)],['待处理账号',job.stoppedAt?0:pending],['已处理账号',done],['结果待确认',job.pendingRequests?.length??(job.pending?1:0)]]){
+        const cell=node('div','training-stat');cell.append(node('small','muted',name),node('strong','',value));grid.append(cell);
+      }
+      overview.append(grid);
+    }
     if(job.concurrentAccounts>1){
       const ids=job.activeAccounts||[],waiting=job.recoveries?.length||0;
       overview.append(node('p','training-concurrency-summary',`处理中 ${ids.length} / ${job.concurrentAccounts} 个账号 · 等待重试 ${waiting} · 结果未确认 ${(job.pendingRequests||[]).length}`));
@@ -51,10 +61,10 @@ export function createTrainingRecords({host,getCatalog,onAction,onClear,onSettin
     if(job.concurrentAccounts>1)for(const r of job.recoveries||[])overview.append(node('p','training-recovery',`CID ${r.credentialId} · 值守恢复第 ${r.attempt} 次 · 下次 ${time(r.nextAt)} · ${r.reason}`));
     if(job.recovery&&!(job.concurrentAccounts>1))overview.append(node('p','training-recovery',`值守恢复 · 第 ${job.recovery.attempt} 次 · 下次 ${time(job.recovery.nextAt)} · ${job.recovery.reason}${job.pending?' · 仅核对，不重发消耗请求':''}`));
     const actions=node('div','training-actions training-primary-actions');
-    if(active||job.state==='review'){const stop=button(job.pausePending?'正在暂停…':'暂停培养',async()=>{
+    if(active||job.state==='review'){const stop=button(job.pausePending?'正在收队…':'停止培养并收队',async()=>{
       stop.disabled=true;stop.textContent='已停止派发，正在收队…';const status=overview.querySelector('.training-record-top strong');if(status)status.textContent='已停止新操作，正在自动收队';
       const hint=host.querySelector('.training-live-step');if(hint)hint.textContent='停止请求已发出，正在自动收队；已发送的远端操作无法撤销，不再派发后续步骤。';
-      try{await onAction('trainingStop');}finally{if(stop.isConnected){stop.disabled=false;stop.textContent='暂停培养';}}
+      try{await onAction('trainingStop');}finally{if(stop.isConnected){stop.disabled=false;stop.textContent='停止培养并收队';}}
     });stop.disabled=!!job.pausePending;actions.append(stop);} 
     if(job.id&&!job.pausePending&&['paused','waiting'].includes(job.state)&&!job.pending)actions.append(button('继续剩余计划',()=>onAction('trainingResume')));
     if(job.pending&&!job.stoppedAt)actions.append(button('重新读取并核对结果',()=>onAction('trainingReconcile')));

@@ -4,7 +4,16 @@ import {MAX_TYPES,maxAttacks} from './max_reference.js';
 import {evolutionTargets,speciesLabel,trainingFormMatches} from './training_plan.js';
 export const DEFAULT_CANDY_FALLBACK=[890,888,889];
 export function smartCandyOptions(raw={}){
- if(raw.batch)parseBatchTargets(raw.batch.text);
+ if(raw.batch?.entries){
+  if(!Array.isArray(raw.batch.entries)||!raw.batch.entries.length||raw.batch.entries.length>100)throw Error('目标清单需为 1–100 行');
+  for(const e of raw.batch.entries){
+   if(!Number.isSafeInteger(e.speciesId)||e.speciesId<1||!e.selection)throw Error('精灵编号或筛选无效');
+   for(const k of ['regular','xl']){
+    const r=e[k],reserve=e[k+'Reserve'];
+    if(!Number.isSafeInteger(reserve)||reserve<0||r&&!(r.mode==='all'||r.mode==='fixed'&&Number.isSafeInteger(r.amount)&&r.amount>=0||r.mode==='percent'&&Number.isFinite(r.amount)&&r.amount>=0&&r.amount<=100))throw Error('彩糖分配规则无效');
+   }
+  }
+ }else if(raw.batch)parseBatchTargets(raw.batch.text);
  const n=(key,fallback,min,max)=>{const v=raw[key]==null?fallback:Number(raw[key]);if(!Number.isInteger(v)||v<min||v>max)throw Error('智能糖果：'+key+' 超出范围');return v;};
  const type=raw.type||'auto';
  if(!['auto','custom'].includes(type)&&!Object.hasOwn(MAX_TYPES,type))throw Error('请选择有效输出属性');

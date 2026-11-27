@@ -32,6 +32,7 @@ export function allocateBatchCandy(targets,stock,reserve=0,useAll=false) {
 }
 
 export function planBatchCandy({catalog,rows,inventory,batch,limits}) {
+  if(Array.isArray(batch.entries))return planSheetCandy({catalog,rows,inventory,batch,limits});
   const canonical=parseBatchTargets(batch.text),stockBefore={},actions=[],skipped=[],allocations=[],remaining={},stockAfterPlan={};
   const inv=inventory?.data??inventory;
   const recipient=t=>rows.find(r=>{const g=batch.goals?.find(g=>g.selection.speciesId===t.speciesId);return r.speciesId===t.speciesId&&r.familyId>0&&r.familyId===Number(catalog.pokemon[t.speciesId]?.family)&&(!g||(!g.selection.nonShinyOnly||r.shiny===0||r.shiny===false)&&(!g.selection.maxOnly||Number(r.dynamax)===1||Number(r.gigantamax)===1)&&maxTypeMatches(r,g.maxType||'any'));});
@@ -69,3 +70,42 @@ export function planBatchCandy({catalog,rows,inventory,batch,limits}) {
   return {actions,candidates:[],explicitGoals:batch.goals||[],skipped,diagnostics:{stock:stockBefore,filtered:{},attributes:[],fallback:[],allocations,remaining,stockAfterPlan},typeOrder:[],priorityLabel:'批量指定',referenceVersion:'explicit-v1'};
 }
 
+// Sheet targets can repeat a species, e.g. two forms with different move goals.
+// Allocate against a single account balance in displayed order, independently for each candy.
+function planSheetCandy({catalog,rows,inventory,batch,limits}){
+  const inv=inventory?.data??inventory;
+  const actions=[],allocations=[],skipped=[],remaining={},stock={},stockAfterPlan={};
+  const recipients=batch.entries.map(entry=>rows.find(mon=>{
+    const s=entry.selection;
+    return mon.speciesId===entry.speciesId&&Number(mon.familyId)>0&&Number(mon.familyId)===Number(catalog.pokemon[entry.speciesId]?.family)&&
+      (s.form==null||Number(mon.form)===Number(s.form))&&(!s.nonShinyOnly||Number(mon.shiny)===0)&&
+      (!s.shinyOnly||Number(mon.shiny)===1)&&maxTypeMatches(mon,entry.maxType)&&!s.excludedKeys?.includes(mon.key);
+  }));
+  for(const [type,itemId] of [['regular',1301],['xl',1302]]){
+    const limit=limits[type];
+    const balance=Number(inv.items?.find(x=>Number(x.item_id??x.id)===itemId)?.count??0);
+    if(!Number.isSafeInteger(balance)||balance<0)throw Error('彩糖库存无效');
+    stock[type]=stockAfterPlan[type]=balance;remaining[type]=0;
+    if(!limit.enabled)continue;
+    let budget=Math.min(limit.budget??Infinity,limit.accountCap??Infinity);
+    const add=(i,count)=>{
+      const entry=batch.entries[i],mon=recipients[i],minReserve=entry[type+'Reserve']||0;
+      if(!count)return;
+      actions.push({type,itemId,count,minReserve,speciesId:mon.speciesId,instanceId:mon.instanceId,familyId:mon.familyId,name:mon.name||'#'+mon.speciesId,selection:entry.selection,maxType:entry.maxType,reserve:true,reason:'目标 '+(i+1)+' · 按清单分配'});
+      allocations.push({type,name:mon.name||'#'+mon.speciesId,speciesId:mon.speciesId,count,need:count,reason:'目标 '+(i+1)});
+      stockAfterPlan[type]-=count;budget-=count;
+    };
+    let first=-1;
+    for(const [i,entry] of batch.entries.entries()){
+      const rule=entry[type];if(!rule)continue;
+      if(!recipients[i]){skipped.push('#'+entry.speciesId+' 没有符合条件的给糖对象');continue;}
+      if(first<0)first=i;
+      const reserve=Math.max(limit.reserve||0,entry[type+'Reserve']||0);
+      const available=Math.max(0,Math.min(budget,stockAfterPlan[type]-reserve));
+      const wanted=rule.mode==='all'?available:rule.mode==='percent'?Math.floor(Math.max(0,balance-reserve)*rule.amount/100):rule.amount;
+      add(i,Math.min(available,wanted));
+    }
+    if(batch.useAll&&first>=0)add(first,Math.max(0,Math.min(budget,stockAfterPlan[type]-Math.max(limit.reserve||0,batch.entries[first][type+'Reserve']||0))));
+  }
+  return {actions,explicitGoals:batch.goals||[],candidates:[],skipped,diagnostics:{stock,filtered:{},attributes:[],fallback:[],allocations,remaining,stockAfterPlan},typeOrder:[],priorityLabel:'按清单顺序',referenceVersion:'sheet-v1'};
+}

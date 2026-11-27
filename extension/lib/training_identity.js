@@ -3,7 +3,7 @@ import {assertPokemonInstance} from './api.js';
 export function evolutionResponseId(response){
  const value=response?.data??response;
  const mon=value?.evolved_pokemon??value?.evolvedPokemon??value?.pokemon;
- const id=value?.new_pokemon_id??mon?.pokemon_id??mon?.id??value?.pokemon_id;
+ const id=value?.new_pokemon_id??mon?.id??mon?.pokemon_uid??mon?.pokemonUid??mon?.pokemon_id??mon?.pokemonId??value?.pokemon_id;
  if(id==null)return null;
  if(typeof id==='number'&&!Number.isSafeInteger(id))return null;
  try{assertPokemonInstance(String(id));return String(id);}catch{return null;}

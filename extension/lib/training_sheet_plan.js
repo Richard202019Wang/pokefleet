@@ -1,0 +1,123 @@
+import {TRAINING_DEFAULTS, trainingOptions, evolutionTargets, movePools, speciesLabel, moveLabel} from './training_plan.js';
+import {normalizeTrainingGoals} from './training_goals.js';
+import {parseBatchTargets} from './training_batch_targets.js';
+
+export const modes={manual:'指定培养',candy:'只给糖',smart:'智能分糖',autoEvolve:'低耗进化'};
+export const emptyRules=()=>({execution:'rotation',unattended:true,policy:'iv',maxType:'any',maxPriority:'none',shiny:'any',preferShundo:false,preferAdvanced:true,countExisting:true,skillParallel:true});
+export const newTarget=(id=0)=>({id:Number(id),qty:1,form:null,regular:'',xl:'',regularReserve:0,xlReserve:0,options:trainingOptions({...TRAINING_DEFAULTS,partial:true,secondUnlockedOnly:true})});
+export function candyRule(raw){
+  const value=String(raw??'').trim();
+  if(!value)return null;
+  if(value==='全部')return {mode:'all'};
+  if(/^\d+(\.\d+)?%$/.test(value)&&parseFloat(value)<=100)return {mode:'percent',amount:parseFloat(value)};
+  if(/^\d+$/.test(value)&&Number.isSafeInteger(+value))return {mode:'fixed',amount:+value};
+  throw Error('彩糖请填非负整数、0–100% 或「全部」');
+}
+const num=(n,min,label)=>{if(!Number.isSafeInteger(Number(n))||n===''||Number(n)<min)throw Error(label+'无效');return Number(n);};
+const hasAction=o=>o.evolve!=='keep'||o.power!=='keep'||['fastTargets','chargedTargets','secondTargets'].some(k=>o[k].length);
+export function migrateDraft(saved){
+  if(saved?.sheetVersion===1)return structuredClone(saved);
+  const d=saved||{},p=d.picker?.pokemon||{},rules={...emptyRules(),execution:d.draft?.execution||'rotation',unattended:d.draft?.unattended!==false,policy:p.policy||'iv',shiny:p.nonShinyOnly?'normal':'any',maxType:p.maxOnly?'either':'any',maxPriority:p.maxPriority||'none',preferShundo:!!p.preferShundo,preferAdvanced:p.preferAdvanced!==false,countExisting:d.quotaMode!==false,skillParallel:d.skillParallel!==false};
+  const old=d.goalDrafts||[],batch=d.batchText?parseBatchTargets(d.batchText):[];
+  const records=batch.length?batch.map(t=>({g:old.find(g=>g.selection.speciesId===t.speciesId),t})):old.map(g=>({g}));
+  if(!records.length&&p.speciesId&&d.draft)records.push({g:{selection:p,options:d.draft}});
+  const targets=records.map(({g,t})=>{
+    const s=g?.selection||p,r={...newTarget(t?.speciesId||s.speciesId),qty:t?.quantity||s.perAccount||1,form:s.form??null,options:trainingOptions({...d.draft,...g?.options}),selection:{...s},maxType:g?.maxType};
+    delete r.selection.accountIds;
+    if(g?.skillsEnabled===false)for(const k of ['fastTargets','chargedTargets','secondTargets'])r.options[k]=[];
+    for(const type of ['regular','xl']){
+      r[type+'Reserve']=d.batchLimits?.[type]?.reserve??d.batchReserve??0;
+      if(t&&g?.candyEnabled!==false&&((d.batchCandyType||(d.batchXL?'xl':'regular'))===type||d.batchCandyType==='both')){
+        const rule=d.batchRules?.[type]?parseBatchTargets(d.batchRules[type]).find(x=>x.speciesId===t.speciesId):t;
+        if(!rule)throw Error('旧方案缺少 #'+r.id+' 的彩糖规则');
+        r[type]=String(rule.amount)+(rule.mode==='percent'?'%':'');
+      }
+    }
+    return r;
+  });
+  const mode=d.mode||(d.candyOnly?'candy':d.smartMode?'smart':d.autoEvolveMode?'autoEvolve':'manual');
+  return {sheetVersion:1,mode,targets,rules,concurrency:(mode==='smart'?d.smart?.concurrency:mode==='autoEvolve'?d.autoConcurrency||d.autoEvolveConcurrency:d.draft?.concurrency)||1,picker:d.picker,smart:d.smart,budgets:Object.fromEntries(['regular','xl'].map(k=>[k,d.batchLimits?.[k]?.budget??null])),useAll:!!d.batchUseAll};
+}
+export function parseTargets(text,catalog){
+  const lines=text.trim().split(/\r?\n/).filter(s=>s.trim());
+  if(!lines.length)throw Error('请添加至少一行');
+  return lines.map((line,i)=>{
+    try{
+      const parts=line.split(/[,，]/).map(s=>s.trim()),[id,qty,regular='',xl='']=parts;
+      if(parts.length<2||parts.length>4||!catalog.pokemon[id])throw Error('请填写有效精灵编号和数量');
+      candyRule(regular);candyRule(xl);
+      return {...newTarget(id),qty:num(qty,1,'每号数量'),regular,xl};
+    }catch(e){throw Error('第 '+(i+1)+' 行：'+e.message);}
+  });
+}
+export function targetPools(catalog,row){
+  const o=row.options;
+  const sources=row.form==null?[...new Set([0,...Object.keys(catalog.pokemon[row.id]?.forms||{}).map(Number)])]:[row.form];
+  let mons=sources.map(form=>({speciesId:row.id,form}));
+  if(o.evolve==='target')mons=[{speciesId:o.targetDex,form:o.targetForm}];
+  if(o.evolve==='highest')mons=mons.flatMap(mon=>{const paths=evolutionTargets(catalog,mon);return paths.length?paths.map(t=>({speciesId:t.dex,form:t.form})):[mon];});
+  const pools=mons.map(m=>movePools(catalog,m)).filter(Boolean);
+  return Object.fromEntries(['fast','charged','eliteFast','eliteCharged'].map(k=>[k,[...new Set(pools.flatMap(p=>p[k]||[]))]]));
+}
+export function compileSheet(state,accounts,catalog,smart){
+  if(!accounts?.accountIds?.length)throw Error('请先选择账号并应用');
+  const {mode,rules}=state,concurrency=num(state.concurrency,1,'并发账号数');
+  const selection={...accounts,speciesId:state.targets[0]?.id||accounts.speciesId,policy:rules.policy,shinyOnly:rules.shiny==='shiny',nonShinyOnly:rules.shiny==='normal',preferAdvanced:rules.preferAdvanced,preferShundo:rules.preferShundo,maxOnly:rules.maxType!=='any',maxPriority:rules.maxPriority};
+  const options=trainingOptions({...TRAINING_DEFAULTS,concurrency,execution:rules.execution,unattended:rules.unattended,partial:true,countExisting:rules.countExisting,skillParallel:rules.skillParallel});
+  if(mode==='autoEvolve')return {selection:{...selection,autoEvolve:true,perAccount:1,policy:'iv'},options:{...options,evolve:'target',execution:'rotation'}};
+  if(mode==='smart'){
+    if(!smart?.regular.enabled&&!smart?.xl.enabled)throw Error('请至少启用一种彩糖');
+    return {selection:{...selection,nonShinyOnly:smart.smart.nonShiny,shinyOnly:false,maxOnly:true},options:{...options,execution:smart.smart.execution,unattended:smart.smart.unattended},smart};
+  }
+  if(!state.targets.length)throw Error('请先添加培养目标');
+  if(state.targets.length>100)throw Error('单个方案最多 100 行');
+  for(const budget of Object.values(state.budgets||{}))if(budget!=null&&(!Number.isSafeInteger(budget)||budget<1||budget>1000000))throw Error('整批彩糖上限请填 1–1000000 或留空');
+  const entries=[],goals=[];
+  for(const [i,r] of state.targets.entries()){
+    try{
+      if(!catalog.pokemon[r.id])throw Error('未知精灵编号');
+      const quantity=num(r.qty,1,'每号数量'),s={...r.selection,speciesId:r.id,perAccount:quantity,form:r.form,preferShundo:rules.preferShundo,preferAdvanced:rules.preferAdvanced,policy:rules.policy,shinyOnly:selection.shinyOnly,nonShinyOnly:selection.nonShinyOnly,maxOnly:selection.maxOnly,maxPriority:rules.maxPriority};
+      s.nonShinyOnly=!!(selection.nonShinyOnly||r.selection?.nonShinyOnly);
+      s.shinyOnly=!!(selection.shinyOnly||r.selection?.shinyOnly);
+      if(s.nonShinyOnly&&s.shinyOnly)throw Error('本行闪光筛选和培养规则冲突');
+      const rowType=r.maxType||(r.selection?.maxOnly?'either':'any');
+      const exact=t=>['dynamax','gigantamax'].includes(t);
+      if(exact(rowType)&&exact(rules.maxType)&&rowType!==rules.maxType)throw Error('本行极巨化类型和培养规则冲突');
+      const maxType=exact(rowType)||rules.maxType==='any'?rowType:rules.maxType;
+      s.maxOnly=maxType!=='any';
+      const entry={speciesId:r.id,quantity,selection:s,maxType};
+      for(const k of ['regular','xl']){entry[k]=candyRule(r[k]);entry[k+'Reserve']=num(r[k+'Reserve']??0,0,'彩糖保留量');}
+      const o=trainingOptions({...r.options,attainableMax:true,countExisting:rules.countExisting,secondUnlockedOnly:true});
+      const train=mode!=='candy'&&hasAction(o);
+      if(!train&&![entry.regular,entry.xl].some(rule=>rule&&(rule.mode==='all'||rule.amount>0)))throw Error('请至少设置一个动作');
+      if(train){
+        const pools=targetPools(catalog,r);
+        for(const [key,k,elite] of [['fastTargets','fast','eliteFast'],['chargedTargets','charged','eliteCharged'],['secondTargets','charged','eliteCharged']]){
+          const allowed=[...pools[k],...(o.elite?pools[elite]:[])];
+          if(o[key].length&&!o[key].some(id=>allowed.includes(id)))throw Error('所选形态不能学习已选的目标技能');
+        }
+        goals.push({selection:s,quantity,maxType,options:o});
+      }
+      entries.push(entry);
+    }catch(e){throw Error('第 '+(i+1)+' 行 #'+r.id+'：'+e.message);}
+  }
+  const normalized=goals.length?normalizeTrainingGoals(goals,selection,options,catalog,60):[];
+  // Only the outer selection carries the account list. A lane supplies its own
+  // account IDs when normalizing goals, including after a desktop restart.
+  for(const g of normalized)delete g.selection.accountIds;
+  if(entries.some(e=>e.regular||e.xl)){
+    const limits=Object.fromEntries(['regular','xl'].map(k=>[k,{enabled:entries.some(e=>e[k]),mode:'fixed',amount:1,reserve:0,accountCap:1000000,budget:state.budgets?.[k]??null}]));
+    return {selection,options,smart:{...limits,smart:{continueTraining:!!normalized.length,batch:{entries,goals:normalized,useAll:state.useAll===true}}}};
+  }
+  return {selection,options,goals:normalized};
+}
+export function describeTarget(row,catalog,candyOnly=false){
+  const o=row.options,items=[];
+  for(const [k,label] of [['regular','普通彩糖'],['xl','XL 彩糖']])if(row[k])items.push(label+' '+row[k]+(+row[k+'Reserve']?'（留 '+row[k+'Reserve']+'）':''));
+  if(!candyOnly){
+    if(o.evolve!=='keep')items.push('进化至'+(o.evolve==='highest'?'最高阶段':speciesLabel(catalog,o.targetDex,o.targetForm).split(' · ')[0]));
+    if(o.power!=='keep')items.push('强化至 '+(o.power==='max'?'最高可达':'Lv.'+o.targetLevel));
+    for(const [k,label] of [['fastTargets','普通'],['chargedTargets','蓄力一'],['secondTargets','蓄力二']])if(o[k]?.length)items.push(label+' '+o[k].map(id=>moveLabel(catalog,id).split(' · ')[0]).join(' / '));
+  }
+  return items.join(' → ')||'待设置';
+}

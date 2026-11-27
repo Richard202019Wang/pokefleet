@@ -1890,6 +1890,7 @@ const handlers = {
   async renameStop(){return trainerRename.stop();},
   async renameResume(){await restoreToken();return trainerRename.resume();},
   async renameReconcile(args){await restoreToken();return trainerRename.reconcile(args);},
+  async trainingCancelRead(args) { return training.cancelRead(args); },
   async trainingReadAccounts(args) { await restoreToken();return training.readAccounts(args); },
   async trainingAccounts() {
     return readRotationAccountDirectory();

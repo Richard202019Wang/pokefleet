@@ -7,7 +7,7 @@ export function normalizeTrainingGoals(inputs,selection,common,catalog,maxGoals=
   if(!Array.isArray(inputs)||!inputs.length||inputs.length>maxGoals)throw Error(`每账号目标清单需要 1–${maxGoals} 项`);
   const result=inputs.map((g,i)=>{
     const s=trainingSelection({...selection,...g.selection,accountIds:selection.accountIds,policy:g.selection?.policy==='all'?'attack':g.selection?.policy||selection.policy});
-    s.nonShinyOnly=!!(selection.nonShinyOnly||s.nonShinyOnly);s.maxOnly=!!(selection.maxOnly||s.maxOnly);
+    s.shinyOnly=!!(selection.shinyOnly||s.shinyOnly);s.nonShinyOnly=!!(selection.nonShinyOnly||s.nonShinyOnly);s.maxOnly=!!(selection.maxOnly||s.maxOnly);
     const o=trainingOptions({...common,...g.options,execution:common.execution,unattended:common.unattended,partial:true});
     if(g.skillsEnabled===false)for(const k of ['fastTargets','chargedTargets','secondTargets'])o[k]=[];
     let maxType=g.maxType||(s.maxOnly?'either':'any');if(s.maxOnly&&maxType==='any')maxType='either';
@@ -22,7 +22,7 @@ export function normalizeTrainingGoals(inputs,selection,common,catalog,maxGoals=
 export function requestedGoalLevel(catalog,options,playerLevel){
   if(options.power==='keep')return null;
   // Maximum is an actual level goal; resource switches never lower the goal.
-  return options.power==='level'?Number(options.targetLevel):Math.min(Number(catalog.upgrades.maxNormalUpgradeLevel),Number(playerLevel)+Number(catalog.upgrades.allowedLevelsAbovePlayer));
+  return options.power==='level'?Number(options.targetLevel):Math.min(options.attainableMax&&!options.allowXL?40:Infinity,Number(catalog.upgrades.maxNormalUpgradeLevel),Number(playerLevel)+Number(catalog.upgrades.allowedLevelsAbovePlayer));
 }
 export function goalReached(catalog,row,goal,playerLevel){
   const level=requestedGoalLevel(catalog,goal.options,playerLevel);
@@ -47,7 +47,7 @@ export function allocateGoalSlots(catalog,rows,goals,playerLevel,history=[]){
     if(mon&&!used.has(mon.key)&&lists.get(slot.goal.id).some(r=>r.key===mon.key)){slot.mon=mon;slot.record=record;slot.fixed=true;used.add(mon.key);}
   }
   const owners=new Map(),assigned=new Map();
-  const eligibleByGoal=new Map(goals.map(goal=>[goal.id,lists.get(goal.id).filter(mon=>!used.has(mon.key)&&goalReached(catalog,mon,goal,playerLevel))]));
+  const eligibleByGoal=new Map(goals.map(goal=>[goal.id,lists.get(goal.id).filter(mon=>goal.options.countExisting!==false&&!used.has(mon.key)&&goalReached(catalog,mon,goal,playerLevel))]));
   function match(slot,seen=new Set()){
     const eligible=eligibleByGoal.get(slot.goal.id);
     for(const mon of eligible){if(seen.has(mon.key))continue;seen.add(mon.key);const previous=owners.get(mon.key);if(!previous||match(previous,seen)){owners.set(mon.key,slot);assigned.set(slot.id,mon);return true;}}

@@ -9,7 +9,7 @@ export function parallelCount(options={}){
 }
 export function createAccountParallel({kind,makeWorker,options}){
  const {storage,api,lock}=options,rename=kind==='rename',key=rename?'pokefleet_trainer_rename_v1':'pokefleet_training_v1',sessionKey=rename?'pokefleet_rename_session_v1':'pokefleet_training_session_v1',previewKey=rename?'pokefleet_trainer_rename_draft_v1':'pokefleet_training_preview_v1',stopKey='pokefleet_training_stop_v1',owner=rename?'trainer-rename':'training';
- const journal=trainingStopJournal(options);let cancellation=trainingCancellation(),stopPromise=null,cleanupWork=null,skillQueue=Promise.resolve(),sharedCatalog=null,sharedReference=null;
+ const journal=trainingStopJournal(options);let cancellation=trainingCancellation(),stopPromise=null,cleanupRuns=new Map(),skillQueue=Promise.resolve(),sharedCatalog=null,sharedReference=null;
  const localKeys=new Set([key,sessionKey,previewKey,...(rename?[]:[stopKey])]);
  let writes=Promise.resolve(),smartPlans=Promise.resolve(),working=false,starting=false,controlling=0,cancelled=false,workers=new Map(),identity=null;
  const clone=structuredClone,read=async()=>(await storage.get(key))[key];
@@ -52,7 +52,7 @@ export function createAccountParallel({kind,makeWorker,options}){
   result.rows=jobs.flatMap(j=>j.rows||[]).sort((a,b)=>(order.get(String(a.credentialId??a.cid))??0)-(order.get(String(b.credentialId??b.cid))??0));
   result.pendingRequests=jobs.filter(j=>j.pending).map(j=>j.pending);
   result.recoveries=jobs.filter(j=>j.recovery).map(j=>({...j.recovery,credentialId:j.rows[j.index]?.credentialId||j.selection?.accountIds[j.accountIndex]}));
-  result.concurrentAccounts=p.parallel.limit;result.activeAccounts=jobs.filter(j=>['running','queued','waiting'].includes(j.state)).map(j=>rename?j.rows.find(r=>!['success','failed','skipped'].includes(r.status))?.cid:j.rows[j.index]?.credentialId||j.selection?.accountIds[j.accountIndex]).filter(Boolean);
+  result.concurrentAccounts=p.parallel.awaitCapacity?0:p.parallel.limit;result.activeAccounts=p.parallel.awaitCapacity?[]:jobs.filter(j=>['running','queued','waiting'].includes(j.state)).map(j=>rename?j.rows.find(r=>!['success','failed','skipped'].includes(r.status))?.cid:j.rows[j.index]?.credentialId||j.selection?.accountIds[j.accountIndex]).filter(Boolean);
   result.session=p.parallel.lanes.some(l=>l.values[sessionKey])?{parallel:true,phase:p.parallel.lanes.some(l=>l.values[sessionKey]?.phase==='activating')?'activating':'online',owned:p.parallel.lanes.map(l=>l.values[sessionKey]).filter(Boolean)}:null;
   if(rename)result.reviewLanes=jobs.filter(j=>j.state==='review').map(j=>({cid:j.pending?.cid||j.rows?.find(r=>r.status==='checking')?.cid||j.rows?.find(r=>!['success','skipped','failed'].includes(r.status))?.cid||j.rows?.at(-1)?.cid,message:j.message}));
   if(rename)result.events=jobs.flatMap(j=>j.events||[]).sort((a,b)=>b.at-a.at).slice(0,200);
@@ -60,15 +60,16 @@ export function createAccountParallel({kind,makeWorker,options}){
   if(!rename&&p.stoppedAt){result.state='stopped';result.stopRequested=true;result.pausePending=false;result.activeAccounts=[];result.recovery=null;result.recoveries=[];}
   return result;
  }
+ let currentReference=null;
  const sharedReads=new Map();
  const sharedRead=(name,args)=>{if(sharedReads.has(name))return sharedReads.get(name);const task=Promise.resolve().then(()=>api[name](...args)).finally(()=>{if(sharedReads.get(name)===task)sharedReads.delete(name);});sharedReads.set(name,task);return task;};
  const base=makeWorker(options);
  function instances(p){
-  if(identity!==p.id){workers=new Map();identity=p.id;}
+  if(identity!==p.id){workers=new Map();identity=p.id;currentReference=null;}
   return p.parallel.lanes.map((lane,i)=>{
    if(!workers.has(i)){
     const virtual={get:async k=>{if(!localKeys.has(k))return storage.get(k);const current=await readLanes(),l=current?.id===p.id?current.parallel?.lanes[i]:null;let value=l?.values[k]??null;if(k===key&&value){if(!rename&&!sharedCatalog){const shared=(await storage.get('pokefleet_training_shared_v1')).pokefleet_training_shared_v1;sharedCatalog=current.parallel.catalog||shared?.catalog;sharedReference=current.parallel.maxReference||shared?.maxReference;}return {[k]:{...clone(value),...(sharedCatalog||current.parallel.catalog?{catalog:sharedCatalog||current.parallel.catalog}:{}),...(sharedReference||current.parallel.maxReference?{maxReference:sharedReference||current.parallel.maxReference}:{})}};}return {[k]:clone(value)};},set:async values=>{
-     if(!rename&&values[key]?.catalog&&values[key].catalog!==sharedCatalog){sharedCatalog=values[key].catalog;sharedReference=values[key].maxReference;await storage.set({pokefleet_training_shared_v1:{catalog:sharedCatalog,maxReference:sharedReference}});}
+     if(!rename&&values[key]?.catalog&&(values[key].catalog!==sharedCatalog||values[key].maxReference!==sharedReference)){sharedCatalog=values[key].catalog;sharedReference=values[key].maxReference;await storage.set({pokefleet_training_shared_v1:{catalog:sharedCatalog,maxReference:sharedReference}});}
      const shared=Object.fromEntries(Object.entries(values).filter(([k])=>!localKeys.has(k)));if(Object.keys(shared).length)await storage.set(shared);
      if(Object.keys(values).some(k=>localKeys.has(k)))await checkpoint(current=>{
       if(current.id!==p.id){if(!rename)return;throw Error('并发批次已变化');}const l=current.parallel.lanes[i];
@@ -79,6 +80,14 @@ export function createAccountParallel({kind,makeWorker,options}){
        }
        if(!rename&&current.stoppedAt&&k===key&&value){value.state='stopped';value.stopRequested=true;value.recovery=null;}
        if(!rename&&current.stoppedAt&&k===sessionKey)continue;
+       if(!rename&&k===key&&value?.smart){
+        const rows=value.rows||[];
+        if(!l.reserved||l.reserved.rows>rows.length)l.reserved={regular:0,xl:0,rows:0};
+        for(let i=l.reserved.rows;i<rows.length;i++){
+         const a=rows[i].smartAction;if(a)l.reserved[a.itemId===1302?'xl':'regular']+=a.count;
+        }
+        l.reserved.rows=rows.length;
+       }
        l.values[k]=value;
       }
      });
@@ -108,11 +117,30 @@ export function createAccountParallel({kind,makeWorker,options}){
      };
     }});
     workers.set(i,makeWorker({...options,api:workerApi,storage:virtual,
+     ...(!rename?{getSharedCatalog:()=>base.catalog(),loadMaxReference:()=>currentReference??=(options.loadMaxReference().catch(e=>{currentReference=null;throw e;}))}:{}),
+     claimAccount:async job=>{
+      if(!p.parallel.pool)return false;
+      let next=null;
+      await checkpoint(current=>{
+       token.check();
+       if(current.id!==p.id||current.stoppedAt)return;
+       const lane=current.parallel.lanes[i],saved=lane.values[key],pool=current.parallel.pool;
+       if(!saved||saved.id!==job.id||saved.pending||saved.selection.accountIds.length!==job.accountIndex)return;
+       next=pool.shift();
+       if(next!=null)saved.selection.accountIds.push(next);
+      });
+      if(next==null)return false;
+      job.selection.accountIds.push(next);
+      return true;
+     },
      withSmartBudget:async(job,fn)=>{
       const task=smartPlans.then(async()=>{
        const current=await read();if(!rename)token.check();if(current?.id!==p.id)throw Error('培养批次已变化');
-       const rows=current.parallel.lanes.flatMap(l=>l.values[key]?.rows||[]);
-       const committed=Object.fromEntries([['regular',1301],['xl',1302]].map(([type,id])=>[type,rows.filter(r=>r.smartAction?.itemId===id).reduce((n,r)=>n+r.smartAction.count,0)]));
+       const committed={regular:0,xl:0};
+       for(const lane of current.parallel.lanes){
+        if(lane.reserved){committed.regular+=lane.reserved.regular;committed.xl+=lane.reserved.xl;}
+        else for(const r of lane.values[key]?.rows||[]){const a=r.smartAction;if(a)committed[a.itemId===1302?'xl':'regular']+=a.count;}
+       }
        return fn(committed);
       });smartPlans=task.catch(()=>{});return task;
      },lock:{...lock,acquireOperation:()=>{if(!rename)token.check();return lock.acquireOperation({owner,kind,label:'并发'+(rename?'改名':'培养')});},releaseOperation:async()=>{}},wake:async ms=>{if(!starting)await options.wake?.(ms);},emit:()=>{},notify:()=>{},heartbeat:()=>{}}));
@@ -163,10 +191,10 @@ export function createAccountParallel({kind,makeWorker,options}){
    if(rename||args.options?.execution==='rotation'){
     const s=await (rename?api.sessionStatus({noAuthRetry:true,timeoutMs:15000}):cancellation.run(()=>api.sessionStatus({noAuthRetry:true,timeoutMs:15000})));if(!Array.isArray(s?.sessions)||!Number.isInteger(Number(s.max_sessions)))throw Error('读不到完整会话名额，未启动并发');
     const online=new Set(s.sessions.map(s=>String(s.credential_id)));onlineIds=online;freeSlots=Math.max(0,Number(s.max_sessions)-s.sessions.length);capacity=freeSlots+ids.filter(id=>online.has(id)).length;
-    if(capacity<1)throw Error('没有可用登录名额，请先结束占用会话');
+    if(capacity<1&&(rename||!args.selection))throw Error('没有可用登录名额，请先结束占用会话');
     ids.sort((a,b)=>Number(online.has(b))-Number(online.has(a)));
    }
-   const count=Math.min(requested,capacity,ids.length),buckets=Array.from({length:count},()=>[]);
+   const count=Math.max(1,Math.min(requested,capacity,ids.length)),buckets=Array.from({length:count},()=>[]);
    if(freeSlots===null)ids.forEach((id,i)=>buckets[i%count].push(id));
    else{
     const offline=ids.filter(id=>!onlineIds.has(id)),borrowed=ids.filter(id=>onlineIds.has(id));
@@ -176,9 +204,16 @@ export function createAccountParallel({kind,makeWorker,options}){
     // later offline account. Only lanes backed by free slots take that work.
     borrowed.forEach((id,i)=>buckets[(offlineLanes+i)%count].unshift(id));
    }
+   let pool=null;
+   if(!rename&&args.selection){
+    // Each worker owns its first CID. All other CIDs live in a durable FIFO.
+    // Prefer already-online accounts; admissions still check live capacity.
+    pool=ids.slice(count);
+    for(let i=0;i<count;i++)buckets[i]=[ids[i]];
+   }
    if(!rename)cancellation.check();
    await lock.acquireOperation({owner,kind,label:'并发'+(rename?'改名':'培养')});acquired=true;await options.interruptCapture?.();
-   const p={id:crypto.randomUUID(),state:rename?'running':'queued',createdAt:Date.now(),options:args.options||draft.options,pending:null,selection:args.selection||draft?.selection,log:[],parallel:{excluded,limit:count,accountIds:rename?draft.rows.map(r=>String(r.cid)):ids,initializing:true,lanes:buckets.map(()=>({values:{}}))}};
+   const p={id:crypto.randomUUID(),state:rename?'running':'queued',createdAt:Date.now(),options:args.options||draft.options,pending:null,selection:args.selection||draft?.selection,log:[],parallel:{excluded,...(pool?{pool,requested,awaitCapacity:capacity===0}:{}),limit:count,accountIds:rename?draft.rows.map(r=>String(r.cid)):ids,initializing:true,lanes:buckets.map(()=>({values:{}}))}};
    if(!rename)cancellation.check();await storage.set({[key]:p,[sessionKey]:null});created=true;const children=instances(p);
    try{
     for(let i=0;i<count;i++){
@@ -186,9 +221,46 @@ export function createAccountParallel({kind,makeWorker,options}){
      if(rename){const rows=draft.rows.filter(r=>buckets[i].includes(String(r.cid))||i===0&&r.status!=='queued'),d={...draft,id:crypto.randomUUID(),rows,options:{...draft.options,concurrency:1}};await transact(v=>{v.parallel.lanes[i].values[previewKey]=d;});await children[i].start({draftId:d.id});}
      else await children[i].queue({...args,options:{...args.options,concurrency:1},...(args.selection?{selection:{...args.selection,accountIds:buckets[i]}}:{keys:buckets[i].flatMap(id=>groups.get(id))})});
     }
-    await transact(v=>{v.parallel.initializing=false;});await storage.remove(previewKey);await options.wake?.(1);return publish();
+    await transact(v=>{
+     const par=v.parallel;
+     if(par.pool?.length&&par.limit<requested){
+      const template=clone(par.lanes[0].values[key]);
+      template.selection.accountIds=[];par.template=template;
+     }
+     par.initializing=false;
+    });await storage.remove(previewKey);await options.wake?.(1);return publish();
    }catch(e){await Promise.allSettled(children.map(c=>c.stop()));await transact(v=>{v.parallel.initializing=false;v.parallel.message='并发启动未完成：'+e.message;v.parallel.lanes.forEach(l=>{if(!l.values[key])l.error=e.message;});});throw e;}
   }finally{starting=false;if(acquired&&!created)await lock.releaseOperation(owner);await releaseIfIdle();}
+ }
+ // Expand only while unused capacity could help. Normal full-capacity batches
+ // never poll the server for extra seats. A new lane is created atomically with
+ // its first CID, before any network work can start.
+ let lastCapacityCheck=0;
+ async function grow(p){
+  const par=p.parallel;
+  if(!par.awaitCapacity&&(!par.template||!par.pool?.length||par.limit>=par.requested))return p;
+  if(!par.awaitCapacity&&Date.now()-lastCapacityCheck<4000)return p;
+  lastCapacityCheck=Date.now();
+  const status=await cancellation.run(()=>sharedRead('sessionStatus',[{noAuthRetry:true,timeoutMs:15000,signal:cancellation.signal}]));
+  if(!Array.isArray(status?.sessions)||!Number.isSafeInteger(Number(status.max_sessions)))return p;
+  const ids=new Set([...par.pool,...par.lanes.flatMap(l=>{
+   const j=l.values[key];return j?.selection?.accountIds.slice(j.accountIndex)||[];
+  })]);
+  const online=status.sessions.filter(s=>ids.has(String(s.credential_id))).length;
+  const slots=Math.min(par.requested,Math.max(0,Number(status.max_sessions)-status.sessions.length)+online);
+  if(slots<=0||!par.awaitCapacity&&slots<=par.limit)return p;
+  await transact(current=>{
+   cancellation.check();if(current.id!==p.id||current.stoppedAt)return;
+   const next=current.parallel;next.awaitCapacity=false;
+   while(next.pool.length&&next.lanes.length<slots&&next.template){
+    const cid=next.pool.shift(),job=clone(next.template);job.id=crypto.randomUUID();job.selection.accountIds=[cid];
+    for(const g of job.goals||[])g.selection.accountIds=[cid];
+    next.lanes.push({values:{[key]:job}});
+   }
+   next.limit=next.lanes.length;
+   if(!next.pool.length||next.limit>=next.requested)delete next.template;
+  });
+  return read();
  }
  async function control(method,args){
   if(method==='stop')cancelled=true;
@@ -214,19 +286,21 @@ export function createAccountParallel({kind,makeWorker,options}){
   busy:async()=>{const p=await read();if(!rename&&p?.stoppedAt)return false;return p?.parallel?working||starting||controlling>0||!!p.pending||p.parallel.lanes.some(l=>l.values[sessionKey])||['running','queued','waiting'].includes(p.state):base.busy();},
   start:async args=>{const d=(await storage.get(previewKey))[previewKey];if(!d)return base.start(args);if(rename&&d.nameGeneratorVersion!==RENAME_GENERATOR_VERSION)throw Error('取名规则已更新，请重新生成预览');if(rename&&parallelCount(d.options)===1)return base.start(args);if((rename?d.id!==args.draftId:d.token!==args.token)||d.consumed||Date.now()-d.createdAt>300000)throw Error('预览已失效，请重新预览');return launch({selection:d.selection,options:d.options,goals:d.goals,keys:d.rows.filter(r=>!r.error).map(r=>r.key)},d);},
   tick:async()=>{
-   const p=await read();if(!p?.parallel)return base.tick();if(working||starting||controlling||!['running','queued','waiting'].includes(p.state))return;
+   let p=await read();if(!p?.parallel)return base.tick();if(working||starting||controlling||!['running','queued','waiting'].includes(p.state))return;
    working=true;options.heartbeat?.(true);let timer,pumping=false;const active=new Set(),tasks=new Set(),children=instances(p);
    const run=(c,i)=>{
     if(active.has(i))return;active.add(i);
     const task=(async()=>{try{await c.tick();}catch(e){await transact(v=>{if(v.id!==p.id)return;v.parallel.lanes[i].error=e.message;const j=v.parallel.lanes[i].values[key];if(j){j.state=v.stoppedAt?'stopped':j.pending?'review':'paused';j.message=e.message;}},true);}})().finally(()=>{active.delete(i);tasks.delete(task);});tasks.add(task);
    };
-   const pump=async()=>{if(pumping||cancelled||active.size===children.length)return;pumping=true;try{
-    const current=await read();if(current?.id!==p.id||current.stoppedAt)return;
+   const pump=async()=>{if(pumping||cancelled||active.size===children.length&&(!p.parallel.template||Date.now()-lastCapacityCheck<4000))return;pumping=true;try{
+    let current=await read();if(current?.id!==p.id||current.stoppedAt)return;
+    if(!rename){current=await grow(current);if(current?.id!==p.id||current.stoppedAt||current.parallel.awaitCapacity)return;p=current;children.splice(0,children.length,...instances(current));}
     children.forEach((c,i)=>{const j=current.parallel.lanes[i].values[key];if(j&&['running','queued','waiting'].includes(j.state)&&(!j.recovery||j.recovery.nextAt<=Date.now()))run(c,i);});
    }finally{pumping=false;}};
    try{
     await lock.acquireOperation({owner,kind,label:'并发'+(rename?'改名':'培养')});
     // A long-running lane must not prevent another lane's due retry from running.
+    if(!rename){p=await grow(p);if(!p||p.stoppedAt||p.parallel.awaitCapacity)return;children.splice(0,children.length,...instances(p));}
     children.forEach(run);timer=setInterval(()=>{void pump().catch(()=>{});},500);
     while(tasks.size)await Promise.race([...tasks]);
    }finally{clearInterval(timer);working=false;options.heartbeat?.(false);await publish();await releaseIfIdle();const next=await read();if(['running','queued','waiting'].includes(next?.state))await options.wake?.(1000);}
@@ -262,12 +336,12 @@ export function createAccountParallel({kind,makeWorker,options}){
  };
 
  async function finishStop(p){
-  if(cleanupWork)return cleanupWork;
-  cleanupWork=(async()=>{
-   const risks=await journal.risks();const owned=(p.stoppedSessions||await journal.capture(p,sessionKey,key)).filter(s=>risks[String(s.cid)]?.session);
+  if(cleanupRuns.has(p.id))return cleanupRuns.get(p.id);
+  const cleanupWork=(async()=>{
+   const risks=await journal.risks();const owned=(p.stoppedSessions||await journal.capture(p,sessionKey,key)).filter(s=>risks[String(s.cid)]?.jobId===p.id&&risks[String(s.cid)].session);
    await journal.cleanup(owned,async(rows,done)=>{await transact(v=>{if(v.id!==p.id)return;v.cleanup={rows:clone(rows),updatedAt:Date.now(),...(done?{finishedAt:Date.now()}:{} )};},true);await publish();});
-  })().catch(async e=>{await transact(v=>{if(v.id===p.id)v.cleanup={...v.cleanup,finishedAt:Date.now(),error:e.message};},true);await publish();}).finally(()=>{cleanupWork=null;});
-  return cleanupWork;
+  })().catch(async e=>{await transact(v=>{if(v.id===p.id)v.cleanup={...v.cleanup,finishedAt:Date.now(),error:e.message};},true);await publish();}).finally(()=>{cleanupRuns.delete(p.id);});
+  cleanupRuns.set(p.id,cleanupWork);return cleanupWork;
  }
  function cancelParallelNow(){
   // Kill dispatch synchronously, including all lanes, before any persisted cleanup.
