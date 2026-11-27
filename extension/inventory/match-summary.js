@@ -23,12 +23,12 @@ export function summarizeMatches(rows,names){
   return {groups,known,incomplete,unique};
 }
 
-export function installMatchSummary({before,speciesName,identity,select}){
+export function installMatchSummary({before,speciesName,identity,select,reviewSelected}){
   const box=el('details'),title=el('summary','命中精灵汇总'),bar=el('div'),note=el('p'),body=el('div');
   box.className='vf-match';bar.className='vf-match-tabs';
   let names=[],ranked=[],directory=new Map(),selected=new Set(),scope='rank',expanded=new Set(),detail=null;
   const all=button('全部匹配账号',()=>switchTo('rank')),picked=button('仅看已选账号',()=>switchTo('selected'));
-  bar.append(all,picked);box.append(title,bar,note,body);before.before(box);
+  bar.append(all,picked);if(reviewSelected)bar.append(button('筛选已选账号分数',()=>{box.open=false;reviewSelected();}));box.append(title,bar,note,body);before.before(box);
   function switchTo(next){scope=next;detail=null;expanded.clear();box.open=true;draw();}
   function draw(){
     all.textContent='全部匹配账号（'+ranked.length+'）';picked.textContent='仅看已选账号（'+selected.size+'）';

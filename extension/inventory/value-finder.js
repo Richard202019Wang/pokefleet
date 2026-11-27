@@ -1,3 +1,4 @@
+import {belowScore,qualifies} from './selection-review.js';
 import {shinyDetail} from './shiny-detail.js';
 import {installMatchSummary} from './match-summary.js';
 import {rosterDirectory,diagnoseRoster} from './value-roster.js';
@@ -28,9 +29,15 @@ async function refreshDirectory(refreshFacts=false){
     catalogDirectory=rosterDirectory(rows,directory);actions.retain(directory);
   }catch(e){directory=new Set();catalogDirectory=rosterDirectory([],directory);actions.retain(directory);throw e;}
 }
+let selectedIds=new Set();
+const scoreBar=el('div'),limitLabel=el('label','已选账号 · 分数低于 '),limit=el('input'),scoreNote=el('small');
+scoreBar.hidden=true;limit.type='number';limit.min='0';limit.step='any';limit.placeholder='输入分数';limit.style.width='8em';
+limit.value=localStorage.getItem('vf-selected-score-limit')??'';
+limit.oninput=()=>{if(limit.validity.valid)localStorage.setItem('vf-selected-score-limit',limit.value);page=1;render();};
+limitLabel.append(limit);scoreBar.append(limitLabel,scoreNote);$('list').before(scoreBar);
 const matchSummary=installMatchSummary({before:$('list'),speciesName:dex=>byId.get(dex)||'#'+dex,
-  identity,select:ids=>actions.include(ids,true)});
-const actions=installValuePanel({list:$('list'),pager:$('pages'),identity,onPin:setPinned,onSelection:ids=>matchSummary.selection(ids),inspectSelection:()=>matchSummary.showSelected()});
+  identity,reviewSelected:()=>{navigate('selected');limit.focus();},select:ids=>actions.include(ids,true)});
+const actions=installValuePanel({list:$('list'),pager:$('pages'),identity,onPin:setPinned,onSelection:ids=>{selectedIds=new Set(ids);matchSummary.selection(ids);if(ready&&(source==='selected'||source==='pin'))render();},inspectSelection:()=>matchSummary.showSelected()});
 for(const [k,name] of Object.entries(resources)){
   const l=el('label',name+' ≥ '),i=el('input');i.type='number';i.min=0;i.step=1;i.placeholder='不限';
   i.oninput=()=>change();inputs[k]=i;l.append(i);$('resources').append(l);
@@ -166,29 +173,35 @@ function render(){
   const allRows=catalogDirectory.rows.filter(c=>c.eligible).map(c=>matches.get(c.id)??{id:c.id,...unknown,groups:0,quantity:0,hits:[]});
   const byCid=new Map(allRows.map(r=>[r.id,r])),specified=[...pinned].map(id=>byCid.get(id)).filter(Boolean);
   const all=$('mode').value==='all',order=$('sort').value,min=minimum(),valid=Object.values(inputs).every(i=>i.validity.valid);
-  const ranked=valid?allRows.filter(r=>r.satisfied&&($('include').checked||!pinned.has(r.id))&&!r.requiredMissing.length&&!r.requiredUnknown.length&&
-    (!active.length||(all?r.groups===active.length:r.groups>0))&&meetsResources(r,min)):[];
+  const eligibleForRank=r=>valid&&qualifies(r,active,all,meetsResources(r,min));
+  const ranked=allRows.filter(r=>eligibleForRank(r)&&($('include').checked||!pinned.has(r.id)));
+  const picked=allRows.filter(r=>selectedIds.has(r.id));
+  scoreBar.hidden=source!=='selected';
+  const low=picked.filter(r=>belowScore(r,limit.valueAsNumber));
+  const uncertain=picked.filter(r=>!r.complete).length;
+  const review=limit.validity.badInput||!limit.validity.valid?[]:limit.value===''?picked:low;
+  if(source==='selected')scoreNote.textContent=limit.validity.valid?'　显示 '+review.length+' / 已选 '+picked.length+' 个 · 快照未读取或不完整 '+uncertain+' 个':'　请输入非负分数';
   const tieValue=r=>order==='groups'?0:order==='quantity'?r.rankQuantity:(r[order]??-1);
   ranked.sort((a,b)=>b.collectionScore-a.collectionScore||tieValue(b)-tieValue(a)||identity(a.id).ordinal-identity(b.id).ordinal);
   const ranks=new Map(ranked.map((r,i)=>[r.id,i+1]));
   const tabs=$('tabs');tabs.replaceChildren();
-  for(const [key,title,arr] of [['rank','候选排行',ranked],['pin','指定名单',specified],['dir','全部账号',allRows]])
+  for(const [key,title,arr] of [['rank','候选排行',ranked],['pin','指定名单',specified],['dir','全部账号',allRows],['selected','已选账号',picked]])
     navButton(tabs,title+' '+arr.length,source===key,()=>navigate(key));
   const filterBar=$('diagnostics');filterBar.replaceChildren();filterBar.hidden=source!=='pin';
-  const filters={all:['全部',()=>true],must:['缺必选',r=>r.requiredMissing.length>0],low:['缺项较多',r=>r.missing.length>=Number($('threshold').value||3)],zero:['零命中',r=>r.zero],unknown:['未读取 / 不完整',r=>!r.complete]};
+  const filters={all:['全部',()=>true],unpicked:['本次未勾选',r=>!selectedIds.has(r.id)],outside:['未通过当前筛选',r=>r.complete&&!eligibleForRank(r)],must:['缺必选',r=>r.requiredMissing.length>0],low:['缺项较多',r=>r.missing.length>=Number($('threshold').value||3)],zero:['零命中',r=>r.zero],unknown:['未读取 / 不完整',r=>!r.complete]};
   if(source==='pin')for(const [key,[title,pred]] of Object.entries(filters)){
     navButton(filterBar,title+' '+specified.filter(pred).length,bucket===key,()=>{bucket=key;page=1;render();});
   }
   const query=$('query').value.trim().toLowerCase();
   const ordinal=query.match(/^#?(\d+)$/),cid=query.match(/^cid\s*[:：]?\s*(\d+)$/i);
-  const rows=(source==='rank'?ranked:source==='pin'?specified.filter(filters[bucket][1]):allRows).filter(r=>{
+  const rows=(source==='rank'?ranked:source==='pin'?specified.filter(filters[bucket][1]):source==='selected'?review:allRows).filter(r=>{
     if(!query)return true;const c=identity(r.id);
     if(ordinal)return c.ordinal===Number(ordinal[1]);if(cid)return r.id===String(Number(cid[1]));
     return [c.label,c.username].some(v=>v.toLowerCase().includes(query));
   });
   const pages=Math.max(1,Math.ceil(rows.length/pageSize));page=Math.min(page,pages);
   const slice=rows.slice((page-1)*pageSize,page*pageSize);
-  $('total').textContent=({rank:'候选排行',pin:'指定名单',dir:'全部账号'})[source]+' · '+rows.length;
+  $('total').textContent=({rank:'候选排行',pin:'指定名单',dir:'全部账号',selected:'已选账号'})[source]+' · '+rows.length;
   $('order-label').hidden=source!=='rank';actions.update(rows,slice,{pinned,ranked:source==='rank'});
   matchSummary.update(active.map(c=>c.rule.name),source==='rank'?rows:ranked,byCid);
   const fmt=n=>n==null?'未读取':n.toLocaleString('zh-CN');
