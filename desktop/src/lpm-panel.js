@@ -51,7 +51,7 @@ export function installLpmPanel(sidebar,{detached=false}={}){
  function schedule(){if(!layoutScheduled){layoutScheduled=true;requestAnimationFrame(layout);}}
  function render(next){if(!next||disposed)return;state=next;panel.hidden=state.mode==='off';button.classList.toggle('lpm-active',!panel.hidden);
   button.setAttribute('aria-expanded',String(!panel.hidden));$('lpm-auto').checked=state.auto;$('lpm-space').textContent=[state.profileName,state.identity].filter(Boolean).join(' · ');
-  $('lpm-back').disabled=!state.canBack;$('lpm-forward').disabled=!state.canForward;$('lpm-refresh').disabled=!!state.loading;
+  $('lpm-back').disabled=!state.canBack;$('lpm-forward').disabled=!state.canForward;$('lpm-refresh').textContent=state.error||state.loading?'重新加载':'立即刷新';
   $('lpm-load-state').textContent=state.error||(state.loading?'正在加载 LPM…':state.pending?(state.dirty?'待同步 · 页面有输入，保存后可点立即刷新':state.focused?'待同步 · 正在输入':state.auto?'账号或任务已变化，等待合并同步':'有新变化 · 自动同步已关闭'):(state.auto?'自动同步已开启':'自动同步已关闭'));
   $('lpm-last-sync').textContent=state.lastLoadedAt?'最近加载 '+new Date(state.lastLoadedAt).toLocaleTimeString():'尚未加载';
   $('lpm-view-slot').dataset.error=String(!!state.error);schedule();

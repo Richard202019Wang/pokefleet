@@ -9,7 +9,7 @@ class LpmBrowser {
  prefs(profile){return {auto:true,...this.store.get(profile,'desktop','lpmBrowser').lpmBrowser};}
  entry(profile){
   this.profiles.get(profile);
-  if(!this.entries.has(profile))this.entries.set(profile,{profile,mode:'off',queue:new SyncQueue(),inflight:0,dirty:false,focused:false,interactionAt:0,loading:false,lastLoadedAt:0,error:'',blockedURL:'',visible:false});
+  if(!this.entries.has(profile))this.entries.set(profile,{profile,mode:'off',queue:new SyncQueue(),inflight:0,dirty:false,focused:false,interactionAt:0,loading:false,lastLoadedAt:0,error:'',blockedURL:'',targetURL:LPM_HOME,navigation:0,visible:false});
   return this.entries.get(profile);
  }
  state(profile){const e=this.entry(profile),wc=e.view?.webContents;return {mode:e.mode,auto:this.prefs(profile).auto,pending:e.queue.pending,loading:e.loading,dirty:e.dirty,focused:e.focused,lastLoadedAt:e.lastLoadedAt,error:e.error,blockedURL:e.blockedURL,url:wc&&!wc.isDestroyed()?wc.getURL():LPM_HOME,canBack:!!wc&&!wc.isDestroyed()&&wc.navigationHistory.canGoBack(),canForward:!!wc&&!wc.isDestroyed()&&wc.navigationHistory.canGoForward(),profileName:this.profiles.get(profile).name,identity:this.profiles.identity(profile)};}
@@ -26,23 +26,43 @@ class LpmBrowser {
   // exception requires the injected test handler; packaged apps never receive it.
   e.view=new WebContentsView({webPreferences:{session:ses,preload:path.join(__dirname,'lpm-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:!this.testPage,webSecurity:true,allowRunningInsecureContent:false,webviewTag:false,backgroundThrottling:true}});
   const wc=e.view.webContents;e.view.setVisible(false);
-  const blocked=url=>{e.blockedURL=url.startsWith('https:')?url:'';e.error='此链接需要在系统浏览器中打开';this.emit(e);};
+  const blocked=url=>{e.blockedURL=typeof url==='string'&&url.startsWith('https:')?url:'';e.error='此链接需要在系统浏览器中打开';this.emit(e);};
   wc.setWindowOpenHandler(({url})=>{if(isLpmURL(url)){void this.navigate(e,url);}else blocked(url);return {action:'deny'};});
-  for(const event of ['will-navigate','will-redirect'])wc.on(event,(ev,url)=>{if(!isLpmURL(url)){ev.preventDefault();blocked(url);}});
+  for(const event of ['will-navigate','will-redirect'])wc.on(event,(ev,legacyURL)=>{const url=ev.url??legacyURL;if(!isLpmURL(url)){ev.preventDefault();blocked(url);}});
   wc.on('will-attach-webview',event=>event.preventDefault());
-  wc.on('did-start-navigation',(_ev,_url,inPlace,isMainFrame)=>{if(isMainFrame&&!inPlace){e.dirty=false;e.focused=false;e.error='';e.navigationError='';e.loading=true;this.emit(e);}});
-  wc.on('did-start-loading',()=>{e.loading=true;this.emit(e);});
-  wc.on('did-navigate',(_ev,url,code)=>{e.documentRoute=new URL(url).pathname+new URL(url).search;e.navigationError=code>=400?'LPM 返回 HTTP '+code+'，请检查网页登录或稍后重试':'';});
+  wc.on('did-start-navigation',(event,url,inPlace,isMainFrame)=>{
+   if(!(event.isMainFrame??isMainFrame)||(event.isSameDocument??inPlace))return;
+   const target=event.url??url;
+   if(isLpmURL(target))e.targetURL=target;
+   e.dirty=false;e.focused=false;e.error='';e.navigationError='';e.loading=true;this.emit(e);
+  });
+  wc.on('did-navigate',(_ev,url,code)=>{
+   const location=new URL(url);e.documentRoute=location.pathname+location.search;
+   if(isLpmURL(url))e.targetURL=url;
+   if(code>=400)e.navigationError='LPM 返回 HTTP '+code+'，请稍后点击「重新加载」重试';
+  });
   wc.on('did-finish-load',()=>{e.loading=false;e.error=e.navigationError||'';if(!e.error){e.lastLoadedAt=Date.now();e.queue.complete(e.loadGeneration??0);}this.emit(e);});
   wc.on('did-stop-loading',()=>{e.loading=false;this.emit(e);});
-  wc.on('did-navigate-in-page',(_ev,url,isMainFrame)=>{if(!isMainFrame)return;const route=new URL(url).pathname+new URL(url).search;if(route!==e.documentRoute){e.dirty=false;e.focused=false;e.documentRoute=route;}this.emit(e);});
-  wc.on('did-fail-load',(_ev,code,_description,_url,isMainFrame)=>{if(!isMainFrame||code===-3)return;e.loading=false;e.error='LPM 页面加载失败（'+code+'），请检查网络后点「立即刷新」';this.emit(e);});
-  wc.on('render-process-gone',()=>{e.loading=false;e.error='LPM 页面已停止响应，请点「立即刷新」重新打开';this.emit(e);});
+  wc.on('did-navigate-in-page',(_ev,url,isMainFrame)=>{if(!isMainFrame)return;const route=new URL(url).pathname+new URL(url).search;if(isLpmURL(url))e.targetURL=url;if(route!==e.documentRoute){e.dirty=false;e.focused=false;e.documentRoute=route;}this.emit(e);});
+  wc.on('did-fail-load',(_ev,code,description,url,isMainFrame)=>{
+   if(!isMainFrame||code===-3)return;
+   if(isLpmURL(url))e.targetURL=url;
+   e.loading=false;e.navigationError=e.error='LPM 网页加载失败（'+(description||code)+'），请点「重新加载」';
+   this.emit(e);
+  });
+  wc.on('render-process-gone',()=>{e.loading=false;e.navigationError=e.error='LPM 网页已停止响应，请点「重新加载」';this.emit(e);});
   void this.navigate(e,LPM_HOME);
  }
  async navigate(e,url){
-  e.loadGeneration=e.queue.start(Date.now());e.error='';e.blockedURL='';
-  try{await e.view.webContents.loadURL(url);}catch{if(!e.error)e.error='LPM 页面未能打开，请点「立即刷新」重试';this.emit(e);}
+  const wc=e.view.webContents,request=++e.navigation;
+  e.loadGeneration=e.queue.start(Date.now());e.targetURL=url;e.navigationError=e.error='';e.blockedURL='';e.loading=true;this.emit(e);
+  try{await wc.loadURL(url);}catch(error){
+   if(request!==e.navigation||e.view.webContents!==wc||wc.isDestroyed()||e.removing||this.closed)return;
+   if(error?.errno===-3||error?.code==='ERR_ABORTED'||/ERR_ABORTED/.test(error?.message||''))return;
+   e.loading=false;
+   if(!e.error)e.navigationError=e.error='LPM 网页未能打开'+(error?.code?'（'+error.code+'）':'')+'，请点「重新加载」';
+   this.emit(e);
+  }
  }
  mode(profile,mode){
   if(!['off','full','split'].includes(mode))throw new Error('无效的 LPM 显示方式');
@@ -80,8 +100,16 @@ class LpmBrowser {
   this.reload(e);
  }
  reload(e){
-  this.ensure(e);e.loadGeneration=e.queue.start(Date.now());e.error='';e.blockedURL='';e.dirty=false;e.focused=false;
-  const wc=e.view.webContents;if(wc.isCrashed()||!isLpmURL(wc.getURL()))void this.navigate(e,LPM_HOME);else wc.reload();this.emit(e);
+  this.ensure(e);
+  const wc=e.view.webContents,current=wc.getURL();
+  if(e.loading||e.error||wc.isCrashed()||!isLpmURL(current)){
+   const target=isLpmURL(e.targetURL)?e.targetURL:LPM_HOME;
+   if(!wc.isCrashed()&&e.loading)wc.stop();
+   void this.navigate(e,target);
+   return;
+  }
+  e.loadGeneration=e.queue.start(Date.now());e.blockedURL='';e.dirty=false;e.focused=false;
+  wc.reload();this.emit(e);
  }
  async action(profile,action){
   const e=this.entry(profile);this.ensure(e);
@@ -97,7 +125,7 @@ class LpmBrowser {
    if(answer.response!==1)return this.state(profile);
   }
   if(action==='reload')this.reload(e);
-  if(action==='home')await this.navigate(e,LPM_HOME);
+  if(action==='home')void this.navigate(e,LPM_HOME);
   const history=e.view.webContents.navigationHistory;
   if(action==='back'&&history.canGoBack())history.goBack();
   if(action==='forward'&&history.canGoForward())history.goForward();
