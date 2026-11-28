@@ -1,3 +1,4 @@
+import {formPlan,formRule,currentForm} from './training_form.js';
 import {autoEvolveOptions,autoEvolutionCandidates,autoEvolveProtected,buddyPokemonId} from './auto_evolve.js';
 import {smartCandyOptions,planSmartCandy} from './smart_candy.js';
 import {candyAmount,normalizeCandyConfig,validateCandyConfig} from './fleet_candy.js';
@@ -134,14 +135,17 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
     (job.log??=[]).push(entry);if(job.log.length>300)job.log.shift();job.message=entry.text;
     if(row){(row.events??=[]).push({...entry,text});if(row.events.length>100)row.events.shift();}
   }
-  const stepName=action=>action.kind==='evolve'?'进化':action.kind==='power'?'强化':action.kind==='candy'?'补充糖果':({fast:'Fast 技能',charged:'Charge 1 技能',second:'Charge 2 技能'}[action.slot]||'技能');
+  const stepName=action=>action.kind==='form'?'改变形态':action.kind==='evolve'?'进化':action.kind==='power'?'强化':action.kind==='candy'?'补充糖果':({fast:'Fast 技能',charged:'Charge 1 技能',second:'Charge 2 技能'}[action.slot]||'技能');
   function recordConfirmed(job,row,action,before,current){
     job.recovery=null;job.retryCounter=null;
     if(row.smartAction&&action.kind==='candy')row.smartDone=true;
     if(action.kind==='power'&&row.powerRemainingCost){for(const key of ['dust','candy','xl'])row.powerRemainingCost[key]=Math.max(0,row.powerRemainingCost[key]-(action.cost[key]||0));}
     row.confirmedActions=(row.confirmedActions||0)+1;row.confirmedSpent=addCost(row.confirmedSpent||emptyCost(),action.cost);row.phase=stepName(action)+'已完成';
     let text;
-    if(action.kind==='evolve'){row.evolved++;text=`进化完成：${speciesLabel(job.catalog,before.speciesId,before.form)} → ${speciesLabel(job.catalog,current.speciesId,current.form)}`;}
+    if(action.kind==='form'){
+      row.formConfirmed=action.target;row.formPartnerId=action.partnerId;
+      text='已变为'+formRule(action.target,current.speciesId).label+(action.partnerId?' · 伙伴 '+action.partnerId:'');
+    }else if(action.kind==='evolve'){row.evolved++;text=`进化完成：${speciesLabel(job.catalog,before.speciesId,before.form)} → ${speciesLabel(job.catalog,current.speciesId,current.form)}`;}
     else if(action.kind==='power')text=`强化完成：Lv.${before.level} → ${current.level} · CP ${before.cp} → ${current.cp}`;
     else if(action.kind==='candy')text=`已补充${action.resource==='xl'?' XL ':''}糖果 ${action.count} 个`;
     else {const field={fast:'moveFast',charged:'moveCharged1',second:'moveCharged2'}[action.slot];text=`${stepName(action)}：${moveLabel(job.catalog,before[field])} → ${moveLabel(job.catalog,current[field])}`;}
@@ -264,7 +268,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
     const job={id:crypto.randomUUID(),state:'queued',createdAt:now(),options,catalog:cat,metadataVersion:cat.version,index:0,log:[],pending:null,rows};
     await storage.set({[STOP_KEY]:null});stopRequested=false;log(job,'已开始培养队列；每个账号上线后核对资源并立即培养');await save(job);await wake(500);return publicJob(job);
   });}
-  const hasGoal=o=>o.evolve!=='keep'||o.power!=='keep'||o.fastTargets.length||o.chargedTargets.length||o.secondTargets.length;
+  const hasGoal=o=>!!o.changeForm||o.evolve!=='keep'||o.power!=='keep'||o.fastTargets.length||o.chargedTargets.length||o.secondTargets.length;
   async function ruleJob(input,optionsInput,goalInputs,smart){
     const selection=trainingSelection(input),options=trainingOptions(input.autoEvolve?autoEvolveOptions(optionsInput):optionsInput),cat=await catalog();
     if(selection.autoEvolve){selection.policy='iv';selection.perAccount=1;smart=null;goalInputs=null;}
@@ -390,11 +394,18 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
   }
   function goalReport(job,cid,data,allocation,complete=false){
     const history=job.rows.filter(r=>String(r.credentialId)===cid),used=new Set(allocation.used),playerLevel=data.snapshot.account.level;
+    const plannedPartners=new Set(history.map(r=>r.formPartnerId).filter(Boolean));
     const slots=allocation.slots.map(slot=>{
       let mon=slot.mon,record=slot.record;
       if(!mon){mon=allocation.lists.get(slot.goal.id).find(r=>!used.has(r.key));if(mon)used.add(mon.key);}
       if(mon&&!record)record=history.find(r=>r.goalSlot===slot.id&&(r.current?.key===mon.key||r.key===mon.key));
-      return describeGoalSlot(job.catalog,slot,mon,mon?trainingResources(data.inventory,data.player,mon):{},playerLevel,record);
+      const report=describeGoalSlot(job.catalog,slot,mon,mon?trainingResources(data.inventory,data.player,mon):{},playerLevel,record);
+      if(mon&&slot.goal.options.changeForm&&!record?.formConfirmed){
+        const plan=formPlan(mon,data.snapshot.pokemon,slot.goal.options,plannedPartners);
+        if(plan.partner){plannedPartners.add(plan.partner.instanceId);report.reasons.push({kind:'form',text:'融合伙伴：'+plan.partner.name+' · CP '+plan.partner.cp+' · '+plan.partner.instanceId});}
+        if(plan.reason)report.reasons.push({kind:'form',text:plan.reason});
+      }
+      return report;
     });
     const target=slots.length,attained=slots.filter(s=>s.attained).length;
     const requiredItems={};for(const slot of slots){if(slot.evolutionReached||!slot.current)continue;const goal=job.goals.find(g=>g.id===slot.goalId),mon=data.snapshot.pokemon.find(r=>r.key===slot.current.key);const requirement=evolutionRequirement(job.catalog,mon,goal.options,trainingResources(data.inventory,data.player,mon));for(const [id,n]of Object.entries(requirement.cost.items))requiredItems[id]=(requiredItems[id]||0)+n;}
@@ -467,7 +478,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
     if(!planned.evolutionComplete&&!planned.path.length)return planned.reason;
     // Evolution and power remain ahead of skill checks. Missing TMs or an
     // invalid final-form skill must never block otherwise executable training.
-    if(planned.path.length||options.power!=='keep')return '';
+    if(options.changeForm||planned.path.length||options.power!=='keep')return '';
     const reasons=[planned.reason].filter(Boolean);
     for(const key of ['fastTargets','chargedTargets','secondTargets']){
       if(key==='secondTargets'&&options.secondUnlockedOnly&&!Number(mon.moveCharged2))continue;
@@ -539,6 +550,8 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
       if(row.confirmedActions>0||row.evolved>0)job.completed[cid]=(job.completed[cid]||0)+1;}
     row.state=state;row.message=message;row.finishedAt=now();row.phase='已结束';log(job,message,row,state==='done'?'success':state==='skipped'?'skipped':'warning');job.index++;await save(job);}
   function succeeded(action,before,after,beforeResources,afterResources,cat=null){
+    if(action.kind==='form')return String(before.instanceId)===String(after.instanceId)&&before.speciesId===after.speciesId&&
+      (Number(after.form)===action.target || (Number(after.form)===0&&after.form!=null&&currentForm(after)===action.target));
     if(action.kind==='candy')return fingerprint(before)===fingerprint(after)&&beforeResources&&afterResources&&
       afterResources[action.resource]===beforeResources[action.resource]+action.count&&
       (afterResources.items[action.itemId]??0)===(beforeResources.items[action.itemId]??0)-action.count;
@@ -749,10 +762,12 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
     if(stopRequested){row.spent=previousSpent;if(action.kind==='tm')row.used[action.key]--;job.pending=null;await save(job);throw Error('培养已暂停，未提交新步骤');}
     try{
       if(action.kind==='candy')response=await api.useRareCandy(Number(row.credentialId),before.speciesId,action.count,action.itemId);
+      else if(action.kind==='form')response=await api.changeTrainingForm(Number(row.credentialId),before.speciesId,row.instanceId,action.target,action.partnerId);
       else if(action.kind==='evolve')response=await api.evolvePokemon(Number(row.credentialId),row.instanceId,action.branch);
       else if(action.kind==='power')response=await api.powerUpPokemon(Number(row.credentialId),row.instanceId,action.upgrades,before.cp);
       else response=await api.useTrainingTM(Number(row.credentialId),row.instanceId,action.itemId,{secondSlot:action.slot==='second',targetMove:action.targetMove});
     }catch(e){error=e;}
+    if(action.kind==='form'&&typeof response?.result==='string')response={...response,status:response.result};
     intent.resultInstanceId=action.kind==='evolve'?evolutionResponseId(response):null;
     intent.phase='responded';intent.responseStatus=response?.status??null;intent.error=error?.message??null;
     // Persist server acknowledgement before readback; a later read timeout cannot
@@ -780,7 +795,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
       const paired=await tryPair(job,row,intent,response,previousInventory);
       if(paired)return paired===true?null:paired;
     }
-    if(!error && response?.status==='SUCCESS' && !stopRequested){
+    if(action.kind!=='form' && !error && response?.status==='SUCCESS' && !stopRequested){
       let observed;
       const boxAttempts=action.kind==='evolve'&&!job.options.unattended?3:1;
       for(let i=0;i<boxAttempts&&!stopRequested&&!observed;i++){
@@ -806,7 +821,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
       try{({current}=await readback(job,row));intent.readError=null;changed=succeeded(action,before,current,intent.beforeResources,row.resources,job.catalog);}catch(e){intent.readError=e.message;}
     }
     if(changed){recordConfirmed(job,row,action,before,current);job.pending=null;await save(job);return {current};}
-    if(explicitReject){job.pending=null;row.lastRejected=true;row.fallbackRejectionAllowed=![401,403,429].includes(Number(error?.status));await save(job);throw Error(`LPM 未执行本步：${response?.status||error.message}。已停止此精灵的培养`);}
+    if(explicitReject){job.pending=null;row.lastRejected=true;row.spent=previousSpent;if(action.kind==='tm')row.used[action.key]--;row.fallbackRejectionAllowed=![401,403,429].includes(Number(error?.status));await save(job);throw Error(`LPM 未执行本步：${response?.status||error.message}。已停止此精灵的培养`);}
     const reason=intent.readError||intent.error||'服务端结果与库存尚未一致';
     if(!await retryLater(job,Error(reason),'verify')){job.state='review';log(job,`请求结果待核对：${reason}。本次请求不会重发`);await save(job);}
   }
@@ -840,6 +855,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
           if(current.familyId!==a.familyId||!(resources.items[a.itemId]>=a.count)||(limit.mode!=='all'&&resources.items[a.itemId]-a.count<Math.max(limit.reserve||0,a.minReserve||0)))throw Error('糖果余额或家族已变化，跳过此项，不重复补发');
           try{row.lastRejected=false;confirmed=await submit(job,row,{kind:'candy',resource:type==='xl'?'xl':'candy',itemId:a.itemId,count:a.count,cost:{...emptyCost(),items:{[a.itemId]:a.count}}},current);}catch(e){if(row.lastRejected&&row.fallbackRejectionAllowed&&await advanceCandyFallback(job,row,e.message))continue;throw e;}continue;
         }
+        if(row.formConfirmed){await finishRow(job,row,'done','培养完毕，最终形态已核对');return;}
         if(row.autoEvolve&&row.evolved===0&&autoEvolveProtected(current,cat,buddyPokemonId(await readRetry(()=>api.getPlayer(Number(row.credentialId))))))throw Error('精灵保护状态已变化，取消自动进化');
         if(row.deferred){
           if(row.sequential){const planned=planPokemon(cat,current,resources,{...options,power:'keep',fastTargets:[],chargedTargets:[],secondTargets:[]});Object.assign(row,planned,{key:row.key,options:{...options,secondTargets:options.secondUnlockedOnly&&!Number(current.moveCharged2)?[]:options.secondTargets},deferred:false,verified:true,powerPlanned:false,fingerprint:fingerprint(current)});}
@@ -890,9 +906,33 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
               if(action)break;
             }
           }else action=tmStep(cat,current,row.options??options,row.used,resources.items);
+          if(!action && options.changeForm && !row.reason && !Object.keys(row.skillIssues||{}).length && currentForm(current)!==options.changeForm){
+            // Refresh only for a form write. Bind both instances from this account's same box.
+            const candyFailed=job.rows.some(prior=>prior.smartAction&&prior.credentialId===row.credentialId&&
+              prior.original?.familyId===current.familyId&&!prior.smartDone&&prior.state!=='done');
+            if(candyFailed){await finishRow(job,row,'partial','本号先前给糖未完成，已跳过改变形态');return;}
+            const live=await fresh(row.credentialId,[row.key]);
+            const subject=getRow(live,current.key);
+            if(fingerprint(subject)!==fingerprint(current))throw Error('精灵在执行前发生变化，已停止改变形态');
+            const used=new Set(job.rows.filter(r=>r.credentialId===row.credentialId&&r.formPartnerId).map(r=>r.formPartnerId));
+            const planned=formPlan(subject,live.snapshot.pokemon,options,used);
+            if(planned.reason){row.formIssue=planned.reason;await finishRow(job,row,row.confirmedActions?'partial':'skipped',planned.reason);return;}
+            const cost=emptyCost(),rule=formRule(options.changeForm,current.speciesId);
+            if(rule.partner||[2576,2578].includes(rule.target)){
+              cost.candy=30;
+              const balances=trainingResources(live.inventory,live.player,subject);
+              const blocked=canSpend(cost,balances,options,row.spent);
+              const partnerCandy=planned.partner?trainingResources(live.inventory,live.player,planned.partner).candy:null;
+              if(blocked || planned.partner&&partnerCandy!=null&&partnerCandy<30){
+                row.formIssue=balances.candy!=null&&balances.candy<30?'本体同族糖不足：需要 30，现有 '+balances.candy:blocked||(rule.partnerName+'同族糖不足：需要 30，现有 '+partnerCandy);
+                await finishRow(job,row,row.confirmedActions?'partial':'skipped','跳过改变形态：'+row.formIssue);return;
+              }
+            }
+            action={...planned.action,cost};
+          }
           if(!action){const reason=[row.reason,...Object.values(row.skillIssues||{})].filter(Boolean).join('；');await finishRow(job,row,reason?'partial':'done',reason?`已完成可执行步骤；${reason}`:'目标已达成');return;}
         }
-        if(action.kind!=='tm')action=candyConversion(action.cost,resources,options,row.spent)||action;
+        if(action.kind!=='tm'&&action.kind!=='form')action=candyConversion(action.cost,resources,options,row.spent)||action;
         if(stopRequested)break;
         confirmed=await submit(job,row,action,current);
       }

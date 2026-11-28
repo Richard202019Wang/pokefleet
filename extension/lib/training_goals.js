@@ -1,3 +1,4 @@
+import {formRule,formLabel,currentForm} from './training_form.js';
 import {trainingOptions,evolutionGoalReached,evolutionBranches,evolutionTargets,evolutionBlock,evolutionCost,addCost,candyResources,moveLabel,speciesLabel} from './training_plan.js';
 import {shinyPerfectRank,maxPriorityRank,trainingSelection,selectTrainingPokemon,trainingGoalReached} from './training_selection.js';
 
@@ -9,6 +10,7 @@ export function normalizeTrainingGoals(inputs,selection,common,catalog,maxGoals=
     const s=trainingSelection({...selection,...g.selection,accountIds:selection.accountIds,policy:g.selection?.policy==='all'?'attack':g.selection?.policy||selection.policy});
     s.shinyOnly=!!(selection.shinyOnly||s.shinyOnly);s.nonShinyOnly=!!(selection.nonShinyOnly||s.nonShinyOnly);s.maxOnly=!!(selection.maxOnly||s.maxOnly);
     const o=trainingOptions({...common,...g.options,execution:common.execution,unattended:common.unattended,partial:true});
+    formRule(o.changeForm,s.speciesId);
     if(g.skillsEnabled===false)for(const k of ['fastTargets','chargedTargets','secondTargets'])o[k]=[];
     let maxType=g.maxType||(s.maxOnly?'either':'any');if(s.maxOnly&&maxType==='any')maxType='either';
     if(!['any','either','dynamax','gigantamax'].includes(maxType))throw Error('极巨化类型无效');
@@ -44,7 +46,8 @@ export function allocateGoalSlots(catalog,rows,goals,playerLevel,history=[]){
   // simply because its final level or random TM target was unaffordable.
   for(const slot of slots){
     const record=history.find(r=>r.goalSlot===slot.id&&r.goalOccupied),mon=record&&byKey.get(record.current?.key||record.key);
-    if(mon&&!used.has(mon.key)&&lists.get(slot.goal.id).some(r=>r.key===mon.key)){slot.mon=mon;slot.record=record;slot.fixed=true;used.add(mon.key);}
+    const changedHere=mon&&record?.formConfirmed&&record.formConfirmed===slot.goal.options.changeForm&&Number(mon.speciesId)===slot.goal.selection.speciesId&&currentForm(mon)===record.formConfirmed;
+    if(mon&&!used.has(mon.key)&&(changedHere||lists.get(slot.goal.id).some(r=>r.key===mon.key))){slot.mon=mon;slot.record=record;slot.fixed=true;used.add(mon.key);}
   }
   const owners=new Map(),assigned=new Map();
   const eligibleByGoal=new Map(goals.map(goal=>[goal.id,lists.get(goal.id).filter(mon=>goal.options.countExisting!==false&&!used.has(mon.key)&&goalReached(catalog,mon,goal,playerLevel))]));
@@ -103,7 +106,7 @@ export function evolutionRequirement(catalog,mon,options,resources,spent=zero())
 export function goalDescription(catalog,goal){
   const o=goal.options,kind={any:'不限极巨化类型',either:'极巨化或超极巨化',dynamax:'仅极巨化',gigantamax:'仅超极巨化'}[goal.maxType];
   const target=o.evolve==='target'?speciesLabel(catalog,o.targetDex,o.targetForm):speciesLabel(catalog,goal.selection.speciesId,goal.selection.form)+(o.evolve==='highest'?' → 最高进化阶段':' · 当前阶段');
-  return `${target} · ${kind}${goal.selection.nonShinyOnly?' · 非闪光':''} · ${o.power==='keep'?'不强化':o.power==='max'?'最高等级':'Lv.'+o.targetLevel} · ${goal.skillsEnabled===false?'洗技能关闭':['fastTargets','chargedTargets','secondTargets'].filter(k=>o[k]?.length).map(k=>({fastTargets:'普通',chargedTargets:'蓄力1',secondTargets:'蓄力2'}[k])+': '+o[k].map(id=>moveLabel(catalog,id)).join('/')).join('；')||'技能保持不变'} × ${goal.quantity}`;
+  return `${target}${o.changeForm?' → '+formLabel(o,goal.selection.speciesId):''} · ${kind}${goal.selection.nonShinyOnly?' · 非闪光':''} · ${o.power==='keep'?'不强化':o.power==='max'?'最高等级':'Lv.'+o.targetLevel} · ${goal.skillsEnabled===false?'洗技能关闭':['fastTargets','chargedTargets','secondTargets'].filter(k=>o[k]?.length).map(k=>({fastTargets:'普通',chargedTargets:'蓄力1',secondTargets:'蓄力2'}[k])+': '+o[k].map(id=>moveLabel(catalog,id)).join('/')).join('；')||'技能保持不变'} × ${goal.quantity}`;
 }
 export function describeGoalSlot(catalog,slot,mon,resources,playerLevel,record=null){
   const goal=slot.goal,o=goal.options,level=requestedGoalLevel(catalog,o,playerLevel),reasons=[],evolved=!!mon&&evolutionGoalReached(catalog,mon,o);
@@ -124,7 +127,8 @@ export function describeGoalSlot(catalog,slot,mon,resources,playerLevel,record=n
     }
   }
   if(record?.lastRejected)reasons.push({kind:'rejected',text:record.message});
-  const attained=!!mon&&goalReached(catalog,mon,goal,playerLevel);
+  if(mon&&o.changeForm&&currentForm(mon)!==o.changeForm)reasons.push({kind:'form',text:record?.formIssue||'待改变形态：'+formLabel(o,goal.selection.speciesId)});
+  const attained=!!mon&&(record?.formConfirmed===o.changeForm&&!!o.changeForm&&currentForm(mon)===o.changeForm||goalReached(catalog,mon,goal,playerLevel));
   return {id:slot.id,goalId:goal.id,ordinal:slot.ordinal,attained,evolutionReached:evolved,targetLevel:level,current:mon?{key:mon.key,instanceId:mon.instanceId,speciesId:mon.speciesId,form:mon.form,name:mon.name,level:mon.level,cp:mon.cp,moveFast:mon.moveFast,moveCharged1:mon.moveCharged1,moveCharged2:mon.moveCharged2,dynamax:mon.dynamax,gigantamax:mon.gigantamax}:null,trained:!!record?.confirmedActions,reasons:attained?[]:reasons};
 }
 

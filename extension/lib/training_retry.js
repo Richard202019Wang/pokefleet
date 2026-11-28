@@ -12,6 +12,7 @@ export function sameDebit(intent, before, action) {
   const old = intent?.action, target = intent?.before;
   if (!old || !target || old.kind !== action.kind) return false;
   if (action.kind === 'candy') return old.itemId === action.itemId && target.familyId === before.familyId;
+  if(action.kind==='form' && old.partnerId && old.partnerId===action.partnerId)return true;
   if (String(target.instanceId) !== String(before.instanceId)) return false;
   if (action.kind === 'tm') return old.slot === action.slot;
   if (action.kind === 'power') return Number(target.cp) === Number(before.cp);

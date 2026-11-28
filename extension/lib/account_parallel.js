@@ -173,7 +173,7 @@ export function createAccountParallel({kind,makeWorker,options}){
       }
       if(rename)return fn.apply(target,args);
       token.check();
-      const optionIndex={activate:1,deactivate:1,sessionStatus:0,listTasks:0,syncInventory:1,syncPokemon:1,getPlayer:1,useRareCandy:4,powerUpPokemon:4,evolvePokemon:3,useTrainingTM:3,powerUpPreview:3}[property];
+      const optionIndex={activate:1,deactivate:1,sessionStatus:0,listTasks:0,syncInventory:1,syncPokemon:1,getPlayer:1,useRareCandy:4,powerUpPokemon:4,evolvePokemon:3,useTrainingTM:3,changeTrainingForm:5,powerUpPreview:3}[property];
       if(optionIndex!=null)args[optionIndex]={...args[optionIndex],signal:token.signal,beforeSend:()=>token.check()};
       const invoke=()=>withinRateWindow(property,()=>workerMeter.observe(property,args[0],()=>fn.apply(target,args)),args[0]);
       if(property==='useTrainingTM'&&p.options.skillParallel===false){const task=skillQueue.then(()=>token.run(invoke));skillQueue=task.catch(()=>{});return task;}

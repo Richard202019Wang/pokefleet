@@ -4,7 +4,7 @@ import {normalizePokemon} from './inventory_normalize.js';
 import {evolutionResponseId,resolveEvolvedPokemon} from './training_identity.js';
 import {trainingFormMatches} from './training_plan.js';
 
-export const evolutionOnly = options => options.evolve !== 'keep' && options.power === 'keep' &&
+export const evolutionOnly = options => !options.changeForm && options.evolve !== 'keep' && options.power === 'keep' &&
   ['fastTargets','chargedTargets','secondTargets'].every(key => !options[key]?.length);
 
 export function evolutionReceipt(response, cid, intent, snapshot) {

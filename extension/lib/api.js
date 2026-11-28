@@ -1,3 +1,4 @@
+import {formRule} from './training_form.js';
 /**
  * LivePokéMap REST API 客户端。
  *
@@ -435,6 +436,17 @@ export class LpmApi {
     return this.request('/api/game/power_up', { ...options, method:'POST', credentialId, noAuthRetry:true, timeoutMs:25000,
       body:{pokemon_id:pokemonId, number_of_upgrades:upgrades, current_cp:currentCp} });
   }
+  changeTrainingForm(credentialId, dex, pokemonId, targetForm, partnerId, options={}) {
+    assertPokemonInstance(pokemonId);
+    const rule=formRule(targetForm,dex);
+    if(!rule)throw Error('缺少目标形态');
+    if(rule.partner)assertPokemonInstance(partnerId);
+    if(rule.partner ? partnerId===pokemonId : partnerId!=null)throw Error('融合伙伴不匹配');
+    const body={pokemon_id:pokemonId,target_form:targetForm};
+    if(rule.partner)body.component_pokemon_id=partnerId;
+    return this.request('/api/game/'+rule.endpoint,{...options,method:'POST',credentialId,noAuthRetry:true,timeoutMs:25000,body});
+  }
+
   evolvePokemon(credentialId, pokemonId, branch, options = {}) {
     assertPokemonInstance(pokemonId);
     if (!Number.isInteger(branch?.target_dex_id) || branch.target_dex_id <= 0) throw new Error('缺少进化目标');

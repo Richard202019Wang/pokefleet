@@ -1,3 +1,4 @@
+import {formLabel,formRule} from './training_form.js';
 import {TRAINING_DEFAULTS, trainingOptions, evolutionTargets, movePools, speciesLabel, moveLabel} from './training_plan.js';
 import {normalizeTrainingGoals} from './training_goals.js';
 import {parseBatchTargets} from './training_batch_targets.js';
@@ -14,7 +15,7 @@ export function candyRule(raw){
   throw Error('彩糖请填非负整数、0–100% 或「全部」');
 }
 const num=(n,min,label)=>{if(!Number.isSafeInteger(Number(n))||n===''||Number(n)<min)throw Error(label+'无效');return Number(n);};
-const hasAction=o=>o.evolve!=='keep'||o.power!=='keep'||['fastTargets','chargedTargets','secondTargets'].some(k=>o[k].length);
+export const hasTrainingAction=o=>!!o.changeForm||o.evolve!=='keep'||o.power!=='keep'||['fastTargets','chargedTargets','secondTargets'].some(k=>o[k].length);
 export function migrateDraft(saved){
   if(saved?.sheetVersion===1)return structuredClone(saved);
   const d=saved||{},p=d.picker?.pokemon||{},rules={...emptyRules(),execution:d.draft?.execution||'rotation',unattended:d.draft?.unattended!==false,policy:p.policy||'iv',shiny:p.nonShinyOnly?'normal':'any',maxType:p.maxOnly?'either':'any',maxPriority:p.maxPriority||'none',preferShundo:!!p.preferShundo,preferAdvanced:p.preferAdvanced!==false,countExisting:d.quotaMode!==false,skillParallel:d.skillParallel!==false};
@@ -77,10 +78,11 @@ export function compileTarget(r,mode,rules,catalog){
     entry[key+'Reserve']=num(r[key+'Reserve']??0,0,name+'保留量');
   }
   const o=trainingOptions({...r.options,attainableMax:true,countExisting:rules.countExisting,secondUnlockedOnly:true});
-  const train=mode!=='candy'&&hasAction(o);
+  if(mode!=='candy')formRule(o.changeForm,r.id);
+  const train=mode!=='candy'&&hasTrainingAction(o);
   if(!train&&![entry.regular,entry.xl].some(rule=>rule&&(rule.mode==='all'||rule.amount>0)))throw Error(mode==='candy'
     ?'普通彩糖或 XL 彩糖至少填一项：正数、正百分比或「全部」。'
-    :'请选择进化阶段、强化等级或目标技能，也可以在「给糖」里填数量。');
+    :'请选择进化阶段、强化等级或目标技能，也可单独改变形态，也可以在「给糖」里填数量。');
   if(train&&quantity>100)throw Error('每号数量请填 1–100 的整数');
   if(train&&o.evolve==='target'&&(!catalog.pokemon[o.targetDex]||Number(r.id)!==o.targetDex&&!evolutionTargets(catalog,{speciesId:r.id,form:r.form||0}).some(t=>t.dex===o.targetDex&&(!o.targetForm||t.form===o.targetForm))))throw Error('目标进化阶段不在所选精灵的进化链上，请修改「进化到」。');
   if(train&&['fastTargets','chargedTargets','secondTargets'].some(key=>o[key].length)){
@@ -133,5 +135,6 @@ export function describeTarget(row,catalog,candyOnly=false){
     if(o.power!=='keep')items.push('强化至 '+(o.power==='max'?'最高可达':'Lv.'+o.targetLevel));
     for(const [k,label] of [['fastTargets','普通'],['chargedTargets','蓄力一'],['secondTargets','蓄力二']])if(o[k]?.length)items.push(label+' '+o[k].map(id=>moveLabel(catalog,id).split(' · ')[0]).join(' / '));
   }
+  if(!candyOnly&&o.changeForm)items.push('最后变为'+formLabel(o,row.id));
   return items.join(' → ')||'待设置';
 }

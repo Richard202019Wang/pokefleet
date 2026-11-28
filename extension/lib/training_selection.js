@@ -1,3 +1,4 @@
+import {formRule,currentForm} from './training_form.js';
 import {evolutionTargets,evolutionBranches} from './training_plan.js';
 export const isMaxTrainingPokemon=row=>Number(row.dynamax)===1||Number(row.gigantamax)===1;
 export const maxPriorityRank=(row,priority)=>priority==='none'?0:priority==='gigantamax'?(Number(row.gigantamax)===1?0:Number(row.dynamax)===1?1:2):(Number(row.gigantamax)===1?1:Number(row.dynamax)===1?0:2);
@@ -14,7 +15,9 @@ export function selectTrainingPokemon(rows,{speciesId,form=null,policy='iv',perA
   const canonical=(dex,form)=>Number(form)||Number(catalog?.pokemon?.[dex]?.default_form_id)||0;
   const routes=catalog&&target?anchors.flatMap(r=>evolutionTargets(catalog,r).filter(t=>t.dex===target.dex&&(!target.form||t.form===target.form)).flatMap(t=>includeFinal?t.path:t.path.slice(0,-1))):[];
   const distance=new Map();
+  const rule=formRule(goal.changeForm,speciesId);
   const matched=rows.filter(r=>{
+    if(rule && (Number(r.speciesId)!==rule.dex || (currentForm(r)!==rule.target&&!rule.sources.includes(currentForm(r)))))return false;
     if(shinyOnly&&Number(r.shiny)!==1)return false;
     if(nonShinyOnly&&r.shiny!==0&&r.shiny!==false)return false;
     if(maxOnly&&!isMaxTrainingPokemon(r))return false;
@@ -45,6 +48,7 @@ export function trainingSelection(input){
  return {autoEvolve:input.autoEvolve===true,accountIds,speciesId,form,perAccount,policy:input.policy,preferShundo:input.preferShundo===true,preferAdvanced:input.preferAdvanced===true,shinyOnly:input.shinyOnly===true,nonShinyOnly:input.nonShinyOnly===true,maxOnly:input.maxOnly===true,maxPriority:['gigantamax','dynamax'].includes(input.maxPriority)?input.maxPriority:'none',excludedKeys:Array.isArray(input.excludedKeys)?input.excludedKeys.map(String):[]};
 }
 export function trainingGoalReached(catalog,row,options,playerLevel=null){
+ if(options.changeForm&&currentForm(row)!==options.changeForm)return false;
  if(options.evolve==='target'&&(Number(row.speciesId)!==Number(options.targetDex)||options.targetForm&&(Number(row.form)||Number(catalog.pokemon?.[row.speciesId]?.default_form_id))!==Number(options.targetForm)))return false;
  if(options.evolve==='highest'&&evolutionBranches(catalog,row).length)return false;
  if(options.power!=='keep'){

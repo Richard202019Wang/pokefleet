@@ -4,7 +4,9 @@ import {installTrainingPicker} from './training-batch.js';
 import {smartCandyControls} from './smart-candy-controls.js';
 import {createTrainingRecords} from './training-records.js';
 import {speciesLabel} from '../lib/training_plan.js';
-import {compileSheet,compileTarget,describeTarget,migrateDraft,modes,parseTargets} from '../lib/training_sheet_plan.js';
+import {formPlan,currentForm,formCostLabel} from '../lib/training_form.js';
+import {allocateGoalSlots,assignGoalCandidates} from '../lib/training_goals.js';
+import {hasTrainingAction,compileSheet,compileTarget,describeTarget,migrateDraft,modes,parseTargets} from '../lib/training_sheet_plan.js';
 import {node,button,field,input,list,toggle,disclosure,editTarget} from './training-target-editor.js';
 
 const DRAFT='pokefleet_training_sheet_v1', OLD='pokefleet_training_draft_v2', PRESETS='pokefleet_training_presets_v1';
@@ -121,7 +123,7 @@ export function createTrainingUI({send,container,getAccounts,getSnapshot}){
     batchSummary.textContent=[n?fmt(n)+' 个账号':'尚未选号',state.mode==='smart'||state.mode==='autoEvolve'?modes[state.mode]:state.targets.length+' 项培养目标'].join(' · ');
   }
   function rowEditor(i=-1){
-    editTarget({catalog,current:state.targets[i],mode:state.mode,rules:state.rules,open:show,close:()=>modal.close(),commit:(r,all)=>{
+    editTarget({catalog,getSnapshot,accountIds:accounts?.accountIds||[],current:state.targets[i],mode:state.mode,rules:state.rules,open:show,close:()=>modal.close(),commit:(r,all)=>{
       if(i<0)state.targets.push(r);else state.targets[i]=r;
       if(all)for(const target of state.targets)for(const [k,v] of Object.entries(r.options)){
         if(['power','targetLevel','allowCandy','allowXL','useRareCandy','useRareXL'].includes(k)||k.endsWith('Budget')||k.endsWith('Reserve'))target.options[k]=v;
@@ -205,12 +207,36 @@ export function createTrainingUI({send,container,getAccounts,getSnapshot}){
         let index=0;
         for(const [i,r] of state.targets.entries()){
           const entry=entries?.[i],opts=state.mode==='candy'?null:r.options;
-          const training=opts&&(opts.evolve!=='keep'||opts.power!=='keep'||['fastTargets','chargedTargets','secondTargets'].some(k=>opts[k].length));
+          const training=opts&&hasTrainingAction(opts);
           const goal=training?goals[index++]:null;
           const text=k=>{const v=entry?.[k];return !v?'':v.mode==='all'?'全部':String(v.amount)+(v.mode==='percent'?'%':'');};
           const actual={id:entry?.speciesId??goal.selection.speciesId,qty:entry?.quantity??goal.quantity,options:goal?.options,regular:text('regular'),xl:text('xl'),regularReserve:entry?.regularReserve,xlReserve:entry?.xlReserve};
           const row=node('div','sheet-preview-row');row.append(node('strong','',speciesLabel(catalog,actual.id).split(' · ')[0]+' × '+actual.qty),node('p','',describeTarget(actual,catalog,!goal)),
             node('small','muted',[label(maxTypes,entry?.maxType||goal?.maxType),(entry?.selection||goal?.selection)?.nonShinyOnly?'仅非闪光':(entry?.selection||goal?.selection)?.shinyOnly?'仅闪光':'不限闪光',goal?.options.countExisting===false?'仅计本批培养':''].filter(Boolean).join(' · ')));box.append(row);
+        }
+        if(goals?.some(g=>g.options.changeForm)){
+          const account=list([['','选择账号查看仓库预览'],...payload.selection.accountIds.map(cid=>[cid,'CID '+cid])],'',readFormPreview);
+          const details=node('div');box.append(field('变形对象与融合伙伴',account),details);
+          async function readFormPreview(cid){
+            details.replaceChildren();if(!cid)return;
+            try{
+              const snapshot=await getSnapshot(cid);if(account.value!==cid)return;
+              if(!snapshot?.account){details.textContent='尚无本地快照，执行时会读取这个账号。';return;}
+              const rows=snapshot.pokemon||[],used=new Set();
+              const allocation=allocateGoalSlots(catalog,rows,goals,snapshot.account.level);
+              const open=allocation.slots.filter(s=>!s.mon),lists=new Map(open.map(s=>[s.id,allocation.lists.get(s.goal.id).filter(p=>!allocation.used.has(p.key))]));
+              const assigned=assignGoalCandidates(open,lists);
+              for(const slot of allocation.slots){
+                const o=slot.goal.options;if(!o.changeForm)continue;
+                const mon=slot.mon||assigned.get(slot.id);
+                if(!mon){details.append(node('p','','无匹配精灵'));continue;}
+                const plan=formPlan(mon,rows,o,used);
+                if(plan.partner)used.add(plan.partner.instanceId);
+                const partner=plan.partner?' · '+plan.partner.name+' CP '+plan.partner.cp+' · '+plan.partner.instanceId:'';
+                details.append(node('p','',mon.name+' CP '+mon.cp+' · '+mon.instanceId+' → '+(plan.reason||(currentForm(mon)===o.changeForm?'已是目标形态':formCostLabel(o.changeForm,mon.speciesId)+partner))));
+              }
+            }catch(e){if(account.value===cid)details.textContent=e.message;}
+          }
         }
       }else if(state.mode==='smart'){
         for(const [k,t] of [['regular','普通彩糖'],['xl','XL 彩糖']]){const l=payload.smart[k];box.append(node('p','',t+' · '+(!l.enabled?'关闭':l.mode==='all'?'全部用完':l.mode==='fixed'?'使用 '+l.amount:'保留 '+l.reserve)));}

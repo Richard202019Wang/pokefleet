@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises';
 import {JSDOM} from '../desktop/node_modules/jsdom/lib/api.js';
 import {createTrainingUI} from '../extension/inventory/training.js';
 
-export async function trainingPage(t) {
+export async function trainingPage(t,snapshotForAccount) {
   const dom=new JSDOM('<main></main>',{url:'https://local.test'});
   const previousGlobals=new Map();
   for(const key of ['document','Option','FormData','Event','getComputedStyle']){
@@ -26,7 +26,7 @@ export async function trainingPage(t) {
   const catalog=JSON.parse(await readFile(new URL('../extension/inventory/catalogs/training.json',import.meta.url)));
   const values={trainingCatalog:catalog,rosterLists:{power:[]},trainingAccounts:{credentials:[{id:1,auth_username:'a'}],protectedIds:[]},trainingStatus:null,maxReferenceStatus:{version:'test'}};
   const ui=createTrainingUI({container:document.querySelector('main'),getAccounts:async()=>[],
-    getSnapshot:async()=>{reads++;throw Error('unexpected warehouse read');},send:async msg=>{
+    getSnapshot:async cid=>{reads++;if(snapshotForAccount)return snapshotForAccount(cid);throw Error('unexpected warehouse read');},send:async msg=>{
       calls.push(msg.cmd);
       if(msg.cmd==='trainingQueue'){
         requests.push(structuredClone(msg));

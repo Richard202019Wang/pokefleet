@@ -13,6 +13,13 @@ export const speciesLabel = (catalog,id,form=0) => {
 };
 export function trainingOptions(input={}) {
   const o={...TRAINING_DEFAULTS,...input};
+  if (o.changeForm) {
+    if (!Number.isSafeInteger(o.changeForm)) throw Error('目标形态编号无效');
+    if (o.partnerMode && !['specified','unique'].includes(o.partnerMode)) throw Error('融合伙伴模式无效');
+    for (const [cid,ids] of Object.entries(o.formPartners||{})) {
+      if (!/^\d+$/.test(cid)||!Array.isArray(ids)||ids.some(id=>typeof id!=='string'||!/^[1-9]\d{0,19}$/.test(id))) throw Error('指定伙伴的账号或精灵实例编号无效');
+    }
+  }
   o.concurrency=Number(o.concurrency);if(!Number.isSafeInteger(o.concurrency)||o.concurrency<1)throw Error('并发账号数必须为正整数');
   if(!['online','rotation'].includes(o.execution))throw Error('请选择在线培养或账号轮换');
   if (!['keep','target','highest'].includes(o.evolve) || !['keep','level','max'].includes(o.power)) throw Error('培养方式无效');

@@ -1,3 +1,4 @@
+import {trainingForms,partnerOptions,formCostLabel} from '../lib/training_form.js';
 import {evolutionTargets,speciesLabel,moveLabel,trainingOptions} from '../lib/training_plan.js';
 import {newTarget,targetPools,candyRule,compileTarget} from '../lib/training_sheet_plan.js';
 
@@ -26,7 +27,7 @@ export function toggle(text,value,change){
 export function disclosure(title,...children){
   const d=node('details','sheet-disclosure');d.append(node('summary','',title),...children);return d;
 }
-export function editTarget({catalog,current,mode,rules,open,close,commit,remove,move}){
+export function editTarget({catalog,getSnapshot,accountIds=[],current,mode,rules,open,close,commit,remove,move}){
   let r=structuredClone(current||newTarget()),tab=mode==='candy'?0:1,applyPower=false;
   function draw(){
     const o=r.options,wrap=node('div'),identity=node('div','training-grid');
@@ -34,7 +35,7 @@ export function editTarget({catalog,current,mode,rules,open,close,commit,remove,
     const speciesList=node('datalist');speciesList.id='training-species';
     for(const [id,p] of Object.entries(catalog.pokemon)){const opt=new Option(speciesLabel(catalog,id),id);opt.label=[p.nameZh,p.name].filter(Boolean).join(' · ');speciesList.append(opt);}
     species.onchange=()=>{const id=Number(species.value);if(id===r.id)return;if(!catalog.pokemon[id]){r.id=0;species.setCustomValidity('请选择有效的精灵编号');species.reportValidity();return;}
-      r={...r,id,form:null,options:{...o,evolve:'keep',targetDex:0,targetForm:0,fastTargets:[],chargedTargets:[],secondTargets:[]}};draw();
+      r={...r,id,form:null,options:{...o,changeForm:0,partnerMode:'unique',formPartners:{},evolve:'keep',targetDex:0,targetForm:0,fastTargets:[],chargedTargets:[],secondTargets:[]}};draw();
     };
     identity.append(field(r.id?speciesLabel(catalog,r.id):'精灵编号',species),field('每号数量',input(r.qty,v=>r.qty=v,{type:'number',min:1})),speciesList);wrap.append(identity);
     const hint=node('p','sheet-editor-issue');hint.setAttribute('aria-live','polite');wrap.append(hint);
@@ -73,6 +74,41 @@ export function editTarget({catalog,current,mode,rules,open,close,commit,remove,
         const l=field(label,s);l.append(button('清除此槽',()=>{o[k]=[];draw();},'sheet-link'));pane.append(l);
       }
       pane.append(toggle('允许厉害学习器',o.elite,v=>{o.elite=v;draw();}));
+    }
+    const forms=trainingForms.filter(f=>f.dex===r.id);
+    if(mode!=='candy'&&forms.length){
+      const group=node('section','sheet-disclosure'), select=list([[0,'保持形态'],...forms.map(f=>[f.target,f.label])],o.changeForm||0,v=>{
+        o.changeForm=Number(v);o.formPartners={};draw();
+      });
+      group.append(field('改变形态（最后执行）',select));
+      const rule=forms.find(f=>f.target===o.changeForm);
+      if(rule)group.append(node('p','muted',formCostLabel(o.changeForm,r.id)+'。前序动作完成后执行，材料不足会显示原因。'));
+      if(rule?.partner){
+        group.append(field('融合伙伴 · '+rule.partnerName,list([['unique','仅在普通伙伴恰好一只时使用'],['specified','逐账号指定伙伴']],o.partnerMode||'unique',v=>{o.partnerMode=v;draw();})));
+        if(o.partnerMode!=='specified')group.append(node('p','muted','自动选择排除闪光、收藏、当前伙伴、满 IV 和带背景的精灵。没有唯一匹配时跳过。'));
+        else{
+          o.formPartners??={};
+          const account=list([['','选择账号'],...accountIds.map(cid=>[cid,'CID '+cid])],'',readPartners);
+          const choices=node('div'),message=node('p','muted');
+          group.append(field('按账号选择（可多选，按勾选顺序使用）',account),message,choices);
+          async function readPartners(cid){
+            choices.replaceChildren();message.textContent=cid?'读取仓库…':'';
+            if(!cid)return;
+            try{
+              const box=await getSnapshot(cid);if(account.value!==cid)return;
+              const candidates=partnerOptions(box?.pokemon||[],rule);
+              message.textContent=candidates.length?'执行前会核对所选实例。':'本地没有候选，请先采集这个账号。';
+              for(const p of candidates){
+                const id=String(p.instanceId),label=[p.name,'CP '+p.cp,'IV '+(p.iv??'?')+'%',p.shiny?'闪光':'',p.favorite?'收藏':'',id].filter(Boolean).join(' · ');
+                choices.append(toggle(label,(o.formPartners[cid]||[]).includes(id),on=>{
+                  const ids=new Set(o.formPartners[cid]||[]);if(on)ids.add(id);else ids.delete(id);o.formPartners[cid]=[...ids];
+                }));
+              }
+            }catch(e){if(account.value===cid)message.textContent=e.message;}
+          }
+        }
+      }
+      wrap.append(group);
     }
     const more=node('div','training-grid sheet-extra');
     for(const [k,label] of [['regularReserve','普通彩糖至少保留'],['xlReserve','XL 彩糖至少保留']])more.append(field(label,input(r[k],v=>r[k]=v,{type:'number'})));

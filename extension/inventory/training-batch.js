@@ -124,7 +124,7 @@ export function installTrainingPicker({host,catalog,getAccounts,getSnapshot,getS
     const serial=++computeGeneration,loadSerial=generation;limit.disabled=policy.value==='all';page=0;
     if(!previewEnabled||!snapshots.length){matched=[];chosen=[];renderCandidates();publish();return;}
     const selection=rule(),byId=new Map(snapshots.filter(Boolean).map(s=>[String(s.account?.credentialId),s]));
-    const hasGoal=goal.evolve&&goal.evolve!=='keep'||goal.power&&goal.power!=='keep'||['fastTargets','chargedTargets','secondTargets'].some(k=>goal[k]?.length);
+    const hasGoal=goal.changeForm||goal.evolve&&goal.evolve!=='keep'||goal.power&&goal.power!=='keep'||['fastTargets','chargedTargets','secondTargets'].some(k=>goal[k]?.length);
     const ranked=[],picked=[];cancel.hidden=false;
     try{
       for(let i=0;i<loadedIds.length;i++){

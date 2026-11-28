@@ -3,7 +3,7 @@ const stages = {
   activate: 'opening', deactivate: 'closing', syncInventory: 'reading',
   syncPokemon: 'reading', getPlayer: 'reading', powerUpPreview: 'reading',
   useRareCandy: 'writing', evolvePokemon: 'writing', powerUpPokemon: 'writing',
-  useTrainingTM: 'writing'
+  changeTrainingForm:'writing', useTrainingTM: 'writing'
 };
 
 export function createTrainingMeter(now = Date.now) {
