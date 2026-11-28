@@ -1,6 +1,7 @@
 import {trainingBatchAccountIds} from './lib/training_batch_store.js';
 import {inviteWindow,labelDirectoryCheck,inviteReceipts,valueActionPage} from './lib/invite_capacity.js';
 import {sendValueInvites,friendCodes} from './lib/value_actions.js';
+import { createShopPurchase, SHOP_ALARM } from './lib/shop_purchase.js';
 import {createTrainingSessions} from './lib/training_sessions.js';
 import {freezeReservationAccounts} from './lib/reservation_accounts.js';
 import {installAdventureTasks} from './lib/adventure_effect.js';
@@ -84,6 +85,39 @@ const training=createAccountParallel({kind:'training',makeWorker:createTraining,
   },
   heartbeat:active=>{if(active&&!trainingHeartbeat)trainingHeartbeat=startHeartbeat();if(!active){stopHeartbeat(trainingHeartbeat);trainingHeartbeat=null;}},
 }});
+let shopTimer, shopWakeAt = 0, shopHeartbeat, shopProtectedRead;
+function shopProtectedAccounts() {
+  if (!shopProtectedRead) shopProtectedRead = Promise.all([keep.protectedIds(), groups.anchors()])
+    .then(([kept, anchors]) => new Set([...kept, ...anchors].map(Number))).finally(() => { shopProtectedRead = null; });
+  return shopProtectedRead;
+}
+async function shopDirectory() {
+  const data = await readRotationAccountDirectory();
+  return { ...data, protectedIds: [...await shopProtectedAccounts()] };
+}
+const shopPurchase = createShopPurchase({
+  api, storage: chrome.storage.local, lock: operationLock, directory: shopDirectory,
+  isProtected: async cid => (await shopProtectedAccounts()).has(cid),
+  isProtectedNow: cid => keep.protectedIdsSync().has(cid),
+  interruptCapture: inventoryCapture.interruptInventoryCapture,
+  sessionOptions: { pollAttempts: 45, pollInterval: 600 },
+  wake(ms) {
+    const when = Date.now() + ms;
+    if (shopTimer != null && shopWakeAt <= when) return;
+    clearTimeout(shopTimer); shopWakeAt = when;
+    shopTimer = setTimeout(() => { shopTimer = null; void shopPurchase.tick(); }, ms);
+  },
+  async setAlarm(on) {
+    if (on) {
+      await chrome.alarms.create(SHOP_ALARM, { delayInMinutes: 0.5, periodInMinutes: 0.5 });
+      if (!shopHeartbeat) shopHeartbeat = startHeartbeat();
+    } else {
+      clearTimeout(shopTimer); shopTimer = null;
+      if (shopHeartbeat) stopHeartbeat(shopHeartbeat);
+      shopHeartbeat = null; await chrome.alarms.clear(SHOP_ALARM);
+    }
+  }
+});
 let renameTimer;
 let renameAccountSnapshot=null;
 let renameHistoryChain=Promise.resolve();
@@ -670,6 +704,7 @@ const reservations=new Reservations({
  validateConfig:cfg=>bindPresetConfig(cfg,presets,{onRepair:message=>log('warn',message)}),
  trainingBusy:()=>training.busy(),preemptTraining:name=>training.preempt(name),
  fleets:()=>groups.raw(),jobsBusy:async()=>{
+  if(await shopPurchase.busy())return '等待轮换购买结束';
   if(await daily.busy())return '等待每日互动作业结束';
   if(await trainerRename.busy())return '等待改名作业结束';
   if(await training.busy())return '等待精灵培养结束';
@@ -689,14 +724,14 @@ const disconnectAll=createDisconnectAll({storage:chrome.storage.local,api,restor
  pauseSources:async(emergency=false)=>{
   // Cancel cultivation dispatch before waiting on storage or any other stop RPC.
   if(emergency)training.cancelNow?.();
-  const actions=[['预约',()=>reservations.control({action:'pause',value:true,reason:'紧急停止/全部断开后保持暂停，需手动恢复'})],['排队重启',()=>saveManualRestart(null)],['仓库采集',()=>inventoryCapture.stopInventoryCapture()],['培养',()=>{if(!emergency)return training.stop();
+  const actions=[['轮换购买',()=>shopPurchase.stop()],['预约',()=>reservations.control({action:'pause',value:true,reason:'紧急停止/全部断开后保持暂停，需手动恢复'})],['排队重启',()=>saveManualRestart(null)],['仓库采集',()=>inventoryCapture.stopInventoryCapture()],['培养',()=>{if(!emergency)return training.stop();
    // Server cleanup must not wait on a stale parallel training batch.
    void Promise.resolve().then(()=>training.stop()).catch(e=>log('warn','紧急停止培养后台收尾：'+e.message));}],['改名',()=>trainerRename.stop()],['每日互动及名字读取',()=>daily.stop({pause:true})],['冒险效果自动开启',()=>adventure.stopAll()],['地区接力',()=>relay.pause({reason:'紧急停止/全部断开后保持暂停，需手动继续'})],['批量作业',async()=>{const rows=await listJobs();const results=await Promise.allSettled(rows.filter(j=>['running','waiting','paused'].includes(j.state)).map(j=>handlers.stopJob({jobId:j.id})));const failed=results.filter(r=>r.status==='rejected');if(failed.length)throw Error(failed.map(r=>r.reason.message).join('；'));}],['轮换及容量任务',async()=>{const rows=await groups.raw();const results=await Promise.allSettled(rows.filter(r=>r.fleet&&r.fleet.state!=='done'&&r.fleet.state!=='stopped').map(r=>groups.stop(r.id,{waitForCleanup:false})));const failed=results.filter(r=>r.status==='rejected');if(failed.length)throw Error(failed.map(r=>r.reason.message).join('；'));}]];
   const results=await Promise.all(actions.map(async([source,run])=>{try{await run();return {source};}catch(e){return {source,error:e.message};}}));
   if(!emergency&&results.some(r=>r.error))throw Error(results.filter(r=>r.error).map(r=>r.source+'：'+r.error).join('；'));return results;
  },
  reviewNeeded:async()=>{const rows=[];const rename=await trainerRename.status(),train=await training.status();if(rename?.pending||(rename?.pendingRequests||[]).length)rows.push('改名有结果待核对：到批量改名核对，或结束并归档批次');if(train?.pending||(train?.pendingRequests||[]).length)rows.push('培养有结果待核对：到精灵培养核对，避免重复消耗资源');return rows;},
- inFlight:async()=>api.activeWrites>0||activeJobs.size>0||training.inFlight()||trainerRename.inFlight()||daily.inFlight()||adventure.inFlight()||relay.inFlight(),
+ inFlight:async()=>api.activeWrites>0||activeJobs.size>0||shopPurchase.inFlight()||training.inFlight()||trainerRename.inFlight()||daily.inFlight()||adventure.inFlight()||relay.inFlight(),
  unsettled:async()=> (await groups.raw()).some(row=>needsCleanup(row.fleet)),
 });
 api.setRequestGuard(async(path,method,body,cid)=>{await disconnectAll.guard(path,method,body);await training.guard(path,method,body,cid);});
@@ -1335,6 +1370,7 @@ async function authWatchdog() {
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === RELAY_ALARM) { void relay.tick().catch(e=>log('warn','地区接力检查：'+e.message)); return; }
   if (alarm.name === DAILY_ALARM) { void daily.tick(); return; }
+  if (alarm.name === SHOP_ALARM) { void restoreToken().then(() => shopPurchase.tick()).catch(e => log('warn', '轮换购买唤醒：' + e.message)); return; }
   if (alarm.name === RENAME_ALARM) { void trainerRename.tick(); return; }
   if (alarm.name === TRAINING_ALARM) { void training.tick(); return; }
   if (alarm.name.startsWith('pokefleet_fleet')) {
@@ -1399,6 +1435,7 @@ async function reconcileOperationLock() {
 
 async function reconcileOne(resource, lock) {
   const drop = () => operationLock.clearOperationLock(resource);
+  if(lock.kind==='shopPurchase'){if(await shopPurchase.busy())return;return drop();}
   if(lock.kind==='daily'){if(await daily.busy())return;return drop();}
   if(lock.kind==='rename'){if(await trainerRename.busy())return;return drop();}
   if(lock.kind==='training'){
@@ -1902,6 +1939,17 @@ const handlers = {
   async renameReconcile(args){await restoreToken();return trainerRename.reconcile(args);},
   async trainingCancelRead(args) { return training.cancelRead(args); },
   async trainingReadAccounts(args) { await restoreToken();return training.readAccounts(args); },
+  async shopAccounts() { return shopDirectory(); },
+  async shopPreview(args) { return shopPurchase.prepare(args); },
+  async shopStart(args) {
+    if (await disconnectAll.isHeld()) throw Error('全部断开保护中，请先解除保护');
+    await restoreToken(); return shopPurchase.start(args);
+  },
+  async shopStatus(args) { return shopPurchase.status(args); },
+  async shopBusy() { return shopPurchase.busy(); },
+  async shopStop(args) { return shopPurchase.stop(args); },
+  async shopShortages(args) { return shopPurchase.shortageAccounts(args); },
+  async shopReviewed(args) { return shopPurchase.acknowledge(args); },
   async trainingAccounts() {
     return readRotationAccountDirectory();
   },
@@ -2797,6 +2845,7 @@ function keepAlive() {
 
 /** 这些指令可能跑很久，需要保活。其余都是毫秒级，不必加这个开销。 */
 const LONG_COMMANDS = new Set([
+  'shopAccounts', 'shopPreview', 'shopStart',
   'previewPagePresetReplacement','previewPresetDeletion','deletePresetGroups','undoPresetDeletion',
   'rosterAccountSelection','renameAccounts','renamePreview','renameStart','renameStop','renameResume','renameReconcile',
   'trainingReadAccounts', 'trainingAccounts', 'trainingQueue', 'trainingPreview','trainingRetryFailures','trainingInspectIssue','trainingReconcile','trainingRefreshMetadata','trainingCleanup',
@@ -2848,6 +2897,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 async function bootstrap() {
   await disconnectAll.recover();
   await restoreToken().catch(() => {});
+  if (await disconnectAll.isHeld()) await shopPurchase.stop();
+  await shopPurchase.recover().catch(e => log('warn', '轮换购买恢复：' + e.message));
   await adventure.recover();
   await training.recover().catch(() => {});
   await trainerRename.recover().catch(() => {});

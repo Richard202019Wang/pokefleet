@@ -71,6 +71,7 @@ export function createTrainingSessions({api,storage,isProtected=async()=>false,
     owned={cid,phase:'activating',at:now()};await save(owned);notify(`正在上线${activityLabel}账号 CID ${cid}`);
     try{await api.activate(Number(cid),{noAuthRetry:true,timeoutMs:25000});}
     catch(e){
+      if(e.requestNotSent)throw e;
       // A definite rejection is safe to discard only after confirming absence.
       if([400,401,403,404,409,412,422,429].includes(Number(e.status))&&!find(await status(),cid))await save(null);
       else {await waitFor(cid,online);await save({...owned,phase:'online'});return;}

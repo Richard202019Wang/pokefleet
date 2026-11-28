@@ -19,8 +19,9 @@ const icons = {
 };
 icons.plans='<path d="M6 3h12v18H6zM9 7h6M9 11h6M9 15h4"/>';icons.accounts='<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/>';
 icons.training='<path d="M12 3v18M3 12h18M6 6l12 12M18 6 6 18"/>';
+icons.purchase='<path d="M3 4h2l2.3 11h11.8l2-8H6"/><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/>';
 icons.rename=icons.accounts;icons.independent=icons.plans;
-const labels = { console: '运行', plans:'方案', independent:'独立小号', accounts:'账号', rename:'批量改名', inventory: '仓库', training:'精灵培养', settings: '桌面设置' };
+const labels = { console: '运行', plans:'方案', independent:'独立小号', accounts:'账号', rename:'批量改名', inventory: '仓库', training:'精灵培养', purchase:'轮换购买', settings: '桌面设置' };
 const consoleTabs={console:'run',plans:'fleet',accounts:'accounts'};
 const sidebar = document.createElement('aside');
 sidebar.className = 'desktop-sidebar';
@@ -34,9 +35,10 @@ document.querySelectorAll('[data-open]').forEach(button => button.addEventListen
   if(button.dataset.open==='independent'){void openIndependent();return;}
   if(['console','plans'].includes(button.dataset.open)&&new URL(location.href).searchParams.get('group')===INDEPENDENT_GROUP){sessionStorage.setItem('pf-desktop-console-tab',button.dataset.open==='plans'?'fleet':'run');pfDesktop.call('groups.select',{id:'default'}).catch(error=>alert(error.message));return;}
   if(button.dataset.open==='rename'){pfDesktop.call('open',{url:new URL('/core/rename/index.html',location.href).href}).catch(error=>{document.querySelector('#desktop-engine-state').textContent=error.message;});return;}
-  if(button.dataset.open==='training'){
-    if(page==='inventory'){document.querySelector('[data-view=training]')?.click();location.hash='training';}
-    else pfDesktop.call('open',{url:new URL('/core/inventory/dashboard.html#training',location.href).href}).catch(error=>{document.querySelector('#desktop-engine-state').textContent=error.message;});
+  if(['training','purchase'].includes(button.dataset.open)){
+    const view=button.dataset.open;
+    if(page==='inventory'){document.querySelector('[data-view='+view+']')?.click();location.hash=view;}
+    else pfDesktop.call('open',{url:new URL('/core/inventory/dashboard.html#'+view,location.href).href}).catch(error=>{document.querySelector('#desktop-engine-state').textContent=error.message;});
     return;
   }
   if(button.dataset.open==='inventory'&&page==='inventory'){document.querySelector('[data-view=accounts]')?.click();location.hash='';return;}
@@ -121,5 +123,19 @@ if(page==='console'){
  }
 }
 
-if(page==='inventory'){const syncTrainingNav=()=>{const training=!document.querySelector('#view-training')?.hidden;const title=document.querySelector('.topbar .subtitle');if(title)title.textContent=training?'批量精灵培养':'仓库中心';for(const key of ['training','inventory']){const b=sidebar.querySelector(`[data-open=${key}]`);if((key==='training')===training)b?.setAttribute('aria-current','page');else b?.removeAttribute('aria-current');}};document.querySelectorAll('.nav').forEach(b=>b.addEventListener('click',()=>queueMicrotask(syncTrainingNav)));new MutationObserver(syncTrainingNav).observe(document.querySelector('#view-training'),{attributes:true,attributeFilter:['hidden']});syncTrainingNav();}
+if(page==='inventory'){
+  const sections=['training','purchase'];
+  const syncWarehouseNav=()=>{
+    const view=sections.find(key=>document.querySelector('#view-'+key)?.hidden===false)||'inventory';
+    const title=document.querySelector('.topbar .subtitle');
+    if(title)title.textContent={inventory:'仓库中心',training:'批量精灵培养',purchase:'轮换购买'}[view];
+    for(const key of [...sections,'inventory']){
+      const button=sidebar.querySelector('[data-open='+key+']');
+      if(key===view)button?.setAttribute('aria-current','page');else button?.removeAttribute('aria-current');
+    }
+  };
+  const observer=new MutationObserver(syncWarehouseNav);
+  for(const key of sections)observer.observe(document.querySelector('#view-'+key),{attributes:true,attributeFilter:['hidden']});
+  syncWarehouseNav();
+}
 

@@ -394,6 +394,16 @@ export class LpmApi {
     return this.request('/api/game/player', { ...options, credentialId });
   }
 
+  readShop(credentialId, options = {}) {
+    if (!Number.isSafeInteger(credentialId) || credentialId < 1) throw Error('缺少商店账号编号');
+    return this.request('/api/game/shop', { ...options, method: 'GET', credentialId, cache: 'no-store', noAuthRetry: true });
+  }
+
+  purchaseShop(credentialId, sku, options = {}) {
+    if (!Number.isSafeInteger(credentialId) || credentialId < 1) throw Error('缺少购买账号编号');
+    return this.request('/api/game/shop/purchase', { ...options, method: 'POST', credentialId, body: { sku }, noAuthRetry: true });
+  }
+
   // Observed LPM claim_codename request, 2026-09-25. Never replay writes on auth recovery.
   claimCodename(credentialId, codename) {
     if(!/^[A-Za-z][A-Za-z0-9]{3,14}$/.test(codename))throw Error('新名字需为 4–15 位英文字母或数字，且以字母开头');

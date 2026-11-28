@@ -27,7 +27,7 @@ class EmergencyStop {
  status(){const s=this.state();return {...s,profiles:(s.targets||[]).map(t=>({...t,result:this.io.store.get(t.id,'local',LOCAL)[LOCAL]||null,error:this.errors.get(t.id)||'',delivering:this.delivering.has(t.id)}))};}
  guardCommand(args){
   if(!this.state().held)return;const cmd=args.cmd||'';
-  const starts=/^(start|resume|dispatch|restart|retryFailed|rename(Start|Resume|Reconcile)|training(Start|Queue|Resume|ReadAccounts|Reconcile)|inventoryCandy(Use|Prepare|CapacityStart)|inventoryCleanupStart|daily(Start|Scan|NameStart|NameResume|GiftStart)|rosterFollowupStart|captureOnlineInventory|configureInventoryCapture|importAccounts|saveSchedule)/.test(cmd)||cmd==='batchActivate';
+  const starts=/^(start|resume|dispatch|restart|retryFailed|shopStart|rename(Start|Resume|Reconcile)|training(Start|Queue|Resume|ReadAccounts|Reconcile)|inventoryCandy(Use|Prepare|CapacityStart)|inventoryCleanupStart|daily(Start|Scan|NameStart|NameResume|GiftStart)|rosterFollowupStart|captureOnlineInventory|configureInventoryCapture|importAccounts|saveSchedule)/.test(cmd)||cmd==='batchActivate';
   const resumes=(cmd==='controlRun'||cmd==='controlRefill')&&!['pauseAdmissions','pause','stop','skip'].includes(args.action)||cmd==='relayControl'&&args.action==='start'||cmd==='toggleSchedule'&&args.enabled||cmd==='scheduleQueueControl'&&!(args.action==='pause'&&args.value===true)&&args.action!=='delete';
   if(starts||resumes||cmd==='disconnectAllRelease')throw Error('紧急停止保护中，请先在运行中心手动解除保护');
  }

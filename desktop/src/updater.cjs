@@ -8,12 +8,13 @@ function updateSupport({packaged,platform,config={}}){
  if(!['win32','darwin'].includes(platform))return '此系统暂不支持软件内安装更新。';
  return '';
 }
-function idleForUpdate({fleet,jobs,capture,requests,training,trainingSession,rename,renameSession,adventureTasks,dailyGifts,dailyGiftSessions,dailyNameJob,dailySession,dailyNameSessions,dailyLists,relayPlans}){
+function idleForUpdate({fleet,jobs,capture,requests,shopPurchase,training,trainingSession,rename,renameSession,adventureTasks,dailyGifts,dailyGiftSessions,dailyNameJob,dailySession,dailyNameSessions,dailyLists,relayPlans}){
  if(relayPlans?.some(p=>p.enabled||p.active))throw new Error('请先停止地区接力并完成收队，再更新或移除空间。');
  if(adventureTasks?.some(t=>!['completed','stopped','failed'].includes(t.status)))throw Error('请先停止冒险效果自动开启并完成清理。');
  if(dailyGifts?.state==='running'||Object.keys(dailyGiftSessions??{}).length)throw Error('请先停止每日互动大号补礼物并清理临时会话。');
  if(dailyNameJob?.state==='running'||dailySession||Object.keys(dailyNameSessions??{}).length>0||dailyLists?.some(l=>l.state==='reading'||['starting','running','verify'].includes(l.activeRun?.state)))throw new Error('请先停止每日互动读取／轮换并完成复核或清理会话。');
  if(renameSession||rename?.pending||['running','review'].includes(rename?.state))throw new Error('请先停止批量改名并核对结果、清理会话，再重启安装。');
+ if(['running','stopping'].includes(shopPurchase?.state))throw new Error('请先停止轮换购买并等待自动收队，再重启安装。');
  if(trainingSession)throw new Error('请先清理培养轮换的会话，再重启安装。');
  if(training&&(['running','waiting','queued'].includes(training.state)||training.pending))throw new Error('请先停止精灵培养并核对已提交的请求，再重启安装。');
  // Persisted Fleet stores teardownDone; stopCleanup is its public UI projection.

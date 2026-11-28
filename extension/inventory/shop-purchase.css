@@ -1,0 +1,54 @@
+.desktop-page[data-warehouse-view=purchase] main>nav,
+.desktop-page[data-warehouse-view=purchase] main>.hero,
+.desktop-page[data-warehouse-view=purchase] :is(#capture-state,#capture-online,#capture-stop,#refresh-assets,#capture-jump,#apply-inventory-updates){display:none}
+#view-purchase {max-width:1120px; margin:0 auto; color:var(--text); font-variant-numeric:tabular-nums}
+#view-purchase [hidden]{display:none!important}
+#view-purchase .shop-card{margin:0 0 16px; padding:clamp(16px,2.2vw,28px); border:1px solid var(--line); border-radius:14px; background:var(--panel)}
+#view-purchase :is(h2,h3,p){margin:0}
+#view-purchase .shop-head,#view-purchase .shop-tools,#view-purchase .shop-product,#view-purchase summary,
+#view-purchase .shop-dialog-actions,#view-purchase .shop-pages{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+#view-purchase h2{font-size:19px;line-height:1.4}
+#view-purchase .shop-head p,#view-purchase small,#view-purchase .shop-names{color:var(--muted)}
+#view-purchase .shop-head p{margin-top:4px}
+#view-purchase .shop-product{padding:13px 16px;margin:20px 0;background:var(--panel2);border-radius:9px}
+#view-purchase .shop-product strong,#view-purchase td strong,#view-purchase td small,#view-purchase .shop-stats small{display:block}
+#view-purchase .shop-product strong{font-size:17px;margin-top:2px}
+#view-purchase .shop-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;max-width:560px}
+#view-purchase .shop-fields label{font-weight:600}
+#view-purchase .shop-fields input{display:block;width:100%;min-height:40px;margin-top:6px;font:inherit}
+#view-purchase :is(button,select,summary){cursor:pointer}
+#view-purchase button:disabled{opacity:.52;cursor:default}
+#view-purchase details{margin:17px 0;border:1px solid var(--line);border-radius:9px}
+#view-purchase summary{padding:13px 15px;list-style:none}
+#view-purchase summary::-webkit-details-marker{display:none}
+#view-purchase summary span{color:var(--blue)}
+#view-purchase summary span::after{content:' ▾'}
+#view-purchase details[open] summary span::after{content:' ▴'}
+#view-purchase .roster-card{border:0;border-top:1px solid var(--line);border-radius:0;background:transparent;margin:0;box-shadow:none}
+#view-purchase .shop-actions{display:flex;justify-content:flex-end}
+#view-purchase .shop-primary{background:var(--desktop-accent,#4164cf);color:#fff;border-color:transparent;font-weight:650;padding:9px 19px}
+#view-purchase [data-shop=message]:not(:empty){padding:8px 0 14px;color:var(--green)}
+#view-purchase [data-shop=message].shop-error{color:var(--red)}
+#view-purchase .shop-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:18px 0;border:1px solid var(--line);border-radius:9px;overflow:hidden}
+#view-purchase .shop-stats div{padding:12px 14px;background:var(--panel2);border-right:1px solid var(--line)}
+#view-purchase .shop-stats div:last-child{border-right:0}
+#view-purchase .shop-stats strong{display:block;font-size:clamp(17px,1.7vw,24px)}
+#view-purchase progress{display:block;margin-top:3px;height:4px;max-width:85px;width:100%;accent-color:var(--desktop-accent,var(--blue))}
+#view-purchase .shop-tools{margin-bottom:9px}
+#view-purchase .shop-table{max-width:100%;overflow-x:auto}
+#view-purchase table{width:100%;border-collapse:collapse;font-size:13px}
+#view-purchase :is(th,td){text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
+#view-purchase th{font-size:12px;color:var(--muted);white-space:nowrap}
+#view-purchase td{overflow-wrap:anywhere}
+#view-purchase .shop-state,#view-purchase [data-shop=run-state]{display:inline-block;white-space:nowrap;font-size:12px;font-weight:600;padding:3px 8px;border-radius:6px;background:var(--panel2);color:var(--muted)}
+#view-purchase .shop-state[data-state=success]{color:var(--green)}
+#view-purchase .shop-state:is([data-state=insufficient],[data-state=unknown]){color:var(--yellow)}
+#view-purchase .shop-state[data-state=failed]{color:var(--red)}
+#view-purchase .shop-pages,#view-purchase .shop-dialog-actions{justify-content:flex-end;margin-top:14px}
+#view-purchase dialog{padding:0;width:min(470px,calc(100vw - 32px));max-height:85vh;border:1px solid var(--line);border-radius:13px;background:var(--panel);color:var(--text);box-shadow:var(--shadow)}
+#view-purchase dialog::backdrop{background:rgba(14,22,39,.48)}
+#view-purchase .shop-dialog-body{padding:24px}
+#view-purchase .shop-dialog-body p{margin-top:12px}
+#view-purchase .shop-budget{background:var(--panel2);border-radius:8px;padding:12px;font-weight:650}
+#view-purchase .shop-names{font-size:13px;overflow-wrap:anywhere}
+@media(max-width:780px){#view-purchase .shop-stats{grid-template-columns:repeat(2,minmax(0,1fr))}#view-purchase .shop-stats div:nth-child(-n+2){border-bottom:1px solid var(--line)}#view-purchase .shop-stats div:nth-child(2){border-right:none}}

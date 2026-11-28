@@ -4,6 +4,7 @@ import {installCaptureProgress} from './capture-progress.js';
 import {readDirectory} from './value-groups.js';
 import {installInventoryViewState} from './view-state.js';
 import {createRosterCenter} from '../ui/roster_center.js';
+import {createShopPurchaseUI} from './shop-purchase.js';
 import {createTrainingUI} from './training.js';
 import { createPagination } from "../ui/pagination.js";
 import {installFinderControls,snapshotText} from './filter-tags.js';
@@ -247,6 +248,7 @@ function renderAccounts() {
   list.append(frag);
 }
 
+const shopUI=createShopPurchaseUI({send,container:$('view-purchase')});
 const trainingUI=createTrainingUI({send,toast,container:$('view-training'),getAccounts:()=>accounts,getSnapshot:getAccountSnapshot});
 
 function pokemonCard(row) {
@@ -686,6 +688,7 @@ document.querySelectorAll('.nav').forEach((button) => button.addEventListener('c
   if(button.dataset.view==='rosters'&&!$('view-rosters').dataset.ready){$('view-rosters').dataset.ready='true';createRosterCenter($('view-rosters'),{onTraining:async id=>{document.querySelector('[data-view=training]').click();await trainingUI.useDynamic(id);}});}
   document.querySelectorAll('.nav').forEach((item) => item.classList.toggle('active', item === button));
   document.querySelectorAll('.view').forEach((view) => { view.hidden = view.id !== `view-${button.dataset.view}`; });
+  if (button.dataset.view === 'purchase') void shopUI.open(); else shopUI.close();
   if (button.dataset.view === 'accounts') renderAccounts();
   if (button.dataset.view === 'finder') renderExclusions();
 }));
@@ -970,6 +973,7 @@ collectionView = installCollection({onPendingUpdate:markPendingUpdate,getAccount
   void runFinder(1);
 }});
 
+if(location.hash==='#purchase')document.querySelector('[data-view=purchase]').click();
 if(location.hash==='#training')document.querySelector('[data-view=training]').click();
 if(location.hash==='#rosters')document.querySelector('[data-view=rosters]').click();
 
