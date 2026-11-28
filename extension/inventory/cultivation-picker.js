@@ -47,6 +47,7 @@ export function indexPokemon(pokemon, formIds) {
 export function compilePicker(groups, catalog, scored=groups.map(()=>true), weights=groups.map(()=>1)) {
   const rules = prepareGroups(groups,catalog);
   const filters = rules.map(rule=>readSpeciesRule(rule.speciesFilter));
+  const byBackground=filters.some(f=>f?.variants);
   const cache = new Map();
   function match(trait) {
     const [dex,max,shiny,card,galar] = trait;
@@ -65,14 +66,24 @@ export function compilePicker(groups, catalog, scored=groups.map(()=>true), weig
   }
   return function evaluate(traits, complete = false, attributes = {}) {
     const categoryEvidence=rules.map(()=>new Map()), candidates=[];
-    for (const trait of traits) {
-      const ids=match(trait);
+    function collect(trait,ids){
       if (ids.length) {
         for (const i of ids) {
           const entries=categoryEvidence[i], dex=trait[0];
           entries.set(dex,(entries.get(dex)??0)+trait[5]);
         }
         candidates.push({trait,ids});
+      }
+    }
+    for(const trait of traits){
+      const matching=match(trait);
+      if(!byBackground||!matching.some(i=>filters[i]?.variants)){collect(trait,matching);continue;}
+      const normal=matching.filter(i=>!filters[i]?.variants);
+      if(!Array.isArray(trait[6])){collect(trait,normal);continue;}
+      for(const [bg,count] of trait[6]){
+        const key=trait[0]+'/id:'+bg;
+        const ids=matching.filter(i=>!filters[i]?.variants||filters[i].variants.has(key));
+        collect([...trait.slice(0,5),count,[[bg,count]]],ids);
       }
     }
     const projected=categoryEvidence.map((entries,i)=>matchCategorySpecies(entries,filters[i],complete,rules[i].min));
@@ -106,9 +117,9 @@ export function compilePicker(groups, catalog, scored=groups.map(()=>true), weig
     return {...attributes,get categoryBackgrounds(){
       if (!backgrounds) {
         backgrounds = rules.map(() => new Map());
-        for (const trait of hits) {
+        for (const {trait,ids} of candidates) {
           const dex = trait[0];
-          for (const i of match(trait)) {
+          for (const i of ids) {
             if (!categorySpecies[i].has(dex)) continue;
             const species = backgrounds[i];
             if (!species.has(dex)) species.set(dex, new Map());

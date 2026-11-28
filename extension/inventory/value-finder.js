@@ -1,3 +1,4 @@
+import {cidListsButton} from '../ui/cid-lists.js';
 import '../ui/search-input.js';
 import {accountSearchKey} from '../lib/account_search.js';
 import {scoreOrder} from './account-order.js';
@@ -50,8 +51,9 @@ scoreBar.hidden=true;limit.type='number';limit.min='0';limit.step='any';limit.pl
 limit.value=localStorage.getItem('vf-selected-score-limit')??'';
 limit.oninput=()=>{if(limit.validity.valid)localStorage.setItem('vf-selected-score-limit',limit.value);page=1;render();};
 limitLabel.append(limit);scoreBar.append(limitLabel,scoreNote);$('list').before(scoreBar);
+scoreBar.before(cidListsButton({label:'保存已选账号为名单',getIds:()=>selectedIds}));
 const matchSummary=installMatchSummary({before:$('list'),speciesName:dex=>byId.get(dex)||'#'+dex,
-  identity,fillBackgroundIds,saveSpeciesRule(choice,filter){
+  identity,fillBackgroundIds,capture:ids=>document.dispatchEvent(new CustomEvent('pf-prepare-capture',{detail:ids})),saveSpeciesRule(choice,filter){
     if(!choices.includes(choice))return;
     choice.rule={...choice.rule,speciesFilter:filter};change(true);
   },shinyFor:row=>shinyDetail(row,byId),reviewSelected:()=>{navigate('selected');limit.focus();},select:ids=>actions.include(ids,true)});
@@ -166,7 +168,7 @@ function drawChoices(){
     if(c.rule.speciesFilter){
       const current=c.rule.speciesFilter, note=el('div');
       note.className='vf-rule-species';
-      note.append(el('span',speciesModes[current.mode]+' · '+current.ids.map(id=>byId.get(id)||'#'+id).join('、')));
+      note.append(el('span',speciesModes[current.mode]+' · '+(current.variants?current.variants.map(k=>{const [id,bg]=k.split('/id:');return (byId.get(Number(id))||'#'+id)+' 背景 #'+bg;}):current.ids.map(id=>byId.get(id)||'#'+id)).join('、')));
       const reset=el('button','清除本类物种限制');reset.type='button';
       reset.onclick=()=>{const {speciesFilter,...rest}=c.rule;c.rule=rest;change(true);};
       note.append(reset);wrap.append(note);

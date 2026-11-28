@@ -3,6 +3,12 @@
 export const DAILY_NAMES_KEY='pokefleet_daily_names_job_v1';
 export const DAILY_NAME_CACHE='pokefleet_daily_game_names_v1';
 const cleanError=e=>String(e?.message??e).replace(/CID \d+/g,'所选账号').slice(0,500);
+export function nameIssue(row){
+ if(row.state!=='failed')return '';
+ if(/timeout|timed out|超时|AbortError/i.test(row.message||''))return 'timeout';
+ if(!row.gameName&&/游戏名|player.?name|codename/i.test(row.message||''))return 'missing';
+ return 'other';
+}
 export function playerGameName(raw){
  if(raw?.success===false)throw Error('游戏名字读取失败');const p=raw?.data??raw;
  const value=p?.name??p?.player_name??p?.playerName??p?.username;
@@ -69,11 +75,14 @@ export function createDailyNameReader({storage,api,lock,sessions,owner,credentia
   catch(e){if(created)await update(q=>{if(q?.state==='running'){q.state='review';q.message=cleanError(e);}});if(!await sessions.status())await lock.releaseOperation(owner);throw e;}
   return summary();
  },true);}
- async function resume({id,failedOnly=false,batchSize}={}){return exclusive(async()=>{
+ async function resume({id,failedOnly=false,batchSize,issue}={}){return exclusive(async()=>{
   const q=await read();if(!q||q.id!==id)throw Error('名字读取任务已变化，请刷新');if(q.state==='running')throw Error('名字仍在读取');await assertIdle();
   const size=batchLimit(batchSize??q.batchSize??20);
-  const eligible=q.rows.some(r=>r.state==='failed'||!failedOnly&&['pending','reading'].includes(r.state));if(!eligible&&(failedOnly||!await sessions.status()))throw Error(failedOnly?'没有失败项目需要重试':'没有剩余项目需要继续');
-  try{await acquire();check();await update(q=>{const failedIds=q.rows.filter(r=>r.state==='failed').map(r=>r.cid);for(const r of q.rows)if(r.state==='failed'||!failedOnly&&r.state==='reading'){r.state='pending';r.message='等待重试';}q.activeBatchIds=[];for(const r of q.rows)delete r.cleanupError;q.batchSize=size;q.retryOnly=failedOnly;q.retryIds=failedOnly?failedIds:null;q.state='running';q.message='继续读取游戏名字';});check();await wake(0);}
+  if(issue&&!['timeout','missing','other'].includes(issue))throw Error('未知的重试组');
+  if(issue)failedOnly=true;
+  const retry=r=>r.state==='failed'&&(!issue||nameIssue(r)===issue);
+  const eligible=q.rows.some(r=>retry(r)||!failedOnly&&['pending','reading'].includes(r.state));if(!eligible&&(failedOnly||!await sessions.status()))throw Error(failedOnly?'没有失败项目需要重试':'没有剩余项目需要继续');
+  try{await acquire();check();await update(q=>{const failedIds=q.rows.filter(retry).map(r=>r.cid);for(const r of q.rows)if(retry(r)||!failedOnly&&r.state==='reading'){r.state='pending';r.message='等待重试';}q.activeBatchIds=[];for(const r of q.rows)delete r.cleanupError;q.batchSize=size;q.retryOnly=failedOnly;q.retryIds=failedOnly?failedIds:null;q.state='running';q.message='继续读取游戏名字';});check();await wake(0);}
   catch(e){await update(q=>{if(q?.state==='running'){q.state='review';q.message=cleanError(e);}});if(!await sessions.status())await lock.releaseOperation(owner);throw e;}return summary();
  },true);}
  async function pause(){await update(q=>{if(q?.state==='running'){q.state='paused';q.message='已停止开新账号；正在读取的账号完成核对后收回临时会话';}});}

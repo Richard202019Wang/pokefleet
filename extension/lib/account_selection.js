@@ -68,11 +68,14 @@ export function selectRotationAccounts(input,credentials,protectedIds=[]){
  return chosen.map(c=>({...c,ordinal:ordinals.get(Number(c.id))}));
 }
 
-export function lookupRotationAccounts(credentials,query){
- const rows=sortAccountCredentials(credentials).map((c,i)=>({...c,ordinal:i+1})),q=accountSearchKey(query),low=q;if(!q)return [];
+export function rotationSearchIndex(credentials) {
+ return sortAccountCredentials(credentials).map((c,i)=>({...c,ordinal:i+1,searchLabel:accountSearchKey(c.label),searchLogin:accountSearchKey(c.auth_username)}));
+}
+export function lookupRotationAccounts(credentials,query,rows=rotationSearchIndex(credentials)){
+ const q=accountSearchKey(query),low=q;if(!q)return [];
  if(/^#\d+$/.test(q))return rows.filter(c=>c.ordinal===Number(q.slice(1)));
  if(/^cid\s*[:：]?\s*\d+$/i.test(q))return rows.filter(c=>Number(c.id)===Number(q.replace(/^cid\s*[:：]?\s*/i,'')));
- let hits=rows.filter(c=>accountSearchKey(c.label)===low);if(!hits.length)hits=rows.filter(c=>accountSearchKey(c.auth_username)===low);
+ let hits=rows.filter(c=>c.searchLabel===low);if(!hits.length)hits=rows.filter(c=>c.searchLogin===low);
  if(!hits.length&&/^\d+$/.test(q))hits=rows.filter(c=>c.ordinal===Number(q));
- return hits.length?hits:rows.filter(c=>[c.label,c.auth_username].some(v=>accountSearchKey(v).includes(low)));
+ return hits.length?hits:rows.filter(c=>c.searchLabel.includes(low)||c.searchLogin.includes(low));
 }

@@ -2,7 +2,7 @@ import {accountSearchKey} from '../lib/account_search.js';
 import {friendshipGroup,matchesFriendship,compareFriendship} from './friendship_levels.js';
 // Export all filtered rows, independent of pagination and execution eligibility.
 export function dailyFriendVisible(row,view='pending',query='',friendship='all'){
- const matches=view==='all'||view==='levels'&&!row.absent||view===row.interaction||view==='unmatched'&&row.match!=='matched'||view==='lucky'&&row.isLucky===true&&!row.absent;
+ const matches=view==='ambiguous'&&!row.absent&&row.match==='ambiguous'||view==='all'||view==='levels'&&!row.absent||view===row.interaction||view==='unmatched'&&row.match!=='matched'||view==='lucky'&&row.isLucky===true&&!row.absent;
  return matches&&matchesFriendship(row,friendship)&&[row.label,row.username,row.codename].some(v=>accountSearchKey(v).includes(accountSearchKey(query)));
 }
 export function dailyPlainNames(list,{view='pending',query='',field='username',scope='filtered',selectedIds=[],friendship='all',mainId='all'}={}){

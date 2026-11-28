@@ -2002,6 +2002,7 @@ const handlers = {
   async inventoryCandyAcknowledge(args) { return inventoryActions.acknowledge(args); },
   async inventoryDriveConfigure(args) { return inventoryDrive.saveDriveSettings(args); },
   async inventoryDriveAuthorize() { await inventoryDrive.authorizeDrive(true); return inventoryDrive.driveStatus(); },
+  async inventoryDrivePreview(){return inventoryDrive.previewDriveRestore();},
   async inventoryDriveStart({ mode }) { return inventoryDrive.startDriveJob(mode); },
   async inventoryDriveResume() { return inventoryDrive.resumeDriveJob(); },
 
@@ -2031,11 +2032,12 @@ const handlers = {
     }
     return summary;
   },
-  async startInventoryOnly({start,end,concurrency,batchSize,retryRunId}) {
+  async startInventoryOnly({start,end,concurrency,batchSize,retryRunId,accountIds}) {
     const wanted=concurrency===undefined?(batchSize??null):concurrency;
     if(wanted!==null&&(!Number.isSafeInteger(wanted)||wanted<1))throw Error('固定并发请填写正整数');
     start=Number(start);end=Number(end);
-    if(!retryRunId&&(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<1||end<start))
+    if(accountIds!==undefined&&(!Array.isArray(accountIds)||!accountIds.length||accountIds.some(id=>!Number.isSafeInteger(Number(id))||Number(id)<1)))throw Error('指定采集的账号名单无效');
+    if(accountIds===undefined&&!retryRunId&&(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<1||end<start))
       throw Error('请填写有效的账号序号范围');
     await checkRenameAvailability();
     const busy=await operationLock.currentOperation();
@@ -2051,6 +2053,9 @@ const handlers = {
       const known=new Set(credentials.map(row=>Number(row.id)));
       const remaining=remainingInventoryIds(run);
       rangeCount=remaining.length; poolIds=remaining.filter(id=>known.has(id));
+    }else if(accountIds!==undefined){
+      const allowed=new Set(credentials.filter(c=>!c.locked&&!c.is_locked).map(c=>Number(c.id)));
+      poolIds=[...new Set(accountIds.map(Number))].filter(id=>allowed.has(id));rangeCount=poolIds.length;
     }else{
       const ordered=sortAccountCredentials(credentials);
       if(end>ordered.length)throw Error('结束序号超过账号总数 '+ordered.length);
@@ -2800,6 +2805,7 @@ const handlers = {
   async dailyNameResume(args){return daily.nameReader.resume(args);},
   async dailyNameStatus(){return daily.nameReader.read();},
   async dailyAccounts(){return daily.accounts();},
+  async dailyBindFriend(args){return daily.bindFriend(args);},
   async dailyRematch(args){return daily.rematch(args);},
   async dailyLists(){return daily.lists();},
   async dailySmallExclusions(){return daily.smallExclusions();},
@@ -2883,7 +2889,7 @@ const LONG_COMMANDS = new Set([
   'dailyGiftStart', 'dailyGiftPreview', 'adventureStop', 'dailyNameStart', 'dailyNameResume', 'dailyNameStatus', 'relaySave', 'relayControl', 'relayPause', 'dailyScan', 'dailyPreview', 'dailyStart', 'dailyStop', 'rosterAnalyze', 'rosterFollowupStart', 'startFleet', 'stopFleet', 'confirmFleetOffline', 'resumeFleet', 'controlRefill', 'controlRun', 'killAll',
   'refresh', 'getState', 'diagnose', 'batchActivate', 'batchDeactivate',
   'dispatchTask', 'stopTasks', 'importAccounts', 'retryFailed',
-  'inventoryDriveAuthorize', 'inventoryDriveStart', 'inventoryDriveResume',
+  'inventoryDriveAuthorize', 'inventoryDrivePreview', 'inventoryDriveStart', 'inventoryDriveResume',
   'inventoryCandyPrepare', 'inventoryCandyUse', 'inventoryCandyAcknowledge', 'inventoryCandyCapacityStart', 'inventoryCandyCapacityStop',
   'startInventoryOnly', 'stopInventoryCapture', 'captureOnlineInventory',
   'inventoryCleanupStart', 'inventoryCleanupStop',

@@ -30,7 +30,7 @@ export function summarizeMatches(rows,names,showBackgrounds=false){
   return {groups,known,incomplete,unique};
 }
 
-export function installMatchSummary({before,speciesName,identity,select,reviewSelected,shinyFor,saveSpeciesRule,fillBackgroundIds,cardPreview=resolveCardPreview}){
+export function installMatchSummary({before,speciesName,identity,select,reviewSelected,shinyFor,saveSpeciesRule,fillBackgroundIds,capture,cardPreview=resolveCardPreview}){
   const box=el('details'),title=el('summary','命中精灵汇总'),bar=el('div'),note=el('p'),body=el('div');
   box.className='vf-match';bar.className='vf-match-tabs';
   let names=[],ranked=[],directory=new Map(),selected=new Set(),scope='rank',expanded=new Set(),detail=null;
@@ -88,7 +88,7 @@ export function installMatchSummary({before,speciesName,identity,select,reviewSe
       if(split.checked){
         if(!backgroundViews.has(key))backgroundViews.set(key,{checked:new Set(),expanded:false,query:'',page:1});
         card.append(head,createBackgroundList({variants:g.variants,view:backgroundViews.get(key),speciesName,selected,select,
-          openOwners:v=>openOwners(i,v.dex,v.background),active:current?.key,artwork,fill:fillBackgroundIds}));
+          openOwners:v=>openOwners(i,v.dex,v.background),active:current?.key,artwork,fill:fillBackgroundIds,capture,saveVariants:saveSpeciesRule&&choice?items=>saveSpeciesRule(choice,{mode:'include',ids:[...new Set(items.map(v=>v.dex))],variants:items.map(v=>v.key)}):null}));
       }else{
         const species=[...g.species.values()].sort((a,b)=>b.count-a.count||a.dex-b.dex);
         for(const s of expanded.has(i)?species:species.slice(0,3)){

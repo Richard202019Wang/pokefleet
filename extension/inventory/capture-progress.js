@@ -1,3 +1,4 @@
+import {cidListsButton} from '../ui/cid-lists.js';
 import {INVENTORY_CLEAR_KEY} from '../lib/inventory_db.js';
 export function installCaptureProgress({send,toast,onSaved}) {
   const el=id=>document.getElementById('capture-'+id);
@@ -58,13 +59,18 @@ export function installCaptureProgress({send,toast,onSaved}) {
     if(seq!==request)return;
     if(response.ok&&response.data&&(rev===version||response.data.id===progress?.id))render(response.data);
   }
-  async function start(retry){
+  let chosenIds=null;
+  const scope=document.createElement('span'),rangeButton=document.createElement('button');rangeButton.type='button';rangeButton.textContent='改用序号范围';
+  function choose(ids){chosenIds=ids;scope.textContent=ids?'仅采集所选 '+ids.length+' 个账号':'';rangeButton.hidden=!ids;el('start').disabled=el('end').disabled=!!ids;}
+  rangeButton.onclick=()=>choose(null);
+  el('only').before(cidListsButton({label:'从名单选择采集账号',apply:choose}),scope,rangeButton);choose(null);
+  async function start(retry,ids=chosenIds){
     if(active()||busy)return;
     const count=el('mode').value==='auto'?null:Number(el('batch').value);
     if(count!==null&&(!Number.isSafeInteger(count)||count<1)){toast('固定并发请填写正整数');return;}
     busy=true;el('only').disabled=true;el('retry').disabled=true;
     try{
-      const r=await send({cmd:'startInventoryOnly',start:Number(el('start').value),end:Number(el('end').value),concurrency:count,...(retry?{retryRunId:progress.id}:{})});
+      const r=await send({cmd:'startInventoryOnly',start:Number(el('start').value),end:Number(el('end').value),concurrency:count,...(retry?{retryRunId:progress.id}:ids?{accountIds:ids}:{})});
       if(!r.ok){toast(r.error);return;}
       toast('后台采集已启动');await load();
     }finally{busy=false;el('only').disabled=active();el('retry').disabled=false;}
@@ -86,5 +92,5 @@ export function installCaptureProgress({send,toast,onSaved}) {
   });
   const timer=setInterval(()=>{if(!document.hidden&&(!document.getElementById('view-backup').hidden||active()))void load();},5000);
   window.addEventListener('pagehide',()=>clearInterval(timer),{once:true});
-  void load();return {active};
+  void load();return {active,choose};
 }

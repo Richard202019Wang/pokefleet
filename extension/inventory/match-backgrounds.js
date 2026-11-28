@@ -59,17 +59,21 @@ export function createBackgroundArtwork(resolve) {
     dialog.onclose = () => { dialog.remove(); if (from.isConnected) from.focus(); };
     dialog.onclick = event => { if (event.target === dialog) dialog.close(); };
     dialog.showModal(); close.focus();
-    void metadata(id).then(data => {
+    async function load(){
+      body.replaceChildren(status);status.textContent='正在读取背景图…';
+      const data=await metadata(id);
       if (!dialog.isConnected) return;
       if (data.name) title.textContent += ' · ' + data.name;
       if (!data.urls?.length) {
-        status.textContent = data.unavailable ? '暂时无法读取背景目录，请刷新图片素材后重试' : '素材目录暂未收录此编号';
+        status.textContent = data.unavailable ? '背景目录暂不可用' : '素材目录暂未收录此编号';
+        if(data.unavailable)body.append(button('重试此背景',load));
         return;
       }
       const img = node('img'); img.alt = species + ' · 背景 #' + id;
       img.onload = () => status.remove(); body.append(img);
-      setImage(img, data.urls, () => { status.textContent = '背景图暂时无法加载'; });
-    });
+      setImage(img, data.urls, () => { status.textContent = '此编号的图片下载失败';body.append(button('重试此图',load)); });
+    }
+    void load();
   }
   return {
     reset() { observer?.disconnect(); },
@@ -105,7 +109,7 @@ export function createBackgroundArtwork(resolve) {
   };
 }
 
-export function createBackgroundList({variants, view, speciesName, selected, select, openOwners, active, artwork, fill}) {
+export function createBackgroundList({variants, view, speciesName, selected, select, openOwners, active, artwork, fill, saveVariants, capture}) {
   const host = node('div'); host.className = 'vf-background-list';
   const items = [...variants.values()].sort((a,b) => b.count-a.count || a.dex-b.dex ||
     sortIds.compare(a.background,b.background));
@@ -118,6 +122,8 @@ export function createBackgroundList({variants, view, speciesName, selected, sel
   if (items.length > 3) bar.append(more,search);
   const add = button('', () => select(unselectedIds())), clear = button('清空背景勾选', () => { view.checked.clear(); draw(); });
   const selection = node('span'); batch.append(selection,add,clear);
+  const saveRule=button('用勾选的背景编号筛选本类',()=>saveVariants(chosen()));
+  if(saveVariants)batch.append(saveRule);
   function chosen() { return items.filter(s => view.checked.has(s.key)); }
   function unselectedIds() {
     const ids = new Set();
@@ -125,7 +131,8 @@ export function createBackgroundList({variants, view, speciesName, selected, sel
     return [...ids];
   }
   function updateBatch() {
-    const size = chosen().length, n = unselectedIds().length;
+    const checked=chosen(),size=checked.length,n=unselectedIds().length;
+    saveRule.disabled=!size||checked.some(v=>!v.background.startsWith('id:'));
     batch.hidden = !size; selection.textContent = '已勾 ' + size + ' 组';
     add.textContent = '选中勾选分组的账号（新增 ' + n + ' 个）'; add.disabled = !n;
   }
@@ -151,6 +158,7 @@ export function createBackgroundList({variants, view, speciesName, selected, sel
       inspect.append(copy, node('small',item.owners.length+' 个号 · '+item.count+' 只'));
       const extra = node('div'); extra.className = 'vf-background-row-actions';
       if (item.background.startsWith('id:')) extra.append(artwork.thumbnail(item.background.slice(3),label));
+      if(capture&&['unknown','legacy'].includes(item.background))extra.append(button('补采这些账号',()=>capture(item.owners.map(o=>o.id))));
       const ids = item.owners.filter(o=>!selected.has(o.id)).map(o=>o.id);
       const quick = button(ids.length ? '选中本组账号' : '本组已选', () => select(ids)); quick.disabled = !ids.length;
       quick.setAttribute('aria-label','选中'+label+' · '+bg+'的账号'); extra.append(quick);

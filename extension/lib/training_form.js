@@ -15,7 +15,11 @@ export function formRule(target,dex) {
   return rule;
 }
 export function currentForm(mon) {
-  if (Number(mon.form)>0) return Number(mon.form);
+  const raw=mon.form;
+  if (!(typeof raw==='number' || typeof raw==='string' && /^\d+$/.test(raw.trim()))) return null;
+  const id=Number(raw);
+  if (!Number.isSafeInteger(id)||id<0) return null;
+  if (id>0) return trainingForms.some(rule=>rule.dex===Number(mon.speciesId)&&rule.target===id)?id:null;
   return ({800:2717,888:2577,889:2579})[mon.speciesId];
 }
 export function partnerOptions(rows,rule) {
@@ -24,6 +28,7 @@ export function partnerOptions(rows,rule) {
 export function formPlan(mon,rows,options,used=new Set()) {
   const rule=formRule(options.changeForm,mon.speciesId);
   if (!rule || currentForm(mon)===rule.target) return {};
+  if (currentForm(mon)==null) return {reason:'形态未知，需读取最新库存核对'};
   if (!rule.sources.includes(currentForm(mon))) return {reason:'当前形态不能直接变为'+rule.label+'，请先单独解除合体'};
   const action={kind:'form',target:rule.target};
   if (!rule.partner) return {action};

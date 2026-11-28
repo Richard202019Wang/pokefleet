@@ -1,3 +1,4 @@
+import {cidListsButton} from '../ui/cid-lists.js';
 import {selectRotationAccounts,lookupRotationAccounts,rotationSelectionFromSaved,sortAccountCredentials} from '../lib/account_selection.js';
 const node=(tag,text)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;return n;};
 const field=(label,c)=>{c.setAttribute('aria-label',label);const n=node('label');n.className='roster-field';n.append(node('span',label),c);return n;};
@@ -29,6 +30,7 @@ export function createRotationAccountPicker({load,onChange=()=>{},title='选择�
   const nav=node('div');nav.className='roster-actions';if(page>1)nav.append(button('上一页',()=>{page--;render();}));if(page<total)nav.append(button('下一页',()=>{page++;render();}));if(nav.childElementCount)choices.firstElementChild.after(nav);
  }
  async function refresh(){data=null;render();try{data=await load();render();}catch(e){summary.textContent='读取账号失败：'+e.message;throw e;}}
+ actions.append(cidListsButton({apply:ids=>{set({mode:'selected',selectedIds:ids});changed();}}));
  actions.append(button('沿用轮换选号设置',()=>{if(!data)throw Error('请先刷新账号列表');set(rotationSelectionFromSaved(data.saved));changed();}),button('清空勾选',()=>{selected.clear();mode.value='selected';changed();}),button('刷新账号列表',async()=>{await refresh();onChange();}));
  host.append(node('h3',title),field('账号池（与轮换一致）',mode),range,nameBox,field('查账号（与轮换相同）',search),actions,summary,choices);
  for(const n of [mode,from,to,names,nameField,skip])n.addEventListener(n===names||n===from||n===to?'input':'change',changed);

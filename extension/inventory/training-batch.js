@@ -1,4 +1,6 @@
-import {lookupRotationAccounts,selectRotationAccounts,rotationSelectionFromSaved} from '../lib/account_selection.js';
+import {createPagination} from '../ui/pagination.js';
+import {cidListsButton} from '../ui/cid-lists.js';
+import {lookupRotationAccounts,rotationSearchIndex,selectRotationAccounts,rotationSelectionFromSaved} from '../lib/account_selection.js';
 import {speciesLabel} from '../lib/training_plan.js';
 import {selectTrainingPokemon,rankedTrainingCandidates} from '../lib/training_selection.js';
 const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n;};
@@ -11,7 +13,7 @@ export function installTrainingPicker({host,catalog,getAccounts,getSnapshot,getS
   function cancelRefresh(){if(activeRead&&cancelLive)void cancelLive(activeRead).catch(e=>{status.textContent=e.message;});activeRead=null;}
   const yieldUI=()=>new Promise(resolve=>setTimeout(resolve,0));
   const section=el('section','training-section training-picker');section.append(el('h3','','1. 选择账号与精灵'));
-  const pool=select('trainingAccountPool',[['dynamic','动态战力名单'],['range','序号范围'],['all','全部非保留账号'],['names','名称名单'],['selected','沿用轮换勾选账号']]);
+  const pool=select('trainingAccountPool',[['dynamic','动态战力名单'],['range','序号范围'],['all','全部非保留账号'],['names','名称名单'],['selected','按已选 CID 名单']]);
   pool.value='range';
   const dynamic=select('trainingDynamicList',[['','选择动态名单']]);
   async function refreshDynamic(){const old=dynamic.value;const data=await listDynamic();dynamic.replaceChildren(new Option('选择动态名单',''),...data.power.map(l=>new Option(l.name,l.id)));dynamic.value=old;}
@@ -30,12 +32,20 @@ export function installTrainingPicker({host,catalog,getAccounts,getSnapshot,getS
   const previewButton=btn('预览本地候选',()=>void load(false,true));previewButton.disabled=true;
   const cancel=btn('取消预览',()=>{cancelRefresh();generation++;computeGeneration++;loading=false;previewEnabled=false;snapshots=[];matched=[];chosen=[];candidates.replaceChildren();apply.disabled=reload.disabled=previewButton.disabled=!accountData;cancel.hidden=true;publish();});cancel.hidden=true;
   actions.append(apply,previewButton,cancel,reload,btn('沿用轮换选号设置',()=>{if(!accountData)return;applySaved();invalidate();void load(false);}),btn('刷新账号列表',()=>void refresh()));
+  actions.append(cidListsButton({apply:async ids=>{await ready;selectedIds=ids;pool.value='selected';dynamic.value='';invalidate();await load(false);}}));
   function settings(){return {mode:pool.value,dynamicPowerListId:dynamic.value,from:Number(from.value),to:Number(to.value),text:names.value,field:nameField.value,skipMissing:skip.checked,order:order.value,selectedIds:selectedIds??rotationSelectionFromSaved(accountData?.saved).selectedIds};}
   function applySaved(){const v=rotationSelectionFromSaved(accountData?.saved);selectedIds=v.selectedIds;pool.value=v.mode;dynamic.value=v.dynamicPowerListId||'';order.value=v.order;from.value=v.from;to.value=v.to;names.value=v.text;nameField.value=v.field;skip.checked=v.skipMissing;}
   const lookup=el('input');lookup.type='search';lookup.name='trainingAccountSearch';lookup.placeholder='名称 / #序号 / CID 13025';lookup.setAttribute('aria-label','搜索培养账号');
   const hits=el('div','training-account-hits'),lookupBox=el('div','training-section');lookupBox.append(field('查账号（与轮换相同）',lookup),hits);
-  function showHits(){hits.replaceChildren();if(!accountData||!lookup.value.trim())return;const found=lookupRotationAccounts(accountData.credentials,lookup.value);hits.append(el('p','muted',`找到 ${found.length} 个账号${found.length>30?'，显示前 30 个，请缩小搜索范围':''}`));
-    for(const c of found.slice(0,30)){const line=el('div','training-actions');line.append(el('span','',`#${c.ordinal} · ${c.label||c.auth_username} · CID ${c.id}`));
+  let cachedDirectory=null,searchIndex=[],found=[],hitPage=1;
+  const hitNav=createPagination({label:'培养账号搜索分页',onPage:p=>{hitPage=p;drawHits();}});
+  function showHits(){const directory=accountData?.credentials;
+    if(directory!==cachedDirectory){cachedDirectory=directory;searchIndex=directory?rotationSearchIndex(directory):[];}
+    found=directory&&lookup.value.trim()?lookupRotationAccounts(directory,lookup.value,searchIndex):[];hitPage=1;drawHits();
+  }
+  function drawHits(){hits.replaceChildren();if(!lookup.value.trim())return;
+    hitNav.update({page:hitPage,pages:Math.ceil(found.length/30),total:found.length});hits.append(hitNav);
+    for(const c of found.slice((hitPage-1)*30,hitPage*30)){const line=el('div','training-actions');line.append(el('span','',`#${c.ordinal} · ${c.label||c.auth_username} · CID ${c.id}`));
       for(const [text,which]of [['设为起始',from],['设为结束',to]])line.append(btn(text,()=>{pool.value='range';which.value=c.ordinal;invalidate();}));
       line.append(btn('只选此号',()=>{pool.value='range';from.value=to.value=c.ordinal;invalidate();void load(false);}));hits.append(line);}
   }

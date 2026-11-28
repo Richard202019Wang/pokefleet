@@ -1,3 +1,5 @@
+import {restorePreview,confirmRestore} from '../lib/restore_preview.js';
+import {cidListsButton} from '../ui/cid-lists.js';
 import '../ui/search-input.js';
 import {warehouseAccountIndex,warehouseAccountMatcher} from './warehouse-account-search.js';
 import {accountSearchKey,withDirectoryNames} from '../lib/account_search.js';
@@ -154,7 +156,7 @@ function applyArtwork(img, row, fallback) {
   img.src = urls[0];
 }
 
-function applyBackdrop(container, row, missingLabel = null) {
+function applyBackdrop(container, row, missingLabel = null, canRetry=false) {
   const urls = locationCardUrls(row, locationAssets);
   if (!urls.length) return;
   let index = 0;
@@ -162,7 +164,10 @@ function applyBackdrop(container, row, missingLabel = null) {
   image.alt = ''; image.loading = 'lazy'; image.referrerPolicy = 'no-referrer';
   image.addEventListener('error', () => {
     if (++index < urls.length) image.src = urls[index];
-    else { image.remove(); if (missingLabel) { missingLabel.textContent += ' · 图片加载失败'; missingLabel.title = '素材已收录，但本次网络未能加载；可点击刷新图片素材重试'; } }
+    else { image.remove();
+      if(canRetry){const retry=node('button','ghost','背景图片下载失败 · 重试此图');retry.type='button';
+        retry.onclick=()=>{retry.remove();applyBackdrop(container,row,null,true);};container.append(retry);}
+      if (missingLabel) { missingLabel.textContent += ' · 图片加载失败'; missingLabel.title = '素材已收录，但本次网络未能加载；可点击刷新图片素材重试'; } }
   });
   image.src = urls[0]; container.prepend(image);
 }
@@ -260,6 +265,10 @@ function accountResults(query,health,capacity) {
   accountResultCache={index:accountLookup,thresholds,query,health,capacity,rows,missing,matches};
   return accountResultCache;
 }
+const currentWarehouseRows=()=>accountResults($('account-query').value,$('health-filter').value,$('capacity-filter').value).rows;
+$('account-result').before(cidListsButton({label:'保存筛选账号为名单',getIds:()=>currentWarehouseRows().map(row=>row.id)}));
+let finderMatchedIds=[];
+$('finder-result').after(cidListsButton({label:'保存匹配精灵的账号',getIds:()=>finderMatchedIds}));
 function renderAccounts() {
   if ($('view-accounts').hidden) return;
   const health=$('health-filter').value, capacity=$('capacity-filter').value;
@@ -468,7 +477,7 @@ function showPokemon(row) {
   body.textContent = '';
   const hero = node('section', 'pokemon-detail-hero');
   const cardArt = locationCardArt(row);
-  if (cardArt) applyBackdrop(hero, row);
+  if (cardArt) applyBackdrop(hero, row, null, true);
 
   const artSlot = node('div', 'detail-art-slot');
   const art = node('img', 'pokemon-detail-art');
@@ -513,6 +522,11 @@ function showPokemon(row) {
   copy.append(list);
   if ((row.locationCardId || row.locationCardName || row.locationCardAsset) && !cardArt) {
     copy.append(node('p', 'muted', '已保存背卡 ID；当前 LPM 素材索引尚未收录对应图片，素材更新后可自动匹配。'));
+  }
+  const unknownBg=!Number(row.locationCardId)&&!!(row.locationCardName||row.locationCardAsset);
+  if(row.account?.pokemonComplete!==true||unknownBg){
+    copy.append(node('p','muted',unknownBg?'检测到背景，编号尚未读到':'该号精灵快照不完整'));
+    const retry=node('button','ghost','只补采这个账号');retry.type='button';retry.onclick=()=>{$('pokemon-dialog').close();prepareCapture([row.credentialId]);};copy.append(retry);
   }
   hero.append(artSlot, copy);
   body.append(hero,candyPanel(row, sequence));
@@ -602,7 +616,7 @@ function candyPanel(row, sequence) {
 }
 
 async function runFinder(page = 1, { scroll = true, filters = null } = {}) {
-  const sequence = ++finderSearchSequence;
+  const sequence = ++finderSearchSequence;finderMatchedIds=[];
   const stale = accounts.filter((a) => Number(a.inventorySchema ?? 1) < 3).length;
   $('schema-warning').hidden = !stale;
   $('schema-warning').textContent = `${stale} 个账号为旧版快照，可能缺少 PvP 或体型字段。下一次成功采集会补齐，现有库存保留。`;
@@ -623,7 +637,7 @@ async function runFinder(page = 1, { scroll = true, filters = null } = {}) {
     if (result.total && result.page > result.pages) return runFinder(result.pages,{scroll,filters:searchFilters});
     $('finder-snapshot-times').textContent=snapshotText(result);
     finderPage = result.page;
-    finderPages = result.pages;
+    finderPages = result.pages;finderMatchedIds=result.matchedAccountIds;
     $('finder-result').textContent = `${result.total.toLocaleString()} 个匹配 · 本页 ${result.rows.length} 个${includeEnabled ? ` · 仅指定 ${includedCredentialIds.length} 个账号（排除名单仍生效）` : ''}`;
     $('finder-pager').hidden = result.total === 0;
     finderPager.update({page:result.page,pages:result.pages,total:result.total});
@@ -809,8 +823,10 @@ $('choose-backup').addEventListener('click', async () => {
 });
 $('backup-all').addEventListener('click', async () => { try { toast(`已备份 ${await backupAll({ requestPermission: true })} 个账号`); } catch (err) { toast(`备份失败：${err?.message ?? err}`); } });
 $('restore-backup').addEventListener('click', async () => {
-  if(globalThis.pfDesktop){try{const r=await desktopRestoreDirectory(replaceAccountSnapshot);if(r){toast(`恢复 ${r.restored} 个账号；旧快照跳过 ${r.skipped}，损坏 ${r.failed}`);await refresh();}}catch(e){toast(e.message);}return;}
+  if(globalThis.pfDesktop){try{const r=await desktopRestoreDirectory(replaceAccountSnapshot,restorePreview(await getAccounts()),confirmRestore);if(r){toast(`恢复 ${r.restored} 个账号；旧快照跳过 ${r.skipped}，损坏 ${r.failed}`);await refresh();}}catch(e){toast(e.message);}return;}
   try { const handle = await showDirectoryPicker({ mode: 'read' });
+    const preview=restorePreview(await getAccounts()),scan=await restoreFromDirectory(handle,preview.inspect);
+    if(!confirmRestore(preview.counts,scan.failed))return;
     const result = await restoreFromDirectory(handle);
     toast(`恢复 ${result.restored} 个账号；旧/相同快照跳过 ${result.skipped}，损坏 ${result.failed}`); await refresh(); }
   catch (err) { if (err?.name !== 'AbortError') toast(`恢复失败：${err?.message ?? err}`); }
@@ -873,6 +889,9 @@ $('archive-file').addEventListener('change', async () => {
   if (!file || archiveBusy) return;
   setArchiveBusy(true);
   try {
+    $('archive-state').textContent='正在检查备份包…';
+    const preview=restorePreview(await getAccounts()),scan=await restoreInventoryArchive(file,undefined,preview.inspect);
+    if(!confirmRestore(preview.counts,scan.failed)){$('archive-state').textContent='已取消恢复';return;}
     const result = await restoreInventoryArchive(file, (r) => { $('archive-state').textContent = `正在恢复：成功 ${r.restored}，旧数据跳过 ${r.skipped}，无效 ${r.failed}`; });
     $('archive-state').textContent = `恢复完成：成功 ${result.restored}，旧数据跳过 ${result.skipped}，无效 ${result.failed}`;
     await refresh();
@@ -903,6 +922,10 @@ async function driveAction(cmd, extra = {}) {
   const buttons = ['drive-save','drive-connect','drive-backup','drive-restore','drive-resume'];
   buttons.forEach((id) => { $(id).disabled = true; });
   try {
+    if(cmd==='inventoryDriveStart'&&extra.mode==='restore'){
+      const plan=await send({cmd:'inventoryDrivePreview'});if(!plan.ok)throw Error(plan.error);
+      if(!confirmRestore(plan.data,plan.data.unknown,true))return;
+    }
     const response = await send({ cmd, ...extra });
     if (!response.ok) throw new Error(response.error);
     toast('操作已接受，进度显示在 Google Drive 区域');
@@ -1025,6 +1048,14 @@ $('capture-resume').addEventListener('click', async () => {
   const r = await send({ cmd: 'resumeInventoryCapture' });
   toast(r.ok ? '已恢复；自动模式将在后续挂机批次采集' : r.error); await pollInventory();
 });
+function prepareCapture(ids){
+  if(!ids.length){toast('没有需要补采的账号');return;}
+  document.querySelector('[data-view="backup"]').click();fullCapture.choose([...new Set(ids.map(Number))]);$('capture-run').scrollIntoView({block:'start'});
+}
+document.addEventListener('pf-prepare-capture',event=>prepareCapture(event.detail));
+const repair=document.createElement('button');repair.type='button';repair.textContent='补采筛选中缺快照的账号';
+repair.onclick=()=>prepareCapture(currentWarehouseRows().filter(r=>!r.snapshot||r.snapshot.pokemonComplete!==true).map(r=>r.id));
+$('account-result').before(repair);
 const fullCapture = installCaptureProgress({send,toast,onSaved:markPendingUpdate});
 
 finderScopeReady = Promise.all([chrome.storage.local.get(EXCLUDE_KEY), chrome.storage.local.get(INCLUDE_KEY)]).then(([got, included]) => {

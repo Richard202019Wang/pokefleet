@@ -17,7 +17,7 @@ export function selectTrainingPokemon(rows,{speciesId,form=null,policy='iv',perA
   const distance=new Map();
   const rule=formRule(goal.changeForm,speciesId);
   const matched=rows.filter(r=>{
-    if(rule && (Number(r.speciesId)!==rule.dex || (currentForm(r)!==rule.target&&!rule.sources.includes(currentForm(r)))))return false;
+    if(rule && (Number(r.speciesId)!==rule.dex || (currentForm(r)!=null&&currentForm(r)!==rule.target&&!rule.sources.includes(currentForm(r)))))return false;
     if(shinyOnly&&Number(r.shiny)!==1)return false;
     if(nonShinyOnly&&r.shiny!==0&&r.shiny!==false)return false;
     if(maxOnly&&!isMaxTrainingPokemon(r))return false;

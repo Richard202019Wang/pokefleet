@@ -77,3 +77,7 @@
 @container (max-width: 275px) {
   #fleet-coord-box .route-modes { grid-template-columns: minmax(0, 1fr); }
 }
+.waypoint-import { width:min(32rem,90vw); padding:1.25rem; border:1px solid #b9c3d3; border-radius:12px; color:inherit; background:var(--surface,#fff); }
+.waypoint-import label { display:grid; gap:.35rem; margin:.8rem 0; }
+.waypoint-import textarea { width:100%; box-sizing:border-box; }
+.waypoint-import div { display:flex; justify-content:flex-end; gap:.5rem; }

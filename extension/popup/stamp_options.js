@@ -18,8 +18,8 @@ export function updateStampOptions(select, list) {
     if (state === 'expired') expired++;
     if (state !== 'available') continue;
     const rewards = rally.type === 'interval' && Number(rally.rewards_possible) === 0
-      ? '奖励进度未知' : `奖励 ${rally.rewards_claimed}/${rally.rewards_possible}`;
-    select.append(new Option(`${rally.name || rally.id}（${rally.stop_count} 站，${rewards}）`, String(rally.id)));
+      ? '奖励进度未知' : [rally.rewards_claimed,rally.rewards_possible].every(v=>v!=null&&v!==''&&Number.isFinite(Number(v))&&Number(v)>=0) ? `奖励 ${rally.rewards_claimed}/${rally.rewards_possible}` : '奖励进度待核对';
+    select.append(new Option(`${rally.name || rally.id}（${rally.stop_count??'未知'} 站，${rewards}）`, String(rally.id)));
     available++;
   }
   restoreStampPin(select, pinned, entries.get(pinned)?.reason || '当前账号列表中未找到');

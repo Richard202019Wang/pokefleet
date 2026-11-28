@@ -19,9 +19,12 @@ export function dailyFriends(raw){
  const seen=new Set();for(const f of data.friends){if(seen.has(f.player_id))throw Error('好友记录重复，暂不生成名单');seen.add(f.player_id);}
  return data.friends.map(f=>({...friendshipFields(f),playerId:f.player_id,codename:f.codename,isLucky:typeof f.is_lucky==='boolean'?f.is_lucky:null,interaction:f.interacted_today===true?'done':f.interacted_today===false?'pending':'unknown',giftFromMain:typeof f.has_gift_from_me==='boolean'?f.has_gift_from_me:null,giftToMain:typeof f.has_gift_to_me==='boolean'?f.has_gift_to_me:null}));
 }
-export function matchDailyFriends(friends,credentials,{protectedIds=[],mainIds=[]}={}){
+export function matchDailyFriends(friends,credentials,{protectedIds=[],mainIds=[],bindings={}}={}){
  const blocked=new Set([...protectedIds,...mainIds].map(Number));
- return friends.map(f=>{const matches=matchDailyIdentity(f.codename,credentials),c=matches.length===1?matches[0]:null;return {...f,...dailyMatchDiagnosis(f.codename,credentials.filter(c=>!blocked.has(Number(c.id))),matches),cid:c?Number(c.id):null,label:c?name(c):f.codename,username:c?.auth_username||'',nameSource:c?.nameSource||'账号名称',match:c?'matched':matches.length?'ambiguous':'unmatched',excluded:c?blocked.has(Number(c.id)):false};});
+ const allowed=credentials.filter(c=>!blocked.has(Number(c.id)));
+ return friends.map(f=>{const matches=matchDailyIdentity(f.codename,credentials),binding=bindings[f.playerId];
+  const manual=matches.length>1&&binding?.codename===f.codename?matches.find(c=>Number(c.id)===binding.cid&&c.auth_username===binding.username):null;
+  const c=matches.length===1?matches[0]:manual;return {...f,...dailyMatchDiagnosis(f.codename,allowed,c?[c]:matches),cid:c?Number(c.id):null,label:c?name(c):f.codename,username:c?.auth_username||'',nameSource:manual?'人工核对':c?.nameSource||'账号名称',manualBinding:!!manual,match:c?'matched':matches.length?'ambiguous':'unmatched',excluded:c?blocked.has(Number(c.id)):false};});
 }
 // Lucky is the current friendship flag, never the cumulative lucky trade count.
 export function dailyLuckyRows(list,query=''){
@@ -54,7 +57,7 @@ export function createDailyInteraction({api,storage,lock,protectedIds,readPreset
    await interruptCapture();await sessions.release();check();const l=await get(id),blocked=await protectedIds();
    await change(id,l=>{l.state='reading';l.message='正在逐个读取大号的好友状态';l.mains=l.mains.map(m=>({...m,status:'reading',rows:m.rows.map(r=>({...r,interaction:'unknown'})),error:''}));});
    for(const main of l.mains){check();await lock.renewOperation?.(OWNER);let result;
-    try{if(!credentials.some(c=>Number(c.id)===main.cid))throw Error('大号不在当前账号列表');await sessions.ensure(main.cid);check();const response=await api.getFriends(main.cid,{noAuthRetry:true,timeoutMs:20000,cache:'no-store'});check();const rows=matchDailyFriends(dailyFriends(response),credentials,{protectedIds:blocked,mainIds:l.mains.map(m=>m.cid)});const present=new Set(rows.map(r=>r.playerId));for(const old of main.rows)if(!present.has(old.playerId))rows.push({...old,isLucky:null,interaction:'unknown',absent:true});result={...main,label:name(credentials.find(c=>Number(c.id)===main.cid)),playerName:credentials.find(c=>Number(c.id)===main.cid)?.playerName||'',username:credentials.find(c=>Number(c.id)===main.cid)?.auth_username||'',rows,status:'ready',capturedAt:now(),error:''};}
+    try{if(!credentials.some(c=>Number(c.id)===main.cid))throw Error('大号不在当前账号列表');await sessions.ensure(main.cid);check();const response=await api.getFriends(main.cid,{noAuthRetry:true,timeoutMs:20000,cache:'no-store'});check();const rows=matchDailyFriends(dailyFriends(response),credentials,{protectedIds:blocked,mainIds:l.mains.map(m=>m.cid),bindings:l.friendBindings});const present=new Set(rows.map(r=>r.playerId));for(const old of main.rows)if(!present.has(old.playerId))rows.push({...old,isLucky:null,interaction:'unknown',absent:true});result={...main,label:name(credentials.find(c=>Number(c.id)===main.cid)),playerName:credentials.find(c=>Number(c.id)===main.cid)?.playerName||'',username:credentials.find(c=>Number(c.id)===main.cid)?.auth_username||'',rows,status:'ready',capturedAt:now(),error:''};}
     catch(e){result={...main,status:'error',error:String(e.message).replace(/CID \d+/g,'所选账号'),rows:main.rows.map(r=>({...r,interaction:'unknown'}))};}
     await change(id,l=>{l.mains=l.mains.map(m=>m.cid===main.cid?result:m);l.updatedAt=now();l.message='已检查大号：'+main.label;});
     await sessions.release();check();
@@ -66,7 +69,24 @@ export function createDailyInteraction({api,storage,lock,protectedIds,readPreset
   if(error)throw error;return get(id);
  }
  async function credentials(){const c=await api.listCredentials({timeoutMs:20000});if(!Array.isArray(c))throw Error('账号列表读取失败');const raw=await storage.get(['pokefleet_profile_rows','pokefleet_trainer_rename_history_v1',DAILY_NAME_CACHE]);return dailyCredentials(c,{nameCache:raw[DAILY_NAME_CACHE],profiles:raw.pokefleet_profile_rows,history:raw.pokefleet_trainer_rename_history_v1,accounts:await getAccountNames()});}
- async function rematchAll(onlyId=null){const c=await credentials(),blocked=await protectedIds();await updateDaily(storage,ls=>{for(const l of ls){if(onlyId&&l.id!==onlyId)continue;if(['starting','running','verify'].includes(l.activeRun?.state)){if(onlyId)throw Error('名单正在运行，请结束后刷新对应关系');continue;}const mains=l.mains.map(m=>m.cid);for(const m of l.mains){const a=c.find(a=>Number(a.id)===m.cid);m.playerName=a?.playerName||m.playerName||'';m.username=a?.auth_username||m.username||'';m.rows=matchDailyFriends(m.rows,c,{protectedIds:blocked,mainIds:mains});}l.message='账号对应关系已刷新；互动与 Lucky 状态仍以原读取时间为准';}});}
+ async function rematchAll(onlyId=null){const c=await credentials(),blocked=await protectedIds();await updateDaily(storage,ls=>{for(const l of ls){if(onlyId&&l.id!==onlyId)continue;if(['starting','running','verify'].includes(l.activeRun?.state)){if(onlyId)throw Error('名单正在运行，请结束后刷新对应关系');continue;}const mains=l.mains.map(m=>m.cid);for(const m of l.mains){const a=c.find(a=>Number(a.id)===m.cid);m.playerName=a?.playerName||m.playerName||'';m.username=a?.auth_username||m.username||'';m.rows=matchDailyFriends(m.rows,c,{protectedIds:blocked,mainIds:mains,bindings:l.friendBindings});}l.message='账号对应关系已刷新；互动与 Lucky 状态仍以原读取时间为准';}});}
+ async function bindFriend({id,playerId,codename,cid}){return exclusive(async()=>{
+   const directory=await credentials(),protectedSet=new Set((await protectedIds()).map(Number));
+   await change(id,l=>{
+     if(['starting','running','verify'].includes(l.activeRun?.state))throw Error('请等当前互动任务结束后再修改匹配');
+     if(cid==null){
+       if(l.friendBindings?.[playerId]?.codename!==codename)throw Error('人工对应记录已变化');
+       delete l.friendBindings[playerId];
+       for(const m of l.mains)m.rows=matchDailyFriends(m.rows,directory,{protectedIds:[...protectedSet],mainIds:l.mains.map(x=>x.cid),bindings:l.friendBindings});
+       return;
+     }
+     if(!l.mains.some(m=>m.status==='ready'&&m.rows.some(r=>!r.absent&&r.playerId===playerId&&r.codename===codename&&r.match==='ambiguous')))throw Error('好友状态已变化，请刷新');
+     const candidates=matchDailyIdentity(codename,directory),c=candidates.find(c=>Number(c.id)===Number(cid));
+     if(candidates.length<2||!c||protectedSet.has(Number(cid))||l.mains.some(m=>m.cid===Number(cid)))throw Error('该号已不在可选候选中');
+     l.friendBindings={...l.friendBindings,[playerId]:{codename,cid:Number(cid),username:c.auth_username}};
+     for(const m of l.mains)m.rows=matchDailyFriends(m.rows,directory,{protectedIds:[...protectedSet],mainIds:l.mains.map(x=>x.cid),bindings:l.friendBindings});
+   });return get(id);
+ });}
  async function rematch({id}){return exclusive(async()=>{await get(id);await rematchAll(id);return get(id);});}
  const gifts=createDailyGifts({api,storage,lock,protectedIds,sessionIO,allow,assertStart:()=>{if(stopping||clearing)throw Error('正在停止或清理记录，请稍候');},wake,interruptCapture,get,credentials,parse:dailyFriends,refreshList:scanList});
  const nameReader=createDailyNameReader({storage,api,lock,sessions:nameSessions,owner:OWNER,credentials,protectedIds,lists,rematchAll,interruptCapture,wake,check,now,exclusive});
@@ -162,5 +182,5 @@ export function createDailyInteraction({api,storage,lock,protectedIds,readPreset
    return {removed,retained,giftsCleared};
   }finally{clearing=false;}
  }
- return {clearFinished,smallExclusions,setSmallExclusions,lists,get,scan,rematch,nameReader,gifts,accounts:async()=>{await allow();return {credentials:(await credentials()).map(({id,label,auth_username,playerName,nameSource,nameReadAt})=>({id,label,auth_username,playerName,nameSource,nameReadAt}))};},preview,start,tick,stop,recover,busy:async()=>!!stopping||clearing||working||await gifts.busy()||await nameReader.running()||!!await sessions.status(),inFlight:()=>!!stopping||working||gifts.inFlight(),remove:async({id})=>{if(stopping||clearing||working||await gifts.busy()||await nameReader.running())throw Error('正在读取，请停止或完成后删除名单');await updateDaily(storage,ls=>{const i=ls.findIndex(l=>l.id===id);if(i<0)return;if(['starting','running','verify'].includes(ls[i].activeRun?.state))throw Error('请先完成轮换和复核');ls.splice(i,1);});}};
+ return {clearFinished,smallExclusions,setSmallExclusions,lists,get,scan,rematch,bindFriend,nameReader,gifts,accounts:async()=>{await allow();return {credentials:(await credentials()).map(({id,label,auth_username,playerName,nameSource,nameReadAt})=>({id,label,auth_username,playerName,nameSource,nameReadAt}))};},preview,start,tick,stop,recover,busy:async()=>!!stopping||clearing||working||await gifts.busy()||await nameReader.running()||!!await sessions.status(),inFlight:()=>!!stopping||working||gifts.inFlight(),remove:async({id})=>{if(stopping||clearing||working||await gifts.busy()||await nameReader.running())throw Error('正在读取，请停止或完成后删除名单');await updateDaily(storage,ls=>{const i=ls.findIndex(l=>l.id===id);if(i<0)return;if(['starting','running','verify'].includes(ls[i].activeRun?.state))throw Error('请先完成轮换和复核');ls.splice(i,1);});}};
 }

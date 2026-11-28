@@ -913,7 +913,9 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
             if(candyFailed){await finishRow(job,row,'partial','本号先前给糖未完成，已跳过改变形态');return;}
             const live=await fresh(row.credentialId,[row.key]);
             const subject=getRow(live,current.key);
-            if(fingerprint(subject)!==fingerprint(current))throw Error('精灵在执行前发生变化，已停止改变形态');
+            const baseline=currentForm(current)==null?{...current,form:subject.form}:current;
+            if(fingerprint(subject)!==fingerprint(baseline))throw Error('精灵在执行前发生变化，已停止改变形态');
+            if(currentForm(subject)===options.changeForm){await finishRow(job,row,'done','最新库存已确认目标形态');return;}
             const used=new Set(job.rows.filter(r=>r.credentialId===row.credentialId&&r.formPartnerId).map(r=>r.formPartnerId));
             const planned=formPlan(subject,live.snapshot.pokemon,options,used);
             if(planned.reason){row.formIssue=planned.reason;await finishRow(job,row,row.confirmedActions?'partial':'skipped',planned.reason);return;}

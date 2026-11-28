@@ -109,6 +109,28 @@ async function upload(snapshot, previous) {
   return true;
 }
 
+async function latestByName() {
+    const files = await listFiles();
+    const byName = new Map();
+    for (const file of files) {
+      if (!byName.has(file.name) || Number(file.appProperties?.capturedAt || 0) > Number(byName.get(file.name).appProperties?.capturedAt || 0)) byName.set(file.name, file);
+    }
+    return byName;
+}
+export async function previewDriveRestore(){
+ await authorizeDrive(false);
+ const [byName,accounts]=await Promise.all([latestByName(),getAccounts()]);
+ const local=new Map(accounts.map(a=>[String(a.credentialId),a]));
+ const plan={added:0,updated:0,skipped:0,unknown:0};
+ for(const entry of byName.values()){
+   const cid=/^pokefleet-account-(\d+)\.json$/.exec(entry.name)?.[1],at=Number(entry.appProperties?.capturedAt);
+   if(!cid||!Number.isFinite(at)||at<=0){plan.unknown++;continue;}
+   const prior=local.get(cid);
+   if(!prior)plan.added++;else if(at>Number(prior.capturedAt))plan.updated++;
+   else plan.skipped++;
+ }
+ return plan;
+}
 export async function startDriveJob(mode) {
   if (!['backup', 'restore'].includes(mode)) throw new Error('未知备份操作');
   if (starting || running || (await readJob())?.state === 'running') throw new Error('已有备份/恢复正在进行');
@@ -116,11 +138,7 @@ export async function startDriveJob(mode) {
   try {
     await authorizeDrive(false);
     // Enumerate fresh remote metadata after every authorization; never reuse another user's file IDs.
-    const files = await listFiles();
-    const byName = new Map();
-    for (const file of files) {
-      if (!byName.has(file.name) || Number(file.appProperties?.capturedAt || 0) > Number(byName.get(file.name).appProperties?.capturedAt || 0)) byName.set(file.name, file);
-    }
+    const byName=await latestByName();
     const entries = mode === 'restore' ? [...byName.values()]
       : (await getAccounts()).map((account) => ({ credentialId: account.credentialId, capturedAt: account.capturedAt, previous: byName.get(`pokefleet-account-${account.credentialId}.json`) }))
         .filter((entry) => entry.credentialId && (!entry.previous || Number(entry.previous.appProperties?.capturedAt || 0) < Number(entry.capturedAt)));

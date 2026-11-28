@@ -104,7 +104,7 @@ async function storeSnapshot(tx, txDone, snapshot, onlyNewer, captureRank, captu
   const credentialId=String(snapshot.account.credentialId), key='collection:'+credentialId;
   const [prior,previousMons,saved,cleared]=await Promise.all([req(accounts.get(credentialId)),req(mons.index('credentialId').getAll(IDBKeyRange.only(credentialId))),
     req(meta.get(key)),captureStartedAt==null?null:req(meta.get(INVENTORY_CLEAR_KEY))]);
-  if(cleared && captureStartedAt <= cleared.value){
+  if(cleared && captureStartedAt!=null && captureStartedAt <= cleared.value){
     await txDone;
     throw Object.assign(Error('读取期间本地仓库已清空，本次结果未保存'),{captureRetry:captureStartedAt===cleared.value});
   }
@@ -283,6 +283,7 @@ export async function searchPokemonPage(filters = {}, page = 1, pageSize = 60, d
   db.close();
   return {
     rows,
+    matchedAccountIds:[...matchedAccounts.keys()],
     snapshotTimes:(()=>{const all=[...matchedAccounts.values()],dates=all.filter(Boolean);return {oldest:dates.length?Math.min(...dates):null,newest:dates.length?Math.max(...dates):null,unknown:all.filter(x=>!x).length};})(),
     total,
     page: safePage,
@@ -500,7 +501,7 @@ export async function backupAll({ requestPermission = false } = {}) {
   return saved;
 }
 
-export async function restoreFromDirectory(root) {
+export async function restoreFromDirectory(root,consume=replaceAccountSnapshot) {
   let accountsDir;
   try { accountsDir = await root.getDirectoryHandle('accounts'); }
   catch {
@@ -514,7 +515,7 @@ export async function restoreFromDirectory(root) {
     if (handle.kind !== 'file' || !handle.name.endsWith('.json')) continue;
     try {
       const parsed = JSON.parse(await (await handle.getFile()).text());
-      const changed = await replaceAccountSnapshot(parsed, { onlyNewer: true });
+      const changed = await consume(parsed, { onlyNewer: true });
       result[changed ? 'restored' : 'skipped']++;
     } catch { result.failed++; }
   }

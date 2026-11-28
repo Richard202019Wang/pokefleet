@@ -1,3 +1,5 @@
+import {cidListsButton} from '../ui/cid-lists.js';
+import {installWaypointImport} from './waypoints.js';
 import { restoreStampPin, updateStampOptions } from './stamp_options.js';
 import { installCoordinateRoutes, parseCoordPoints, coordinateInputError } from './coordinate_routes.js';
 import {committedSearchValue} from '../ui/search-input.js';
@@ -853,6 +855,12 @@ function bindSelectionButtons() {
     updatePool();
     updateSelUI();
   };
+  $('sel-count').after(cidListsButton({label:'账号名单',getIds:()=>S.selected,apply:ids=>{
+    if(!S.credentials.length)throw Error('请先刷新账号目录');
+    const known=ids.filter(id=>S.credById.has(id));if(!known.length)throw Error('名单中的账号不在当前目录');
+    mutate(()=>{S.selected.clear();for(const id of known)S.selected.add(id);})();
+    toast('已选 '+known.length+' 个账号 · 目录缺失 '+(ids.length-known.length)+' 个','ok');
+  }}));
   $('btn-select-all').addEventListener('click', mutate(() => {
     for (const c of S.credentials) S.selected.add(c.id);
   }));
@@ -2985,6 +2993,7 @@ function collectCoordCfg() {
   if (!Number.isFinite(dwell) || dwell < 100 || dwell > 600000) throw new Error('坐标停留时间请填 0.1 到 600 秒');
   return {
     coordEnabled: true,
+    coordRouteName:$('fleet-coord-picker').selectedOptions[0]?.textContent||'当前任务坐标',
     coordResearcher: $('fleet-stop-researcher').checked,
     coordPoints: points,
     coordMode: document.querySelector('input[name="fleet-coord-mode"]:checked')?.value ?? 'tour',
@@ -4984,6 +4993,7 @@ async function fleetStart() {
     toast(`启动轮换失败：${resp.error}`);
     return;
   }
+  try{localStorage.setItem('pf-last-start-routes',JSON.stringify(routeSummary));}catch{}
   if (resp.data?.queuedRestart) {
     toast('已接受重新开始：后台正在清理旧轮换，干净后会自动启动新配置，无需再点', 'ok');
     return;
@@ -4992,7 +5002,13 @@ async function fleetStart() {
   if ($('tab-run')) switchTab('run');
   };
   const pages = cfg.symbiosis?.enabled ? cfg.symbiosis.pages : [{ name: '当前配置', cfg }];
-  if (await reviewStart(pages, id => { const i=S.credentials.findIndex(c=>Number(c.id)===Number(id));return i<0?`CID ${id}`:`#${i+1} ${S.credentials[i].label || S.credentials[i].auth_username || id}`; }, TASK_LABELS, {keepIds:[...S.keepProtected],outerLoops:cfg.symbiosis?.outerLoops??cfg.symbiosis?.loops??1})) await submit();
+  const routeSummary=await Promise.all(pages.map(async page=>{
+    const rows=page.cfg.coordEnabled?page.cfg.coordPoints||[]:[];
+    const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(rows.map(p=>[p.lat,p.lon]))));
+    return {name:page.name,count:rows.length,hash:Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('')};
+  }));
+  let previousRoutes=[];try{previousRoutes=JSON.parse(localStorage.getItem('pf-last-start-routes')||'[]');}catch{}
+  if (await reviewStart(pages, id => { const i=S.credentials.findIndex(c=>Number(c.id)===Number(id));return i<0?`CID ${id}`:`#${i+1} ${S.credentials[i].label || S.credentials[i].auth_username || id}`; }, TASK_LABELS, {routeSummary,previousRoutes,keepIds:[...S.keepProtected],outerLoops:cfg.symbiosis?.outerLoops??cfg.symbiosis?.loops??1})) await submit();
 }
 
 function fleetStop() {
@@ -5426,25 +5442,26 @@ function renderFleetOnboard() {
  * 拉当前可用的集章活动填进下拉。列表每周会变，所以不能写死，只能现拉；
  * 而接口要求号在线才返回数据，所以拿一个在线的号去问。
  */
+let stampListRequest=0;
 async function refreshStampRallies() {
-  const sel = $('fleet-stamp-rally');
-  const online = [...S.sessions.keys()].filter((id) => isOnline(S.sessions.get(id)));
-  if (!online.length) {
-    toast('需要至少一个账号在线才能列出集章（接口要求）', 'warn');
-    return;
+  const revision=++stampListRequest,sel=$('fleet-stamp-rally'),source=$('stamp-list-source');
+  const online=[...S.sessions.keys()].filter(id=>isOnline(S.sessions.get(id))).slice(0,2);
+  source.textContent='正在核对活动列表…';
+  let error='需要至少一个在线账号';
+  for(const id of online){
+    try{
+      const resp=await send({cmd:'listStampRallies',credentialId:id});
+      if(revision!==stampListRequest)return;
+      if(!resp.ok)throw Error(resp.error);
+      const counts=updateStampOptions(sel,resp.data);
+      source.textContent='CID '+id+' · '+new Date().toLocaleTimeString()+' · 可选 '+counts.available+' · 过期 '+counts.expired+' · 其他 '+counts.other;
+      renderFleetStamp();return;
+    }catch(e){if(revision!==stampListRequest)return;error=e.message;}
   }
-  const resp = await send({ cmd: 'listStampRallies', credentialId: online[0] });
-  if (!resp.ok) {
-    toast(`拉取集章列表失败：${resp.error}`);
-    return;
-  }
-  try {
-    const counts = updateStampOptions(sel, resp.data);
-    renderFleetStamp();
-    toast(`可选 ${counts.available} 个集章活动 · 过期 ${counts.expired} 个 · 其他未开放或待核对 ${counts.other} 个`, 'ok');
-  } catch (error) { toast('集章列表读取失败：' + error.message, 'warn'); }
+  const pin=sel.value;sel.replaceChildren(new Option('— 自动挑（按上面的规则）—',''));
+  restoreStampPin(sel,pin,'本次读取失败，待核对');
+  source.textContent='活动列表未更新 · '+error;toast(source.textContent);
 }
-
 /** 集章面板只在勾了「集章」时出现；rally_id 由引擎按号现算，这里只给策略开关。 */
 function renderFleetStamp() {
   const checked = id => !!$(id)?.querySelector('input[value="stamp_rally"]:checked');
@@ -5949,3 +5966,7 @@ $('preset-task').addEventListener('change', () => {
 });
 installAdventureConfig({call:async(cmd,args={})=>{const r=await send({cmd,...args});if(!r?.ok)throw Error(r?.error||'后台无响应');return r.data;},toast,onSaved:hydratePresets});
 
+
+installWaypointImport($('fleet-coord-points'));
+installWaypointImport($('preset-config'),{config:true,type:$('preset-task')});
+installWaypointImport($('task-config'),{config:true,type:$('task-type')});

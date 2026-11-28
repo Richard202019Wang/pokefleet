@@ -31,7 +31,7 @@ export async function exportInventoryArchive(writable, progress = () => {}) {
   } catch (error) { zip.terminate(); await writes.catch(() => {}); await writable.abort?.().catch(() => {}); throw error; }
 }
 
-export async function restoreInventoryArchive(file, progress = () => {}) {
+export async function restoreInventoryArchive(file, progress = () => {},consume=replaceAccountSnapshot) {
   const result = { restored: 0, skipped: 0, failed: 0 };
   let tasks = Promise.resolve();
   let archiveError = null;
@@ -59,7 +59,7 @@ export async function restoreInventoryArchive(file, progress = () => {}) {
           try {
             const snapshot = JSON.parse(decoder.decode(buffer));
             if (String(snapshot?.account?.credentialId) !== match[1]) throw new Error('账号不符');
-            const changed = await replaceAccountSnapshot(snapshot, { onlyNewer: true });
+            const changed = await consume(snapshot, { onlyNewer: true });
             result[changed ? 'restored' : 'skipped']++;
           } catch { result.failed++; }
           progress({ ...result });

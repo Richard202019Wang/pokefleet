@@ -3,7 +3,8 @@ import {friendshipGroup,compareFriendship} from '../lib/friendship_levels.js';
 import {createDailyGiftMonitor} from './daily_gift_monitor.js';
 import {createRotationAccountPicker} from './rotation_account_picker.js';
 import {dailyFriendVisible,dailyPlainNames,dailyFriendshipTable,dailyFriendshipText} from '../lib/daily_export.js';
-import {dailyMatchDiagnosis} from '../lib/daily_identity.js';
+import {nameIssue} from '../lib/daily_name_reader.js';
+import {matchDailyIdentity,dailyMatchDiagnosis} from '../lib/daily_identity.js';
 import {dailyLuckyRows} from '../lib/daily_interaction.js';
 import {createPagination} from './pagination.js';
 const node=(tag,text,cls='')=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;n.className=cls;return n;};
@@ -94,19 +95,24 @@ export function openDailyDialog({groupId='default',onSelect=null,landing=null}={
  namePanel.append(nameSummary,node('p','默认同时读取 20 个账号。一个账号读完并释放临时会话，就补下一个；慢号独立等待。大号和保留号跳过，原本在线的账号保持在线。','muted'),namePicker.host,field('名字读取方式',nameMode),field('最多同时读取的账号数',nameBatch));
  const nameActions=node('div',null,'roster-actions');
  nameActions.append(button('开始补全游戏名字',async()=>{if(!id)throw Error('请先检查大号并保存互动名单');const scope=namePicker.read();nameJob=await call('dailyNameStart',{id,accountIds:scope.accountIds,mode:nameMode.value,batchSize:Number(nameBatch.value)});await refresh();say(nameJob.message);},{primary:true}),button('停止名字读取',async()=>{await call('dailyStop');await refresh();say('已停止开新账号；已有结果保留，临时会话会完成清理。');},{independent:true}),button('继续剩余读取',async()=>{if(!nameJob)throw Error('没有可继续的名字读取任务');await call('dailyNameResume',{id:nameJob.id,batchSize:Number(nameBatch.value)});await refresh();}),button('仅重试失败账号',async()=>{if(!nameJob)throw Error('没有名字读取任务');await call('dailyNameResume',{id:nameJob.id,failedOnly:true,batchSize:Number(nameBatch.value)});await refresh();}));
+ const issueFilter=select([['all','全部读取结果'],['missing','仍缺游戏名'],['timeout','读取超时'],['other','其他失败']]);
+ const retryGroup=button('只重试这组',async()=>{if(!nameJob||issueFilter.value==='all')throw Error('请先选择要重试的问题组');await call('dailyNameResume',{id:nameJob.id,batchSize:Number(nameBatch.value),issue:issueFilter.value});await refresh();});
+ issueFilter.onchange=()=>{namePage=1;renderNameJob();};
  const namePager=createPagination({label:'名字读取结果分页',onPage:p=>{namePage=p;renderNameJob();}});
- namePanel.append(nameActions,nameProgress,nameRows,namePager);maintenance.append(namePanel);
+ namePanel.append(nameActions,nameProgress,field('问题分组',issueFilter),retryGroup,namePager,nameRows);maintenance.append(namePanel);
  namePanel.ontoggle=async()=>{renderNameJob();if(!namePanel.open||namePickerReady)return;try{await namePicker.refresh();namePickerReady=true;}catch(e){say(e.message);}};
  function renderNameJob(){nameRows.replaceChildren();const q=nameJob;if(!q){nameProgress.textContent='尚未读取。缺少对应关系时，先在这里补全小号游戏名字。';namePager.hidden=true;return;}namePager.hidden=false;nameSummary.textContent='补全游戏名字与账号对应关系 · '+({running:'读取中',paused:'已暂停',review:'需处理',done:'已结束'}[q.state]||q.state);nameProgress.textContent=`共 ${q.total} 个 · 已读取 ${q.done} · 失败 ${q.failed} · 尚未读完 ${q.pending} · 跳过 ${q.skipped} · 并发上限 ${q.batchSize??20} 个 · 读取或收队中 ${q.activeBatchIds?.length??0} 个。${q.message}`;
   if(!namePanel.open)return;
-  const active=new Set(q.activeBatchIds??[]),rows=q.rows,ordered=[...rows.filter(r=>active.has(r.cid)),...rows.filter(r=>!active.has(r.cid)&&r.state==='failed'),...rows.filter(r=>!active.has(r.cid)&&r.state!=='failed')],total=Math.max(1,Math.ceil(ordered.length/20));namePage=Math.min(namePage,total);
+  const active=new Set(q.activeBatchIds??[]),rows=issueFilter.value==='all'?q.rows:q.rows.filter(r=>nameIssue(r)===issueFilter.value);
+  retryGroup.disabled=issueFilter.value==='all'||!rows.length||q.state==='running';
+  const ordered=[...rows.filter(r=>active.has(r.cid)),...rows.filter(r=>!active.has(r.cid)&&r.state==='failed'),...rows.filter(r=>!active.has(r.cid)&&r.state!=='failed')],total=Math.max(1,Math.ceil(ordered.length/20));namePage=Math.min(namePage,total);
   for(const r of ordered.slice((namePage-1)*20,namePage*20)){const card=node('article',null,'roster-card');card.append(node('strong',r.label),node('p','游戏登录账号：'+r.username+' · 游戏内名字：'+(r.gameName||'未读取')),node('small',({pending:'待读取',reading:'读取中',done:'已读取',failed:'失败',skipped:'跳过'}[r.state]||r.state)+' · '+(active.has(r.cid)&&r.state==='done'&&!r.cleanupError?'等待临时会话收队':r.message||'')));nameRows.append(card);}namePager.update({page:namePage,pages:total,total:ordered.length});
  }
- const view=select([['pending','未互动'],['unknown','待检查'],['unmatched','名称未匹配／重名'],['done','已互动'],['lucky','亮晶晶（Lucky）好友'],['all','全部'],['levels','好友等级（全部互动状态）']]),query=input('','search');query.placeholder='搜索游戏内名字 / 登录账号 / LPM 名称';const filters=node('div',null,'roster-actions daily-toolbar');filters.append(field('查找小号',query));const friendship=select([['all','全部等级']]),mainFilter=select([['all','全部大号']]);friendship.id='daily-friendship-level';mainFilter.id='daily-friendship-main';filters.append(field('好友等级',friendship),field('所属大号',mainFilter));const results=node('div',null,'daily-results');
+ const view=select([['pending','未互动'],['unknown','待检查'],['unmatched','名称未匹配／重名'],['ambiguous','重名待选账号'],['done','已互动'],['lucky','亮晶晶（Lucky）好友'],['all','全部'],['levels','好友等级（全部互动状态）']]),query=input('','search');query.placeholder='搜索游戏内名字 / 登录账号 / LPM 名称';const filters=node('div',null,'roster-actions daily-toolbar');filters.append(field('查找小号',query));const friendship=select([['all','全部等级']]),mainFilter=select([['all','全部大号']]);friendship.id='daily-friendship-level';mainFilter.id='daily-friendship-main';filters.append(field('好友等级',friendship),field('所属大号',mainFilter));const results=node('div',null,'daily-results');
  const resultHead=node('div',null,'daily-result-head'),stateTabs=node('div',null,'daily-state-tabs');
  resultHead.append(node('h3','好友关系'),stateTabs);
  const states=[['pending','未互动'],['done','已互动'],['unmatched','待匹配']];
- const extraState=select([['','其他视图'],['unknown','待检查'],['all','全部好友'],['levels','按好友等级'],['lucky','全部亮晶晶好友']]);
+ const extraState=select([['','其他视图'],['ambiguous','重名待选账号'],['unknown','待检查'],['all','全部好友'],['levels','按好友等级'],['lucky','全部亮晶晶好友']]);
  extraState.setAttribute('aria-label','其他好友视图');
  extraState.onchange=()=>{view.value=extraState.value||'pending';pages.clear();render();};
  const stateButtons=new Map(states.map(([value,label])=>{
@@ -282,6 +288,12 @@ const giftDetails=node('details');giftDetails.id='daily-gift-results';giftDetail
     more.ontoggle=()=>{
      if(!more.open||more.childElementCount>1)return;
      const why=r.match==='unmatched'?(r.reason||dailyMatchDiagnosis(r.codename,accounts).reason):r.match==='ambiguous'?'对应多个账号，请核对名称':r.excluded?'大号／保留账号，不自动执行':r.smallOpenExcluded?'已排除小号开礼物，大号仍可补礼':'账号已匹配 · '+(r.nameSource||'账号名称');
+     if(fresh&&r.manualBinding)more.append(button('清除人工对应，重新匹配',async()=>{await call('dailyBindFriend',{id,playerId:r.playerId,codename:r.codename,cid:null});await refresh();}));
+     if(fresh&&r.match==='ambiguous'){
+       const options=matchDailyIdentity(r.codename,accounts).map(a=>[String(a.id),'CID '+a.id+' · '+a.auth_username+' · '+a.label]);
+       const candidate=select([['','选择对应的小号'],...options]);
+       more.append(candidate,button('确认对应账号',async()=>{if(!candidate.value)throw Error('请选择候选账号');await call('dailyBindFriend',{id,playerId:r.playerId,codename:r.codename,cid:Number(candidate.value)});await refresh();}));
+     }
      const gift=r.giftFromMain===true?'大号已送礼':r.giftFromMain===false?'大号没有待开礼物':'礼物状态未读取';
      more.append(node('p','游戏名 '+r.codename+' · '+state+' · '+why+' · '+gift),node('p','Lucky '+(!fresh||r.isLucky==null?'未确认':r.isLucky?'是':'否')+' · '+level.textContent));
     };

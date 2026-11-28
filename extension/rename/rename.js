@@ -1,7 +1,8 @@
+import {createPagination} from '../ui/pagination.js';
 import '../ui/search-input.js';
 import {accountSearchKey} from '../lib/account_search.js';
 import {preserveView} from '../inventory/preserve-view.js';
-import {selectRotationAccounts,lookupRotationAccounts,rotationSelectionFromSaved} from '../lib/account_selection.js';
+import {selectRotationAccounts,lookupRotationAccounts,rotationSearchIndex,rotationSelectionFromSaved} from '../lib/account_selection.js';
 async function downloadText(filename,text,mime='text/plain'){if(globalThis.pfDesktop&&mime==='application/json')return pfDesktop.call('files.saveDiagnostic',{filename,text});const url=URL.createObjectURL(new Blob([text],{type:mime}));const a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);}
 const $=id=>document.getElementById(id),node=(tag,text)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;return n;};
 const labels={running:'改名中',paused:'已暂停',done:'已结束',review:'待核对',success:'成功',failed:'失败',skipped:'跳过',queued:'待处理',checking:'待核对'};
@@ -45,7 +46,7 @@ async function action(fn,label='正在处理操作'){
  try{await fn();$('action-status').textContent=current?.state==='running'?'改名正在后台执行，请在下方查看进度。':current?.state==='paused'?'改名已暂停，点击“继续改名”处理剩余账号。':current?.state==='review'?'后续改名已暂停，仍有结果或会话待核对，请查看下方原因。':label+'：完成';note(label+'：完成');}
  catch(e){reportError(e);}finally{clearInterval(timer);working=false;$('preview').textContent='生成改名预览';renderResults();}
 }
-async function refreshAccounts(){data=await send('renameAccounts',{},45000);selectedIds=rotationSelectionFromSaved(data.saved).selectedIds;renderSelection();}
+async function refreshAccounts(){data=await send('renameAccounts',{},45000);accountIndex=rotationSearchIndex(data.credentials);searchAccounts();selectedIds=rotationSelectionFromSaved(data.saved).selectedIds;renderSelection();}
 function renderPreview(){const rows=draft.rows;$('preview-box').hidden=false;$('preview-summary').textContent=`${draft.options?.nameMode==='random'?'完全随机名字':'保留数字编号'} · ${rows.length} 个账号，${rows.filter(r=>r.status==='queued').length} 个可执行。确认后会修改游戏内名字；已有改名记录将在下方替换为新批次。`;$('preview-rows').replaceChildren();
  $('preview-page').textContent=`第 ${previewPage+1} / ${Math.max(1,Math.ceil(rows.length/100))} 页 · 每页最多 100 个`;$('preview-prev').disabled=previewPage===0;$('preview-next').disabled=(previewPage+1)*100>=rows.length;
  for(const r of rows.slice(previewPage*100,(previewPage+1)*100)){const tr=node('tr');for(const v of [`#${r.ordinal} / ${r.cid}`,r.username,r.candidates[0]||r.currentName||'—',r.message||`${r.candidates.length} 个`])tr.append(node('td',v));$('preview-rows').append(tr);}
@@ -79,7 +80,19 @@ $('archive').onclick=()=>action(async()=>{if(!confirm('结束本批次，成功�
 for(const id of ['pool','from','to','order','names','skip','name-mode','attempts','prefix-mode','prefixes','rename-concurrency','name-layout','letter-style','feature-source'])$(id).addEventListener('input',invalidate);
 $('refresh').onclick=()=>action(async()=>{invalidate();await refreshAccounts();});
 $('reuse').onclick=()=>{if(!data)return;const s=rotationSelectionFromSaved(data.saved);for(const [id,key]of [['pool','mode'],['from','from'],['to','to'],['names','text'],['order','order']])$(id).value=s[key];$('skip').checked=s.skipMissing;selectedIds=s.selectedIds;invalidate();};
-$('search').oninput=()=>{$('hits').replaceChildren();if(!data)return;for(const c of lookupRotationAccounts(data.credentials,$('search').value).slice(0,30)){const line=node('div',`#${c.ordinal} · CID ${c.id} · ${c.label||c.auth_username} `);for(const [label,which] of [['设为起始','from'],['设为结束','to'],['只选此号','both']]){const b=node('button',label);b.onclick=()=>{$('pool').value='range';if(which==='both')$('from').value=$('to').value=c.ordinal;else $(which).value=c.ordinal;invalidate();};line.append(b);}$('hits').append(line);}};
+let accountIndex=[],searchHits=[],searchPage=1;
+const searchPager=createPagination({label:'改名账号搜索分页',onPage:p=>{searchPage=p;renderHits();}});
+$('hits').before(searchPager);
+function searchAccounts(){
+ searchHits=$('search').value.trim()&&data?lookupRotationAccounts(data.credentials,$('search').value,accountIndex):[];
+ searchPage=1;renderHits();
+}
+function renderHits(){
+ $('hits').replaceChildren();searchPager.hidden=!$('search').value.trim();
+ searchPager.update({page:searchPage,pages:Math.ceil(searchHits.length/30),total:searchHits.length});
+ for(const c of searchHits.slice((searchPage-1)*30,searchPage*30)){const line=node('div',`#${c.ordinal} · CID ${c.id} · ${c.label||c.auth_username} `);for(const [label,which] of [['设为起始','from'],['设为结束','to'],['只选此号','both']]){const b=node('button',label);b.onclick=()=>{$('pool').value='range';if(which==='both')$('from').value=$('to').value=c.ordinal;else $(which).value=c.ordinal;invalidate();};line.append(b);}$('hits').append(line);}
+}
+$('search').oninput=searchAccounts;searchAccounts();
 $('preview').onclick=()=>action(async()=>{draft=null;previewPage=0;$('preview-box').hidden=true;const selection=settings(),opts=options();const count=selectRotationAccounts(selection,data.credentials,data.protectedIds).length;note(`生成 ${count} 个账号的候选名字，每号最多 ${opts.attempts} 个；使用已加载列表，无需重新请求账号`);draft=await send('renamePreview',{selection,options:opts,snapshotId:data.snapshotId},45000);renderPreview();},'正在生成改名预览');
 $('preview-prev').onclick=()=>{if(previewPage>0){previewPage--;renderPreview();}};
 $('preview-next').onclick=()=>{if(draft&&(previewPage+1)*100<draft.rows.length){previewPage++;renderPreview();}};

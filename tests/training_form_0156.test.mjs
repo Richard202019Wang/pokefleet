@@ -96,3 +96,12 @@ test('combined sheet converts candy, powers and trains before the only form requ
  assert.deepEqual(f.writes,['candy','power','tm',[2576,undefined]],JSON.stringify(j.rows.map(r=>[r.state,r.message])));
  assert.equal(j.rows.at(-1).state,'done');assert.equal(j.goalReports[0].attained,1);
 });
+
+for(const [dex,target] of [[888,2577],[889,2579],[800,2717]]){
+ test('unconfirmed form of '+dex+' cannot count as a returned base form',async()=>{
+  const f=formFixture({dex,form:null,target,partnerDex:0}),j=await f.run();
+  assert.equal(j.goalReports[0].attained,0);
+  assert.deepEqual(f.writes,[]);
+  assert.match(JSON.stringify(j),/形态未知/);
+ });
+}

@@ -12,7 +12,9 @@ export function readSpeciesRule(rule) {
       !rule.ids.length || rule.ids.some(id => !Number.isSafeInteger(id) || id < 1)) {
     throw Error('类别物种规则无效，请清除此类别的物种限制后重选');
   }
-  return { mode: rule.mode, ids: new Set(rule.ids) };
+  if(rule.variants!==undefined && (rule.mode!=='include'||!Array.isArray(rule.variants)||!rule.variants.length||
+    rule.variants.some(key=>typeof key!=='string'||!/^\d+\/id:\d+$/.test(key)||!rule.ids.includes(Number(key.split('/')[0]))))) throw Error('本类背景编号规则无效');
+  return { mode: rule.mode, ids: new Set(rule.ids), ...(rule.variants?{variants:new Set(rule.variants)}:{}) };
 }
 
 // The caller supplies only evidence for this category (form, rarity, shiny,
