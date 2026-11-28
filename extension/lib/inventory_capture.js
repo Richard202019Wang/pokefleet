@@ -1,7 +1,7 @@
 import {createDiagnostic,diagnosticStep,DIAGNOSTIC_PREFIX} from './collection_diagnostic.js';
 import {setMeta} from './inventory_db.js';
 import {indexPokemon, readResources} from '../inventory/cultivation-picker.js';
-import { normalizeInventorySnapshot, normalizeCompleteInventorySnapshot } from './inventory_normalize.js';
+import { inventoryResponseChecks, normalizeCompleteInventorySnapshot } from './inventory_normalize.js';
 import { replaceAccountSnapshot, backupSnapshot, inventoryStats, getAccountSnapshot } from './inventory_db.js';
 
 const QUEUE_KEY = 'pokefleet_inventory_capture_queue_v1';
@@ -10,10 +10,12 @@ const BACKOFF_KEY = 'pokefleet_inventory_backoff_until_v1';
 const SETTINGS_KEY = 'pokefleet_inventory_capture_settings_v1';
 export const CAPTURE_ALARM = 'pokefleet_inventory_capture';
 let deps, running = false, generation = 0, controller = null;
-let serial = Promise.resolve(), foreground = 0, quietUntil = 0;
+let serial = Promise.resolve(), settingsSerial = Promise.resolve(), foreground = 0, quietUntil = 0, stopping = 0;
 let wakeTimer = null;
 let credentialCache = { at: 0, rows: [] };
-let currentId = null;
+let currentId = null, currentManual = false;
+const manualRequest = item => item?.source === 'manual-online';
+export const captureGeneration = () => generation;
 async function recordResult(key) {
   const got = await chrome.storage.local.get(STATS_KEY);
   const stats = { completed: 0, failed: 0, ...(got[STATS_KEY] ?? {}) };
@@ -48,12 +50,22 @@ export function observeApiActivity(event) {
     interruptInventoryCapture();
   }
 }
+function updateSettings(change) {
+  const write = settingsSerial.then(async () => {
+    const cfg = await settings();
+    Object.assign(cfg,change);
+    await chrome.storage.local.set({[SETTINGS_KEY]:cfg});
+    return cfg;
+  });
+  settingsSerial = write.catch(()=>{});
+  return write;
+}
 export async function configureCapture({ enabled, gapMs } = {}) {
-  const cfg = await settings();
-  if (typeof enabled === 'boolean') cfg.enabled = enabled;
-  if (gapMs != null) cfg.gapMs = Math.max(250, Math.min(60_000, Number(gapMs) || 1500));
-  await chrome.storage.local.set({ [SETTINGS_KEY]: cfg });
-  if (!cfg.enabled) interruptInventoryCapture();
+  const change = {};
+  if (typeof enabled === 'boolean') change.enabled = enabled;
+  if (gapMs != null) change.gapMs = Math.max(250, Math.min(60_000, Number(gapMs) || 1500));
+  const cfg = await updateSettings(change);
+  if (enabled === false && !currentManual) interruptInventoryCapture();
   return cfg;
 }
 export const setCaptureGap = (gapMs) => configureCapture({ gapMs });
@@ -77,24 +89,24 @@ async function wake(ms = 1500) {
 }
 export async function stopInventoryCapture() {
   generation++;
+  stopping++;
   clearTimeout(wakeTimer);
   interruptInventoryCapture();
-  const cfg = await settings();
-  await chrome.storage.local.set({ [SETTINGS_KEY]: { ...cfg, paused: true } });
-  await mutateQueue(() => []);
-  await chrome.alarms.clear(CAPTURE_ALARM);
-  return { stopped: true };
+  try {
+    await updateSettings({paused:true});
+    await mutateQueue(() => []);
+    await chrome.alarms.clear(CAPTURE_ALARM);
+    return {stopped:true};
+  } finally {stopping--;}
 }
 export async function resumeInventoryCapture() {
-  const cfg = await settings();
-  await chrome.storage.local.set({ [SETTINGS_KEY]: { ...cfg, paused: false } });
+  await updateSettings({paused:false});
   await wake();
 }
 export async function enqueueInventoryCapture(credentials, source = 'online', scope = {}) {
-  const g = generation;
+  const g = scope.generation ?? generation;
   const cfg = await settings();
-  const manual = source === 'manual-online';
-  if (cfg.paused || (!manual && !cfg.enabled)) return { queued: 0, pending: (await readQueue()).length };
+  if (stopping || g !== generation || (source !== 'manual-online' && (cfg.paused || !cfg.enabled))) return { queued: 0, pending: (await readQueue()).length };
   const rows = (credentials ?? []).map(entry => {
     const item = typeof entry === 'object' ? entry : { id: entry };
     return { id: Number(item.id ?? item.credential_id), label: item.label ?? '', auth_username: item.auth_username ?? '',
@@ -102,11 +114,12 @@ export async function enqueueInventoryCapture(credentials, source = 'online', sc
       queuedAt: Date.now(), ticket: `${Date.now()}-${Math.random()}` };
   }).filter(row => Number.isFinite(row.id));
   const next = await mutateQueue(current => {
-    if (g !== generation) return current;
+    if (stopping || g !== generation) return current;
     const map = new Map(current.map(row => [Number(row.id), row]));
-    for (const row of rows) map.set(row.id, row);
+    for (const row of rows) if (!manualRequest(map.get(row.id)) || manualRequest(row)) map.set(row.id, row);
     return [...map.values()];
   });
+  if(stopping||g!==generation)return {queued:0,pending:next.length};
   await wake();
   void processInventoryQueue().catch(() => {});
   return { queued: g === generation ? rows.length : 0, pending: next.length };
@@ -114,13 +127,13 @@ export async function enqueueInventoryCapture(credentials, source = 'online', sc
 async function policy(item, standalone = false) {
   const stored = await chrome.storage.local.get(BACKOFF_KEY);
   quietUntil = Math.max(quietUntil, Number(stored[BACKOFF_KEY]) || 0);
-  if (foreground || Date.now() < quietUntil) return { allow: false };
+  if (foreground || Date.now() < quietUntil) return { allow: false, global: true };
   return deps.policy ? deps.policy(item, standalone) : { allow: false };
 }
 async function guard(item, g, signal, standalone) {
-  if (signal.aborted || g !== generation) throw cancelled();
+  if (stopping || signal.aborted || g !== generation) throw cancelled();
   const cfg = await settings();
-  if (cfg.paused || (!standalone && item.source !== 'manual-online' && !cfg.enabled)) throw cancelled();
+  if (!manualRequest(item) && (cfg.paused || (!standalone && !cfg.enabled))) throw cancelled();
   const decision = await policy(item, standalone);
   if (!decision.allow || (decision.until && Date.now() >= decision.until)) throw cancelled();
   if (signal.aborted || g !== generation || foreground || Date.now() < quietUntil) throw cancelled();
@@ -139,7 +152,7 @@ async function captureOne(item, standalone = false) {
   const own = new AbortController();
   let timedOut = false;
   const diagnostic=createDiagnostic(item.id);
-  controller = own; currentId = item.id;
+  controller = own; currentId = item.id; currentManual = manualRequest(item);
   try {
     const cfg = await settings();
     await wait(Math.max(0, (item.queuedAt || 0) + 2000 - Date.now()), own.signal);
@@ -147,7 +160,7 @@ async function captureOne(item, standalone = false) {
       const decision = await guard(item, g, own.signal, standalone);
       const timeout = setTimeout(() => { timedOut = true; own.abort(); }, Math.min(15_000, decision.until ? Math.max(1, decision.until - Date.now()) : 15_000));
       try {
-        const options = { signal: own.signal, backgroundRead: true, noAuthRetry: true };
+        const options = { signal: own.signal, backgroundRead: true, noAuthRetry: true, validateResponse:inventoryResponseChecks[method] };
         return await diagnosticStep(diagnostic,method,()=>method === 'listCredentials' ? deps.api.listCredentials(options) : deps.api[method](item.id, options));
       }
       catch (error) { if (timedOut) throw new DOMException('仓库读取超时', 'TimeoutError'); throw error; }
@@ -170,41 +183,65 @@ async function captureOne(item, standalone = false) {
     let state=null, readError=null;
     if(typeof deps.api.gameState==='function'){try{await wait(standalone?250:cfg.gapMs,own.signal);await guard(item,g,own.signal,standalone);state=await diagnosticStep(diagnostic,'gameState',()=>deps.api.gameState(item.id,{signal:own.signal,timeoutMs:4000,backgroundRead:true,noAuthRetry:true}));}catch(error){if(own.signal.aborted)throw error;readError=error.message;}}
     await guard(item,g,own.signal,standalone);
-    const snapshot = normalizeInventorySnapshot({ credential, player, pokemon, inventory, state, readError, capturedAt: Date.now() });
-    await (deps.saveSnapshot ?? replaceAccountSnapshot)(snapshot);
+    const snapshot = normalizeCompleteInventorySnapshot({ credential, player, pokemon, inventory, state, readError, capturedAt: Date.now() });
+    await (deps.saveSnapshot ?? replaceAccountSnapshot)(snapshot,{captureStartedAt: diagnostic.startedAt});
     diagnostic.status='complete';
     await recordResult('completed');
     // Local backup never holds up Fleet or the next foreground request.
     void (async()=>{const saved=deps.saveSnapshot?snapshot:await getAccountSnapshot(item.id);await (deps.backup ?? backupSnapshot)(saved??snapshot);})().catch(() => false);
     deps.emit?.({ evt: 'inventoryCaptured', credentialId: item.id });
     return snapshot;
-  } catch(error) {diagnostic.status=own.signal.aborted&&!timedOut?'cancelled':'failed';throw error;} finally {
+  } catch(error) {diagnostic.status=own.signal.aborted&&!timedOut?'cancelled':'failed';if(error?.captureRetry)diagnostic.reason=error.message;throw error;} finally {
     diagnostic.finishedAt=Date.now();
     await (deps.saveDiagnostic??((id,data)=>setMeta(DIAGNOSTIC_PREFIX+id,data)))(item.id,diagnostic).catch(()=>{});
     deps.emit?.({evt:'collectionDiagnosticUpdated',credentialId:item.id});
-    if (controller === own) { controller = null; currentId = null; }
+    if (controller === own) { controller = null; currentId = null; currentManual = false; }
   }
 }
 const remove = item => mutateQueue(q => q.filter(row => row.ticket !== item.ticket));
+let lastChecked = null;
+async function hasRunnableQueue() {
+  const [cfg, queue] = await Promise.all([settings(),readQueue()]);
+  return cfg.paused ? queue.some(manualRequest) : queue.length > 0;
+}
 export async function processInventoryQueue() {
-  if (running || controller || !deps) return;
+  if (stopping || running || controller || !deps) return;
   running = true;
   let retryMs = 2000;
   const hb = deps.startHeartbeat?.();
   try {
-    const cfg = await settings();
-    if (cfg.paused) return;
-    // Process serially; every individual read rechecks priority and batch ownership.
-    while (true) {
-      const item = (await readQueue())[0];
-      if (!item || (await settings()).paused) break;
+    const epoch = generation;
+    const [cfg, queue] = await Promise.all([settings(),readQueue()]);
+    const candidates = cfg.paused ? queue.filter(manualRequest) : queue;
+    const start = candidates.findIndex(row => row.ticket === lastChecked) + 1;
+    const due = candidates.find(row => row.readFailures && row.nextReadAt<=Date.now());
+    const slice = due ? [due] : [];
+    // Bound per-account policy reads when thousands of CIDs are waiting on
+    // different fleets. A workspace-wide hold needs only one check.
+    for (let i=0; i<Math.min(16,candidates.length); i++) {
+      const item = candidates[(start+i)%candidates.length];
+      if(item!==due)slice.push(item);
+    }
+    for(const item of slice){
+      lastChecked = item.ticket;
+      if (epoch !== generation) break;
+      if (!cfg.enabled && !manualRequest(item)) { await remove(item); continue; }
+      if (Number(item.nextReadAt)>Date.now()) continue;
       const decision = await policy(item);
-      if (decision.drop || (!cfg.enabled && item.source !== 'manual-online')) { await remove(item); continue; }
-      if (!decision.allow) break;
+      if (epoch !== generation || decision.global) break;
+      if (decision.drop) { await remove(item); continue; }
+      if (!decision.allow) continue;
       try { await captureOne(item); await remove(item); }
       catch (err) {
-        if (err?.name === 'AbortError') break;
-        if (infra(err)) { backoff(); retryMs = 60_000; break; }
+        if (err?.name === 'AbortError' || epoch !== generation) break;
+        if (err?.captureRetry || err?.name === 'TimeoutError') {
+          const attempt = (item.readFailures ?? 0) + 1;
+          if (attempt < 3) {
+            await mutateQueue(q => q.map(row => row.ticket === item.ticket ?
+              {...row,readFailures:attempt,nextReadAt:Date.now()+attempt*2000} : row));
+            continue;
+          }
+        } else if (infra(err)) { backoff(); retryMs = 60_000; break; }
         await recordResult('failed'); await remove(item);
         await deps.log?.('warn', `仓库采集失败，保留旧快照：CID ${item.id}：${err?.message ?? err}`);
       }
@@ -213,13 +250,14 @@ export async function processInventoryQueue() {
     }
   } finally {
     running = false; deps.stopHeartbeat?.(hb);
-    if (!(await settings()).paused && (await readQueue()).length) await wake(Math.max(retryMs, quietUntil - Date.now()));
+    if (await hasRunnableQueue()) await wake(Math.max(retryMs, quietUntil - Date.now()));
   }
 }
 // Only the exclusive inventory-only Fleet path awaits capture. Regular Fleet never does.
 export async function captureStandalone(item) {
+  const epoch=generation;
   if (controller) { interruptInventoryCapture(); throw cancelled(); }
-  if (!(await policy(item, true)).allow) throw cancelled();
+  if (!(await policy(item, true)).allow || epoch!==generation || controller) throw cancelled();
   return captureOne(item, true);
 }
 export function onCaptureFleetState(fleet, { grouped = false } = {}) {
@@ -229,12 +267,12 @@ export function onCaptureFleetState(fleet, { grouped = false } = {}) {
     .catch(() => {});
 }
 export async function captureStatus() {
-  const got = await chrome.storage.local.get(STATS_KEY);
-  return { ...(await settings()), pending: (await readQueue()).length, currentId, completed: 0, failed: 0, ...(got[STATS_KEY] ?? {}),
+  const [got,cfg,queue] = await Promise.all([chrome.storage.local.get(STATS_KEY),settings(),readQueue()]);
+  return { ...cfg, pending: queue.length, manualPending: queue.filter(manualRequest).length, currentId, currentManual, completed: 0, failed: 0, ...(got[STATS_KEY] ?? {}),
     waiting: foreground > 0 || Date.now() < quietUntil, ...(await inventoryStats()) };
 }
 export async function restoreCaptureAlarm() {
-  if (!(await settings()).paused && (await readQueue()).length) await wake();
+  if (await hasRunnableQueue()) await wake();
 }
 
 let formsPromise;
@@ -267,7 +305,7 @@ export async function captureFullAccount(credential,runId,signal) {
   const check=()=>signal.throwIfAborted();
   const read=(method,timeoutMs)=>diagnosticStep(diagnostic,method,()=>{
     check();
-    return deps.api[method](cid,{signal,timeoutMs,beforeSend:check});
+    return deps.api[method](cid,{signal,timeoutMs,beforeSend:check,validateResponse:inventoryResponseChecks[method]});
   });
   try {
     const player=await read('getPlayer',15000);
@@ -284,10 +322,10 @@ export async function captureFullAccount(credential,runId,signal) {
       label:[a.label,a.gameAccount,a.playerName].filter(Boolean).join(' · '),
       ...readResources(a),traits:indexPokemon(snapshot.pokemon,forms)};
     check();
-    const saved=await (deps.saveSnapshot??replaceAccountSnapshot)(snapshot,{captureRank:row});
+    const saved=await (deps.saveSnapshot??replaceAccountSnapshot)(snapshot,{captureRank:row,captureStartedAt:diagnostic.startedAt});
     diagnostic.status='complete';
     void backupFullAccount(saved?.account?saved:snapshot).catch(()=>{});
-  } catch(error){diagnostic.status=signal.aborted?'cancelled':'failed';throw error;}
+  } catch(error){diagnostic.status=signal.aborted?'cancelled':'failed';if(error?.captureRetry)diagnostic.reason=error.message;throw error;}
   finally{
     diagnostic.finishedAt=Date.now();
     void (deps.saveDiagnostic??((id,data)=>setMeta(DIAGNOSTIC_PREFIX+id,data)))(cid,diagnostic).catch(()=>{});

@@ -7,8 +7,9 @@ const {chromium}=createRequire(import.meta.url)(process.env.CODEX_PRIMARY_RUNTIM
 const root=path.resolve(new URL('../extension',import.meta.url).pathname);
 const qa=path.resolve(new URL('../qa',import.meta.url).pathname);fs.mkdirSync(qa,{recursive:true});
 let checks=0;const eq=(a,b,label)=>{assert.deepEqual(a,b,label);checks++;};
-const testExports=`\nwindow.candyQA={captureFleetSnapshot,applyFleetSnapshot,collectCandyCfg,collectFleetConfig,buildRunnableCfg,fleetStart,
-  ready:()=>fleetFormRestored, usePages:(pages)=>{symState={enabled:true,loops:1,pages,activeId:pages[0].id};},
+// The controls contain the last snapshot when the combined plan is built.
+const testExports=`\nwindow.candyQA={captureFleetSnapshot,applyFleetSnapshot,collectCandyCfg,buildRunnableCfg,
+  ready:()=>fleetFormRestored, usePages:(pages)=>{symState={enabled:true,loops:1,pages,activeId:pages.at(-1).id};},
   noPages:()=>{symState.enabled=false;},saveFleetForm};`;
 const server=http.createServer((req,res)=>{
   const route=new URL(req.url,'http://localhost').pathname;
@@ -29,7 +30,8 @@ try {
     window.__sent=[];const saved=JSON.parse(localStorage.getItem('qa-store')||'{}');
     const data=cmd=>{
       if(cmd==='getState'||cmd==='refresh')return {loggedIn:true,user:{name:'QA',max_sessions:20},credentials:[1,2].map(id=>({id,label:'account'+id,auth_username:'game'+id})),sessions:[],jobs:[]};
-      if(['getLog','listPresets','listSchemes','listSchedules','listPresetPages'].includes(cmd))return [];
+      if(['getLog','listPresets','listSchemes','listSchedules','listPresetPages','listRolePresets','listJobs'].includes(cmd))return [];
+      if(cmd==='listFleetGroups')return {groups:[{id:'default',name:'默认组'}],capacity:{max:20,reserved:0,remaining:20}};
       if(cmd==='getKeep')return {ids:[],names:[],autoOnline:true};
       if(cmd==='getFleet')return null;
       if(cmd==='startFleet')return {fleetId:'QA'};
@@ -67,10 +69,12 @@ try {
   eq(resolved.symbiosis.pages.map(p=>p.cfg.candy.preferred),[[150,384],[483]],'sym pages keep own preferred');
   eq(resolved.symbiosis.pages.map(p=>p.cfg.candy.regular.amount),[7,2],'sym pages keep own amounts');
   await page.evaluate(()=>candyQA.noPages());
-  await page.evaluate(()=>candyQA.fleetStart());
-  eq(await page.locator('#confirm-bar').isVisible(),true,'real use asks explicit start confirmation');
+  await page.locator('#btn-fleet-start').click();
+  const review=page.locator('dialog.start-dialog');
+  await review.waitFor({state:'visible',timeout:4000});
+  eq(await review.getByText('Candy：实际喂糖果',{exact:true}).isVisible(),true,'real use asks explicit start confirmation');
   eq(await page.evaluate(()=>__sent.filter(m=>m.cmd==='startFleet').length),0,'no execution before confirmation');
-  await page.locator('#btn-confirm-ok').click();
+  await review.locator('[data-start]').click();
   eq(await page.evaluate(()=>__sent.filter(m=>m.cmd==='startFleet').length),1,'confirmed launch once');
   eq(await page.evaluate(()=>__sent.find(m=>m.cmd==='startFleet').cfg.candy.regular.amount),2,'confirmed config exact');
   await page.evaluate(()=>candyQA.saveFleetForm());

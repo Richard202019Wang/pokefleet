@@ -1,20 +1,25 @@
-import {test} from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';
-// Install test-only DOM: npm install --no-save --prefix tools jsdom
-import {JSDOM} from '../desktop/node_modules/jsdom/lib/api.js';
-import {createTrainingUI} from '../extension/inventory/training.js';
-test('batch paste generates candy-only and training requests without scanning',async()=>{
- const dom=new JSDOM('<main></main>',{url:'https://local.test'});for(const k of ['document','Option','FormData','Event','getComputedStyle'])globalThis[k]=dom.window[k];dom.window.HTMLElement.prototype.scrollIntoView=()=>{};
- const timers=[];const old=setInterval;globalThis.setInterval=(fn,ms)=>{const id=old(fn,ms);timers.push(id);return id;};
- globalThis.chrome={storage:{local:{get:async()=>({}),set:async()=>{},remove:async()=>{}}},runtime:{onMessage:{addListener:()=>{}}}};
- const catalog=JSON.parse(fs.readFileSync(new URL('../extension/inventory/catalogs/training.json',import.meta.url)));let request,reads=0;
- const ui=createTrainingUI({container:document.querySelector('main'),getSnapshot:async()=>{reads++;throw Error('no scan');},send:async m=>{const values={trainingCatalog:catalog,rosterLists:{power:[]},trainingAccounts:{credentials:[{id:1,auth_username:'a'}],protectedIds:[]},trainingStatus:null,maxReferenceStatus:{version:'test'}};if(m.cmd==='trainingQueue'){request=m;return {ok:false,error:'captured request'};}return {ok:true,data:values[m.cmd]};}});
- try{await ui.open();const button=t=>[...document.querySelectorAll('button')].find(b=>b.textContent.includes(t));button('应用选号').click();await new Promise(r=>setTimeout(r,25));
- const box=[...document.querySelectorAll('section')].find(s=>s.querySelector('h3')?.textContent==='批量目标');box.querySelector('textarea').value='888, 1, 350\n889, 2, 350\n900, 3, 10%';button('解析并替换清单').click();
- const mode=document.querySelector('[name=trainingWorkMode]');mode.value='candy';mode.dispatchEvent(new Event('change'));
- document.querySelector('[name=concurrency]').value='35';button('按规则开始培养').click();button('确认执行以上配置').click();await new Promise(r=>setTimeout(r,20));assert.ok(request);assert.equal(request.options.concurrency,35);assert.equal(request.smart.smart.continueTraining,false);assert.equal(request.smart.smart.batch.goals.length,0);assert.match(request.smart.smart.batch.text,/900, 3, 10%/);assert.equal(reads,0);
- mode.value='manual';mode.dispatchEvent(new Event('change'));button('按规则开始培养').click();button('确认执行以上配置').click();await new Promise(r=>setTimeout(r,20));assert.equal(request.smart.smart.batch.goals.length,3);assert.equal(request.smart.smart.batch.goals[1].selection.perAccount,2);
- button('具体设置').click();const power=document.querySelector('[name=power]');power.value='level';power.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('[name=targetLevel]').value='22';button('保存这条目标的修改').click();
- const input=[...document.querySelectorAll('section')].find(s=>s.querySelector('h3')?.textContent==='批量目标').querySelector('textarea');input.value='888, 1, 150\n889, 2, 350\n900, 3, 10%';button('解析并替换清单').click();button('按规则开始培养').click();button('确认执行以上配置').click();await new Promise(r=>setTimeout(r,20));assert.equal(Number(request.smart.smart.batch.goals[0].options.targetLevel),22);assert.equal(request.smart.smart.batch.goals[0].options.power,'level');assert.equal(request.smart.smart.batch.goals[1].options.power,'keep');assert.match(request.smart.smart.batch.text,/888, 1, 150/);assert.equal(reads,0);
- }finally{timers.forEach(clearInterval);globalThis.setInterval=old;dom.window.close();}
-});
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {trainingPage} from './training_sheet_ui_fixture.mjs';
 
+test('batch paste and per-row edits preserve quantities and independent training actions without scanning',async t=>{
+  const h=await trainingPage(t);await h.choose();h.mode('candy');
+  h.paste('888,1,350\n889,2,350\n900,3,10%');
+  h.set(document.querySelector('[name=concurrency]'),35);
+  const preview=h.preview();
+  assert.equal(preview.querySelectorAll('.sheet-preview-row').length,3);assert.match(preview.textContent,/10%/);
+  const request=await h.submit(),batch=request.smart.smart.batch;
+  assert.equal(request.options.concurrency,35);assert.equal(request.smart.smart.continueTraining,false);
+  assert.deepEqual(batch.goals,[]);
+  assert.deepEqual(batch.entries.map(e=>[e.speciesId,e.quantity,e.regular.mode,e.regular.amount]),
+    [[888,1,'fixed',350],[889,2,'fixed',350],[900,3,'percent',10]]);
+  h.mode('manual');h.edit(1);
+  h.set(h.field('强化到'),'level');h.set(h.field('目标等级'),22);
+  h.button('给糖',h.dialog).click();h.set(h.field('普通彩糖'),150);
+  h.button('保存目标',h.dialog).click();
+  h.preview();const next=(await h.submit()).smart.smart.batch;
+  assert.deepEqual(next.entries.map(e=>[e.quantity,e.regular.amount]),[[1,150],[2,350],[3,10]]);
+  assert.equal(next.goals.length,1);
+  assert.equal(next.goals[0].selection.speciesId,888);assert.equal(next.goals[0].options.power,'level');
+  assert.equal(next.goals[0].options.targetLevel,22);h.assertNoReads();
+});

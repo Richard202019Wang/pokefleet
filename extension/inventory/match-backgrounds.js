@@ -31,19 +31,15 @@ export function collectBackgrounds(variants, row, index, dex, total) {
   }
 }
 
-// Share URL resolution across rows and the enlarged view. Offscreen images are
-// not mounted. Changing scope disconnects previous observers and image handlers.
+// The resolver shares its catalog requests across rows. A failed ID lookup
+// must not outlive the resolver's retry period or a manual catalog refresh.
 export function createBackgroundArtwork(resolve) {
-  const cache = new Map();
   const observer = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
     for (const entry of entries) if (entry.isIntersecting) {
       observer.unobserve(entry.target); entry.target.loadThumbnail?.();
     }
   }) : null;
-  function metadata(id) {
-    if (!cache.has(id)) cache.set(id, Promise.resolve().then(() => resolve(id)).catch(() => ({urls:[]})));
-    return cache.get(id);
-  }
+  const metadata = id => Promise.resolve().then(() => resolve(id)).catch(() => ({urls:[], unavailable:true}));
   function setImage(img, urls, unavailable) {
     let next = 0;
     const advance = () => {
@@ -66,7 +62,10 @@ export function createBackgroundArtwork(resolve) {
     void metadata(id).then(data => {
       if (!dialog.isConnected) return;
       if (data.name) title.textContent += ' · ' + data.name;
-      if (!data.urls?.length) { status.textContent = '暂无此编号的背景图'; return; }
+      if (!data.urls?.length) {
+        status.textContent = data.unavailable ? '暂时无法读取背景目录，请刷新图片素材后重试' : '素材目录暂未收录此编号';
+        return;
+      }
       const img = node('img'); img.alt = species + ' · 背景 #' + id;
       img.onload = () => status.remove(); body.append(img);
       setImage(img, data.urls, () => { status.textContent = '背景图暂时无法加载'; });
@@ -74,19 +73,32 @@ export function createBackgroundArtwork(resolve) {
   }
   return {
     reset() { observer?.disconnect(); },
+    refresh(host) {
+      for (const b of host.querySelectorAll('.vf-background-preview')) {
+        b.resetThumbnail();
+        if (observer) { observer.unobserve(b); observer.observe(b); }
+      }
+    },
     release(host) { if (observer) for (const b of host.querySelectorAll('.vf-background-preview')) observer.unobserve(b); },
     thumbnail(id, species) {
       const b = button('看图', () => open(id, species, b));
       b.className = 'vf-background-preview';
       b.setAttribute('aria-label', '查看' + species + '背景 #' + id + ' 大图');
+      let revision = 0;
+      b.resetThumbnail = () => { revision++; b.textContent='看图'; b.disabled=false; b.title=''; };
       b.loadThumbnail = async () => {
+        const current = ++revision;
         const data = await metadata(id);
-        if (!b.isConnected) return;
+        if (!b.isConnected || current !== revision) return;
         if (data.name) b.title = data.name;
-        const unavailable = () => { b.textContent = '暂无图'; b.disabled = true; };
-        if (!data.urls?.length) { unavailable(); return; }
+        if (!data.urls?.length) {
+          b.textContent = data.unavailable ? '目录未连接' : '暂未收录';
+          b.disabled = !data.unavailable;
+          b.title = data.unavailable ? '可点「刷新图片素材」后重试' : '当前目录没有此编号的背景图';
+          return;
+        }
         const img = node('img'); img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
-        b.replaceChildren(img); setImage(img, data.urls, unavailable);
+        b.replaceChildren(img); setImage(img, data.urls, () => { b.textContent='加载失败'; b.title='点击重试大图'; });
       };
       observer?.observe(b); return b;
     }

@@ -62,7 +62,7 @@ export function createLiveBoard(host,{compact=false}={}){
     progress.value=p.total?processed/p.total*100:0;
     host.dataset.running=String(!terminal.has(current.state));banner.dataset.tail='false';
     bannerText.title=bannerText.textContent=(stopping||current.state==='error'||current.canResume?current.message:
-      (p.requested==null?'用满可用名额':'固定并发 '+p.requested)+' · 当前可用 '+p.limit+' · 上号 '+p.opening+' · 同时读取 '+p.reading+' · 下线 '+p.closing+(p.reason?' · '+p.reason:''));
+      (p.requested==null?'用满可用名额':'固定并发 '+p.requested)+' · 当前可用 '+p.limit+' · 上号 '+p.opening+' · 同时读取 '+p.reading+' · 下线 '+p.closing+(p.occupied?' · 临时占用 '+p.occupied:'')+(p.reason?' · '+p.reason:''));
     countdown.textContent='';
     for(const section of [layout,check,batchQueue,battleIssues,deferred,refillActions])section.hidden=true;
   }

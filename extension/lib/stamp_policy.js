@@ -130,6 +130,7 @@ export function stampTaskIdentity(batch, task, cid, policy = {}) {
 
 export function stampFailureKind(reason) {
   if (/(?:network|timeout|timed out|connection|unauthori[sz]ed|token|HTTP\s*(?:401|429|50[234])|网络|认证|超时|服务维护)/i.test(reason)) return 'service';
+  if (/(?:^expired$|(?:rally|event|collection)(?:\s+["'“][^"'”]*["'”])?\s+(?:(?:has|is|already)\s+)*(?:expired|ended)\b|(?:活动|集章)(?:已|已经)?(?:过期|结束))/i.test(String(reason).trim())) return 'expired';
   if (/(?:not registered|no participat|0 open stop|no open stop|expired|not eligible|cannot participat|已过期|不可参加|无法参加|没有开放站点)/i.test(reason)) return 'unavailable';
   return 'temporary';
 }

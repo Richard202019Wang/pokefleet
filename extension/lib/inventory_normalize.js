@@ -6,6 +6,7 @@ import { isLegendary, parseFinderQuery, parseDexList } from './inventory_search.
  */
 
 const POKEMON_KEYS = ['pokemon', 'pokemons', 'pokemon_data', 'pokemonData', 'storage_pokemon', 'inventory_pokemon'];
+const POKEMON_COUNT_KEYS = ['pokemon_count', 'pokemonCount', 'currentPokemonStorage'];
 const ITEM_KEYS = ['items', 'item', 'item_data', 'itemData', 'inventory_items'];
 
 const first = (obj, keys, fallback = null) => {
@@ -52,16 +53,25 @@ export function effectiveAccountHealth(account = {}, thresholds = {}) {
   return accountStorageState(account, thresholds);
 }
 
-function unwrap(payload) {
+function unwrap(payload, readyLabel) {
   let value = payload;
-  for (let i = 0; i < 4; i += 1) {
+  for (let i = 0; i <= 4; i += 1) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) break;
+    if (readyLabel) requireReady(value, readyLabel);
+    if (i === 4) break;
     if (value.data && typeof value.data === 'object') value = value.data;
     else if (value.inventory && typeof value.inventory === 'object') value = value.inventory;
     else break;
   }
   return value ?? {};
 }
+
+// Inventory callers check flags on the wire envelope before LpmApi unwraps data.
+export const inventoryResponseChecks = {
+  getPlayer: payload => unwrap(payload, '玩家资料'),
+  syncPokemon: payload => unwrap(payload, '精灵列表'),
+  syncInventory: payload => unwrap(payload, '背包道具列表'),
+};
 
 function collectionAt(root, keys, missing = []) {
   if (Array.isArray(root)) return root;
@@ -210,33 +220,81 @@ export function inventoryItemDetails(payload) {
   }));
 }
 
-// A missing collection on a newly opened session must never erase a good snapshot.
+function incomplete(reason) {
+  throw Object.assign(new Error(reason), {captureRetry:true});
+}
+
+function requireReady(root, label) {
+  for (const meta of [root, root.pagination]) {
+    if (meta && (meta.success === false || meta.ready === false || meta.complete === false ||
+        meta.is_ready === false || meta.is_complete === false || meta.partial === true ||
+        meta.has_more === true || meta.hasMore === true ||
+        ['pending','loading','not_ready','partial','incomplete','error','failed'].includes(meta.status))) {
+      incomplete(label+'尚未完整同步');
+    }
+  }
+}
+
+// Only the sync response's own collection is authoritative. Nested quest
+// rewards and Pokémon metadata can also contain "items" or "pokemon" lists.
+function completeRows(payload, keys, label) {
+  let root = payload;
+  for (let i = 0; i < 6 && root && typeof root === 'object'; i++) {
+    if (Array.isArray(root)) return root;
+    requireReady(root, label);
+    const rows = first(root, keys);
+    if (Array.isArray(rows)) return rows;
+    if (rows && typeof rows === 'object' && Object.values(rows).every(r => r && typeof r === 'object')) return Object.values(rows);
+    root = root.data ?? root.inventory;
+  }
+  incomplete('未收到'+label);
+}
+
+export function completeInventoryItemCounts(payload) {
+  const rows = completeRows(payload, ITEM_KEYS, '背包道具列表'), counts = {};
+  for (const row of rows) {
+    const rawId = first(row, ['item_id','itemId','id']), rawCount = first(row, ['count','quantity','amount']);
+    const id = numberOr(rawId), count = numberOr(rawCount);
+    if (![rawId,rawCount].every(n => typeof n === 'number' || (typeof n === 'string' && /^\d+$/.test(n))) ||
+        !Number.isSafeInteger(id) || id < 1 || !Number.isSafeInteger(count) || count < 0 || Object.hasOwn(counts,id)) {
+      incomplete('背包道具记录不完整或重复');
+    }
+    counts[id] = count;
+  }
+  return counts;
+}
+
 export function normalizeCompleteInventorySnapshot(data) {
-  const incomplete = reason => { throw Object.assign(new Error(reason), { captureRetry: true }); };
-  const player = unwrap(data.player);
-  if (first(player, ['name','player_name','playerName','username','level','player_level','playerLevel','pokemonCount','pokemon_count','maxPokemonStorage','max_pokemon_storage']) == null)
+  const player = unwrap(data.player, '玩家资料');
+  const rawCount = first(player, POKEMON_COUNT_KEYS);
+  const count = typeof rawCount === 'string' && /^\d+$/.test(rawCount) ? Number(rawCount) : rawCount;
+  if (count != null && (!Number.isSafeInteger(count) || count < 0))
+    incomplete('玩家资料中的精灵总数无效，保留上次仓库');
+  if (rawCount == null && first(player, ['name','player_name','playerName','username','level','player_level','playerLevel','maxPokemonStorage','max_pokemon_storage']) == null)
     incomplete('玩家资料尚未就绪');
-  const mons = collectionAt(unwrap(data.pokemon), POKEMON_KEYS, null);
-  const items = collectionAt(unwrap(data.inventory), ITEM_KEYS, null);
-  if (!mons || !items) incomplete(!mons ? '未收到精灵列表' : '未收到背包道具列表');
-  if (items.some(row => first(row, ['item_id','itemId','id']) == null || numberOr(first(row, ['count','quantity','amount'])) == null))
-    incomplete('背包道具记录不完整');
-  const snapshot = normalizeInventorySnapshot(data);
-  if (!snapshot.account.pokemonComplete || snapshot.pokemon.some(p => !p.speciesId) ||
+  const mons = completeRows(data.pokemon, POKEMON_KEYS, '精灵列表');
+  const items = completeInventoryItemCounts(data.inventory);
+  const cid = String(data.credential?.id ?? data.credential?.credential_id ?? data.credential?.credentialId ?? '');
+  if(mons.some(m=>!m || typeof m!=='object' || Array.isArray(m)))incomplete('精灵记录不完整');
+  const snapshot = normalizeInventorySnapshot(data, mons.map((m,i)=>normalizePokemon(m,cid,i)), items);
+  if (snapshot.account.itemCount > 0 && !Object.values(items).some(n=>n>0)) incomplete('背包总数与空道具列表不符');
+  if (!mons.length && !Object.values(items).some(n=>n>0) && rawCount==null)
+    snapshot.emptyUnconfirmed=true;
+  if (!snapshot.account.pokemonComplete || snapshot.pokemon.some(p => !Number.isSafeInteger(p.speciesId) || p.speciesId < 1) ||
       new Set(snapshot.pokemon.map(p => p.key)).size !== mons.length) incomplete('精灵清单不完整，保留上次仓库');
   return snapshot;
 }
 
-export function normalizeInventorySnapshot({ credential, player, pokemon, inventory, state, streamState, protocol, readError, capturedAt = Date.now() }, normalizedPokemon = null) {
+export function normalizeInventorySnapshot({ credential, player, pokemon, inventory, state, streamState, protocol, readError, capturedAt = Date.now() }, normalizedPokemon = null, normalizedItems = null) {
   const credentialId = String(credential?.id ?? credential?.credential_id ?? credential?.credentialId ?? '');
   if (!credentialId) throw new Error('缺少 credential id');
   const p = unwrap(player);
   const inv = unwrap(inventory);
   const pokemons = normalizedPokemon ?? collectionAt(unwrap(pokemon), POKEMON_KEYS).map((mon, index) => normalizePokemon(mon, credentialId, index));
-  const items = inventoryItemCounts(inventory);
+  const items = normalizedItems ?? inventoryItemCounts(inventory);
   const maxPokemon = numberOr(first(p, ['maxPokemonStorage', 'max_pokemon_storage', 'pokemon_storage_max', 'pokemonStorageMax']),
     numberOr(first(inv, ['maxPokemonStorage', 'max_pokemon_storage']), null));
-  const pokemonCount = numberOr(first(p, ['pokemon_count', 'pokemonCount', 'currentPokemonStorage']), pokemons.length);
+  const pokemonCount = numberOr(first(p, POKEMON_COUNT_KEYS), pokemons.length);
   const maxItems = numberOr(first(p, ['maxItemStorage', 'max_item_storage', 'item_storage_max', 'itemStorageMax']),
     numberOr(first(inv, ['maxItemStorage', 'max_item_storage']), null));
   const explicitItemCount = numberOr(

@@ -6,7 +6,7 @@ import {diagnosticReason,DIAGNOSTIC_PREFIX} from '../lib/collection_diagnostic.j
 import {loadVariantCatalog,refreshVariantCatalog} from './collection-catalog-store.js';
 import {ensureTrainingSummaries,getMetaValues,getAccountSnapshot,getAuditRecords,getMeta,setMeta} from '../lib/inventory_db.js';
 import {CATEGORY_LABELS,STAT_LABELS,pokemonCategory,summarizeStock,dexStatus,csvText} from '../lib/collection_data.js';
-import {AUDIT_SETTINGS_KEY} from '../lib/collection_audit.js';
+import {AUDIT_SETTINGS_KEY,auditItemEvidence} from '../lib/collection_audit.js';
 
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;};
 const n=v=>v==null?'未提供':Number(v).toLocaleString(undefined,{maximumFractionDigits:1});
@@ -116,7 +116,7 @@ export function installCollection({onPendingUpdate=()=>{},getAccounts,showAccoun
    const actions=el('div','collection-footer');actions.append(button('立即更新对照目录',()=>refreshCatalog()),note('图片按具体形态或背景显示；加载失败会明确提示。'));content.append(actions);
  }
  function targetImage(url,alt,cls){const image=el('img',cls);image.alt=alt;image.loading='lazy';image.referrerPolicy='no-referrer';image.src=url;image.addEventListener('error',()=>{image.hidden=true;const text=el('span','collection-image-error '+cls+'-error',cls==='collection-bg'?'背景图片加载失败':'精灵图片加载失败');image.after(text);},{once:true});return image;}
- function targetDetails(row,mode){const d=el('dialog','collection-dialog'),shell=el('div','collection-dialog-shell'),head=el('header'),body=el('div','collection-dialog-body'),foot=el('footer');head.append(el('h3',null,named(row.t.speciesId)),button('关闭',()=>d.close()));body.append(note((row.t.label||'物种')+(row.t.shiny?' · 闪光':'')+' · 来源 '+row.t.source));for(const x of row.results){const c=el('article','collection-detail-account');c.append(accountButton(x.a),note(`CID ${x.a.credentialId} · ${time(x.at)}`),el('strong',null,x.result===true?'已拥有':x.result===false?'缺少':targetUnknownReason(row.t,x.stock?.get(row.t.speciesId)??[],mode,x.complete)));if(x.stock){const matches=(x.stock.get(row.t.speciesId)??[]).filter(p=>currentTargetStatus(row.t,[p],true)===true);c.append(note(`保存的库存中匹配 ${matches.length} 只 · 库存采集 ${time(x.a.capturedAt)}`));for(const p of matches.slice(0,12))c.append(button(`${p.name||named(p.speciesId)} · 形态 ${p.form??'未提供'} · ${p.shiny?'闪光':'非闪光'} · 背景 ${p.locationCardId??'未提供'}`,()=>{d.close();showPokemon({...p,account:x.a});}));}body.append(c);}if(row.t.category==='background'){body.append(note(`游戏背景编号：${row.t.backgroundId??'待确认'} · 对应依据：${({ 'identical-image':'原图内容完全一致','reviewed-image':'已逐图复核','resized-image':'缩放原图匹配（已检查候选差距）','bundled-mapping':'内置对应' })[row.t.mappingEvidence?.method]??'待匹配'}`));for(const id of row.t.mappingCandidates??[]){const card=el('figure','collection-mapping-candidate'),img=el('img');img.src=`https://raw.githubusercontent.com/WatWowMap/wwm-uicons/main/background/${id}.png`;img.alt=`候选背景 #${id}`;img.width=180;img.height=180;card.append(img,el('figcaption',null,`候选 #${id}，未计为已拥有`));body.append(card);}}foot.append(button('查看现有精灵',()=>{d.close();openFinder(row.t.speciesId,row.t.category);}));shell.append(head,body,foot);d.append(shell);root.append(d);d.addEventListener('close',()=>d.remove());d.showModal();}
+ function targetDetails(row,mode){const d=el('dialog','collection-dialog'),shell=el('div','collection-dialog-shell'),head=el('header'),body=el('div','collection-dialog-body'),foot=el('footer');head.append(el('h3',null,named(row.t.speciesId)),button('关闭',()=>d.close()));body.append(note((row.t.label||'物种')+(row.t.shiny?' · 闪光':'')+' · 来源 '+row.t.source));for(const x of row.results){const c=el('article','collection-detail-account');c.append(accountButton(x.a),note(`CID ${x.a.credentialId} · ${time(x.at)}`),el('strong',null,x.result===true?'已拥有':x.result===false?'缺少':targetUnknownReason(row.t,x.stock?.get(row.t.speciesId)??[],mode,x.complete)));if(x.stock){const matches=(x.stock.get(row.t.speciesId)??[]).filter(p=>currentTargetStatus(row.t,[p],true)===true);c.append(note(`保存的库存中匹配 ${matches.length} 只 · 库存采集 ${time(x.a.capturedAt)}`));for(const p of matches.slice(0,12))c.append(button(`${p.name||named(p.speciesId)} · 形态 ${p.form??'未提供'} · ${p.shiny?'闪光':'非闪光'} · 背景 ${p.locationCardId??'未提供'}`,()=>{d.close();showPokemon({...p,account:x.a});}));}body.append(c);}if(row.t.category==='background'){body.append(note(`游戏背景编号：${row.t.backgroundId??'待确认'} · 对应依据：${({ 'identical-image':'原图内容完全一致','reviewed-image':'已逐图复核','resized-image':'缩放原图匹配（已检查候选差距）','bundled-mapping':'内置对应','inventory-observation':'游戏库存实物核对' })[row.t.mappingEvidence?.method]??'待匹配'}`));if(row.t.mappingEvidence?.basis)body.append(note(row.t.mappingEvidence.basis));if(row.t.mappingStatus==='conflict')body.append(note(targetUnknownReason(row.t,[],mode,false),'warning'));for(const id of row.t.mappingCandidates??[]){const card=el('figure','collection-mapping-candidate'),img=el('img');img.src=`https://raw.githubusercontent.com/WatWowMap/wwm-uicons/main/background/${id}.png`;img.alt=`候选背景 #${id}`;img.width=180;img.height=180;card.append(img,el('figcaption',null,`候选 #${id}，未计为已拥有`));body.append(card);}}foot.append(button('查看现有精灵',()=>{d.close();openFinder(row.t.speciesId,row.t.category);}));shell.append(head,body,foot);d.append(shell);root.append(d);d.addEventListener('close',()=>d.remove());d.showModal();}
  async function captureAccount(id){const r=await send({cmd:'captureOnlineInventory',ids:[Number(id)]});toast(r.ok?(r.data?.queued?'已加入采集队列；完成后点击“更新显示”重新对照':'此账号暂未加入采集，请检查是否在线或采集是否暂停'):r.error);}
  function dexDetails(row,cat,mode,perAccount){
    const d=el('dialog','collection-dialog');const shell=el('div','collection-dialog-shell'),head=el('header');head.append(el('h3',null,`${named(row.id)} · ${CATEGORY_LABELS[cat]}`),button('关闭',()=>d.close()));const body=el('div','collection-dialog-body');
@@ -165,8 +165,42 @@ export function installCollection({onPendingUpdate=()=>{},getAccounts,showAccoun
    content.append(note('开启后，在批次任务派发前和任务停止后分别读取统计与道具。每个账号每次读取最多 12 秒；失败不阻止任务。手动停止或抢断时优先收队，明确记录结束值未采集。'));
    const byId=new Map(accounts.map(a=>[String(a.credentialId),a])),q=accountSearchKey(query.value);const allAudits=await getAuditRecords();if(seq!==sequence)return;const audits=allAudits.filter(r=>byId.has(r.credentialId)&&(!q||accountMatch(byId.get(r.credentialId),q)));
    exportRows=[['账号','CID','任务','批次','状态','开始读取','结束读取','字段','之前','之后','变化','原因']];
-   for(const row of audits){const a=byId.get(row.credentialId),base=[label(a),row.credentialId,row.fleetId,row.batchNo,row.status,time(row.before?.at),time(row.after?.at)];const changes=Object.entries(row.stats??{}).filter(([k])=>Object.hasOwn(STAT_LABELS,k));if(!changes.length)exportRows.push([...base,'','','','',[row.beforeError,row.afterError].filter(Boolean).join('；')]);for(const [k,v]of changes)exportRows.push([...base,STAT_LABELS[k]??k,v.before,v.after,v.reset?'数值回退':v.delta,[row.beforeError,row.afterError].filter(Boolean).join('；')]);}
-   for(const row of slice(audits)){const d=el('details','collection-change'),s=el('summary');s.append(el('strong',null,label(byId.get(row.credentialId))),el('span',null,`第 ${row.batchNo} 批 · ${time(row.at)}`),el('span','collection-badge',row.status==='complete'?'已对账':row.status==='waiting'?'等待结束':'数据不完整'));d.append(s,note(`任务前 ${time(row.before?.at)} → 任务后 ${time(row.after?.at)}`));if(row.beforeError||row.afterError)d.append(note([row.beforeError,row.afterError].filter(Boolean).join('；'),'warning'));if(row.reported)d.append(note('程序批次状态：'+row.reported));d.append(deltaTable(row.stats));if(Object.keys(row.items??{}).length)d.append(table(['道具 ID','之前','之后','净变化'],Object.entries(row.items).map(([id,v])=>[id,v.before,v.after,v.delta])));content.append(d);}
+   const auditView=row=>{
+     const items=auditItemEvidence(row);
+     const state=row.status==='complete'&&!items.ready?'incomplete':row.status;
+     const statsErrors=[['before','任务前'],['after','任务后']].flatMap(([stage,label])=>{
+       const point=row[stage], error=point?.itemsVerified!==undefined?point.statsError:row[stage+'Error'];
+       return error?[label+'：'+error]:[];
+     });
+     if(row.after&&row.before&&!Object.keys(row.stats??{}).length&&!statsErrors.length)statsErrors.push('两次读取没有可比较的统计字段');
+     return {items,state,statsError:statsErrors.join('；')};
+   };
+   for(const row of audits){
+     const {items,state,statsError}=auditView(row);
+     const base=[label(byId.get(row.credentialId)),row.credentialId,row.fleetId,row.batchNo,state,time(row.before?.at),time(row.after?.at)];
+     const changes=Object.entries(row.stats??{}).filter(([k])=>Object.hasOwn(STAT_LABELS,k));
+     if(!changes.length)exportRows.push([...base,'账号统计','','','',statsError]);
+     for(const [k,v] of changes)exportRows.push([...base,STAT_LABELS[k],v.before,v.after,v.reset?'数值回退':v.delta,statsError]);
+     if(items.ready){
+       for(const [id,v] of Object.entries(items.changes))exportRows.push([...base,'道具 '+id,v.before,v.after,v.delta,'']);
+       if(!Object.keys(items.changes).length)exportRows.push([...base,'道具清单','','','','无道具数量变化']);
+     }else if(items.reason)exportRows.push([...base,'道具清单','','','',items.reason]);
+   }
+   for(const row of slice(audits)){
+     const {items,state,statsError}=auditView(row);
+     const d=el('details','collection-change'),s=el('summary');
+     s.append(el('strong',null,label(byId.get(row.credentialId))),el('span',null,`第 ${row.batchNo} 批 · ${time(row.at)}`),
+       el('span','collection-badge',state==='complete'?'已对账':state==='waiting'?'等待结束':'数据不完整'));
+     d.append(s,note(`任务前 ${time(row.before?.at)} → 任务后 ${time(row.after?.at)}`));
+     if(statsError)d.append(note(statsError,'warning'));
+     if(row.reported)d.append(note('程序批次状态：'+row.reported));
+     d.append(deltaTable(row.stats));
+     if(items.ready){
+       const rows=Object.entries(items.changes).map(([id,v])=>[id,v.before,v.after,v.delta]);
+       d.append(rows.length?table(['道具 ID','之前','之后','净变化'],rows):note('道具数量无变化'));
+     }else if(items.reason)d.append(note(items.reason,'warning'));
+     content.append(d);
+   }
    if(!audits.length)content.append(empty('尚无任务对账记录。开启后从下一次任务开始，不会用旧缓存补造任务前数据。'));else content.append(pager(audits.length));status.textContent='对账记录账号在读取区间内的变化；其他同时发生的操作也可能计入，不能单凭差值归因。';
  }
  async function renderMedals(accounts,seq){

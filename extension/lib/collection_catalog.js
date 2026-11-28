@@ -82,6 +82,7 @@ export function targetUnknownReason(target,pokemon=[],mode='current',complete=fa
  if(target.mapping==='unmapped'){
   if(target.category==='background'){
    const ids=[...new Set(same.map(p=>p.locationCardId).filter(v=>v!=null&&String(v)!=='0').map(String))];
+   if(target.mappingStatus==='conflict')return '原背景对应 #'+target.mappingPreviousId+' 需要重新核对'+(target.mappingCandidates?.length?'；当前图片候选 #'+target.mappingCandidates.join('、#'):'')+'，暂无法确认持有';
    if(target.mappingStatus==='ambiguous')return '背景原图对应多个游戏编号，需确认具体活动；候选 #'+(target.mappingCandidates??[]).join('、#');
    if(target.mappingStatus==='candidate')return '找到近似背景图片，尚未确认编号；候选 #'+(target.mappingCandidates??[]).join('、#');
    return (ids.length?'已读取此精灵的背卡 #'+ids.slice(0,8).join('、#')+'；':'')+'背景原图尚未匹配到唯一游戏编号；可点击更新对照目录重试';

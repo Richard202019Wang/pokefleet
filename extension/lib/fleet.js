@@ -1,4 +1,4 @@
-import { newInventoryRun, inventoryProgress, restoreCommittedReads, runInventorySlice } from './inventory_run.js';
+import { newInventoryRun, inventoryCapacity, confirmedInventorySession, unconfirmedInventoryResult, inventoryProgress, restoreCommittedReads, runInventorySlice } from './inventory_run.js';
 import {bannedCredential} from './banned_cleanup.js';
 import {relayClosed,relayNoAdmission,relayCoordinate,recordRelayReceipt} from './relay_runtime.js';
 import {syncDailyRun} from './daily_interaction.js';
@@ -1389,24 +1389,25 @@ async function runFinalizeStop(fleet) {
     await deps.restoreToken();
     await deps.renewOperation?.(fleetOperationOwner(fleet));
     const run=fleet.cfg.inventoryStream ? await deps.inventoryStore.read() : null;
-    if(run?.id===fleet.id){
-      const ids=Object.keys(run.active).map(Number);
-      fleet={...fleet,batch:{...fleet.batch,ids,activated:ids}};
+    if(fleet.cfg.inventoryStream){
+      if(run?.id!==fleet.id)throw Error('采集记录与本批不一致，无法确认本批上号名单');
+      await restoreCommittedReads(run,deps.inventoryStore.wasSaved);
     }
-    const result = await runTeardown(fleet, { dedicatedStop: true });
+    const result = fleet.cfg.inventoryStream
+      ? await releaseInventorySessions(fleet,run,Object.keys(run.active).map(Number),true)
+      : await runTeardown(fleet, { dedicatedStop: true });
     if (!result.verified) throw new Error('无法复核本批账号是否已全部下线');
     if (result.leaked > 0) {
       throw new Error(`仍有 ${result.leaked} 个账号未能下线：${formatAccounts(fleet, result.leakedIds)}`);
     }
     if(run?.id===fleet.id){
-      await restoreCommittedReads(run,deps.inventoryStore.wasSaved);
-      run.state='stopped';run.active={};run.reason='采集已停止，账号已收队';run.updatedAt=Date.now();
+      run.state='stopped';run.active={};run.reason='采集已停止，已确认归属的会话已收队';run.updatedAt=Date.now();
       try{await deps.inventoryStore.publish(run.id);run.rankReady=true;}catch{run.reason+='，可在排名页更新结果';}
       await deps.inventoryStore.save(run);
       fleet.inventoryProgress=inventoryLive=inventoryProgress(run);
       deps.emit({evt:'inventoryOnlyProgress',progress:inventoryLive});
     }
-    const message = '已停止：本批账号已全部下线（保留账号与互动大号除外）';
+    const message = run ? run.reason : '已停止：本批账号已全部下线（保留账号与互动大号除外）';
     fleet = {...fleet,batch:{...fleet.batch,cleanupSnapshot:{at:Date.now(),ids:[],source:'api-verified'}}};
     await chrome.alarms.clear(FLEET_ALARM);
     await chrome.alarms.clear(FLEET_WATCHDOG_ALARM);
@@ -2123,7 +2124,38 @@ async function getReplayPlan(id){const f=await loadFleet();if(f?.id===id)return 
 async function getRunReports(){const f=await loadFleet();const key=FLEET_KEY+'_reports';const stored=await chrome.storage.local.get(key);return {current:runReport(f),history:stored[key]??[]};}
 
 function inventoryMessage(p) {
-  return '已保存 '+p.saved+'/'+p.total+' · 同时读取 '+p.reading+' · 上号 '+p.opening+' · 下线 '+p.closing+' · 失败 '+p.failed+(p.reason?' · '+p.reason:'');
+  return '已保存 '+p.saved+'/'+p.total+' · 同时读取 '+p.reading+' · 上号 '+p.opening+' · 下线 '+p.closing+' · 失败 '+p.failed+(p.occupied?' · 临时占用 '+p.occupied:'')+(p.reason?' · '+p.reason:'');
+}
+
+// A warehouse run only issues activate/deactivate. An unacknowledged POST and
+// a live CID cannot identify the session's owner after a timeout or restart.
+async function releaseInventorySessions(fleet,run,ids,dedicatedStop=false){
+  const candidates=ids.filter(id=>run.active[id]&&run.active[id].stage!=='login'&&(!fleet.group||fleet.group.ownedIds.includes(id)));
+  if(!candidates.length)return {verified:true,leaked:0,leakedIds:[]};
+  const snapshot=async()=>{
+    if(!dedicatedStop)abortIfStopping();
+    const [status,protectedIds]=await Promise.all([readCleanupSessions(),keep.protectedIds()]);
+    return {live:inventoryCapacity(run,status,protectedIds).live,protectedIds};
+  };
+  let {live,protectedIds}=await snapshot();
+  const pending=candidates.filter(id=>!protectedIds.has(id)&&live.has(id)&&confirmedInventorySession(run.active[id]));
+  for(const id of candidates)if(live.has(id)&&!protectedIds.has(id)&&!confirmedInventorySession(run.active[id]))
+    run.results[id]??=unconfirmedInventoryResult();
+  // A timed out activate may still appear after the first empty status. Keep
+  // its intent until the original confirmation window has elapsed.
+  const opening=id=>run.active[id]?.stage==='opening'&&Date.now()<run.active[id].waitUntil;
+  const unconfirmed=candidates.filter(id=>!protectedIds.has(id)&&!live.has(id)&&opening(id));
+  if(pending.length){
+    const results=await mapConcurrent(pending,8,id=>deps.api.deactivate(id));
+    throwIfAuth(results);
+    await delay(1500);
+    ({live,protectedIds}=await snapshot());
+  }
+  const leakedIds=[...unconfirmed,...pending.filter(id=>!protectedIds.has(id)&&live.has(id))];
+  const leaked=new Set(leakedIds);
+  for(const id of candidates)if(!leaked.has(id))delete run.active[id];
+  await deps.inventoryStore.save(run);
+  return {verified:true,leaked:leaked.size,leakedIds};
 }
 
 async function phaseInventory(fleet) {
@@ -2158,7 +2190,11 @@ async function phaseInventory(fleet) {
       },
       paused:()=>admissionsPaused(fleet),
       sessions:()=>deps.api.sessionStatus({timeoutMs:10000,signal:controller.signal}),protectedIds:()=>keep.protectedIds(),
-      activate:cid=>deps.api.activate(cid,{timeoutMs:25000,beforeSend:check}),
+      activate:async cid=>{
+        let sent=false;
+        try{return await deps.api.activate(cid,{timeoutMs:25000,beforeSend:()=>{check();sent=true;}});}
+        catch(error){if(!sent)error.inventoryNotSent=true;throw error;}
+      },
       deactivate:cid=>deps.api.deactivate(cid,{timeoutMs:12000,beforeSend:check}),
       capture:(id,runId,signal)=>{
         const ref=accountRef(fleet,id);
@@ -2170,16 +2206,14 @@ async function phaseInventory(fleet) {
     });
     check();
     if(result.cleanup){
-      const cleanupFleet={...fleet,batch:{...emptyBatch(),ids:result.cleanup}};
-      const cleaned=await runTeardown(cleanupFleet);
+      const cleaned=await releaseInventorySessions(fleet,run,result.cleanup);
       check();
       if(!cleaned.verified||cleaned.leaked)throw Error('仓库采集下线待确认：CID '+(cleaned.leakedIds??result.cleanup).join('、'));
-      for(const id of result.cleanup)delete run.active[id];
     }
     if(result.done){
       await store.publish(run.id);check();
       run.rankReady=true;run.state='done';
-      run.reason=Object.values(run.results).some(row=>row?.kind==='failed')?'已结束，可重试未采账号':'采集完成';
+      run.reason=inventoryProgress(run).retryable?'已结束，可重试未采账号':'采集完成';
     }
     run.updatedAt=Date.now();await store.save(run);check();
     const summary=inventoryProgress(run), ids=Object.keys(run.active).map(Number);
@@ -3586,7 +3620,17 @@ async function createJournaledTask(fleet,cid,type,config,key,stampPick=null) {
   fleet={...fleet,batch:{...fleet.batch,taskIntents:{...fleet.batch.taskIntents,[key]:journal}}};
   if(!(await commitIfActive(fleet.id,fleet)))throw new StopRequested();
   try{
-    const task=await deps.api.createTaskEnsured(cid,type,config,type==='stamp_rally'?stampSendOptions(fleet):undefined);
+    const options = type === 'stamp_rally' ? stampSendOptions(fleet) : undefined;
+    if (options && config == null) {
+      options.onStampConfig = async resolved => {
+        options.beforeSend();
+        if (fleet.batch.taskIntents[key].config?.rally_id === resolved.rally_id) return;
+        const item = { ...fleet.batch.taskIntents[key], config: resolved };
+        fleet = { ...fleet, batch: { ...fleet.batch, taskIntents: { ...fleet.batch.taskIntents, [key]: item } } };
+        if (!(await commitIfActive(fleet.id, fleet))) throw new StopRequested();
+      };
+    }
+    const task=await deps.api.createTaskEnsured(cid,type,config,options);
     if(task?.id!=null){fleet={...fleet,batch:{...fleet.batch,taskIntents:{...fleet.batch.taskIntents,[key]:{...fleet.batch.taskIntents[key],taskId:task.id}}}};if(!(await commitIfActive(fleet.id,fleet)))throw new StopRequested();}
     return {fleet,task};
   }catch(error){
@@ -3712,7 +3756,7 @@ async function phaseDispatch(fleet) {
       const opts = optsFor(soloSource, soloPresetIds, taskType, cfg.soloConfigSource === 'inherit' ? cfg.bundleConfigs : cfg.soloBundleConfigs);
       for (const it of await resolveWithPage(cfg, soloCrew, taskType, opts)) {
         configOf.set(`${it.id}:${taskType}`, it.config ?? null);
-        if (cfg.soloConfigSource !== 'inherit' && it.config?.rally_id) independentStampKeys.add(`${it.id}:${taskType}`);
+        if (cfg.soloConfigSource !== 'inherit' && (cfg.soloConfigSource === 'server' || it.config?.rally_id)) independentStampKeys.add(`${it.id}:${taskType}`);
       }
     }
     await deps.log('info',
@@ -3732,7 +3776,7 @@ async function phaseDispatch(fleet) {
       )) {
         const key = `${item.id}:${taskType}`;
         configOf.set(key, item.config ?? null);
-        if (cfg.leaderConfigSource !== 'inherit' && item.config?.rally_id) independentStampKeys.add(key);
+        if (cfg.leaderConfigSource !== 'inherit' && (cfg.leaderConfigSource === 'server' || item.config?.rally_id)) independentStampKeys.add(key);
       }
     }
     await deps.log('info',
@@ -3748,7 +3792,7 @@ async function phaseDispatch(fleet) {
         optsFor(source, presetIds, taskType, plan.configSource === 'inherit' ? cfg.bundleConfigs : plan.bundleConfigs),
       )) {
         configOf.set(`${it.id}:${taskType}`, it.config ?? null);
-        if (plan.configSource !== 'inherit' && it.config?.rally_id) independentStampKeys.add(`${it.id}:${taskType}`);
+        if (plan.configSource !== 'inherit' && (plan.configSource === 'server' || it.config?.rally_id)) independentStampKeys.add(`${it.id}:${taskType}`);
       }
     }
   }
@@ -4074,6 +4118,7 @@ async function phaseDispatch(fleet) {
         try {
           const created=await createJournaledTask(await loadFleet(),credId,taskType,taskConfig,key,stampPick);
           cur=created.fleet;data=created.task;
+          if (taskType === 'stamp_rally') taskConfig = cur.batch.taskIntents[key]?.config ?? taskConfig;
           break;
         } catch (err) {
           const info = deps.classifyFailure(err);
@@ -4418,50 +4463,83 @@ function resetStampFollowers(fleet,leaderTask,rallyId,name) {
 
 // Current-group stamp ownership is constrained by the before-dispatch boundary.
 // A failed member switches only this activity; other task types and anchors remain untouched.
-async function switchGroupStamp(fleet,tasks,leaderTask,policy,reason) {
-  const rallyId=stampTaskIdentity(fleet.batch,leaderTask,fleet.batch.leaderId,policy).rallyId;
-  if(!rallyId)return {fleet,ready:false};
-  const boundary=fleet.batch.stampBoundary;
-  const leader=Number(fleet.batch.leaderId);
-  const protectedIds=await keep.protectedIds();
-  const members=new Set([leader,...(boundary?.followers??[])].map(Number).filter(id=>!protectedIds.has(id)&&!(fleet.cfg.anchorIds??[]).includes(id)));
-  const baseline=new Set(boundary?.baselineIds??[]);
-  const owned=tasks.filter(t=>members.has(Number(t.credential_id))&&(t.type??t.task_type)==='stamp_rally'&&(
-    String(t.id)===String(leaderTask.id)||!baseline.has(String(t.id))&&Number(fleet.batch.taskOwners?.[String(t.id)])===Number(t.credential_id)
-    ||boundary&&!baseline.has(String(t.id))&&Date.parse(t.started_at)>=boundary.startedAt-1000&&Date.parse(t.started_at)<=Date.now()+1000
-      &&[rallyId,String(leaderTask.config?.rally_id??rallyId)].includes(String(t.config?.rally_id??rallyId))))
-    .filter(t=>String(t.id)===String(leaderTask.id)||!t.config?.rally_id||[rallyId,String(leaderTask.config?.rally_id??rallyId)].includes(String(t.config.rally_id)));
-  const key=String(leaderTask.id),pending=fleet.batch.stampGroupSwitch;
-  if(!reason && pending?.taskId!==key){
-    const failed=owned.find(t=>stampFailed(t)&&!fleet.batch.stampStopIntents?.[String(t.id)]&&!(fleet.batch.stampHandled??[]).includes(String(t.id))&&!(fleet.batch.stampSatisfied??[]).includes(String(t.id))
-      &&!fleet.batch.stampFollowerChecks?.[key]?.[t.credential_id]?.stopping);
-    if(!failed)return {fleet,ready:true};
-    reason=`${formatAccount(fleet,failed.credential_id)}：${failed.progress?.message||failed.error||failed.status}`;
-    const kind=stampFailureKind(reason);
-    if(kind==='service'){
-      const error=Error(`集章连接异常，先恢复服务：${reason}`);error.recoveryTemporary=true;throw error;
+function stampSwitchFor(batch, cid, taskId) {
+  const saved = batch.stampSwitches?.[cid] ?? batch.stampGroupSwitch;
+  return saved?.taskId === String(taskId) ? saved : null;
+}
+
+async function switchGroupStamp(fleet, tasks, task, policy, reason) {
+  const cid = Number(task.credential_id), key = String(task.id);
+  const rallyId = stampTaskIdentity(fleet.batch, task, cid, policy).rallyId;
+  if (!rallyId) return {fleet, ready:false};
+  const boundary = cid === Number(fleet.batch.leaderId) ? fleet.batch.stampBoundary : null;
+  let pending = stampSwitchFor(fleet.batch, cid, key);
+  const expired = !!(reason?.expired || pending?.reason?.expired);
+  const owned = [task];
+  let uncertainFollower = null;
+  if (boundary?.followers?.length) {
+    const protectedIds = await keep.protectedIds();
+    const baseline = new Set(boundary.baselineIds);
+    const ids = new Set([rallyId, String(task.config?.rally_id || rallyId)]);
+    for (const follower of boundary.followers.map(Number)) {
+      if (protectedIds.has(follower) || fleet.cfg.anchorIds.includes(follower)) continue;
+      const candidates = tasks.filter(t => Number(t.credential_id) === follower && (t.type ?? t.task_type) === 'stamp_rally'
+        && !baseline.has(String(t.id)) && (!t.config?.rally_id || ids.has(String(t.config.rally_id))));
+      const confirmed = candidates.filter(t => Number(fleet.batch.taskOwners?.[String(t.id)]) === follower);
+      if (confirmed.length) owned.push(...confirmed);
+      else {
+        const fresh = candidates.filter(t => Date.parse(t.started_at) >= boundary.startedAt - 1000 && Date.parse(t.started_at) <= Date.now() + 1000);
+        const bound = fleet.batch.stampFollowerChecks?.[key]?.[follower]?.taskId;
+        const candidate = fresh.length === 1 ? fresh[0] : null;
+        if (candidate && (!expired || candidate.config?.rally_id || String(candidate.id) === bound)) owned.push(candidate);
+        else if (fresh.some(t => !TASK_TERMINAL_STATUSES.has(String(t.status).toLowerCase()))) uncertainFollower = follower;
+      }
     }
-    reason={text:reason,temporary:kind==='temporary',members:owned.filter(t=>stampFailed(t)).map(t=>Number(t.credential_id))};
   }
-  if(pending?.taskId!==key){
-    const detail=typeof reason==='string'?{text:reason}:reason;
-    if(fleet.cfg.onBatchFailure!=='skip')return {fleet,ready:false,error:detail.text};
-    fleet=await recordStampIssue(fleet,leader,detail.text,rallyId,false,detail);
-    fleet={...fleet,batch:{...fleet.batch,stampGroupSwitch:{taskId:key,rallyId,reason,ids:owned.map(t=>String(t.id))}}};
+  if (!pending) {
+    if (!reason) {
+      const failed = owned.find(t => stampFailed(t) && !fleet.batch.stampStopIntents?.[String(t.id)] && !(fleet.batch.stampHandled ?? []).includes(String(t.id))
+        && !(fleet.batch.stampSatisfied ?? []).includes(String(t.id)) && !fleet.batch.stampFollowerChecks?.[key]?.[t.credential_id]?.stopping);
+      if (!failed) return {fleet,ready:true};
+      const text = formatAccount(fleet,failed.credential_id) + '：' + (failed.progress?.message || failed.error || failed.status);
+      const kind = stampFailureKind(failed.progress?.message || failed.error || failed.status);
+      if (kind === 'service') throw Object.assign(Error('集章连接异常，先恢复服务：' + text), {recoveryTemporary:true});
+      if (kind === 'expired') return switchGroupStamp(fleet,tasks,task,policy,{text,expired:true});
+      reason = {text,temporary:kind === 'temporary',members:owned.filter(stampFailed).map(t=>Number(t.credential_id))};
+    }
+    if (expired) {
+      if (fleet.batch.stampDeferred?.[cid]?.[rallyId]) fleet=settleStampIssue(fleet,cid,rallyId);
+      const excluded = [...new Set([...(fleet.batch.stampExcluded?.[cid] ?? []), rallyId])];
+      fleet = {...fleet,batch:{...fleet.batch,stampExcluded:{...fleet.batch.stampExcluded,[cid]:excluded}}};
+      await deps.log('info',formatAccount(fleet,cid) + ' · ' + reason.text + '，确认本批盖章已停止后继续');
+    } else {
+      if (fleet.cfg.onBatchFailure !== 'skip') return {fleet,ready:false,error:reason.text};
+      fleet = await recordStampIssue(fleet,cid,reason.text,rallyId,false,reason);
+    }
+    pending = {taskId:key,rallyId,reason,ids:[]};
   }
-  const ids=[...new Set([...(fleet.batch.stampGroupSwitch.ids??[]),...owned.map(t=>String(t.id))])];
-  fleet={...fleet,batch:{...fleet.batch,stampGroupSwitch:{...fleet.batch.stampGroupSwitch,ids},
+  const ids = [...new Set([...pending.ids,...owned.map(t=>String(t.id))])];
+  fleet = {...fleet,batch:{...fleet.batch,stampSwitches:{...fleet.batch.stampSwitches,[cid]:{...pending,ids}},
     taskIds:[...new Set([...fleet.batch.taskIds,...owned.map(t=>t.id)])],
     taskOwners:{...fleet.batch.taskOwners,...Object.fromEntries(owned.map(t=>[String(t.id),Number(t.credential_id)]))}}};
-  if(!(await commitIfActive(fleet.id,fleet)))return {fleet,ready:false};
-  const byId=new Map(tasks.map(t=>[String(t.id),t]));
-  if(ids.some(id=>!byId.has(id)&&!fleet.batch.stampStopIntents?.[id]))return {fleet,ready:false};
-  const running=ids.map(id=>byId.get(id)).filter(t=>t&&!TASK_TERMINAL_STATUSES.has(String(t.status).toLowerCase()));
-  for(const task of running){abortIfStopping();fleet=await stopStampTask(fleet,task);}
-  if(running.length)return {fleet,ready:false}; // require a later server read to confirm stops
-  fleet={...fleet,batch:{...fleet.batch,stampHandled:[...new Set([...(fleet.batch.stampHandled??[]),key])]}};
-  if(!(await commitIfActive(fleet.id,fleet)))return {fleet,ready:false};
-  return {fleet,ready:true,switched:true};
+  if (!(await commitIfActive(fleet.id,fleet))) return {fleet,ready:false};
+  const byId = new Map(tasks.map(t=>[String(t.id),t]));
+  if (ids.some(id=>!byId.has(id)&&!fleet.batch.stampStopIntents?.[id])) return {fleet,ready:false};
+  const running = ids.map(id=>byId.get(id)).filter(t=>t&&!TASK_TERMINAL_STATUSES.has(String(t.status).toLowerCase()));
+  for (const item of running) {
+    abortIfStopping();
+    if (Date.now() - (fleet.batch.stampStopIntents?.[String(item.id)] ?? -Infinity) >= 15000) fleet = await stopStampTask(fleet,item);
+  }
+  if (uncertainFollower != null) {
+    fleet = observeStamp(fleet,uncertainFollower,{id:''},{state:'unknown',rallyId,reason:'跟随账号的集章归属待核对，等待切换'});
+    return {fleet,ready:false};
+  }
+  if (running.length) return {fleet,ready:false};
+  const done = expired && (!policy.stampAuto || !!policy.stampRallyId);
+  fleet = {...fleet,batch:{...fleet.batch,stampHandled:[...new Set([...(fleet.batch.stampHandled??[]),key])],
+    stampDone:done ? [...new Set([...(fleet.batch.stampDone??[]),cid])] : fleet.batch.stampDone}};
+  if (!(await commitIfActive(fleet.id,fleet))) return {fleet,ready:false};
+  return {fleet,ready:!done,switched:true};
 }
 
 // One creation per tick; the ledger is saved before any subsequent request.
@@ -4492,18 +4570,20 @@ async function tickStampTasks(fleet, tasks, remain) {
     const handled = (fleet.batch.stampHandled ?? []).includes(String(tid));
     const groupAuto=Number(cid)===Number(fleet.batch.leaderId)&&fleet.cfg.tether&&policy.stampAuto&&!policy.stampRallyId&&policy.stampScope==='all';
     let groupSwitched=false;
-    if(groupAuto){
+    if(groupAuto || stampSwitchFor(fleet.batch,cid,tid)){
       const group=await switchGroupStamp(fleet,tasks,task,policy);
-      fleet=group.fleet;if(group.error)return {fleet,error:group.error};if(!group.ready)return result(false);groupSwitched=group.switched===true;
+      fleet=group.fleet;if(group.error)return {fleet,error:group.error};if(!group.ready)continue;groupSwitched=group.switched===true;
     }
     if (!terminal && !groupSwitched) {
       if(Number(cid)===Number(fleet.batch.leaderId))fleet=await observeRunningFollowers(fleet,tasks,task,rallyId,policy,Math.min(deadline,Date.now()+20000));
-      if (policy.stampEndMode === 'timer') {
-        const observed=await confirmStampGoal(fleet,cid,task,identity,policy,deadline);fleet=observed.fleet;continue;
-      }
       const checked=await confirmStampGoal(fleet,cid,task,identity,policy,deadline);
       fleet=checked.fleet;const picked=checked.decision;
-      if(checked.waiting)continue;
+      if (picked.expired) {
+        const retired = await switchGroupStamp(fleet,tasks,task,policy,{text:picked.error,expired:true});
+        fleet = retired.fleet;
+        continue;
+      }
+      if (policy.stampEndMode === 'timer' || checked.waiting) continue;
       if (picked.error) {
         if(groupAuto){const group=await switchGroupStamp(fleet,tasks,task,policy,{text:picked.error,temporary:picked.temporary});fleet=group.fleet;return group.error?{fleet,error:group.error}:result(false);}
         if (fleet.cfg.onBatchFailure !== 'skip') return { fleet, error: picked.error };
@@ -4539,6 +4619,10 @@ async function tickStampTasks(fleet, tasks, remain) {
     if (!groupSwitched && !handled && stampFailed(task) && !satisfied) {
       const reason = task.progress?.message || task.error || task.status;
       const kind=stampFailureKind(reason);
+      if (kind === 'expired') {
+        const retired=await switchGroupStamp(fleet,tasks,task,policy,{text:reason,expired:true});
+        fleet=retired.fleet;continue;
+      }
       if(kind==='service'){const error=Error(`集章连接异常，先恢复服务：${reason}`);error.recoveryTemporary=true;throw error;}
       if (fleet.cfg.onBatchFailure !== 'skip') return { fleet, error: `${formatAccount(fleet, cid)}：${reason}` };
       fleet = await recordStampIssue(fleet, cid, reason, rallyId, !canSwitch,{temporary:kind==='temporary'});
@@ -4553,6 +4637,10 @@ async function tickStampTasks(fleet, tasks, remain) {
     if(!groupSwitched && !handled && !stampFailed(task) && !satisfied){
       const checked=await confirmStampGoal(fleet,cid,task,identity,policy,deadline);fleet=checked.fleet;
       if(checked.waiting)continue;
+      if(checked.decision.expired){
+        const retired=await switchGroupStamp(fleet,tasks,task,policy,{text:checked.decision.error,expired:true});
+        fleet=retired.fleet;continue;
+      }
       if(checked.decision.done)fleet=settleStampIssue(fleet,cid,rallyId);
       else if(checked.decision.error || fleet.batch.stampSelections?.[cid]===stampProgress(checked.decision.pick)){
         const reason=checked.decision.error||'任务结束但进度未变化或目标尚未完成，等待稍后复查';
@@ -4596,6 +4684,14 @@ async function tickStampTasks(fleet, tasks, remain) {
       if(error.recoveryTemporary||deps.classifyFailure(error).temporary)throw error;
       // Only a preflight rejection can safely move to another collection.
       const repick = error.stampUnavailable && canSwitch;
+      fleet = await loadFleet();
+      if (error.stampState === 'expired' && error.stampNotSent) {
+        const excluded = [...new Set([...(fleet.batch.stampExcluded?.[cid] ?? []), String(picked.pick.id)])];
+        fleet = {...fleet, batch:{...fleet.batch, stampExcluded:{...fleet.batch.stampExcluded,[cid]:excluded},
+          stampDone:canSwitch ? fleet.batch.stampDone : [...new Set([...(fleet.batch.stampDone ?? []),cid])]}};
+        await deps.log('info',formatAccount(fleet,cid) + ' · ' + error.message);
+        continue;
+      }
       fleet = await recordStampIssue(fleet, cid, `集章续跑失败：${error?.message ?? error}`, picked.pick.id, !repick);
       return result(false);
     }
@@ -4613,9 +4709,9 @@ async function tickStampTasks(fleet, tasks, remain) {
       stampBoundary: Number(cid)===Number(fleet.batch.leaderId)&&fleet.batch.stampBoundary ? {...fleet.batch.stampBoundary,baselineIds:tasks.map(t=>String(t.id)),startedAt:fleet.batch.taskIntents?.['stamp-refill:'+tid]?.at??Date.now()} : fleet.batch.stampBoundary,
     }, stats: { ...fleet.stats, tasksStarted: fleet.stats.tasksStarted + 1 } };
     fleet=resetStampFollowers(fleet,{...created,credential_id:cid},String(picked.pick.id),picked.pick.name||'');
-    fleet=observeStamp(fleet,cid,created,{state:'active',rallyId:String(picked.pick.id),name:picked.pick.name||'',reason:picked.goal.label});
+    fleet=observeStamp(fleet,cid,created,{state:'active',rallyId:String(picked.pick.id),name:picked.pick.name||'',reason:picked.goal?.label || '已核对原派发任务'});
     if (!(await commitIfActive(fleet.id, fleet))) return result(false);
-    await deps.log('info', `集章续跑：${formatAccount(fleet, cid)} → 「${picked.pick.name}」 · 活动 ${picked.pick.id} · 任务 ${created.id}（${picked.goal.label}）`);
+    await deps.log('info', `集章续跑：${formatAccount(fleet, cid)} → 「${picked.pick.name}」 · 活动 ${picked.pick.id} · 任务 ${created.id}（${picked.goal?.label || '已核对原派发任务'}）`);
     return result(false);
   }
   const done = cids.every(cid => (fleet.batch.stampDone ?? []).map(Number).includes(cid));

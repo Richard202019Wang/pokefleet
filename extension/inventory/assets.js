@@ -6,22 +6,34 @@ const SOURCES = [
 ];
 let pokemonCatalogs = [];
 let status = { checkedAt: 0, errors: [] };
-let flight = null;
+let flight, forced;
+let allSourcesChecked = false;
 export const artworkStatus = () => status;
 export function loadLocationCardAssets({ force = false } = {}) {
-  if (flight) return flight;
-  flight = loadCatalogs(force).finally(() => { flight = null; });
+  if (forced) return forced;
+  if (force) {
+    // A manual check must reach every source even when a cached lookup is in flight.
+    const check = flight ? flight.then(
+      result => allSourcesChecked ? result : loadCatalogs(true),
+      () => loadCatalogs(true),
+    ) : loadCatalogs(true);
+    forced = check.finally(() => { forced = null; });
+    return forced;
+  }
+  flight ??= loadCatalogs(false).finally(() => { flight = null; });
   return flight;
 }
 async function loadCatalogs(force) {
   const saved = (await chrome.storage.local.get(CACHE))[CACHE] ?? {};
   const errors = [];
+  let checked = 0;
   const catalogs = await Promise.all(SOURCES.flatMap((source) => ['pokemon', 'background'].map(async (category) => {
     const key = `${source.id}/${category}`;
     let cache = saved[key];
     if (!force && cache?.at > Date.now() - 86400000) return { source, category, ...cache };
+    checked++;
     try {
-      const res = await fetch(`${source.base}/${category}/index.json`, { cache: 'no-cache', signal: AbortSignal.timeout(12000) });
+      const res = await fetch(`${source.base}/${category}/index.json`, { cache: 'no-store', signal: AbortSignal.timeout(12000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const raw = await res.json();
       if (!Array.isArray(raw) || !raw.length || !raw.every((s) => typeof s === 'string')) throw new Error('无效素材索引');
@@ -31,13 +43,14 @@ async function loadCatalogs(force) {
     } catch (error) {
       errors.push(`${source.id}/${category} ${error.message}`);
       if (!cache && source.id === 'wwm') {
-        try { const res = await fetch(new URL(`./catalogs/${category}.json`, import.meta.url)); cache = { names: await res.json(), at: 0 }; }
+        try { const res = await fetch(new URL(`./catalogs/${category}.json`, import.meta.url).href); cache = { names: await res.json(), at: 0 }; }
         catch { /* no guessed variants */ }
       }
     }
     return { source, category, names: cache?.names ?? [], at: cache?.at ?? 0 };
   })));
   await chrome.storage.local.set({ [CACHE]: saved });
+  allSourcesChecked = checked === catalogs.length;
   pokemonCatalogs = catalogs.filter((c) => c.category === 'pokemon').map((c) => ({ ...c, keys: new Set(c.names.map((s) => s.slice(0, -4))) }));
   status = { checkedAt: Date.now(), errors };
   return catalogs.filter((c) => c.category === 'background').flatMap((c) => c.names
@@ -47,17 +60,19 @@ const validId = (v) => Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) 
 export function artworkCandidates(row, catalogs = pokemonCatalogs) {
   const species = validId(row?.speciesId);
   if (!species || species >= 10000) return [];
+  const alignment = validId(row.alignment) ?? (row.shadow ? 1 : row.purified ? 2 : null);
   const options = [
     ['f', validId(row.form), 16], ['c', validId(row.costume), 64],
-    ['g', validId(row.gender), 2], ['a', validId(row.alignment) ?? (row.shadow ? 1 : row.purified ? 2 : null), 4],
+    ['g', validId(row.gender), 2], ['a', alignment, 4],
     ['s', row.shiny ? true : null, 32],
   ].filter(([, value]) => value);
+  const labels = { f:'形态', c:'装扮', g:'性别', a:({1:'暗影',2:'净化'})[alignment] ?? '阵营', s:'闪光' };
   const candidates = [];
   for (let mask = 0; mask < 2 ** options.length; mask++) {
     let key = String(species), score = 0;
     const kept = new Set();
     options.forEach(([tag, value, weight], bit) => { if (mask & (1 << bit)) { key += tag === 's' ? '_s' : `_${tag}${value}`; score += weight; kept.add(tag); } });
-    const missing = options.filter(([tag]) => ['f', 'c', 's'].includes(tag) && !kept.has(tag)).map(([tag]) => ({ f: '形态', c: '装扮', s: '闪光' })[tag]);
+    const missing = options.filter(([tag]) => !kept.has(tag)).map(([tag]) => labels[tag]);
     catalogs.forEach((catalog, sourceIndex) => {
       if (catalog.keys.has(key)) candidates.push({ url: `${catalog.source.base}/pokemon/${key}.png`, score, sourceIndex, missing });
     });
@@ -65,7 +80,7 @@ export function artworkCandidates(row, catalogs = pokemonCatalogs) {
   candidates.sort((a, b) => b.score - a.score || a.sourceIndex - b.sourceIndex);
   candidates.splice(6);
   const base = 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon';
-  const missing = [validId(row.form) && '形态', validId(row.costume) && '装扮'].filter(Boolean);
+  const missing = options.filter(([tag]) => tag !== 's').map(([tag]) => labels[tag]);
   candidates.push({ url: `${base}/other/official-artwork/${row.shiny ? 'shiny/' : ''}${species}.png`, missing },
     { url: `${base}/${row.shiny ? 'shiny/' : ''}${species}.png`, missing });
   return [...new Map(candidates.map((c) => [c.url, c])).values()];

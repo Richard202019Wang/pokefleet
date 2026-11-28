@@ -3,6 +3,7 @@ const READ_HOSTS=new Set(['api.github.com','raw.githubusercontent.com','cdn.jsde
 function allowedRequest(url,method='GET',role='ui') {
  const u=new URL(url);if(u.protocol!=='https:'||u.username||u.password||u.port)throw new Error('不允许的请求地址');
  const m=method.toUpperCase();
+ if(m==='GET'&&u.hostname==='play.livepokemap.com'&&/^\/assets\/UICONS_OS_128\/(pokemon|background)\/index\.json$/.test(u.pathname)&&!u.search)return true;
  if(u.hostname==='pogoapi.net'&&m==='GET'&&['/api/v1/released_pokemon.json','/api/v1/shiny_pokemon.json'].includes(u.pathname)&&!u.search)return true;
  if(m==='GET'&&u.hostname==='leekduck.com'&&u.pathname==='/shiny/pms.json'&&!u.search)return true;
  if(m==='GET'&&u.hostname==='pogotrades.com'&&/^\/images\/BgImage\/[A-Za-z0-9_.% -]+\.png$/.test(u.pathname)&&!u.search)return true;

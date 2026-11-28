@@ -8,7 +8,7 @@ import {installMatchSummary} from './match-summary.js';
 import {rosterDirectory,diagnoseRoster} from './value-roster.js';
 import {installRosterImport} from './value-roster-import.js';
 import {installValuePanel} from './value-batch-panel.js';
-import {getMeta,setMeta,getAccounts,getAccountSnapshot,savePickerScan,getPickerBackgroundBoxes,mergePickerBackgroundIds} from '../lib/inventory_db.js';
+import {INVENTORY_CLEAR_KEY,getMeta,setMeta,getAccounts,getAccountSnapshot,savePickerScan,getPickerBackgroundBoxes,mergePickerBackgroundIds} from '../lib/inventory_db.js';
 import {needsBackgroundIndex} from '../lib/picker_background.js';
 import {createPagination} from '../ui/pagination.js';
 import {defaultGroups,prepareGroups,activeDirectory,readDirectoryCredentials} from './value-groups.js';
@@ -70,7 +70,15 @@ function selectionChanged(ids,persist){
     if(tab)tab.textContent='已选账号 '+ids.size;
   }
 }
+let clearSerial=0;
+function resetClearedWarehouse(){
+  clearSerial++;report=null;matches=null;factsLoaded=false;inventory=new Map();page=1;
+  actions.restoreSelection([],directory);
+  if(ready)render();
+}
+window.addEventListener(INVENTORY_CLEAR_KEY,resetClearedWarehouse);
 window.addEventListener('storage',event=>{
+  if(event.key===INVENTORY_CLEAR_KEY){resetClearedWarehouse();return;}
   if(event.key===selectionKey&&ready)actions.restoreSelection(readIds(selectionKey)??[],directory);
   if(event.key===pinJournal&&event.newValue!==null&&ready){
     pinned=new Set(JSON.parse(event.newValue).map(String));render();
@@ -311,6 +319,7 @@ function render(){
   status(!valid&&source==='rank'?'资源门槛请填写非负整数。':(report?'仓库更新于 '+new Date(report.at).toLocaleString():'尚未更新仓库结果')+' · 轮换序号按完整账号列表计算'+(report?.failed?' · '+report.failed+' 个快照读取失败':''));
 }
 async function fillBackgroundIds(ids){
+  const beforeFill=clearSerial;
   if(busy)throw Error('仓库结果正在更新，请稍后重试。');
   const requested=new Set(Array.from(ids,String));
   const rows=(report?.rows??[]).filter(row=>requested.has(row.id)&&needsBackgroundIndex(row.traits));
@@ -324,6 +333,7 @@ async function fillBackgroundIds(ids){
       for(const {id,stamp,pokemon} of boxes)updates.push({id,stamp,traits:indexPokemon(pokemon,formIds)});
     }
     const result=await mergePickerBackgroundIds(updates);
+    if(beforeFill!==clearSerial)return {updated:0,unavailable:rows.length};
     report=result.report;
     matches=null;
     render();
@@ -336,9 +346,10 @@ async function fillBackgroundIds(ids){
 }
 
 async function scan(){
-  if(busy||!ready)return;const scanStartedAt=Date.now();busy=true;$('controls').disabled=$('run').disabled=true;
+  if(busy||!ready)return;const scanStartedAt=Date.now(),beforeScan=clearSerial;busy=true;$('controls').disabled=$('run').disabled=true;
   $('import').disabled=true;$('import-panel').hidden=true;actions.update([],[]);$('list').replaceChildren();$('pages').replaceChildren();
   try{
+    const clearEpoch=await getMeta(INVENTORY_CLEAR_KEY);
     await refreshDirectory(true);
     const accounts=[...inventory.values()].filter(a=>directory.has(String(a.credentialId))&&snapshotEligible(a));
     const old=new Map((report?.rows||[]).map(r=>[r.id,r])),rows=[];let failed=0;
@@ -355,7 +366,9 @@ async function scan(){
       }catch{failed++;}
     }
     const next={rows,at:Date.now(),failed};
-    report=await savePickerScan(next,scanStartedAt);matches=null;page=1;render();
+    const result=await savePickerScan(next,scanStartedAt,clearEpoch);
+    if(beforeScan===clearSerial)report=result;
+    matches=null;page=1;render();
   }catch(e){render();status('更新失败：'+e.message);}
   finally{busy=false;$('controls').disabled=$('import').disabled=$('run').disabled=false;}
 }
@@ -380,6 +393,7 @@ async function open(){
   opening=(async()=>{
     try{
       loading??=(async()=>{
+        const beforeLoad=clearSerial;
         const json=path=>fetch(path).then(r=>r.json());
         const [catalog,identityMap,cfg,saved,index,pins]=await Promise.all([json('catalogs/collection.json'),json('catalogs/identity.json'),
           getMeta('value-finder-current'),getMeta('value-finder-presets'),getMeta('cultivation-picker-index-v1'),getMeta('value-finder-pinned-cids')]);
@@ -387,7 +401,7 @@ async function open(){
         const pending=readIds(pinJournal);
         pinned=new Set(pending??(pins??[]).map(String));
         if(pending!==null)persistPins();
-        formIds=identityMap.forms;presets=saved||{};report=index;presetOptions();apply(cfg);void actions.restore();
+        formIds=identityMap.forms;presets=saved||{};report=beforeLoad===clearSerial?index:null;presetOptions();apply(cfg);void actions.restore();
       })();
       await loading;
       const marker=await getMeta('warehouse-rank-published');

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { LpmApi } from '../extension/lib/api.js';
 import { createFleet } from '../extension/lib/fleet.js';
 const data = {}, alarms = new Map();
 globalThis.chrome = { storage: { local: {
@@ -8,7 +9,7 @@ globalThis.chrome = { storage: { local: {
 }}, alarms: {create: async (n,o)=>alarms.set(n,o),clear:async n=>alarms.delete(n),get:async n=>alarms.get(n)},runtime:{sendMessage:async()=>{}} };
 const timeout = globalThis.setTimeout; globalThis.setTimeout=(fn,ms,...args)=>timeout(fn,Math.min(ms,2),...args);
 let serial=0;
-function setup(list) {
+function setup(list, classifyFailure = e => ({kind:'unknown',message:e.message})) {
  const logs=[], notices=[], api={sessions:new Map(), tasks:[], activated:[], next:1,
   listCredentials:async()=>[1,2].map(id=>({id,label:'account'+id,auth_username:'user'+id})),
   async sessionStatus(){return {max_sessions:20,sessions:[...this.sessions.values()]};},
@@ -20,7 +21,7 @@ function setup(list) {
   async createTaskEnsured(cid,type,config){const t={id:this.next++,credential_id:cid,type,config,status:'running'};this.tasks.push(t);return t;}
  };
  const f=createFleet({stateKey:'stamp_test_'+(++serial)});
- f.initFleet({api,log:async(_,m)=>logs.push(m),emit:()=>{},restoreToken:async()=>{},classifyFailure:e=>({kind:'unknown',message:e.message}),startHeartbeat:()=>null,stopHeartbeat:()=>{},pushSummary:(...a)=>notices.push(a),pushState:()=>{},resetCard:()=>{},acquireOperation:async()=>{},releaseOperation:async()=>{}});
+ f.initFleet({api,log:async(_,m)=>logs.push(m),emit:()=>{},restoreToken:async()=>{},classifyFailure,startHeartbeat:()=>null,stopHeartbeat:()=>{},pushSummary:(...a)=>notices.push(a),pushState:()=>{},resetCard:()=>{},acquireOperation:async()=>{},releaseOperation:async()=>{}});
  const cfg={poolIds:[1],batchSize:1,autoBatchSize:false,loops:1,tether:false,onboardEnabled:false,specialResearchEnabled:false,coordEnabled:false,taskTypes:['stamp_rally'],stampAuto:true,stampScope:'all',taskGapMs:0,soakMs:600000,earlyExit:false,strictBatch:true,onBatchFailure:'skip',batchAttempts:1,battleFinish:{mode:'timer'}};
  return {f,api,cfg,logs,notices};
 }
@@ -396,4 +397,139 @@ await test('stopping a fleet between the stamp membership check and actual POST 
  await entered.promise;const stopped=f.stopFleet({waitForCleanup:false});
  gate.resolve();await stopped;await advancing;
  assert.equal(api.tasks.length,0);
+});
+
+await test('a server-backed stamp is checkpointed before POST and monitored when history omits config',async t=>{
+ const cfgSaved={rally_id:'admin_suita',catch_only_shiny:true};
+ let completed=false, reads=0, writes=0;
+ const {f,api,cfg}=setup(()=>[{...rally,stamped:completed?5:0}]);
+ const client=new LpmApi();
+ api.listConfigs=async()=>[{task_type:'stamp_rally',config:cfgSaved}];
+ api.createTaskEnsured=client.createTaskEnsured.bind(client);
+ t.mock.method(globalThis,'fetch',async(url,options)=>{
+   const path=new URL(url).pathname;
+   if(path==='/api/automation/configs'){reads++;return Response.json({data:await api.listConfigs()});}
+   if(path==='/api/game/stamp_rallies')return Response.json({data:await api.listStampRallies(1)});
+   assert.equal(path,'/api/automation/tasks');writes++;
+   assert.deepEqual((await f.getRawFleet()).batch.taskIntents['1:stamp_rally'].config,cfgSaved);
+   assert.deepEqual(JSON.parse(options.body).config,cfgSaved);
+   api.tasks.push({id:456,credential_id:1,type:'stamp_rally',status:'running'});
+   return Response.json({data:{id:456}});
+ });
+ await f.startFleet({...cfg,stampAuto:false,configSource:'server'});
+ const s=await advanceUntil(f,state=>state.phase==='soak');
+ assert.equal(s.batch.stampTasks['456'].rallyId,'admin_suita');
+ completed=true;api.tasks[0].status='completed';
+ const end=await advanceUntil(f,state=>state.state==='done');assert.equal(end.stats.failed,0);
+ assert.equal(reads,1);assert.equal(writes,1);
+});
+
+await test('when restoring an offline session fails, only session work is uncertain and the stamp can run after recovery',async t=>{
+ let healthy=false,writes=0;
+ const {f,api,cfg}=setup([rally],e=>({kind:e.status===503?'service':'unknown',temporary:e.status===503,message:e.message}));
+ const client=new LpmApi();api.createTaskEnsured=client.createTaskEnsured.bind(client);
+ const response=(status,code)=>Response.json({success:false,error:{code,message:code}},{status});
+ t.mock.method(globalThis,'fetch',async(url)=>{
+   const path=new URL(url).pathname;
+   if(path==='/api/game/stamp_rallies')return healthy?Response.json({data:[rally]}):response(412,'NO_SESSION');
+   if(path==='/api/session/activate')return response(503,'MAINTENANCE');
+   assert.equal(path,'/api/automation/tasks');writes++;
+   api.tasks.push({id:4,credential_id:1,type:'stamp_rally',status:'running'});return Response.json({data:{id:4}});
+ });
+ await f.startFleet(cfg);
+ const waiting=await advanceUntil(f,s=>s.netBackoff||s.message?.includes('30s'));
+ assert.equal(writes,0);assert.equal(waiting.batch.taskIntents?.['1:stamp_rally'],undefined);
+ healthy=true;const future=Date.now()+60000;t.mock.method(Date,'now',()=>future);
+ await advanceUntil(f,s=>s.phase==='soak');assert.equal(writes,1);
+ await f.stopFleet();
+});
+
+await test('Timer expiry observes actual stop and lets a second account switch while the first still waits',async()=>{
+ let expired=false;const alt={...rally,id:'next',stop_count:30};
+ const {f,api,cfg}=setup(()=>[{...rally,expired},alt]);
+ await f.startFleet({...cfg,poolIds:[1,2],batchSize:2,taskTypes:['stamp_rally','raider'],stampEndMode:'timer',onBatchFailure:'stop'});
+ const before=await advanceUntil(f,s=>s.phase==='soak');
+ const old=api.tasks.filter(t=>t.type==='stamp_rally'), other=api.tasks.filter(t=>t.type==='raider');
+ const unrelated={...old[0],id:91,config:{rally_id:'external'}};api.tasks.push(unrelated);
+ const stop=api.stopTask.bind(api),stops=[];api.stopTask=async id=>{stops.push(id);if(id!==old[0].id)await stop(id);};
+ expired=true;
+ await advanceUntil(f,()=>api.tasks.some(t=>t.credential_id===2&&t.config?.rally_id==='next'));
+ assert.equal(api.tasks.some(t=>t.credential_id===1&&t.config?.rally_id==='next'),false);
+ assert.deepEqual(stops.sort(),old.map(t=>t.id).sort());
+ assert.equal(unrelated.status,'running');assert(other.every(t=>t.status==='running'));
+ old[0].status='stopped';
+ await advanceUntil(f,()=>api.tasks.some(t=>t.credential_id===1&&t.config?.rally_id==='next'));
+ assert.equal((await f.getRawFleet()).soakUntil,before.soakUntil);
+ api.stopTask=stop;await f.stopFleet();
+});
+
+await test('fixed activity expiry skips only that stamp even with stop-on-failure, in Timer and status modes',async()=>{
+ for(const mode of ['status','timer']){
+   let expired=false;
+   const {f,api,cfg}=setup(()=>[{...rally,expired},{...rally,id:'another'}]);
+   await f.startFleet({...cfg,stampRallyId:rally.id,stampEndMode:mode,onBatchFailure:'stop',taskTypes:['stamp_rally','raider']});
+   await advanceUntil(f,s=>s.phase==='soak');expired=true;
+   await advanceUntil(f,s=>s.batch.stampDone?.includes(1));
+   assert.deepEqual(api.tasks.map(t=>[t.type,t.status]),[['stamp_rally','stopped'],['raider','running']]);
+   assert.equal((await f.getRawFleet()).batch.stampIssues?.length??0,0);
+   await f.stopFleet();
+ }
+});
+
+await test('an explicit independent server config wins over the crew automatic picker',async t=>{
+ const own={...rally,id:'solo-only',stop_count:20};
+ const {f,api,cfg}=setup([rally,own]);const client=new LpmApi();
+ api.createTaskEnsured=client.createTaskEnsured.bind(client);
+ t.mock.method(globalThis,'fetch',async(url,options)=>{
+   const path=new URL(url).pathname,cid=Number(options.headers['X-Credential-ID']);
+   if(path==='/api/automation/configs'){assert.equal(cid,2);return Response.json({data:[{task_type:'stamp_rally',config:{rally_id:own.id}}]});}
+   if(path==='/api/game/stamp_rallies')return Response.json({data:[rally,own]});
+   assert.equal(path,'/api/automation/tasks');
+   const task={id:api.next++,type:'stamp_rally',credential_id:cid,config:JSON.parse(options.body).config,status:'running'};
+   api.tasks.push(task);return Response.json({data:{id:task.id}});
+ });
+ await f.startFleet({...cfg,poolIds:[1,2],batchSize:2,soloEnabled:true,soloIds:[2],soloTaskTypes:['stamp_rally'],soloConfigSource:'server'});
+ await advanceUntil(f,s=>s.phase==='soak');assert.deepEqual(api.tasks.map(t=>[t.credential_id,t.config.rally_id]),[[1,rally.id],[2,own.id]]);
+ await f.stopFleet();
+});
+
+await test('Timer expiry of the group leader fences ambiguous follower history without stopping unrelated tasks',async()=>{
+ let expired=false;const alt={...rally,id:'alternate',stop_count:20};
+ const {f,api,cfg}=setup(()=>[{...rally,expired},alt]);
+ const createdAt=new Date().toISOString();
+ const old={id:900,credential_id:2,type:'stamp_rally',status:'running',started_at:createdAt,config:{rally_id:rally.id}};
+ api.tasks.push(old);api.tether=async(l,id)=>{api.sessions.get(id).tethered_to=l;};
+ await f.startFleet({...cfg,poolIds:[1,2],batchSize:2,tether:true,stampEndMode:'timer'});
+ await advanceUntil(f,s=>s.phase==='soak');const leader=api.tasks.find(t=>t.credential_id===1);
+ const unknown={...old,id:901,started_at:new Date().toISOString(),config:null};api.tasks.push(unknown);
+ expired=true;await f.advanceFleet();assert.equal(leader.status,'stopped');assert.equal(unknown.status,'running');assert.equal(old.status,'running');
+ await f.advanceFleet();assert(!api.tasks.some(t=>t.config?.rally_id===alt.id));
+ unknown.config={rally_id:'a-different-event'};
+ await advanceUntil(f,()=>api.tasks.some(t=>t.config?.rally_id===alt.id));
+ assert.equal(old.status,'running');assert.equal(unknown.status,'running');
+ await f.stopFleet();
+});
+
+await test('an interrupted refill reconciles its existing task even without stored goal text',async()=>{
+ let done=false;const alt={...rally,id:'alt',stop_count:30};
+ const {f,api,cfg}=setup(()=>[{...rally,stamped:done?5:0},alt]);
+ await f.startFleet(cfg);const state=await advanceUntil(f,s=>s.phase==='soak');
+ done=true;const initial=api.tasks[0];initial.status='completed';
+ const resumed={id:33,credential_id:1,type:'stamp_rally',status:'running',config:{rally_id:'alt'}};
+ api.tasks.push(resumed);const key='stamp-refill:'+initial.id;
+ state.batch.taskIntents[key]={at:Date.now(),cid:1,type:'stamp_rally',baseline:[String(initial.id)],config:{rally_id:'alt'},taskId:33,
+   stampPick:{id:'alt',name:'Alternate',stamped:0,rewards_claimed:0,rewards_possible:0}};
+ await advanceUntil(f,s=>s.batch.stampRows?.[1]?.taskId==='33');
+ assert.equal(api.tasks.length,2);assert.equal((await f.getRawFleet()).batch.stampTasks[33].rallyId,'alt');
+ await f.stopFleet();
+});
+
+await test('a terminal explicit event-expiry receipt skips just the fixed activity under stop-on-failure',async()=>{
+ const {f,api,cfg}=setup([rally]);
+ await f.startFleet({...cfg,stampRallyId:rally.id,stampEndMode:'timer',onBatchFailure:'stop',taskTypes:['stamp_rally','raider']});
+ await advanceUntil(f,s=>s.phase==='soak');
+ api.tasks[0].status='failed';api.tasks[0].progress={message:'This rally has expired'};
+ await advanceUntil(f,s=>s.batch.stampDone?.includes(1));
+ assert.equal(api.tasks[1].status,'running');assert.equal((await f.getRawFleet()).phase,'soak');
+ await f.stopFleet();
 });

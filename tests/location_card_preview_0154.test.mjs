@@ -58,8 +58,8 @@ test('absent images or failed catalogs degrade independently and failed index re
   const { resolveCardPreview, calls } = await setup(t, () => { throw Error('offline'); },
     url => url.pathname.endsWith('location-card-names.json'));
   assert.equal((await resolveCardPreview(1)).urls[0], upstream + '1.png');
-  assert.deepEqual(await resolveCardPreview(8888), { urls: [] });
-  assert.deepEqual(await resolveCardPreview(8889), { urls: [] });
+  assert.deepEqual(await resolveCardPreview(8888), { urls: [], unavailable: true });
+  assert.deepEqual(await resolveCardPreview(8889), { urls: [], unavailable: true });
   assert.equal(calls.filter(call => call.url.startsWith('https:')).length, 1);
 });
 

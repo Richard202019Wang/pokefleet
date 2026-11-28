@@ -15,11 +15,12 @@ import { installCollection } from './collection.js';
 import { installCapacity } from './capacity.js';
 import { capacityHealth, capacitySettings, CAPACITY_SETTINGS_KEY } from '../lib/inventory_capacity.js';
 import {
-  getAccounts, getAccountSnapshot, getAccountPokemonPage, searchPokemonPage, inventoryStats, clearInventoryIndex,
+  getAccounts, getAccountsWithRevision, getAccountRevision, getAccountSnapshot, getAccountPokemonPage, searchPokemonPage, inventoryStats, clearInventoryIndex, INVENTORY_CLEAR_KEY,
   setBackupDirectory, getBackupDirectory, backupAll, restoreFromDirectory, replaceAccountSnapshot,
 } from '../lib/inventory_db.js';
 import { effectiveAccountHealth, isPerfectPokemon, formatIv, hasCostume } from '../lib/inventory_normalize.js';
 import { artworkCandidates, artworkStatus, loadLocationCardAssets, resolveLocationCard, locationCardUrls } from './assets.js';
+import { updateCardPreviewCatalog } from './location-card-preview.js';
 import { exportInventoryArchive, restoreInventoryArchive } from '../lib/inventory_archive.js';
 import { resolveFinderAccounts } from '../lib/finder_scope.js';
 import { desktopRestoreDirectory, desktopArchiveWriter } from '../lib/desktop_files.js';
@@ -30,9 +31,8 @@ let accountPage = 1, exclusionPage = 1;
 let accounts = [];
 let renderCapacity = () => {};
 let collectionView = null;
-let pendingRevision = 0, appliedRevision = 0, lastCheckedSignature = '', displayLoadSerial = 0;
+let pendingRevision = 0, appliedRevision = 0, lastCheckedRevision = null, displayLoadSerial = 0;
 let pollWork = null, displayWork = null;
-const accountSignature = rows => JSON.stringify(rows.map(a => [a.credentialId,a.capturedAt,a.itemsUpdatedAt,a.label,a.gameAccount,a.playerName,a.health,a.pokemonCount,a.itemCount]).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))));
 function markPendingUpdate(){pendingRevision++;updatePendingButton();}
 function updatePendingButton(){
  const text=pendingRevision>appliedRevision?'有新数据 · 更新显示':'更新显示';
@@ -610,7 +610,17 @@ function updateCaptureStatus(status){
     $('queue-count').textContent = Number(status.data.pending || 0).toLocaleString();
     if (document.activeElement !== $('capture-gap')) $('capture-gap').value = status.data.gapMs ?? 1500;
     $('capture-auto').checked = status.data.enabled !== false;
-    $('capture-state').textContent = status.data.paused ? '采集已停止' : `${status.data.currentId != null ? '正在采集 CID ' + status.data.currentId : status.data.waiting ? '采集等待任务/服务恢复' : '采集空闲'} · 待采 ${status.data.pending} · 累计成功 ${status.data.completed ?? 0} / 失败 ${status.data.failed ?? 0}`;
+    const {paused,currentId,currentManual,manualPending=0,waiting,pending,completed=0,failed=0}=status.data;
+    if (paused) {
+      const state = ['自动采集已暂停'];
+      if (currentId != null) state.push((currentManual ? '手动刷新 CID ' : '正在结束 CID ') + currentId);
+      const remaining = Math.max(0, manualPending - (currentManual ? 1 : 0));
+      if (remaining) state.push('手动待采 ' + remaining);
+      $('capture-state').textContent = state.join(' · ');
+    } else {
+      const state = currentId != null ? '正在采集 CID '+currentId : waiting ? '采集等待任务/服务恢复' : '采集空闲';
+      $('capture-state').textContent = `${state} · 待采 ${pending} · 累计成功 ${completed} / 失败 ${failed}`;
+    }
   }
 }
 // Polling only updates capture status and the pending-data notice. It never
@@ -620,11 +630,10 @@ function pollInventory(){
  if(displayWork)return Promise.resolve();
  const serial=displayLoadSerial;
  pollWork=(async()=>{
-  const [rows,status]=await Promise.all([getAccounts(),send({cmd:'getInventoryOverview'})]);
+  const [revision,status]=await Promise.all([getAccountRevision(),send({cmd:'getInventoryOverview'})]);
   if(serial!==displayLoadSerial)return;
   updateCaptureStatus(status);
-  const signature=accountSignature(rows);
-  if(signature!==lastCheckedSignature){lastCheckedSignature=signature;markPendingUpdate();}
+  if(revision!==lastCheckedRevision){lastCheckedRevision=revision;markPendingUpdate();}
  })().finally(()=>{pollWork=null;});return pollWork;
 }
 let directoryNames=null, directoryRequest=0;
@@ -647,8 +656,8 @@ function refresh(){
  if(displayWork)return displayWork;
  const revision=pendingRevision;++displayLoadSerial;
  displayWork=(async()=>{
-  const [rows,stats,status,directory]=await Promise.all([getAccounts(),inventoryStats(),send({cmd:'getInventoryOverview'}),cachedNames()]);
-  accounts=withDirectoryNames(rows,directory);trainingUI.refresh();lastCheckedSignature=accountSignature(rows);
+  const [{rows,revision:accountRevision},stats,status,directory]=await Promise.all([getAccountsWithRevision(),inventoryStats(),send({cmd:'getInventoryOverview'}),cachedNames()]);
+  accounts=withDirectoryNames(rows,directory);trainingUI.refresh();lastCheckedRevision=accountRevision;
   updateCaptureStatus(status);
   $('account-count').textContent=stats.accounts.toLocaleString();
   $('pokemon-count').textContent=stats.pokemon.toLocaleString();
@@ -715,11 +724,17 @@ $('theme').addEventListener('click', () => {
   $('theme').title = next === 'dark' ? '切换到亮色主题' : '切换到深色主题';
 });
 $('capture-online').addEventListener('click', async (event) => {
-  event.currentTarget.disabled = true;
-  const response = await send({ cmd: 'captureOnlineInventory' });
-  toast(response.ok ? `已加入后台队列：${response.data.queued} 个在线账号` : response.error);
-  event.currentTarget.disabled = false;
-  await pollInventory();
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const response = await send({ cmd: 'captureOnlineInventory' });
+    toast(response.ok ? `已加入后台队列：${response.data.queued} 个在线账号` : response.error);
+  } catch (error) {
+    toast(`提交采集失败：${error.message}`);
+  } finally {
+    button.disabled = false;
+  }
+  void pollInventory().catch(() => {});
 });
 $('choose-backup').addEventListener('click', async () => {
   if(globalThis.pfDesktop){try{await pfDesktop.call('backup.choose');await refreshBackupState();}catch(e){toast(e.message);}return;}
@@ -734,7 +749,16 @@ $('restore-backup').addEventListener('click', async () => {
     toast(`恢复 ${result.restored} 个账号；旧/相同快照跳过 ${result.skipped}，损坏 ${result.failed}`); await refresh(); }
   catch (err) { if (err?.name !== 'AbortError') toast(`恢复失败：${err?.message ?? err}`); }
 });
-$('clear-index').addEventListener('click', async () => { if (confirm('确定清空所有本地仓库快照？备份文件不会删除。')) { await clearInventoryIndex(); await refresh(); } });
+$('clear-index').addEventListener('click', async () => {
+  if (!confirm('确定清空所有本地仓库快照和账号排名？备份文件不会删除。')) return;
+  try {
+    const clearedAt=await clearInventoryIndex();
+    localStorage.removeItem('value-finder-checked-cids-v1');
+    localStorage.setItem(INVENTORY_CLEAR_KEY,String(clearedAt));
+    window.dispatchEvent(new Event(INVENTORY_CLEAR_KEY));
+    await refresh();
+  } catch(error){toast(error.message);}
+});
 $('save-gap').addEventListener('click', async () => { const response = await send({ cmd: 'setInventoryCaptureGap', gapMs: Number($('capture-gap').value) }); toast(response.ok ? `采集间隔已保存：${response.data.gapMs}ms` : response.error); });
 
 if(globalThis.pfAppearance)void pfAppearance.ready.then(()=>pfAppearance.apply());
@@ -743,18 +767,23 @@ $('theme').textContent = document.documentElement.dataset.theme === 'dark' ? '�
 chrome.runtime.onMessage.addListener(message=>{if(message?.evt==='job' && message.job?.kind==='valueLabel' && ['done','failed','stopped'].includes(message.job.state)){void updateDirectoryNames().catch(()=>{});}
   if(['inventoryCaptured','collectionDiagnosticUpdated'].includes(message?.evt)){markPendingUpdate();void pollInventory().catch(()=>{});}});
 async function refreshAssets(force = false) {
-  $('refresh-assets').disabled = true;
+  if (force) $('refresh-assets').disabled = true;
   try {
     locationAssets = await loadLocationCardAssets({ force });
+    if (updateCardPreviewCatalog(locationAssets, force)) document.dispatchEvent(new Event('warehouse-artwork-refreshed'));
     const state = artworkStatus();
-    $('assets-state').textContent = `素材目录检查：${timeLabel(state.checkedAt)} · ${state.errors.length ? '部分来源未连接，沿用缓存/内置索引' : 'wwm-uicons 与 LPM 索引已就绪'}。打开本页时每 15 分钟检查，目录缓存最长 24 小时。`;
+    const unavailable = state.errors.map(message => message.split(' ')[0].replace('wwm/', 'WWM ').replace('lpm/', 'LPM ').replace('pokemon', '精灵').replace('background', '背景'));
+    const result = unavailable.length ? unavailable.join('、')+'目录未连接，沿用可用素材' : 'WWM 与 LPM 的精灵和背景目录已就绪';
+    $('assets-state').textContent = `素材目录检查：${timeLabel(state.checkedAt)} · ${result}。打开本页时每 15 分钟检查，目录缓存最长 24 小时。`;
     if (force && !$('view-finder').hidden) await runFinder(finderPage, { scroll: false });
-    if (force) toast('已检查素材更新；仍缺失或加载失败的图片会明确标注');
+    if (force) toast(result);
   } catch (error) { if (force) toast(`素材更新失败：${error.message}`); }
-  finally { $('refresh-assets').disabled = false; }
+  finally { if(force) $('refresh-assets').disabled = false; }
 }
 $('refresh-assets').addEventListener('click', () => refreshAssets(true));
-setInterval(() => { void refreshAssets(); }, 15 * 60000);
+setInterval(() => {
+  if (!document.hidden && ['accounts','finder','scores'].some(view => !$('view-'+view).hidden)) void refreshAssets();
+}, 15 * 60000);
 
 let archiveBusy = false;
 const setArchiveBusy = (busy) => { archiveBusy = busy; $('archive-save').disabled = busy; $('archive-restore').disabled = busy; };

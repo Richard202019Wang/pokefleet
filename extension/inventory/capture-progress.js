@@ -1,7 +1,17 @@
+import {INVENTORY_CLEAR_KEY} from '../lib/inventory_db.js';
 export function installCaptureProgress({send,toast,onSaved}) {
   const el=id=>document.getElementById('capture-'+id);
   const key='pokefleet-warehouse-concurrency-v1';
   let progress=null, busy=false, offset=0, request=0, version=0;
+  let clearedAt=Number(localStorage.getItem(INVENTORY_CLEAR_KEY))||0;
+  function forgetClearedRun(){
+    clearedAt=Number(localStorage.getItem(INVENTORY_CLEAR_KEY))||Date.now();
+    request++;version++;progress=null;offset=0;
+    el('report').hidden=true;el('only-state').textContent='尚无本次采集记录';el('jump').textContent='采集进度';
+    el('only').disabled=busy;
+  }
+  window.addEventListener(INVENTORY_CLEAR_KEY,forgetClearedRun);
+  window.addEventListener('storage',e=>{if(e.key===INVENTORY_CLEAR_KEY)forgetClearedRun();});
   const active=()=>!!progress&&!['stopped','done'].includes(progress.state);
   function preferences(){
     const fixed=el('mode').value==='fixed';
@@ -14,7 +24,7 @@ export function installCaptureProgress({send,toast,onSaved}) {
   }catch{}
   preferences();el('mode').onchange=preferences;el('batch').onchange=preferences;
   function render(p){
-    if(!p)return;
+    if(!p || (p.startedAt && p.startedAt<clearedAt))return;
     if(progress?.id!==p.id){offset=0;el('errors').open=false;}
     if(progress?.id===p.id && progress.updatedAt>p.updatedAt)return;
     const was=progress;
@@ -26,19 +36,20 @@ export function installCaptureProgress({send,toast,onSaved}) {
     el('saved').textContent=p.saved+' / '+p.total;
     for(const field of ['reading','pending','failed'])el(field).textContent=p[field];
     const bar=el('bar');bar.max=p.total||1;bar.value=p.saved+p.failed+p.skipped;
-    el('summary').textContent='上号中 '+p.opening+' · 下线中 '+p.closing+' · 跳过 '+p.skipped+' · 范围内排除 '+p.excluded+' · 更新于 '+new Date(p.updatedAt).toLocaleTimeString();
+    el('summary').textContent='上号中 '+p.opening+' · 下线中 '+p.closing+' · 跳过 '+(p.skipped-(p.occupied??0))+' · 临时占用 '+(p.occupied??0)+' · 范围内排除 '+p.excluded+' · 更新于 '+new Date(p.updatedAt).toLocaleTimeString();
     el('jump').textContent=active()?'采集进度 '+p.saved+'/'+p.total:'采集进度';
-    el('retry').hidden=active()||p.saved+p.skipped===p.total;
+    el('retry').hidden=active()||(p.retryable??(p.total-p.saved-p.skipped))===0;
     el('end-run').hidden=!active();el('end-run').disabled=busy||p.state==='stopping';
     el('retry').disabled=busy;el('rank').hidden=!p.rankReady;
-    el('errors').hidden=!p.failed;
+    const issues=p.failed+(p.occupied??0);
+    el('errors').hidden=!issues;
     if(p.failures){
       offset=p.offset;
       el('error-list').replaceChildren(...p.failures.map(row=>{
         const li=document.createElement('li');li.textContent='CID '+row.cid+' · '+row.reason;return li;
       }));
-      el('page').textContent=(Math.floor(offset/25)+1)+' / '+Math.ceil(p.failed/25);
-      el('prev').disabled=offset===0;el('next').disabled=offset+25>=p.failed;
+      el('page').textContent=(Math.floor(offset/25)+1)+' / '+Math.ceil(issues/25);
+      el('prev').disabled=offset===0;el('next').disabled=offset+25>=issues;
     }
   }
   async function load(){
@@ -61,7 +72,7 @@ export function installCaptureProgress({send,toast,onSaved}) {
   el('only').onclick=()=>start(false);el('retry').onclick=()=>start(true);
   el('end-run').onclick=async()=>{
     el('end-run').disabled=true;
-    try{const r=await send({cmd:'stopInventoryCapture'});if(!r.ok)toast(r.error);await load();}
+    try{const r=await send({cmd:'stopInventoryCapture',runId:progress.id});if(!r.ok)toast(r.error);await load();}
     finally{el('end-run').disabled=progress?.state==='stopping';}
   };
   el('jump').onclick=()=>{document.querySelector('[data-view="backup"]').click();el('run').scrollIntoView({block:'start'});void load();};

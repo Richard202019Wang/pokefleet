@@ -33,10 +33,9 @@ test('loading a plan preserves 50 despite cached user quota 20',()=>{
  assert.equal(input.value,'50');assert.equal(input.max,undefined);
  for(const id of ['concurrency','fleet-batch-size','fleet-refill-concurrency','fleet-reserve'])assert.doesNotMatch(read('extension/popup/popup.html').match(new RegExp('<input[^>]*id="'+id+'"[^>]*>'))[0],/\bmax=/);
 });
-test('refill normalizer retains counts beyond old ceiling',()=>{
- const s=read('extension/lib/fleet_refill.js');const start=s.indexOf('const number ='),end=s.indexOf('export function validateRefill');
- const normalize=vm.runInNewContext(s.slice(start,end).replace('export function','function')+';normalizeRefill;');
- for(const n of [30,50,150])assert.equal(normalize({concurrency:n}).concurrency,n);
+test('refill normalizer retains counts beyond old ceiling',async()=>{
+ const {normalizeRefill}=await import('../extension/lib/fleet_refill.js');
+ for(const n of [30,50,150])assert.equal(normalizeRefill({concurrency:n}).concurrency,n);
 });
 test('refill actually admits 30 slots, respects 20 slots and reserves other online accounts',async()=>{
  const {createRefill,normalizeRefill,tickRefill}=await import('../extension/lib/fleet_refill.js');

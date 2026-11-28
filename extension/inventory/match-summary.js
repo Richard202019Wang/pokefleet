@@ -45,6 +45,9 @@ export function installMatchSummary({before,speciesName,identity,select,reviewSe
     try { globalThis.localStorage?.setItem(preference,split.checked?'1':'0'); } catch { /* still applies in this view */ }
     detail=null;draw();
   };
+  document.addEventListener('warehouse-artwork-refreshed', () => {
+    if (split.checked && box.open) artwork.refresh(box);
+  });
   const all=button('全部匹配账号',()=>switchTo('rank')),picked=button('仅看已选账号',()=>switchTo('selected'));
   bar.append(all,picked);if(reviewSelected)bar.append(button('筛选已选账号分数',()=>{box.open=false;reviewSelected();}));bar.append(splitLabel);box.append(title,bar,note,body);before.before(box);
   function switchTo(next){scope=next;detail=null;expanded.clear();backgroundViews.clear();editing=null;box.open=true;draw();}

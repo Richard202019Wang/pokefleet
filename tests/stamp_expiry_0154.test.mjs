@@ -130,3 +130,31 @@ test('a manual driver stopped while its list read is pending cannot POST after t
     assert.equal(calls.filter(c=>c.method==='POST').length,0);
   },c=>{if(c.path!==listPath)throw Error(c.path);entered.resolve();return gate.promise;});
 });
+
+test('only explicit auth/session rejections clear a sent stamp, while uncertain POST outcomes require reconciliation',async()=>{
+  for(const [status,code,known] of [[401,'UNAUTHORIZED',true],[403,'FORBIDDEN',true],[412,'NO_SESSION',true],[503,'MAINTENANCE',false],[0,'NETWORK',false]]){
+    await fixture(async(api,calls)=>{
+      await assert.rejects(api.createTask(1,'stamp_rally',{rally_id:'old'}),e=>(e.stampNotSent===true)===known);
+      assert.equal(calls.filter(c=>c.method==='POST').length,1);
+    }, c=>{
+      if(c.path===listPath)return [base];
+      if(!status)throw Error('connection closed');
+      return Response.json({success:false,error:{code,message:code}},{status});
+    });
+  }
+});
+
+test('a server-backed stamp keeps the verified ID across a 412 and never switches to newly changed server defaults',async()=>{
+  let configReads=0,posts=0;const saved={rally_id:'old',send_notification:true};
+  await fixture(async(api,calls)=>{
+    await api.createTaskEnsured(1,'stamp_rally',null);
+    assert.equal(configReads,1);
+    assert.deepEqual(calls.filter(c=>c.path===tasksPath).map(c=>c.body.config),[saved,saved]);
+  }, c=>{
+    if(c.path==='/api/automation/configs')return [{task_type:'stamp_rally',config:++configReads===1?saved:{rally_id:'good'}}];
+    if(c.path===listPath)return [base,good];
+    if(c.path==='/api/session/activate')return {};
+    if(c.path===tasksPath)return ++posts===1?Response.json({success:false,error:{code:'NO_SESSION'}},{status:412}):{id:42};
+    throw Error(c.path);
+  });
+});

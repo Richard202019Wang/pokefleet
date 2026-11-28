@@ -20,25 +20,47 @@ export function matchBackgroundImage(image,game){
  }
  return {status:candidates.length?'candidate':'unmapped',ids:candidates.map(x=>x.id),candidates,method:'visual-candidate'};
 }
-export function resolveBackgroundMappings(keys,state,legacy={}){
- const mappings={},evidence={},pending={};
- for(const key of new Set(keys)){
-  const image=state.catalog?.[key],result=matchBackgroundImage(image,state.game??{});
-  const trusted=state.verified?.[key];
-  // Explicitly reviewed mappings are tied to both files' hashes, never a name alone.
-  const reviewed=trusted&&validId(trusted.id)&&image?.sha256===trusted.catalogHash&&state.game?.[trusted.id]?.sha256===trusted.gameHash;
-  if(result.status==='verified'){mappings[key]=result.id;evidence[key]=result;}
-  else if(reviewed){mappings[key]=Number(trusted.id);evidence[key]={status:'verified',id:Number(trusted.id),method:trusted.method??'reviewed-image'};}
-  else if(validId(legacy[key])){mappings[key]=Number(legacy[key]);evidence[key]={status:'legacy',id:Number(legacy[key]),method:'bundled-mapping'};}
-  else pending[key]=result;
+// A user's in-game observation is independent of a resized image match. It
+// still refers to a particular catalog asset, so a replaced asset needs review.
+export function resolveBackgroundMappings(keys, state, legacy = {}) {
+ const mappings = {}, evidence = {}, pending = {};
+ for (const key of new Set(keys)) {
+  const image = state.catalog?.[key], result = matchBackgroundImage(image, state.game ?? {});
+  const reviewed = state.verified?.[key], observed = state.observations?.[key];
+  const previous = observed?.id ?? reviewed?.id ?? legacy[key];
+  const changed = state.originalHashes && (
+   image?.sha256 !== state.originalHashes.catalog[key] ||
+   state.game?.[previous]?.sha256 !== state.originalHashes.game[previous]
+  );
+  const verifiedPair = reviewed && validId(reviewed.id) && reviewed.catalogHash && reviewed.gameHash &&
+   image?.sha256 === reviewed.catalogHash && state.game?.[reviewed.id]?.sha256 === reviewed.gameHash;
+  const validObservation = observed && validId(observed.id) && observed.catalogHash && image?.sha256 === observed.catalogHash;
+  const disagrees = validId(previous) && (result.status === 'verified' && result.id !== Number(previous) ||
+   result.ids.length > 0 && !result.ids.includes(Number(previous)));
+  let accepted;
+  if (!disagrees && validObservation) {
+   accepted = {status:'verified', id:Number(observed.id), method:'inventory-observation', basis:observed.basis};
+  } else if (!disagrees && result.status !== 'ambiguous') {
+   if (result.status === 'verified') accepted = result;
+   else if (verifiedPair) accepted = {status:'verified', id:Number(reviewed.id), method:reviewed.method ?? 'reviewed-image'};
+   else if (!reviewed && !observed && !changed && validId(legacy[key])) {
+    accepted = {status:'legacy', id:Number(legacy[key]), method:'bundled-mapping'};
+   }
+  }
+  if (accepted) {
+   mappings[key] = accepted.id;
+   evidence[key] = accepted;
+  } else if (validId(previous)) {
+   pending[key] = {...result, status:'conflict', previousId:Number(previous)};
+  } else pending[key] = result;
  }
- return {mappings,evidence,pending};
+ return {mappings, evidence, pending};
 }
 export function remapBackgroundTargets(targets,resolution){
  return targets.map(t=>{
   if(t.category!=='background'||!t.backgroundKey)return t;
   const id=resolution.mappings[t.backgroundKey]??null;
   const {form,costume,gender,shiny,normalForms,...rest}=t;
-  return {...rest,id:`background:${t.speciesId}:${t.backgroundKey}`,backgroundId:id,mapping:id==null?'unmapped':'exact',matchMode:'background-any-form',mappingEvidence:resolution.evidence[t.backgroundKey]??null,mappingCandidates:resolution.pending[t.backgroundKey]?.ids??[],mappingStatus:resolution.pending[t.backgroundKey]?.status??'verified'};
+  return {...rest,id:`background:${t.speciesId}:${t.backgroundKey}`,backgroundId:id,mapping:id==null?'unmapped':'exact',matchMode:'background-any-form',mappingEvidence:resolution.evidence[t.backgroundKey]??null,mappingCandidates:resolution.pending[t.backgroundKey]?.ids??[],mappingPreviousId:resolution.pending[t.backgroundKey]?.previousId??null,mappingStatus:resolution.pending[t.backgroundKey]?.status??resolution.evidence[t.backgroundKey]?.status??'unmapped'};
  });
 }

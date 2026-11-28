@@ -1,6 +1,6 @@
 import {enrichBackgroundTraits, needsBackgroundIndex} from './picker_background.js';
 import {trainingSpeciesCounts} from './collection_training_index.js';
-import { captureRankKey } from './inventory_run.js';
+import { captureRankKey, INVENTORY_RUN_KEY } from './inventory_run.js';
 import {mergeCollectionRecord} from './collection_data.js';
 import { parseFinderQuery, parseDexList } from './inventory_search.js';
 import { validateInventoryBackup } from './inventory_backup_format.js';
@@ -8,6 +8,17 @@ import { matchesPokemon, effectiveAccountHealth, normalizeInventorySnapshot } fr
 const DB_NAME = 'pokefleet_inventory_v1';
 const DB_VERSION = 2;
 const BACKUP_HANDLE_KEY = 'backupDirectoryHandle';
+export const INVENTORY_CLEAR_KEY = 'warehouse-index-cleared';
+const ACCOUNT_REVISION = 'warehouse-account-revision';
+const accountNameOrder = new Intl.Collator('zh', {numeric:true, sensitivity:'base'});
+
+// A single key lets open warehouse windows detect committed changes without
+// copying and sorting every account during each status poll.
+function markAccountsChanged(tx) {
+  tx.objectStore('meta').put({key:ACCOUNT_REVISION, value:crypto.randomUUID()});
+}
+
+export const getAccountRevision = () => getMeta(ACCOUNT_REVISION);
 
 const req = (request) => new Promise((resolve, reject) => {
   request.onsuccess = () => resolve(request.result);
@@ -44,15 +55,72 @@ export function openInventoryDb() {
   });
 }
 
-export async function replaceAccountSnapshot(snapshot, { onlyNewer = false, captureRank = null } = {}) {
+// Later callers can share the IndexedDB connection of overlapping snapshot
+// writes. Each account still owns a separate transaction and atomic receipt.
+let snapshotConnection;
+function acquireSnapshotConnection() {
+  if (!snapshotConnection) {
+    const connection = {writers:0};
+    connection.ready = openInventoryDb().then(db => {
+      connection.db = db;
+      db.onversionchange = db.onclose = () => {
+        if (snapshotConnection === connection) snapshotConnection = null;
+        db.close();
+      };
+      return db;
+    });
+    snapshotConnection = connection;
+  }
+  snapshotConnection.writers++;
+  return snapshotConnection;
+}
+
+export async function replaceAccountSnapshot(snapshot, { onlyNewer = false, captureRank = null, captureStartedAt = null } = {}) {
   if (onlyNewer) validateInventoryBackup(snapshot);
-  const db = await openInventoryDb();
-  const tx = db.transaction(['accounts','pokemon','meta'], 'readwrite', {durability:'relaxed'});
-  const txDone = done(tx), accounts=tx.objectStore('accounts'), mons=tx.objectStore('pokemon'), meta=tx.objectStore('meta');
+  const connection = acquireSnapshotConnection();
+  try {
+    const db = await connection.ready;
+    const tx = db.transaction(['accounts','pokemon','meta'], 'readwrite', {durability:'relaxed'});
+    const txDone = done(tx);
+    try {
+      return await storeSnapshot(tx, txDone, snapshot, onlyNewer, captureRank, captureStartedAt);
+    } catch (error) {
+      // Synchronous DataCloneError or malformed input must roll back earlier
+      // writes. An intentional rejection after committing already closed tx.
+      try { tx.abort(); } catch { /* already committed or aborted */ }
+      await txDone.catch(() => {});
+      throw error;
+    }
+  } finally {
+    if (--connection.writers === 0) {
+      if (snapshotConnection === connection) snapshotConnection = null;
+      connection.db?.close();
+    }
+  }
+}
+
+async function storeSnapshot(tx, txDone, snapshot, onlyNewer, captureRank, captureStartedAt) {
+  const accounts=tx.objectStore('accounts'), mons=tx.objectStore('pokemon'), meta=tx.objectStore('meta');
   const credentialId=String(snapshot.account.credentialId), key='collection:'+credentialId;
-  const [prior,previousMons,saved]=await Promise.all([req(accounts.get(credentialId)),req(mons.index('credentialId').getAll(IDBKeyRange.only(credentialId))),req(meta.get(key))]);
+  const [prior,previousMons,saved,cleared]=await Promise.all([req(accounts.get(credentialId)),req(mons.index('credentialId').getAll(IDBKeyRange.only(credentialId))),
+    req(meta.get(key)),captureStartedAt==null?null:req(meta.get(INVENTORY_CLEAR_KEY))]);
+  if(cleared && captureStartedAt <= cleared.value){
+    await txDone;
+    throw Object.assign(Error('读取期间本地仓库已清空，本次结果未保存'),{captureRetry:captureStartedAt===cleared.value});
+  }
   const fullAt=Number(snapshot.account.capturedAt||0),itemAt=Number(snapshot.account.itemsUpdatedAt??fullAt);
   const priorFullAt=Number(prior?.capturedAt||0),priorItemAt=Number(prior?.itemsUpdatedAt??priorFullAt);
+  // A sync may explicitly return two empty lists before the player reports a
+  // box count. Require a second independent read only if it would erase stock.
+  if(captureStartedAt!=null && snapshot.emptyUnconfirmed===true && priorFullAt<=fullAt &&
+      (previousMons.length || Object.values(prior?.items??{}).some(n=>n>0))){
+    const key='warehouse-empty-check:'+credentialId, first=(await req(meta.get(key)))?.value;
+    if(!first || first.priorAt!==priorFullAt || first.finishedAt>=captureStartedAt || captureStartedAt-first.finishedAt>15*60_000){
+      meta.put({key,value:{priorAt:priorFullAt,finishedAt:fullAt}});
+      await txDone;throw Object.assign(Error('精灵与道具同时返回空列表，保留旧仓库并再次确认'),{captureRetry:true});
+    }
+    meta.delete(key);
+  }
   let changed=false, committed=null;
   if(!(onlyNewer&&prior&&priorFullAt>=fullAt&&priorItemAt>=itemAt)){
     changed=true;
@@ -62,6 +130,7 @@ export async function replaceAccountSnapshot(snapshot, { onlyNewer = false, capt
     for(const name of ['items','itemDetails','itemCount','itemCountReliable','maxItemStorage','itemsUpdatedAt','capacityUpdatedAt','rareCandy','rareCandyXl'])next[name]=itemSource[name];
     if (!keepPokemon) next.trainingSpeciesCounts = trainingSpeciesCounts(snapshot.pokemon ?? []);
     next.health=effectiveAccountHealth(next);if(next.collection)next.collection={version:1,attemptedAt:next.collection.attemptedAt,error:next.collection.error,stats:next.collection.stats};accounts.put(next);
+    markAccountsChanged(tx);
     if(!keepPokemon){
       const newKeys=new Set((snapshot.pokemon??[]).map(mon=>mon.key));
       for(const mon of previousMons)if(!newKeys.has(mon.key))mons.delete(mon.key);
@@ -78,21 +147,26 @@ export async function replaceAccountSnapshot(snapshot, { onlyNewer = false, capt
       }
     }
   }
-  await txDone;db.close();
+  await txDone;
   if(captureRank&&!committed)throw Object.assign(Error('已有更新的仓库快照，重新读取'),{captureRetry:true});
   return captureRank?committed:onlyNewer?changed:snapshot.account;
 }
 
-export async function getAccounts() {
+async function readAccounts(withRevision) {
   const db = await openInventoryDb();
-  const tx = db.transaction('accounts', 'readonly');
-  const txDone = done(tx);
-  const rows = await req(tx.objectStore('accounts').getAll());
-  await txDone;
-  db.close();
-  return rows.sort((a, b) => String(a.label || a.gameAccount)
-    .localeCompare(String(b.label || b.gameAccount), 'zh', { numeric: true, sensitivity: 'base' }));
+  try {
+    const tx = db.transaction(withRevision ? ['accounts','meta'] : 'accounts', 'readonly');
+    const [rows, marker] = await Promise.all([
+      req(tx.objectStore('accounts').getAll()),
+      withRevision ? req(tx.objectStore('meta').get(ACCOUNT_REVISION)) : null,
+      done(tx),
+    ]);
+    rows.sort((a,b) => accountNameOrder.compare(String(a.label || a.gameAccount),String(b.label || b.gameAccount)));
+    return {rows, revision:marker?.value ?? null};
+  } finally { db.close(); }
 }
+export const getAccountsWithRevision = () => readAccounts(true);
+export const getAccounts = async () => (await readAccounts(false)).rows;
 
 export async function getAccountSnapshot(credentialId) {
   const db = await openInventoryDb();
@@ -243,7 +317,7 @@ export async function updateAccountItems(credentialId, items, at = Date.now(), c
   const fresh = context ? normalizeInventorySnapshot({ credential: { id: credentialId },
     player: context.player, inventory: context.inventory, pokemon: [], capturedAt: at }).account : null;
   const db = await openInventoryDb();
-  const tx = db.transaction('accounts', 'readwrite');
+  const tx = db.transaction(['accounts','meta'], 'readwrite');
   const finished = done(tx);
   const store = tx.objectStore('accounts');
   const request = store.get(String(credentialId));
@@ -262,6 +336,7 @@ export async function updateAccountItems(credentialId, items, at = Date.now(), c
     if (fresh) account.itemDetails = fresh.itemDetails;
     account.health = effectiveAccountHealth(account);
     store.put(account);
+    markAccountsChanged(tx);
   };
   await finished; db.close();
 }
@@ -269,21 +344,36 @@ export async function updateAccountItems(credentialId, items, at = Date.now(), c
 export async function clearInventoryIndex() {
   const db = await openInventoryDb();
   const tx = db.transaction(['accounts', 'pokemon','meta'], 'readwrite');
-  const txDone = done(tx);
-  tx.objectStore('accounts').clear();
-  tx.objectStore('pokemon').clear();
-  const cursor=tx.objectStore('meta').openCursor();cursor.onsuccess=()=>{const c=cursor.result;if(c){if(String(c.key).startsWith('collection:')||String(c.key).startsWith('audit:'))c.delete();c.continue();}};
-  await txDone;
-  db.close();
+  const finished = done(tx), meta = tx.objectStore('meta');
+  try {
+    const run = (await req(meta.get(INVENTORY_RUN_KEY)))?.value;
+    // The stream restores session ownership from this journal and its receipts.
+    if (run && !['stopped','done'].includes(run.state)) {
+      await finished;
+      throw Error('批量采集尚未结束，请先停止本次采集并等待收队，再清空仓库');
+    }
+    tx.objectStore('accounts').clear();
+    tx.objectStore('pokemon').clear();
+    for (const prefix of ['collection:','collection-diagnostic:','audit:','warehouse-empty-check:',captureRankKey('')]) {
+      meta.delete(IDBKeyRange.bound(prefix,prefix+'\uffff'));
+    }
+    for (const key of [INVENTORY_RUN_KEY,'cultivation-picker-index-v1','warehouse-rank-published']) meta.delete(key);
+    const clearedAt = Date.now();
+    meta.put({key:INVENTORY_CLEAR_KEY,value:clearedAt});
+    markAccountsChanged(tx);
+    await finished;
+    return clearedAt;
+  } finally { db.close(); }
 }
 
 // Training reads the complete live inventory. Replace this account's index so
 // removed IDs disappear and newly evolved IDs become selectable immediately.
 export async function applyTrainingSnapshot(snapshot,keys,delta=null) {
-  const db=await openInventoryDb(),tx=db.transaction(['accounts','pokemon'],'readwrite'),finished=done(tx);
+  const db=await openInventoryDb(),tx=db.transaction(['accounts','pokemon','meta'],'readwrite'),finished=done(tx);
   const accounts=tx.objectStore('accounts'),mons=tx.objectStore('pokemon'),cid=String(snapshot.account.credentialId);
   const previous=await req(accounts.get(cid));
   if(Number(previous?.capturedAt||0)>Number(snapshot.capturedAt||0)){await finished;db.close();return;}
+  markAccountsChanged(tx);
   const next={...previous,...snapshot.account,credentialId:cid,items:snapshot.items,itemsUpdatedAt:snapshot.capturedAt,trainingUpdatedAt:snapshot.capturedAt};
   for(const k of ['label','gameAccount','playerName'])if(!next[k]&&previous?.[k])next[k]=previous[k];
   if(previous?.collection)next.collection=previous.collection;
@@ -519,11 +609,14 @@ export async function publishCaptureRanking(runId) {
 }
 
 // A manual rescore may overlap a finishing capture. Keep snapshots committed after the scan started.
-export async function savePickerScan(scanned,startedAt) {
+export async function savePickerScan(scanned,startedAt,clearEpoch) {
   const db=await openInventoryDb();
   try{
     const tx=db.transaction('meta','readwrite'),finished=done(tx),store=tx.objectStore('meta');
-    const key='cultivation-picker-index-v1',current=(await req(store.get(key)))?.value;
+    const key='cultivation-picker-index-v1';
+    const [prior,cleared]=await Promise.all([req(store.get(key)),req(store.get(INVENTORY_CLEAR_KEY))]);
+    const current=prior?.value;
+    if(clearEpoch===undefined ? cleared && startedAt<=cleared.value : clearEpoch!==(cleared?.value??null)){await finished;return current??null;}
     let result=scanned;
     // Another tab may have just filled background IDs from a matching box.
     if(current?.rows && scanned.rows.some(row=>needsBackgroundIndex(row.traits))){

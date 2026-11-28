@@ -542,7 +542,7 @@ inventoryCapture.initInventoryCapture({ api, log, emit, startHeartbeat, stopHear
     const rows = await groups.raw();
     const current = rows.find(row => item.fleetId ? row.fleet?.id === item.fleetId : row.fleet?.batch?.activated?.includes(Number(item.id)))?.fleet ?? await fleet.getRawFleet();
     const operation = await operationLock.currentOperation();
-    if (operation && operation.owner !== GROUP_OWNER && (operation.kind !== 'fleet' || operation.owner !== `fleet:${current?.id}`)) return { allow: false };
+    if (operation && operation.owner !== GROUP_OWNER && (operation.kind !== 'fleet' || operation.owner !== `fleet:${current?.id}`)) return { allow: false, global: operation.kind !== 'fleet' };
     if (item.fleetId && (item.fleetId !== current?.id || item.batchNo !== current?.batchNo)) return { allow: false, drop: true };
     if (current && (!['done', 'stopped'].includes(current.state) || (current.state === 'stopped' && !current.teardownDone))) {
       const valid = ['running', 'waiting'].includes(current.state) && !current.authHalt
@@ -714,7 +714,7 @@ const reservations=new Reservations({
   const job=(await listJobs()).find(operationLock.blocksSessionSchedule);
   if(job)return '等待独立作业 '+job.id+' 结束（'+job.state+'）';
   const c=await inventoryCapture.captureStatus();
-  if(c.currentId||c.pending>0&&!c.paused)return '等待仓库采集结束（'+(c.currentId?'当前 CID '+c.currentId+'，':'')+'排队 '+c.pending+'）';
+  if(c.currentId||(c.paused?c.manualPending:c.pending)>0)return '等待仓库采集结束（'+(c.currentId?'当前 CID '+c.currentId+'，':'')+'排队 '+c.pending+'）';
   return false;
  },
  beforeStart:name=>relay.pause({reason:'预约「'+name+'」接管运行',preempt:true}),
@@ -1820,7 +1820,7 @@ const relay=createRegionRelay({storage:chrome.storage.local,scheme:schemes.getSc
  resolve:cfg=>fleet.resolveRelayConfig(cfg),
  fleet:async id=>{await groups.ready;return groups.instance(id).getRawFleet();},
  start:(id,cfg)=>groups.start(id,cfg),stop:id=>groups.stop(id,{waitForCleanup:false}),
- busy:async()=>{if(await daily.busy()||await training.busy()||await trainerRename.busy())return true;const capture=await inventoryCapture.captureStatus();return (await groups.raw()).some(r=>needsCleanup(r.fleet))||(await listJobs()).some(operationLock.blocksSessionSchedule)||!!capture.currentId||capture.pending>0&&!capture.paused||!!(await operationLock.currentOperation());},
+ busy:async()=>{if(await daily.busy()||await training.busy()||await trainerRename.busy())return true;const capture=await inventoryCapture.captureStatus();return (await groups.raw()).some(r=>needsCleanup(r.fleet))||(await listJobs()).some(operationLock.blocksSessionSchedule)||!!capture.currentId||(capture.paused?capture.manualPending:capture.pending)>0||!!(await operationLock.currentOperation());},
  reservationBusy:async()=>{const s=await reservations.read();return s.items.some(r=>['running','launching','preempting'].includes(r.status))||!s.paused&&!reservations.pauseRequested&&s.items.some(r=>r.enabled&&r.status==='pending'&&(r.mode==='after'||r.at<=Date.now()));},
  wake:async ms=>{clearTimeout(relayTimer);relayTimer=setTimeout(()=>void relay.tick().catch(e=>log('warn','地区接力检查：'+e.message)),Math.max(1000,ms));await chrome.alarms.create(RELAY_ALARM,{when:Date.now()+Math.max(1000,ms),persistAcrossSessions:true});}
 });
@@ -2011,12 +2011,15 @@ const handlers = {
 
   async configureInventoryCapture(args) { return inventoryCapture.configureCapture(args); },
   async resumeInventoryCapture() { return inventoryCapture.resumeInventoryCapture(); },
-  async stopInventoryCapture() {
-    const current = await fleet.getRawFleet();
-    const stopFleet = current?.cfg.inventoryOnly && !['done','stopped'].includes(current.state)
-      ? fleet.stopFleet({waitForCleanup:false}) : Promise.resolve();
-    await Promise.all([stopFleet,inventoryCapture.stopInventoryCapture()]);
-    return { stopped: true };
+  async stopInventoryCapture({runId}={}) {
+    const stopRun = async () => {
+      const current = await fleet.getRawFleet();
+      if (runId && (runId !== current?.id || !current.cfg.inventoryStream)) throw Error('采集批次已变化，请刷新进度');
+      if (current?.cfg.inventoryOnly && !['done','stopped'].includes(current.state))
+        await fleet.stopFleet({waitForCleanup:false});
+    };
+    await Promise.all(runId ? [stopRun()] : [inventoryCapture.stopInventoryCapture(),stopRun()]);
+    return {stopped:true};
   },
   async getInventoryOnlyProgress({offset=0,details=false}={}) {
     const run=await getMeta(INVENTORY_RUN_KEY);
@@ -2039,11 +2042,7 @@ const handlers = {
     if(busy)throw Error('请先结束当前会话操作：'+(busy.label||'轮换'));
     await restoreToken();
     const [credentials,status]=await Promise.all([api.listCredentials(),api.sessionStatus()]);
-    await keep.refreshFromCredentials(credentials);
-    const protectedIds=await keep.protectedIds();
     if(!Array.isArray(status?.sessions))throw Error('未能读取 LPM 会话名额，请重试');
-    if(status.sessions.some(row=>!protectedIds.has(Number(row.credential_id))&&!['offline','disconnected'].includes(String(row.status).toLowerCase())))
-      throw Error('仍有非保留账号在线，请先正常结束任务并下号，或使用「更新当前在线账号」');
     let poolIds, rangeCount;
     if(retryRunId){
       const run=await getMeta(INVENTORY_RUN_KEY), current=await fleet.getRawFleet();
@@ -2064,7 +2063,7 @@ const handlers = {
   },
   async captureOnlineInventory({ ids } = {}) {
     if (ids != null && (!Array.isArray(ids) || !ids.length || ids.length > 10000 || ids.some(id => !Number.isSafeInteger(Number(id)) || Number(id) < 1))) throw new Error('请选择有效账号');
-    await inventoryCapture.resumeInventoryCapture();
+    const generation=inventoryCapture.captureGeneration();
     await restoreToken();
     const [status, credentials] = await Promise.all([api.sessionStatus(), api.listCredentials()]);
     const online = new Set((status?.sessions ?? [])
@@ -2073,7 +2072,9 @@ const handlers = {
     const selected = ids == null ? null : new Set(ids.map(Number));
     const rows = credentials.filter((credential) => online.has(Number(credential.id)) && (!selected || selected.has(Number(credential.id))));
     if (selected && !rows.length) throw new Error('该账号当前未在线。保留旧快照；上号后可刷新，或到采集页批量更新。');
-    return inventoryCapture.enqueueInventoryCapture(rows, 'manual-online');
+    const result=await inventoryCapture.enqueueInventoryCapture(rows, 'manual-online', {generation});
+    if(generation!==inventoryCapture.captureGeneration())throw Error('本次刷新已被停止');
+    return result;
   },
 
   async login({ username, password, remember = true }) {

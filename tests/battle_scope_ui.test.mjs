@@ -3,12 +3,12 @@ import http from 'node:http';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
-const {chromium}=createRequire(import.meta.url)(process.env.CODEX_PRIMARY_RUNTIME_NODE_MODULES+'/playwright');
+const {chromium}=createRequire(new URL('../desktop/package.json',import.meta.url))('playwright-core');
 const root=path.resolve(new URL('../extension',import.meta.url).pathname);
 const qa=path.resolve(new URL('../qa',import.meta.url).pathname);fs.mkdirSync(qa,{recursive:true});
 let checks=0;const eq=(a,b,s)=>{assert.deepEqual(a,b,s);checks++;};
 const exports=`\nwindow.battleQA={captureFleetSnapshot,applyFleetSnapshot,collectBattleFinish,collectWindowCfg,buildRunnableCfg,saveFleetForm,
-ready:()=>fleetFormRestored,usePages:pages=>{symState={enabled:true,loops:1,pages,activeId:pages[0].id};},
+ready:()=>fleetFormRestored,usePages:pages=>{symState={enabled:true,loops:1,pages,activeId:pages.at(-1).id};},
 noPages:()=>{symState.enabled=false;},showProgress:f=>{S.fleet=f;renderFleet();}};`;
 const server=http.createServer((req,res)=>{
   const route=new URL(req.url,'http://localhost').pathname,filename=path.join(root,route);
@@ -31,10 +31,12 @@ try {
       onMessage:{addListener:()=>{}},sendMessage:(m,cb)=>{window.__events.push(m);
         let data={};
         if(['getState','refresh'].includes(m.cmd))data={loggedIn:true,user:{name:'QA',max_sessions:20},credentials:[1,2,3].map(id=>({id,label:'Account'+id,auth_username:'game'+id})),sessions:[],jobs:[]};
-        if(['getLog','listPresets','listSchemes','listSchedules','listPresetPages'].includes(m.cmd))data=[];
+        if(['getLog','listPresets','listSchemes','listSchedules','listPresetPages','listRolePresets'].includes(m.cmd))data=[];
+        if(m.cmd==='getSearchDirectory')data=[1,2,3].map(id=>({id,label:'Account'+id,auth_username:'game'+id}));
+        if(m.cmd==='getInventoryOnlyProgress')data=null;
         if(m.cmd==='getKeep')data={ids:[],names:[],autoOnline:true};if(m.cmd==='getFleet')data=null;
         if(m.cmd==='inventoryDriveStatus')data={clientId:'',auto:false,redirectUrl:'https://test.chromiumapp.org/drive',authorized:false,job:null};
-        cb({ok:true,data});}},tabs:{create:()=>{}}};
+        const reply={ok:true,data};if(cb)cb(reply);else return Promise.resolve(reply);}},tabs:{create:()=>{}}};
   });
   const base=`http://127.0.0.1:${server.address().port}`;
   await page.goto(base+'/popup/popup.html');await page.waitForFunction(()=>window.battleQA?.ready());
@@ -114,18 +116,18 @@ try {
       pokemon:Array.from({length:65},(_,i)=>({key:cid+':'+i,credentialId:cid,instanceId:String(i),name:'Pikachu',speciesId:25,iv:100,cp:100,shiny:1}))});
   });
   await page.reload();await page.waitForFunction(()=>document.querySelectorAll('.account-card').length===3);
-  await page.getByRole('button',{name:'Smart Finder',exact:true}).click();
+  await page.getByRole('button',{name:'精灵查找',exact:true}).click();
   await page.locator('#include-panel summary').click();await page.locator('#include-enabled').check();
   await page.waitForFunction(()=>document.querySelector('#finder-result').textContent.startsWith('0 个匹配'));
   await page.locator('#include-paste').fill('Account1\ngame3');await page.locator('#include-add').click();
   await page.waitForFunction(()=>document.querySelector('#finder-result').textContent.startsWith('130 个匹配'));
-  await page.locator('#finder-next').click();
-  await page.waitForFunction(()=>document.querySelector('#finder-page').textContent.includes('2 / 3'));
-  await page.locator('summary').filter({hasText:'排除账号'}).click();await page.locator('#exclude-list input').first().check();
+  await page.locator('#finder-pager').getByRole('button',{name:'下一页'}).click();
+  await page.waitForFunction(()=>document.querySelector('#finder-pager').textContent.includes('2 / 3'));
+  await page.locator('#exclude-panel summary').click();await page.locator('#exclude-list input').first().check();
   await page.waitForFunction(()=>document.querySelector('#finder-result').textContent.startsWith('65 个匹配'));
   eq((await page.locator('#include-count').textContent()).includes('1 个被排除'),true,'conflict is explained');
   await page.reload();await page.waitForFunction(()=>document.querySelectorAll('.account-card').length===3);
-  await page.getByRole('button',{name:'Smart Finder',exact:true}).click();await page.locator('#finder-run').click();
+  await page.getByRole('button',{name:'精灵查找',exact:true}).click();await page.locator('#finder-run').click();
   await page.waitForFunction(()=>document.querySelector('#finder-result').textContent.startsWith('65 个匹配'));
   await page.locator('#include-panel summary').click();eq(await page.locator('#include-enabled').isChecked(),true,'scope enabled survives reload');
   for(const theme of ['light','dark']){

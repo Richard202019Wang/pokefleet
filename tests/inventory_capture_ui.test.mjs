@@ -3,7 +3,7 @@ import http from 'node:http';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-const {chromium}=createRequire(import.meta.url)(process.env.CODEX_PRIMARY_RUNTIME_NODE_MODULES+'/playwright');
+const {chromium}=createRequire(new URL('../desktop/package.json',import.meta.url))('playwright-core');
 const root=path.resolve(new URL('../extension',import.meta.url).pathname);
 const qa=path.resolve(new URL('../qa',import.meta.url).pathname);fs.mkdirSync(qa,{recursive:true});
 const font=process.env.QA_FONT_PATH;
@@ -22,6 +22,12 @@ try {
   await page.addInitScript(()=>{let stock=40;window.__sent=[];const saved=JSON.parse(localStorage.getItem('capture-qa')||'{}');window.chrome={storage:{local:{get:async k=>({[k]:saved[k]}),set:async o=>{Object.assign(saved,o);localStorage.setItem('capture-qa',JSON.stringify(saved));}}},runtime:{
     onMessage:{addListener:()=>{}},sendMessage:(msg,callback)=>{
       window.__sent.push(msg);let data={pending:0,gapMs:1500};
+      if(msg.cmd==='captureOnlineInventory'){
+        const ok=window.__sent.filter(entry=>entry.cmd===msg.cmd).length!==2;
+        setTimeout(()=>callback(ok?{ok:true,data:{queued:1}}:{ok:false,error:'采集未就绪'}),30);return;
+      }
+      if(msg.cmd==='getInventoryOnlyProgress'){callback({ok:true,data:null});return;}
+      if(msg.cmd==='getState')data={loggedIn:true,credentials:[{id:1},{id:2}]};
       if(msg.cmd==='inventoryDriveStatus')data={clientId:'',auto:false,redirectUrl:'https://test.chromiumapp.org/drive',authorized:false,job:null};
       if(msg.cmd==='inventoryCandyPrepare')data={token:'QA_ONLY',available:stock,speciesId:889,itemId:msg.itemId};
       if(msg.cmd==='inventoryCandyUse'){stock-=msg.count;data={state:'success',available:stock,message:'已使用 '+msg.count+' 个 Rare Candy'};}
@@ -52,8 +58,13 @@ try {
   await page.waitForFunction(()=>document.querySelectorAll('.account-card').length===2);
   await page.evaluate(()=>document.fonts.ready);
   await page.screenshot({path:path.join(qa,'accounts-dark.png'),fullPage:true});
+  for(const expected of ['已加入后台队列','采集未就绪','已加入后台队列']){
+    await page.locator('#capture-online').click();
+    await page.waitForFunction(text=>!document.querySelector('#capture-online').disabled&&document.querySelector('#toast').textContent.includes(text),expected);
+  }
   await page.locator('.account-card').first().click();
   await page.waitForFunction(()=>document.querySelectorAll('#dialog-body .pokemon-card').length===60);
+  await page.locator('#dialog-body [data-finder-open=advanced]').click();
   for(const id of ['costume','shadow','perfect'])await page.locator('#account-finder-'+id).check();
   await page.locator('#account-finder-pvp').selectOption('gl');await page.locator('#account-finder-run').click();
   await page.waitForFunction(()=>document.querySelector('#dialog-body').textContent.includes('匹配 80 只'));
@@ -71,26 +82,29 @@ try {
   assert.equal(await page.evaluate(()=>window.__sent.filter(x=>x.cmd==='inventoryCandyUse').length),1);
   await page.screenshot({path:path.join(qa,'candy-dark.png')});
   await page.locator('#pokemon-dialog-close').click();await page.locator('#dialog-close').click();
-  await page.getByRole('button',{name:'Smart Finder',exact:true}).click();
+  await page.getByRole('button',{name:'精灵查找',exact:true}).click();
+  await page.locator('#view-finder [data-finder-open=advanced]').click();
   await page.locator('#finder-costume').check();await page.locator('#finder-pvp').selectOption('gl');
   await page.locator('#finder-pvp-rank').fill('10');await page.locator('#finder-run').click();
   await page.waitForFunction(()=>document.querySelector('#finder-result').textContent.includes('14 个匹配'));
-  await page.locator('summary').filter({hasText:'排除账号'}).click();
+  await page.locator('#exclude-panel > summary').click();
   await page.locator('#exclude-list input').first().check();
   await page.waitForFunction(()=>document.querySelector('#finder-result').textContent.includes('4 个匹配'));
   await page.reload();await addFont();
-  await page.getByRole('button',{name:'Smart Finder',exact:true}).click();
+  await page.getByRole('button',{name:'精灵查找',exact:true}).click();
   await page.locator('#finder-run').click();
   await page.waitForFunction(()=>document.querySelector('#finder-result').textContent.includes('4 个匹配'));
-  await page.locator('summary').filter({hasText:'排除账号'}).click();
+  await page.locator('#exclude-panel > summary').click();
   assert.equal(await page.locator('#exclude-list input').first().isChecked(),true,'exclusion persisted');
   await page.locator('#exclude-clear').click();
+  await page.waitForFunction(()=>document.querySelector('#finder-result').textContent.includes('14 个匹配'));
+  await page.locator('#finder-clear').click();
   await page.waitForFunction(()=>document.querySelector('#finder-result').textContent.includes('129 个匹配'));
   await page.locator('#capture-stop').click();
   assert.equal(await page.evaluate(()=>window.__sent.some(m=>m.cmd==='stopInventoryCapture')),true);
   await page.locator('#theme').click();
   await page.screenshot({path:path.join(qa,'finder-light.png'),fullPage:true});
-  await page.getByRole('button',{name:'备份与存储',exact:true}).click();
+  await page.getByRole('button',{name:'采集与备份',exact:true}).click();
   await page.locator('#capture-start').fill('2');await page.locator('#capture-end').fill('20');
   await page.locator('#capture-only').click();
   assert.equal(await page.evaluate(()=>window.__sent.some(m=>m.cmd==='startInventoryOnly'&&m.start===2&&m.end===20)),true);
@@ -100,7 +114,7 @@ try {
   await page.goto(base+'/inventory/help.html#google');
   assert.equal(await page.evaluate(()=>document.characterSet),'UTF-8');assert.equal((await page.textContent('body')).includes('�'),false);
   await page.goto(base+'/inventory/dashboard.html');await page.setViewportSize({width:390,height:844});await addFont();
-  await page.getByRole('button',{name:'Smart Finder',exact:true}).click();await page.locator('#finder-run').click();
+  await page.getByRole('button',{name:'精灵查找',exact:true}).click();await page.locator('#finder-run').click();
   await page.waitForFunction(()=>document.querySelectorAll('#pokemon-list .pokemon-card').length===60);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true,'mobile page does not overflow');
   await page.screenshot({path:path.join(qa,'finder-mobile.png'),fullPage:true});

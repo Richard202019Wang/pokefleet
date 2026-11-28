@@ -39,6 +39,7 @@ main { max-width:1500px; margin:0 auto; padding:22px; }.muted { color:var(--mute
 .hero>div { background:linear-gradient(145deg,var(--panel2),var(--panel)); border:1px solid var(--line); border-radius:16px; padding:18px; }
 .hero strong { display:block; font-size:27px; }.hero span { color:var(--muted); }
 nav { display:flex; gap:5px; border-bottom:1px solid var(--line); margin-bottom:18px; }
+main > nav { flex-wrap:wrap; }
 .nav { border:0; border-radius:8px 8px 0 0; background:transparent; color:var(--muted); padding:12px 17px; }
 .nav.active { color:var(--blue); border-bottom:3px solid var(--blue); }
 .filters { display:flex; flex-wrap:wrap; align-items:center; gap:9px; }

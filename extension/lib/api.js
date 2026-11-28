@@ -166,7 +166,7 @@ export class LpmApi {
     return healthy;
   }
 
-  async #requestOnce(path, { method = 'GET', body, credentialId, signal, skipAuth = false, timeoutMs, cache, beforeSend } = {}) {
+  async #requestOnce(path, { method = 'GET', body, credentialId, signal, skipAuth = false, timeoutMs, cache, beforeSend, validateResponse } = {}) {
     if (this.#requestGuard) await this.#requestGuard(path.split('?')[0], method, body, credentialId);
     const writing = !/^(GET|HEAD)$/i.test(method);
     if (writing) this.#activeWrites++;
@@ -175,12 +175,12 @@ export class LpmApi {
     timeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.min(timeoutMs, limit) : limit;
     return await withRequestDeadline(effectiveSignal => {
       beforeSend?.();
-      return this.#fetchResponse(path, { method, body, credentialId, signal: effectiveSignal, skipAuth, cache });
+      return this.#fetchResponse(path, { method, body, credentialId, signal: effectiveSignal, skipAuth, cache, validateResponse });
     }, { signal, timeoutMs, label: `${method} ${path.split('?')[0]}` });
     } finally { if (writing) this.#activeWrites--; }
   }
 
-  async #fetchResponse(path, { method, body, credentialId, signal, skipAuth, cache }) {
+  async #fetchResponse(path, { method, body, credentialId, signal, skipAuth, cache, validateResponse }) {
     const headers = {};
     const sentToken = this.#token;
     if (sentToken && !skipAuth) headers['Authorization'] = `Bearer ${sentToken}`;
@@ -240,6 +240,7 @@ export class LpmApi {
       throw failure;
     }
 
+    validateResponse?.(json);
     return json?.data !== undefined ? json.data : json;
   }
 
@@ -539,6 +540,9 @@ export class LpmApi {
         { stampUnavailable: true, stampState: entry?.state || 'missing' });
       row = entry.rally;
       config = { ...config, rally_id: row.id };
+      // The returned task/history may contain only an ID. Checkpoint the exact
+      // config from this account before its task can reach the server.
+      if (options.onStampConfig) await options.onStampConfig(config);
     } catch (error) {
       error.stampNotSent = true;
       throw error;
@@ -554,7 +558,11 @@ export class LpmApi {
         },
       });
     } catch (error) {
-      if (!sending) error.stampNotSent = true;
+      // A denied task request cannot create a task. A timeout/5xx after
+      // sending still requires read-only reconciliation of the original intent.
+      if (!sending || error instanceof ApiError && (error.noSession || error.status === 401 || error.status === 403)) {
+        error.stampNotSent = true;
+      }
       throw error;
     }
   }
@@ -584,17 +592,32 @@ export class LpmApi {
    * background 派发 worker 与轮换引擎 dispatch 阶段共用，别在调用方各写一份（F17 抽公共）。
    */
   async createTaskEnsured(credentialId, type, config = null, options = {}) {
+    const stamp = canonicalTaskType(type) === 'stamp_rally';
+    let pinned = config;
+    if (stamp && config == null) {
+      const checkpoint = options.onStampConfig;
+      options = { ...options, onStampConfig: async resolved => {
+        pinned = resolved;
+        if (checkpoint) await checkpoint(resolved);
+      } };
+    }
     try {
-      return await this.createTask(credentialId, type, config, options);
+      return await this.createTask(credentialId, type, pinned, options);
     } catch (err) {
       if (!(err instanceof ApiError) || !err.noSession) throw err;
       try {
         await this.activate(credentialId, options);
       } catch (e) {
+        // The first attempt was either still reading or explicitly rejected
+        // with NO_SESSION. Activation has its own outcome, never a task receipt.
+        if (stamp) {
+          e.stampNotSent = true;
+          throw e;
+        }
         throw new ApiError(`补上线失败（可能槽位已满）：${e?.message ?? e}`, { status: e?.status, code: e?.code });
       }
       await delay(1500);
-      return this.createTask(credentialId, type, config, options);
+      return this.createTask(credentialId, type, pinned, options);
     }
   }
 

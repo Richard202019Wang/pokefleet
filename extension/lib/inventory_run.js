@@ -5,26 +5,34 @@ export const captureRankKey = id => 'warehouse-rank:'+id;
 const OFFLINE = new Set(['offline','disconnected']);
 const READY = new Set(['online','active','running','ready','ok']);
 const OPEN_WAIT = 25000, MAX_ATTEMPTS = 3;
+export const confirmedInventorySession = job =>
+  job?.stage==='read'||job?.stage==='close'||(job?.stage==='opening'&&job.openAccepted===true);
+export const unconfirmedInventoryResult = () => ({kind:'occupied',reason:'已有在线会话，但本批上号回执未确认；已保留，释放后可重试'});
 const numberIds = obj => Object.keys(obj).map(Number);
 const message = e => String(e?.message ?? e).slice(0,320);
 export const rateLimited = e => e?.isRateLimited || e?.status===429 || e?.code==='RATE_LIMITED';
 const transient = e => rateLimited(e) || e?.transport || e?.captureRetry || e?.noSession ||
-  e?.name==='TimeoutError' || e?.status===0 || e?.status>=500 || e?.upstreamBusy;
+  e?.name==='TimeoutError' || e?.status===408 || e?.status===0 || e?.status>=500 || e?.upstreamBusy;
 
 export function newInventoryRun(id,targets,requested,rangeCount,now=Date.now()){
   return {id,targets:[...targets],rangeCount,requested,startedAt:now,updatedAt:now,state:'running',
     cursor:0,active:{},results:{},limit:0,throttleUntil:0,adaptive:null,recoverAt:0,reason:'',rankReady:false};
 }
 
+// Earlier journals stored temporary occupancy as an ordinary skip.
+const occupied = result => result?.kind === 'occupied' ||
+  (result?.kind === 'skipped' && result.reason === '已有其他会话');
+
 export function inventoryProgress(run,{offset=0,details=false}={}){
   if(!run)return null;
   const rows=Object.values(run.results),jobs=Object.values(run.active);
   const saved=rows.filter(r=>r==='saved').length,failed=rows.filter(r=>r?.kind==='failed').length,skipped=rows.length-saved-failed;
   const unresolved=jobs.filter(j=>!run.results[j.cid]);
-  const errors=details?Object.entries(run.results).filter(([,r])=>r?.kind==='failed'):null;
-  const start=Math.max(0,Math.min(Math.floor(Math.max(0,failed-1)/25)*25,Number(offset)||0));
+  const busy = rows.filter(occupied).length;
+  const errors=details?Object.entries(run.results).filter(([,r])=>r?.kind==='failed'||occupied(r)):null;
+  const start=Math.max(0,Math.min(Math.floor(Math.max(0,failed+busy-1)/25)*25,Number(offset)||0));
   return {id:run.id,state:run.state,startedAt:run.startedAt,updatedAt:run.updatedAt,requested:run.requested,limit:run.limit,
-    total:run.targets.length,excluded:Math.max(0,run.rangeCount-run.targets.length),saved,failed,skipped,
+    total:run.targets.length,excluded:Math.max(0,run.rangeCount-run.targets.length),saved,failed,skipped,occupied:busy,retryable:run.targets.length-saved-skipped+busy,
     active:unresolved.length,pending:run.targets.length-rows.length-unresolved.length,
     opening:jobs.filter(j=>j.stage==='opening'||j.stage==='login').length,
     reading:jobs.filter(j=>j.stage==='read'&&j.reading).length,closing:jobs.filter(j=>j.stage==='close').length,
@@ -45,13 +53,13 @@ export function inventoryCapacity(run,status,protectedIds,groupLimit=Infinity){
     if(!OFFLINE.has(String(s.status).toLowerCase()))live.set(id,s);
   }
   const external=new Set(protectedIds);
-  for(const id of live.keys())if(!run.active[id])external.add(id);
+  for(const id of live.keys())if(!run.active[id]||run.active[id].stage==='login')external.add(id);
   const allowed=Math.max(0,Math.min(max-external.size,groupLimit,run.requested??Infinity));
   return {live,allowed};
 }
 
 export function remainingInventoryIds(run){
-  return run.targets.filter(id=>run.results[id]!=='saved'&&run.results[id]?.kind!=='skipped');
+  return run.targets.filter(id=>run.results[id]!=='saved'&&(run.results[id]?.kind!=='skipped'||occupied(run.results[id])));
 }
 
 export async function restoreCommittedReads(run,wasSaved){
@@ -67,7 +75,7 @@ export async function restoreCommittedReads(run,wasSaved){
 // race a late activation. Mid-slice ownership is persisted BEFORE each POST.
 export async function runInventorySlice(run,io){
   const {now,sleep,check,signal}=io, end=now()+(io.sliceMs??60000);
-  const pending=new Map(),settled=[];
+  const pending=new Map(),settled=[],unsent=new Set();
   let deferredError=null;
   function launch(job,op,work){
     const p=Promise.resolve().then(()=>{check();return work();}).then(
@@ -91,9 +99,14 @@ export async function runInventorySlice(run,io){
       const job=run.active[cid];if(!job)continue;
       if(op==='read')job.reading=false;
       if(!error){
+        if(op==='open')job.openAccepted=true;
         if(op==='read'){run.results[cid]='saved';job.stage='close';job.next=0;}
         if(op==='close')job.next=now()+1500;
         continue;
+      }
+      const definiteRejection=Number(error.status)>=400&&Number(error.status)<500&&Number(error.status)!==408;
+      if(op==='open'&&(error.inventoryNotSent||definiteRejection||rateLimited(error))){
+        job.stage='login';job.next=0;
       }
       if(signal.aborted)continue;
       if(io.isAuth(error)){deferredError=error;continue;}
@@ -103,9 +116,13 @@ export async function runInventorySlice(run,io){
         job.reason=reason;
         // An ambiguous POST might still bring this account online. Observe
         // its CID first. A definite throttle/rejection needs no long wait.
-        if(rateLimited(error))job.waitUntil=run.throttleUntil;
-        else if(transient(error))job.waitUntil=now()+OPEN_WAIT;
-        else if(Number(error?.status)>=400&&Number(error?.status)<500)fail(job,'上号失败：'+reason);
+        if(rateLimited(error)){job.stage='login';job.next=run.throttleUntil;}
+        else if(definiteRejection||error.inventoryNotSent){
+          // The server definitively rejected this activation. If a session
+          // subsequently appears for this CID, it does not belong to this job.
+          run.results[cid]={kind:'failed',reason:'上号失败：'+reason};
+          delete run.active[cid];
+        }else if(transient(error))job.waitUntil=now()+OPEN_WAIT;
       }else if(op==='read'){
         if(transient(error)&&job.reads<MAX_ATTEMPTS){
           job.next=Math.max(now()+800*job.reads,run.throttleUntil);
@@ -149,7 +166,14 @@ export async function runInventorySlice(run,io){
         if(protectedIds.has(id)){
           run.results[id]??={kind:'skipped',reason:'已设为保留账号'};delete run.active[id];continue;
         }
+        if(job.stage==='login'&&session){
+          run.results[id]={kind:'occupied',reason:'已被其他会话占用，释放后可重试'};
+          delete run.active[id];continue;
+        }
         if(job.stage==='opening'){
+          if(session&&!confirmedInventorySession(job)){
+            run.results[id]=unconfirmedInventoryResult();delete run.active[id];continue;
+          }
           if(online){job.stage='read';job.next=0;}
           else if(time>=job.waitUntil){
             if(!session&&job.opens<MAX_ATTEMPTS)job.stage='login';
@@ -176,21 +200,25 @@ export async function runInventorySlice(run,io){
       }
       if(time>=run.throttleUntil&&!io.paused()){
         let free=Math.max(0,run.limit-numberIds(run.active).length);
-        while(free>0&&run.cursor<run.targets.length){
-          const id=run.targets[run.cursor++];
-          if(run.results[id]||run.active[id])continue;
+        while(run.cursor<run.targets.length){
+          const id=run.targets[run.cursor];
+          if(run.results[id]||run.active[id]){run.cursor++;continue;}
           if(protectedIds.has(id)||live.has(id)){
-            run.results[id]={kind:'skipped',reason:protectedIds.has(id)?'保留账号':'已有其他会话'};continue;
+            run.results[id]=protectedIds.has(id)?{kind:'skipped',reason:'保留账号'}:
+              {kind:'occupied',reason:'已被其他会话占用，释放后可重试'};
+            run.cursor++;continue;
           }
+          if(!free)break;
+          run.cursor++;
           const job={cid:id,stage:'login',opens:0,reads:0,closes:0,next:0};
           run.active[id]=job;opens.push(job);free--;
         }
       }
-      for(const j of opens){j.stage='opening';j.opens++;j.waitUntil=time+OPEN_WAIT;}
+      for(const j of opens){unsent.add(j);j.stage='opening';j.openAccepted=false;j.opens++;j.waitUntil=time+OPEN_WAIT;}
       for(const j of closes){j.closes++;j.next=time+Math.min(15000,1000*j.closes);}
       for(const j of reads){j.reads++;j.reading=true;}
       await persist();check();
-      for(const j of opens)launch(j,'open',()=>io.activate(j.cid));
+      for(const j of opens)launch(j,'open',()=>{unsent.delete(j);return io.activate(j.cid);});
       for(const j of closes)launch(j,'close',()=>io.deactivate(j.cid));
       for(const j of reads){
         launch(j,'read',()=>io.capture(j.cid,run.id,signal));
@@ -202,6 +230,8 @@ export async function runInventorySlice(run,io){
     }while(now()<end);
     return {wait:0};
   }finally{
-    await Promise.allSettled([...pending.values()]);handleSettled();await persist();
+    await Promise.allSettled([...pending.values()]);handleSettled();
+    for(const job of unsent){job.stage='login';job.opens--;job.next=0;}
+    await persist();
   }
 }

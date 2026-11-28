@@ -1,29 +1,26 @@
-import {test} from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';
-// Install test-only DOM: npm install --no-save --prefix tools jsdom
-import {JSDOM} from '../desktop/node_modules/jsdom/lib/api.js';
-import {createTrainingUI} from '../extension/inventory/training.js';
-test('goal skill toggles and unsaved edits reach the submitted plan',async()=>{
- const dom=new JSDOM('<main></main>',{url:'https://local.test'});for(const k of ['document','Option','FormData','Event','getComputedStyle'])globalThis[k]=dom.window[k];dom.window.HTMLElement.prototype.scrollIntoView=()=>{};
- const timers=[];const old=setInterval;globalThis.setInterval=(fn,ms)=>{const id=old(fn,ms);timers.push(id);return id;};
- globalThis.chrome={storage:{local:{get:async()=>({}),set:async()=>{},remove:async()=>{}}},runtime:{onMessage:{addListener:()=>{}}}};
- const catalog=JSON.parse(fs.readFileSync(new URL('../extension/inventory/catalogs/training.json',import.meta.url)));let request,reads=0;
- const ui=createTrainingUI({container:document.querySelector('main'),getSnapshot:async()=>{reads++;throw Error('no scan');},send:async m=>{const values={trainingCatalog:catalog,rosterLists:{power:[]},trainingAccounts:{credentials:[{id:1,auth_username:'a'}],protectedIds:[]},trainingStatus:null,maxReferenceStatus:{version:'test'}};if(m.cmd==='trainingQueue'){request=m;return {ok:false,error:'captured request'};}return {ok:true,data:values[m.cmd]};}});
- try{await ui.open();const button=t=>[...document.querySelectorAll('button')].find(b=>b.textContent.includes(t));button('应用选号').click();await new Promise(r=>setTimeout(r,25));
- const box=[...document.querySelectorAll('section')].find(s=>s.querySelector('h3')?.textContent==='批量目标');box.querySelector('textarea').value='888, 1, 350\n889, 2, 350\n900, 3, 10%';button('解析并替换清单').click();
- const mode=document.querySelector('[name=trainingWorkMode]');mode.value='candy';mode.dispatchEvent(new Event('change'));
- const kind=document.querySelector('[name=batchCandyType]');kind.value='both';kind.dispatchEvent(new Event('change'));const all=document.querySelector('[name=batchUseAll]');all.checked=true;all.dispatchEvent(new Event('change'));document.querySelector('[name=concurrency]').value='35';button('按规则开始培养').click();button('确认执行以上配置').click();await new Promise(r=>setTimeout(r,20));assert.ok(request);assert.equal(request.options.concurrency,35);assert.equal(request.smart.regular.enabled,true);assert.equal(request.smart.xl.enabled,true);assert.equal(request.smart.smart.batch.useAll,true);assert.equal(request.smart.smart.continueTraining,false);assert.equal(request.smart.smart.batch.goals.length,0);assert.match(request.smart.smart.batch.text,/900, 3, 10%/);assert.equal(reads,0);
- mode.value='manual';mode.dispatchEvent(new Event('change'));button('按规则开始培养').click();button('确认执行以上配置').click();await new Promise(r=>setTimeout(r,20));assert.equal(request.smart.smart.batch.goals.length,3);assert.equal(request.smart.smart.batch.goals[1].selection.perAccount,2);
- button('具体设置').click();const power=document.querySelector('[name=power]');power.value='level';power.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('[name=targetLevel]').value='22';button('保存这条目标的修改').click();
- const input=[...document.querySelectorAll('section')].find(s=>s.querySelector('h3')?.textContent==='批量目标').querySelector('textarea');input.value='888, 1, 150\n889, 2, 350\n900, 3, 10%';button('解析并替换清单').click();button('按规则开始培养').click();button('确认执行以上配置').click();await new Promise(r=>setTimeout(r,20));assert.equal(Number(request.smart.smart.batch.goals[0].options.targetLevel),22);assert.equal(request.smart.smart.batch.goals[0].options.power,'level');assert.equal(request.smart.smart.batch.goals[1].options.power,'keep');assert.match(request.smart.smart.batch.text,/888, 1, 150/);assert.equal(reads,0);
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {trainingPage} from './training_sheet_ui_fixture.mjs';
 
- button('具体设置').click();
- const fast=document.querySelector('[name=fastTargets]');assert.ok(fast.options.length);const target=Number(fast.options[0].value);fast.options[0].selected=true;fast.dispatchEvent(new Event('change',{bubbles:true}));
- const only=document.querySelector('[name=maxOnly]');only.checked=true;only.dispatchEvent(new Event('change',{bubbles:true}));
- const shiny=document.querySelector('[name=nonShinyOnly]');shiny.checked=true;shiny.dispatchEvent(new Event('change',{bubbles:true}));
- const off=document.querySelector('[data-goal-skills="1"]');off.checked=false;off.dispatchEvent(new Event('change',{bubbles:true}));
- button('按规则开始培养').click();button('确认执行以上配置').click();await new Promise(r=>setTimeout(r,25));
- let goals=request.smart.smart.batch.goals;assert.ok(goals[0].options.fastTargets.includes(target));assert.equal(goals[1].skillsEnabled,false);assert.deepEqual(goals[1].options.fastTargets,[]);
- assert.ok(goals.every(g=>g.selection.maxOnly&&g.selection.nonShinyOnly&&g.maxType!=='any'));
- }finally{timers.forEach(clearInterval);globalThis.setInterval=old;dom.window.close();}
+test('row-specific moves, dual candy, budgets and scope reach the confirmed payload',async t=>{
+  const h=await trainingPage(t);await h.choose();h.mode('candy');
+  h.paste('888,1,350,全部\n889,2,350,全部\n900,3,10%,全部');
+  h.button('培养规则　›').click();
+  h.set(h.field('分配后余量给首个可接收目标'),true);
+  h.set(h.field('闪光筛选'),'normal');h.set(h.field('极巨化类型'),'either');
+  h.button('应用规则',h.dialog).click();
+  h.preview();const candy=await h.submit();assert.ok(candy.smart.regular.enabled&&candy.smart.xl.enabled);
+  assert.equal(candy.smart.smart.batch.useAll,true);assert.deepEqual(candy.smart.smart.batch.goals,[]);
+  h.mode('manual');h.edit(1);h.set(h.field('强化到'),'level');h.set(h.field('目标等级'),22);
+  h.dialog.querySelector('details').open=true;
+  h.set(h.field('同步此强化设置和预算到清单其他目标'),true);
+  h.button('洗技能',h.dialog).click();const fast=h.field('普通技能');
+  const target=Number(fast.options[0].value);h.set(fast,target);h.button('保存目标',h.dialog).click();
+  h.edit(2);h.button('洗技能',h.dialog).click();const other=h.field('普通技能');
+  h.set(other,other.options[0].value);h.button('清除此槽',other.parentElement).click();h.button('保存目标',h.dialog).click();
+  h.preview();const next=await h.submit(),goals=next.smart.smart.batch.goals;
+  assert.equal(goals.length,3);assert.equal(goals[1].selection.perAccount,2);
+  assert.deepEqual(goals[0].options.fastTargets,[target]);assert.deepEqual(goals[1].options.fastTargets,[]);
+  assert.ok(goals.every(g=>g.selection.maxOnly&&g.selection.nonShinyOnly&&g.maxType==='either'));
+  h.assertNoReads();
 });
-
