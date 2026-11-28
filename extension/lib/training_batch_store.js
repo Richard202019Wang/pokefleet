@@ -31,6 +31,15 @@ export async function trainingBatchAccountIds(storage,key,header){
   return scope.accountIds;
 }
 
+// Overview only needs lane cursors, not stored Pokémon, results or debit history.
+export async function trainingOverviewHeader(storage,key,header){
+  if(!header?.shardedTraining)return header;
+  const prefix=baseKey(key,header.id);
+  const laneKeys=Array.from({length:header.shardLaneCount},(_,i)=>prefix+':lane:'+i);
+  const data=await readPieces(storage,[scopeKey(key,header.id),...laneKeys]);
+  return {...header,parallel:{...header.parallel,accountIds:data[scopeKey(key,header.id)].accountIds,lanes:laneKeys.map(k=>data[k].lane)}};
+}
+
 function splitLane(lane,jobKey){
   const job=lane.values[jobKey];
   if(!job)return {lane,records:new Map(),arrays:[],maps:[]};

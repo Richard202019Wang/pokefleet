@@ -48,8 +48,8 @@ export function createCapacityCandy({ storage, getAccounts, api, keep, fleet, lo
           onBatchFailure:'skip', batchAttempts:1, candy:p.config, battleFinish:{mode:'timer'}, soakMs:60000 });
       } finally { starting=false; }
     },
-    async status() {
-      const current = await fleet.getRawFleet();
+    async status(provided) {
+      const current = provided === undefined ? await fleet.getRawFleet() : provided;
       if (!current?.cfg.capacityCandy) return { active:false, results:[] };
       const journal = candyJournalFor((await storage.get(BATCH_CANDY_KEY))[BATCH_CANDY_KEY], current.id);
       const results = journal?.runId === current.id ? Object.entries(journal.entries ?? {}).map(([key,value]) => ({ id:Number(key.split(':').at(-1)), ...value })) : [];

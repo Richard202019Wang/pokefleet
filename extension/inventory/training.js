@@ -275,7 +275,7 @@ export function createTrainingUI({send,container,getAccounts,getSnapshot}){
       const d=advancedSmart.closest('details'),opened=d?.open;render();if(opened)advancedSmart.closest('details').open=true;
     }});
     await restore(storage[DRAFT]||storage[OLD]);const handoff=storage.pokefleet_roster_handoff;if(handoff?.powerId){await picker.useDynamic(handoff.powerId);await chrome.storage.local.remove('pokefleet_roster_handoff');}
-    visible=true;receive(await call('trainingStatus'));page(job&&['running','queued','waiting','review'].includes(job.state)?'records':'settings');
+    visible=true;receive(await call('trainingStatus'));page(new URLSearchParams(globalThis.location?.search).get('overview')==='records'||job&&['running','queued','waiting','review'].includes(job.state)?'records':'settings');
     setInterval(()=>{if(view==='records'||job&&['running','queued','waiting'].includes(job.state))void poll();},2500);
   }
   chrome.runtime.onMessage.addListener(m=>{if(m?.evt==='trainingProgress'&&visible)receive(m.job);});

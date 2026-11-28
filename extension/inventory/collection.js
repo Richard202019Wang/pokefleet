@@ -1,9 +1,10 @@
+import {trainingPage} from '../lib/collection_training_index.js';
 import {accountSearchKey} from '../lib/account_search.js';
 import { createPagination } from "../ui/pagination.js";
 import {buildTargets,currentTargetStatus,historyTargetStatus,historicalTargetWithStock,targetUnknownReason} from '../lib/collection_catalog.js';
 import {diagnosticReason,DIAGNOSTIC_PREFIX} from '../lib/collection_diagnostic.js';
 import {loadVariantCatalog,refreshVariantCatalog} from './collection-catalog-store.js';
-import {getCollectionRecords,getCollectionRecord,getAccountSnapshot,getAuditRecords,getMeta,setMeta} from '../lib/inventory_db.js';
+import {ensureTrainingSummaries,getMetaValues,getAccountSnapshot,getAuditRecords,getMeta,setMeta} from '../lib/inventory_db.js';
 import {CATEGORY_LABELS,STAT_LABELS,pokemonCategory,summarizeStock,dexStatus,csvText} from '../lib/collection_data.js';
 import {AUDIT_SETTINGS_KEY} from '../lib/collection_audit.js';
 
@@ -25,21 +26,51 @@ const DEFAULT_STATS=['numPokemonCaptured','experience','level'];
 
 export function installCollection({onPendingUpdate=()=>{},getAccounts,showAccount,showPokemon,send,toast,openFinder}){
  const root=document.getElementById('view-collection');let tab='dex',records={},loadedSignature='',catalog=null,catalogError=null,sequence=0,exportRows=[],page=1;
- const snapshots=new Map();let mounted=false;let nameMap=new Map();let variantCatalog=null;let accountRequested=null;let scopeInitialized=false;
+ const snapshots=new Map(), recordStamps=new Map(), legacyCounts=new Map();
+ let namesFor=null, powerupCosts=null, exportTraining=null;let mounted=false;let nameMap=new Map();let variantCatalog=null;let accountRequested=null;let scopeInitialized=false;
  const heading=el('div','collection-heading');const title=el('div');title.append(el('span','collection-eyebrow','POKEFLEET · COLLECTION'),el('h2',null,'图鉴与统计'),note('当前 LPM 空间 · 历史登记与实际持有，分开核对。'));
  heading.append(title,button('更新在线账号',async()=>{const r=await send({cmd:'captureOnlineInventory'});toast(r.ok?'已请求更新在线账号':r.error);},'collection-primary'));root.append(heading);
  const nav=el('div','collection-tabs');nav.setAttribute('role','tablist');for(const [id,text] of tabs){const b=button(text,()=>{tab=id;page=1;void render();});b.dataset.collectionTab=id;b.setAttribute('role','tab');nav.append(b);}root.append(nav);
- const tools=el('div','collection-toolbar');const scope=select('collection-account',[['','全部仓库账号']]);scope.setAttribute('aria-label','图鉴与统计账号范围');const query=input('collection-query','精灵中文 / 英文 / 编号 / 装扮 / 背景名称');const refresh=button('重新核对',()=>{loadedSignature='';snapshots.clear();void render();});const csv=button('导出当前结果',()=>download(`PokeFleet-${tab}-${new Date().toISOString().slice(0,10)}.csv`,exportRows));const accountQuery=input('collection-account-query','搜索账号名称或 CID');accountQuery.addEventListener('input',()=>{loadedSignature='';page=1;void render();});tools.append(field('查找账号',accountQuery),field('当前账号',scope),field('精灵与收藏搜索',query),refresh,csv);root.append(tools);
+ const tools=el('div','collection-toolbar');const scope=select('collection-account',[['','全部仓库账号']]);scope.setAttribute('aria-label','图鉴与统计账号范围');const query=input('collection-query','精灵中文 / 英文 / 编号 / 装扮 / 背景名称');const refresh=button('重新核对',()=>{loadedSignature='';snapshots.clear();legacyCounts.clear();recordStamps.clear();void render();});const csv=button('导出当前结果',async()=>{
+   const seq=sequence;csv.disabled=true;
+   try { const rows=exportTraining?await exportTraining():exportRows;
+     if(seq===sequence && rows)download(`PokeFleet-${tab}-${new Date().toISOString().slice(0,10)}.csv`,rows);
+   }catch(e){toast('导出失败：'+e.message);}finally{if(seq===sequence)csv.disabled=false;}
+ });const accountQuery=input('collection-account-query','搜索账号名称或 CID');accountQuery.addEventListener('input',()=>{loadedSignature='';page=1;void render();});tools.append(field('查找账号',accountQuery),field('当前账号',scope),field('精灵与收藏搜索',query),refresh,csv);root.append(tools);
  const filters=el('div','collection-controls'),status=note(''),content=el('div','collection-content');status.setAttribute('role','status');root.append(filters,status,content);
  const controls={mode:select('collection-dex-mode',[['current','现有仓库'],['history','历史图鉴']]),category:select('collection-category',categories),state:select('collection-dex-state',[['all','全部状态'],['owned','已登记 / 已持有'],['missing','缺少'],['unknown','无法确认']]),targets:input('collection-targets','可选：目标编号，例如 150,384','text'),sort:select('collection-sort',[['level','等级 · 从高到低'],['shiny','持有闪光 · 从多到少'],['capturedAt','最近采集优先']]),level:select('collection-target-level',[['40','40 级'],['50','50 级']])};
  for(const control of [scope,query,...Object.values(controls)])control.addEventListener('input',()=>{page=1;void render();});
- async function load(){
-   if(!variantCatalog)variantCatalog=await loadVariantCatalog();
-   if(!catalog){try{catalog=await getMeta('collection-catalog-v1')??await (await fetch('catalogs/collection.json')).json();}catch(e){catalogError=e.message;}}
-   nameMap=new Map((catalog?.species??[]).map(r=>[r.id,r]));
-   const accounts=getAccounts(),signature=accounts.map(a=>`${a.credentialId}:${a.capturedAt}:${a.itemsUpdatedAt}`).join('|');
-   if(signature!==loadedSignature){records=await getCollectionRecords();loadedSignature=signature;const selected=accountRequested??scope.value;scope.replaceChildren(new Option('全部仓库账号',''));for(const a of accounts.filter(a=>!accountQuery.value.trim()||accountMatch(a,accountSearchKey(accountQuery.value))))scope.add(new Option(`${label(a)} · CID ${a.credentialId}`,a.credentialId));scope.value=selected;if(!scope.value&&(!scopeInitialized||scope.options.length===2)&&scope.options.length>1)scope.selectedIndex=1;scopeInitialized=true;accountRequested=null;}
-   return accounts.filter(a=>(!scope.value||String(a.credentialId)===scope.value)&&(!accountQuery.value.trim()||accountMatch(a,accountSearchKey(accountQuery.value))));
+ async function load(seq) {
+   const currentTab = tab;
+   if (currentTab === 'dex' && !variantCatalog) variantCatalog=await loadVariantCatalog();
+   if (['dex','changes','training'].includes(currentTab) && !catalog) {
+     try { catalog=await getMeta('collection-catalog-v1')??await (await fetch('catalogs/collection.json')).json(); }
+     catch(e){catalogError=e.message;}
+   }
+   if(seq!==sequence)return [];
+   if(namesFor!==catalog){namesFor=catalog;nameMap=new Map((catalog?.species??[]).map(r=>[r.id,r]));}
+   const accounts=getAccounts(), q=accountSearchKey(accountQuery.value);
+   const signature=accounts.map(a=>[a.credentialId,a.label,a.gameAccount,a.playerName].join(':')).join('|')+'|'+q;
+   const listed=q ? accounts.filter(a=>accountMatch(a,q)) : accounts;
+   if(signature!==loadedSignature){
+     loadedSignature=signature;const selected=accountRequested??scope.value;
+     const options=document.createDocumentFragment();options.append(new Option('全部仓库账号',''));
+     for(const a of listed)options.append(new Option(`${label(a)} · CID ${a.credentialId}`,a.credentialId));
+     scope.replaceChildren(options);scope.value=selected;
+     if(!scope.value&&(!scopeInitialized||scope.options.length===2)&&scope.options.length>1)scope.selectedIndex=1;
+     scopeInitialized=true;accountRequested=null;
+   }
+   const scoped=scope.value?listed.filter(a=>String(a.credentialId)===scope.value):listed;
+   if(['dex','overview','changes','medals'].includes(currentTab)){
+     const stale=scoped.filter(a=>recordStamps.get(String(a.credentialId))!==String(a.capturedAt));
+     for(let i=0;i<stale.length;i+=64){
+       if(seq!==sequence||root.hidden)return [];
+       const group=stale.slice(i,i+64), values=await getMetaValues(group.map(a=>'collection:'+a.credentialId));
+       if(seq!==sequence)return [];
+       group.forEach((a,k)=>{records[a.credentialId]=values[k];recordStamps.set(String(a.credentialId),String(a.capturedAt));});
+     }
+   }
+   return scoped;
  }
  const named=id=>{const r=nameMap.get(Number(id));return r?`${r.zh||r.en} · ${r.en}`:`#${id}`;};
  function matchSpecies(id,q){if(!q)return true;const r=nameMap.get(Number(id));return [String(id),r?.zh,r?.zhHant,r?.en].some(v=>accountSearchKey(v).includes(q));}
@@ -110,9 +141,9 @@ export function installCollection({onPendingUpdate=()=>{},getAccounts,showAccoun
    rows.sort((a,b)=>(value(b)??-1)-(value(a)??-1));
    const hero=el('div','collection-metrics');hero.append(metric(rows.length,'仓库账号'),metric(rows.reduce((n,a)=>n+(records[a.credentialId]?.summary?.total??0),0),'当前持有精灵'),metric(rows.filter(a=>records[a.credentialId]?.data?.pokedex?.source).length,'已读取历史图鉴'));content.append(hero);
    const headers=['账号',...DEFAULT_STATS.map(k=>STAT_LABELS[k]),'持有闪光 / 背卡','最近采集','采集诊断'];exportRows=[['账号','CID',...DEFAULT_STATS.flatMap(k=>[STAT_LABELS[k],STAT_LABELS[k]+'读取时间',STAT_LABELS[k]+'来源']),'持有闪光 / 背卡','最近采集']];
-   const tr=rows.map(a=>{const rec=records[a.credentialId],values=DEFAULT_STATS.map(k=>rec?.data?.stats?.[k]?.value??null);exportRows.push([label(a),a.credentialId,...DEFAULT_STATS.flatMap(k=>{const v=rec?.data?.stats?.[k];return [v?.value??'',v?time(v.at):'',v?.source??''];}),rec?.summary?`${rec.summary.shiny} / ${rec.summary.background}`:'',time(a.capturedAt)]);
-     const statCells=DEFAULT_STATS.map(k=>{const v=rec?.data?.stats?.[k],d=el('span',v?'':'muted',v?n(v.value):'未读到 · 查看诊断');d.title=v?`${time(v.at)} · ${v.source}${v.at<rec.capturedAt?' · 保留的旧统计，最新采集未返回此项':''}`:('本次没有可显示的统计值，请打开采集诊断定位原因');return d;});return [accountButton(a),...statCells,rec?.summary?`${n(rec.summary.shiny)} / ${n(rec.summary.background)}`:'待采集',time(a.capturedAt),button('查看诊断',()=>{scope.value=String(a.credentialId);tab='diagnostics';void render();})];});
-   content.append(tr.length?table(headers,slice(tr)):empty('还没有符合条件的账号。'),pager(tr.length));status.textContent='悬停统计值可查看读取时间与来源；离线账号展示已保存快照。';
+   for (const a of rows){const rec=records[a.credentialId];exportRows.push([label(a),a.credentialId,...DEFAULT_STATS.flatMap(k=>{const v=rec?.data?.stats?.[k];return [v?.value??'',v?time(v.at):'',v?.source??''];}),rec?.summary?`${rec.summary.shiny} / ${rec.summary.background}`:'',time(a.capturedAt)]);}
+   const tr=slice(rows).map(a=>{const rec=records[a.credentialId];const statCells=DEFAULT_STATS.map(k=>{const v=rec?.data?.stats?.[k],d=el('span',v?'':'muted',v?n(v.value):'未读到 · 查看诊断');d.title=v?`${time(v.at)} · ${v.source}${v.at<rec.capturedAt?' · 保留的旧统计，最新采集未返回此项':''}`:('本次没有可显示的统计值，请打开采集诊断定位原因');return d;});return [accountButton(a),...statCells,rec?.summary?`${n(rec.summary.shiny)} / ${n(rec.summary.background)}`:'待采集',time(a.capturedAt),button('查看诊断',()=>{scope.value=String(a.credentialId);tab='diagnostics';void render();})];});
+   content.append(tr.length?table(headers,tr):empty('还没有符合条件的账号。'),pager(rows.length));status.textContent='悬停统计值可查看读取时间与来源；离线账号展示已保存快照。';
  }
  function deltaTable(stats){return table(['统计','之前','之后','变化'],Object.entries(stats??{}).filter(([k])=>Object.hasOwn(STAT_LABELS,k)).map(([k,v])=>[STAT_LABELS[k]??k,n(v.before),n(v.after),v.reset?'数值回退，待核对':`${v.delta>0?'+':''}${n(v.delta)}`]));}
  async function renderChanges(accounts){
@@ -146,35 +177,114 @@ export function installCollection({onPendingUpdate=()=>{},getAccounts,showAccoun
    content.append(note('默认使用 LPM 返回的下一等级目标，也可以保存自己的目标；按还差数量排序。自定目标不冒充游戏白金要求。'));
    content.append(rows.length?table(['账号','奖牌','当前进度','目标','还差'],rendered):empty('上游尚未返回奖牌记录。更新在线账号后重新核对。'));if(rows.length)content.append(pager(rows.length));status.textContent='同一种奖牌共用你的目标，方便比较不同账号。';
  }
+ function trainingCard(r,target) {
+   const card=el('article','collection-training');const top=el('div','collection-training-top');top.append(button(named(r.p.speciesId),()=>showPokemon({...r.p,account:r.a}),'collection-link'),el('span','collection-badge',r.p.gigantamax?'超级巨化':'极巨化'),accountButton(r.a));card.append(top,note(`IV ${n(r.p.iv)} · 等级 ${n(r.p.level)} → ${target} · CP ${n(r.p.cp)}`),note(`普通招式：${r.p.moveFast??'未提供'} / ${r.p.moveCharged1??'未提供'} / ${r.p.moveCharged2??'未提供'}`));
+     card.append(note(r.p.breadMoves?.length?'极巨招式：'+r.p.breadMoves.map(m=>`${m.move??'未标明'} · 等级 ${n(m.level)}${m.level!=null&&m.level<3?'（未满级）':''}`).join('；'):'极巨招式等级未提供，无法判断是否满级。'));
+     if(r.cost)card.append(table(['资源','需要','当前记录','还差'],[['星尘',r.cost.dust,n(r.dust),r.dust==null?'无法确认':n(Math.max(0,r.cost.dust-r.dust))],['普通糖果',r.cost.candy,n(r.candy),r.candy==null?'无法确认':n(Math.max(0,r.cost.candy-r.candy))],['XL 糖果',r.cost.xl,n(r.xl),r.xl==null?'无法确认':n(Math.max(0,r.cost.xl-r.xl))]]));else card.append(note(r.why,'warning'));return card;
+ }
  async function renderTraining(accounts,seq){
-   filters.append(field('强化目标',controls.level));content.append(note('只检查和计算，不消耗星尘、糖果或招式学习器。按当前仓库中的极巨化／超级巨化精灵展示。'));
-   const costs=await (await fetch('catalogs/powerup.json')).json(),q=accountSearchKey(query.value),rows=[];const target=Number(controls.level.value);
-   for(const a of accounts){if(seq!==sequence)return;const snap=await stock(a);for(const p of snap?.pokemon??[])if((p.dynamax||p.gigantamax)&&(!q||matchSpecies(p.speciesId,q)||accountMatch(a,q))){let cost={dust:0,candy:0,xl:0},why=null;const level=Number(p.level);
+   filters.append(field('强化目标',controls.level));
+   const list=el('div'), footer=el('div');
+   content.append(note('只检查当前仓库中的极巨化／超级巨化精灵；强化成本按普通基础成本计算。'),list,footer);
+   const current=()=>seq===sequence&&!root.hidden&&!document.hidden;
+   const costs=powerupCosts??=await (await fetch('catalogs/powerup.json')).json();
+   const q=accountSearchKey(query.value),target=Number(controls.level.value);
+   const matchAccount=a=>!q||accountMatch(a,q), matchDex=id=>!q||matchSpecies(id,q);
+   const countsFor=a=>a.trainingSpeciesCounts??(legacyCounts.get(String(a.credentialId))?.stamp===a.capturedAt?legacyCounts.get(String(a.credentialId)).counts:null);
+   const missing=accounts.filter(a=>!countsFor(a));
+   const costsByLevel=new Map();
+   function inspect(a,p,resources){
+     const level=Number(p.level);
+     let why=null,cost=null;
      if(!p.level||!Number.isFinite(level)||level<1||level>51||level*2%1)why='等级未提供或无法识别';
      else if(p.shadow||p.purified||p.lucky)why='特殊强化成本待上游价格确认';
-     else for(let v=level;v<target;v+=0.5){const c=costs[String(v)];if(!c){why='此等级成本未收录';break;}cost.dust+=c.stardust_to_upgrade;cost.candy+=c.candy_to_upgrade;cost.xl+=c.xl_candy_to_upgrade;}
-     const resources=records[a.credentialId]?.data,candy=p.candy??resources?.candy?.[p.familyId]?.candy??null,xl=p.candyXl??resources?.candy?.[p.familyId]?.xl??null,dust=resources?.stats?.stardust?.value??null;
-     rows.push({a,p,cost:why?null:cost,why,candy,xl,dust});}}
-   if(seq!==sequence)return;
-   exportRows=[['账号','CID','精灵','唯一 ID','IV','等级','目标等级','星尘需求','糖果需求','XL 需求','说明'],...rows.map(r=>[label(r.a),r.a.credentialId,named(r.p.speciesId),r.p.instanceId,r.p.iv,r.p.level,target,r.cost?.dust,r.cost?.candy,r.cost?.xl,r.why??'普通强化基础成本'])];
-   for(const r of slice(rows)){const card=el('article','collection-training');const top=el('div','collection-training-top');top.append(button(named(r.p.speciesId),()=>showPokemon({...r.p,account:r.a}),'collection-link'),el('span','collection-badge',r.p.gigantamax?'超级巨化':'极巨化'),accountButton(r.a));card.append(top,note(`IV ${n(r.p.iv)} · 等级 ${n(r.p.level)} → ${target} · CP ${n(r.p.cp)}`),note(`普通招式：${r.p.moveFast??'未提供'} / ${r.p.moveCharged1??'未提供'} / ${r.p.moveCharged2??'未提供'}`));
-     card.append(note(r.p.breadMoves?.length?'极巨招式：'+r.p.breadMoves.map(m=>`${m.move??'未标明'} · 等级 ${n(m.level)}${m.level!=null&&m.level<3?'（未满级）':''}`).join('；'):'极巨招式等级未提供，无法判断是否满级。'));
-     if(r.cost)card.append(table(['资源','需要','当前记录','还差'],[['星尘',r.cost.dust,n(r.dust),r.dust==null?'无法确认':n(Math.max(0,r.cost.dust-r.dust))],['普通糖果',r.cost.candy,n(r.candy),r.candy==null?'无法确认':n(Math.max(0,r.cost.candy-r.candy))],['XL 糖果',r.cost.xl,n(r.xl),r.xl==null?'无法确认':n(Math.max(0,r.cost.xl-r.xl))]]));else card.append(note(r.why,'warning'));content.append(card);
-   }if(!rows.length)content.append(empty('当前范围没有采集到极巨化／超级巨化精灵。'));else content.append(pager(rows.length));status.textContent='强化成本为随包目录的普通基础成本，不包含活动折扣与极巨招式升级；特殊成本不猜测。';
+     else{
+       if(!costsByLevel.has(level)){
+         let value={dust:0,candy:0,xl:0};
+         for(let v=level;v<target;v+=0.5){const c=costs[String(v)];if(!c){value=null;break;}
+           value.dust+=c.stardust_to_upgrade;value.candy+=c.candy_to_upgrade;value.xl+=c.xl_candy_to_upgrade;}
+         costsByLevel.set(level,value);
+       }
+       cost=costsByLevel.get(level);if(!cost)why='此等级成本未收录';
+     }
+     return {a,p,cost,why,candy:p.candy??resources?.candy?.[p.familyId]?.candy??null,
+       xl:p.candyXl??resources?.candy?.[p.familyId]?.xl??null,dust:resources?.stats?.stardust?.value??null};
+   }
+   async function details({account:a,all,from,to}){
+     const snap=await stock(a);
+     if(!snap||snap.account.capturedAt!==a.capturedAt){
+       onPendingUpdate();throw Error('账号快照已变化，请点击「更新显示」后重试');
+     }
+     const pokemon=snap.pokemon.filter(p=>(p.dynamax||p.gigantamax)&&(all||matchDex(p.speciesId)));
+     return pokemon.slice(from,to).map(p=>inspect(a,p,snap.collectionRecord?.data));
+   }
+   let painted='';
+   async function draw(scanned,complete){
+     if(!current())return;
+     const info=trainingPage(accounts,countsFor,matchAccount,matchDex,page);
+     const key=JSON.stringify(info.groups.map(g=>[g.account.credentialId,g.from,g.to]));
+     if(key!==painted){
+       const cards=document.createDocumentFragment();
+       for(let i=0;i<info.groups.length;i+=8){
+         const groups=await Promise.all(info.groups.slice(i,i+8).map(details));
+         if(!current())return;
+         for(const rows of groups)for(const row of rows)cards.append(trainingCard(row,target));
+       }
+       list.replaceChildren(cards);painted=key;
+     }
+     status.textContent=complete?`${accounts.length} 个账号 · 共 ${info.total} 只匹配`
+       :`正在建立旧快照摘要 · 已核对 ${scanned}/${accounts.length} 个账号`;
+     if(complete){
+       page=info.page;footer.replaceChildren(info.total?pager(info.total):empty('当前范围没有采集到符合条件的精灵。'));
+       if(info.total)exportTraining=async()=>{
+         const rows=[['账号','CID','精灵','唯一 ID','IV','等级','目标等级','星尘需求','糖果需求','XL 需求','说明']];
+         for(const a of accounts){
+           if(!current())return null;
+           const all=matchAccount(a);
+           if(!Object.keys(countsFor(a)??{}).some(id=>all||matchDex(Number(id))))continue;
+           for(const r of await details({account:a,all,from:0,to:Infinity}))rows.push([label(a),a.credentialId,named(r.p.speciesId),r.p.instanceId,r.p.iv,r.p.level,target,r.cost?.dust,r.cost?.candy,r.cost?.xl,r.why??'普通强化基础成本']);
+         }
+         return rows;
+       };
+     }
+   }
+   let shown=false;
+   if(!missing.length){await draw(accounts.length,true);return;}
+   if(missing.length<accounts.length){
+     await draw(accounts.length-missing.length,false);
+     shown=list.childElementCount>=60;
+   }else status.textContent='正在为旧仓库建立培养摘要…';
+   for(let i=0;i<missing.length;i+=12){
+     if(!current())return;
+     const group=missing.slice(i,i+12),batch=await ensureTrainingSummaries(group.map(a=>a.credentialId));
+     if(!current())return;
+     for(let k=0;k<batch.length;k++){
+       if(batch[k].stamp!==group[k].capturedAt){onPendingUpdate();throw Error('仓库已更新，请点击「更新显示」');}
+       legacyCounts.set(batch[k].id,batch[k]);
+     }
+     const scanned=accounts.length-missing.length+i+group.length;
+     if(!shown && batch.some((row,k)=>Object.keys(row.counts).some(id=>matchAccount(group[k])||matchDex(Number(id))))){
+       await draw(scanned,false);shown=list.childElementCount>=60;
+     }else status.textContent=`正在建立旧快照摘要 · 已核对 ${scanned}/${accounts.length} 个账号`;
+   }
+   await draw(accounts.length,true);
  }
  async function renderDiagnostics(accounts,seq){
    content.append(note('诊断记录最近一次库存采集的读取步骤和耗时。不会导出密码、令牌或原始响应。失败时也保留诊断。'));
-   exportRows=[];for(const a of accounts){const d=await getMeta(DIAGNOSTIC_PREFIX+a.credentialId);if(seq!==sequence)return;const card=el('article','collection-training');card.append(accountButton(a),note(`CID ${a.credentialId} · ${time(d?.finishedAt)}`),el('strong',null,diagnosticReason(d)));
+   exportRows=[];const visible=slice(accounts), diagnostics=await getMetaValues(visible.map(a=>DIAGNOSTIC_PREFIX+a.credentialId));
+   if(seq!==sequence||root.hidden)return;
+   for(const [index,a] of visible.entries()){const d=diagnostics[index];const card=el('article','collection-training');card.append(accountButton(a),note(`CID ${a.credentialId} · ${time(d?.finishedAt)}`),el('strong',null,diagnosticReason(d)));
      const actions=el('div','collection-footer');actions.append(button('重新采集这个账号',()=>captureAccount(a.credentialId)));
      if(d){actions.append(button('导出脱敏诊断',()=>{const blob=new Blob([JSON.stringify(d,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=`PokeFleet-0.3.32-CID-${d.credentialId}-diagnostic.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}));card.append(table(['读取步骤','结果','耗时'],(d.steps??[]).map(s=>[({listCredentials:'账号列表',getPlayer:'玩家资料',syncPokemon:'精灵库存',syncInventory:'道具库存',gameState:'账号状态'})[s.name]??s.name,({ok:'成功',failed:'读取失败',timeout:'超时',cancelled:'已中止'})[s.status]??s.status,`${s.durationMs} ms${s.httpStatus?' · HTTP '+s.httpStatus:''}`])));
      }card.append(actions);content.append(card);}
-   if(!accounts.length)content.append(empty('先选择已采集的账号。'));status.textContent='采集诊断用于定位库存读取失败的步骤；无需发送账号密码。';
+   if(!accounts.length)content.append(empty('先选择已采集的账号。'));else content.append(pager(accounts.length));
+   status.textContent=`${accounts.length} 个账号 · 显示本页 ${visible.length} 个诊断`;
  }
  async function render(){
-   if(root.hidden)return;mounted=true;const seq=++sequence;content.replaceChildren();filters.replaceChildren();status.textContent='正在读取本地仓库…';csv.disabled=true;
+   if(root.hidden)return;mounted=true;const seq=++sequence;content.replaceChildren();filters.replaceChildren();exportRows=[];exportTraining=null;status.textContent='正在读取本地仓库…';csv.disabled=true;
    for(const b of nav.children){b.classList.toggle('active',b.dataset.collectionTab===tab);b.setAttribute('aria-selected',String(b.dataset.collectionTab===tab));}
-   try{const accounts=await load();if(seq!==sequence)return;
-     const fn={dex:renderDex,overview:renderOverview,changes:renderChanges,audits:renderAudits,medals:renderMedals,training:renderTraining,diagnostics:renderDiagnostics}[tab];await fn(accounts,seq);if(seq===sequence)csv.disabled=!exportRows.length;
+   try{const accounts=await load(seq);if(seq!==sequence)return;
+     const fn={dex:renderDex,overview:renderOverview,changes:renderChanges,audits:renderAudits,medals:renderMedals,training:renderTraining,diagnostics:renderDiagnostics}[tab];await fn(accounts,seq);if(seq===sequence)csv.disabled=!exportRows.length&&!exportTraining;
    }catch(e){if(seq!==sequence)return;content.replaceChildren(empty('读取失败：'+e.message));status.textContent='本地数据未修改。点击重新核对可重试。';}
  }
  let catalogCheck=null;
@@ -182,6 +292,7 @@ export function installCollection({onPendingUpdate=()=>{},getAccounts,showAccoun
   if(catalogCheck)return catalogCheck;
   catalogCheck=refreshVariantCatalog().then(v=>{if(variantCatalog&&v!==variantCatalog&&(JSON.stringify(v.leek)!==JSON.stringify(variantCatalog.leek)||JSON.stringify(v.backgrounds)!==JSON.stringify(variantCatalog.backgrounds)))onPendingUpdate();}).catch(()=>{}).finally(()=>{catalogCheck=null;});return catalogCheck;
  }
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!root.hidden&&tab==='training')void render();});
  const navButton=document.querySelector('[data-view="collection"]');navButton.addEventListener('click',()=>{void render();void checkCatalog();});
- return {openAccount:async id=>{accountRequested=String(id);accountQuery.value='';query.value='';controls.targets.value='';controls.mode.value='current';controls.state.value='missing';controls.category.value='all';tab='dex';page=1;loadedSignature='';navButton.click();},refresh:async()=>{loadedSignature='';snapshots.clear();variantCatalog=await loadVariantCatalog();if(mounted&&!root.hidden)await render();},render};
+ return {openAccount:async id=>{accountRequested=String(id);accountQuery.value='';query.value='';controls.targets.value='';controls.mode.value='current';controls.state.value='missing';controls.category.value='all';tab='dex';page=1;loadedSignature='';navButton.click();},refresh:async()=>{if(variantCatalog)variantCatalog=await loadVariantCatalog();if(mounted&&!root.hidden)await render();},render};
 }

@@ -1,3 +1,4 @@
+import {activityKinds, dailyActivities} from './lib/batch_overview.js';
 import {trainingBatchAccountIds} from './lib/training_batch_store.js';
 import {inviteWindow,labelDirectoryCheck,inviteReceipts,valueActionPage} from './lib/invite_capacity.js';
 import {sendValueInvites,friendCodes} from './lib/value_actions.js';
@@ -63,6 +64,7 @@ import { getStoredPokemon, applyTrainingSnapshot } from './lib/inventory_db.js';
 import { createBatchCandy } from './lib/fleet_candy.js';
 import { updateAccountItems, getAccounts, replaceAccountSnapshot } from './lib/inventory_db.js';
 import { createCapacityCandy } from './lib/capacity_candy.js';
+import { createCapacityStatusReader } from './lib/capacity_status.js';
 import { createCapacityCleanup } from './lib/capacity_cleanup.js';
 import * as rolePresets from './lib/role_presets.js';
 import { mapConcurrent } from './lib/util.js';
@@ -152,6 +154,7 @@ keep.installKeepGuard(api, {
 
 const capacityCandy = createCapacityCandy({ storage: chrome.storage.local, getAccounts, api, keep, fleet, lock: operationLock, restoreToken });
 const capacityCleanup = createCapacityCleanup({ storage: chrome.storage.local, getAccounts, api, keep, fleet, lock: operationLock, restoreToken, presets });
+const readCapacityStatus = createCapacityStatusReader({ fleet, candy:capacityCandy, cleanup:capacityCleanup });
 
 const TOKEN_KEY = 'pokefleet_token';
 const USER_KEY = 'pokefleet_user';
@@ -898,7 +901,15 @@ const WORKERS = {
     chunkSize: 3,
     concurrency: 3,
     // 412 补上线 + 重试收进 api.createTaskEnsured（F17），轮换引擎 dispatch 阶段共用同一份。
-    run: (item, job) => api.createTaskEnsured(item.id, job.taskType, item.config ?? null),
+    run: (item, job) => {
+      if (job.taskType !== 'stamp_rally') return api.createTaskEnsured(item.id, job.taskType, item.config ?? null);
+      const driver = activeJobs.get(job.id);
+      return api.createTaskEnsured(item.id, job.taskType, item.config ?? null, {
+        beforeSend() {
+          if (!driver || driver.signal.aborted || isTerminal(job.state)) throw Error('集章派发已停止');
+        },
+      });
+    },
     describe: (item) => String(item.id),
     failureBase: (item) => ({ item: item.id }),
   },
@@ -967,9 +978,10 @@ function isTerminal(state) {
 /**
  * 同一 SW 实例内正在驱动的作业，防止安全 alarm 在 SW 仍存活时触发的 runJob 与
  * 正在跑的那个并发双跑同一 job（大批量 batch >MAX_STEP_MS 时会遇到）。
- * 注意：这只挡"同一活 SW 的重入"。SW 真被杀后重生是新实例，Set 为空，正常续跑。
+ * 注意：这只挡"同一活 SW 的重入"。SW 重启后会从已保存的进度继续执行。
  */
-const activeJobs = new Set();
+const activeJobs = new Map();
+const stoppingJobs = new Set();
 
 /**
  * 处理 [start, start+count) 一个 chunk。并发原语抽到了 mapConcurrent（轮换引擎共用），
@@ -1008,6 +1020,7 @@ async function processChunk(spec, job, items, start, count) {
  * SW 活动内循环推进，靠每 chunk 前排的安全 alarm 在 SW 被杀时自愈续跑。
  */
 async function runJob(jobId) {
+  if (stoppingJobs.has(jobId)) return;
   if (activeJobs.has(jobId)) {
     // 安全 alarm 在 SW 仍存活时触发过 → 一次性 alarm 已经被消费掉。
     // 此刻若直接 return，而 SW 随即被杀，这个作业就再没有任何 alarm，
@@ -1017,7 +1030,7 @@ async function runJob(jobId) {
     });
     return;
   }
-  activeJobs.add(jobId);
+  activeJobs.set(jobId, new AbortController());
   const hb = startHeartbeat();
   try {
     let job = await getJob(jobId);
@@ -1974,6 +1987,7 @@ const handlers = {
   async inventoryCleanupDefaults() { return capacityCleanup.defaults(); },
   async inventoryCleanupPreview(args) { return capacityCleanup.preview(args); },
   async inventoryCleanupStart(args) { return capacityCleanup.start(args); },
+  async inventoryCapacityStatusPage(args) { return readCapacityStatus(args); },
   async inventoryCleanupStatus() { return capacityCleanup.status(); },
   async inventoryCleanupStop() { const f = await fleet.getRawFleet(); if (f?.cfg.capacityCleanup) return fleet.stopFleet({ waitForCleanup:false }); return { stopped:false }; },
   async listRolePresets() { return rolePresets.listRolePresets(); },
@@ -2237,8 +2251,14 @@ const handlers = {
   },
 
   async stopJob({ jobId }) {
-    await chrome.alarms.clear(JOB_ALARM_PREFIX + jobId);
-    await updateJob(jobId, { state: 'stopped', message: '已手动停止' });
+    stoppingJobs.add(jobId);
+    activeJobs.get(jobId)?.abort();
+    try {
+      await updateJob(jobId, { state: 'stopped', message: '已手动停止' });
+      await chrome.alarms.clear(JOB_ALARM_PREFIX + jobId);
+    } finally {
+      stoppingJobs.delete(jobId);
+    }
     // 在飞的 chunk 可能尚未返回；它返回并看到 stopped 后再释放锁，避免下一项操作
     // 与这个未结束的请求重叠。等待 alarm 的作业没有在飞请求，可立即释放。
     if (!activeJobs.has(jobId)) await operationLock.releaseOperation(`job:${jobId}`);
@@ -2693,6 +2713,16 @@ const handlers = {
 
   // ——— 编队轮换 / 保留账号（SPEC §1） ———
 
+  async overviewActivities({kinds=activityKinds}={}) {
+    const readers={training:()=>training.overview(),rename:()=>trainerRename.overview(),purchase:()=>shopPurchase.overview(),daily:()=>dailyActivities(chrome.storage.local,['daily']),dailyGifts:()=>dailyActivities(chrome.storage.local,['dailyGifts']),dailyNames:()=>dailyActivities(chrome.storage.local,['dailyNames'])};
+    const requested=activityKinds.filter(k=>kinds.includes(k));
+    const result={};
+    await Promise.all(requested.map(async k=>{
+      try{result[k]=[].concat(await readers[k]()||[]);}
+      catch(e){(result.errors??={})[k]=String(e.message||e).slice(0,240);}
+    }));
+    return result;
+  },
   async sessionOutlook() {
     await restoreToken();
     const [status,fleets,queue,protectedIds,operations]=await Promise.all([
@@ -2702,11 +2732,11 @@ const handlers = {
     if(Number.isSafeInteger(Number(status?.max_sessions)))refreshDefaultBudget(catalog,Number(status.max_sessions),protectedIds.size);
     const extra=(status?.sessions??[]).map(s=>'pokefleet_value_invite_session_'+Number(s.credential_id));
     const context='pokefleet_validation_context_v1';
-    const [sessionLogs,inventory]=await Promise.all([
+    const [sessionLogs,inventory,activities]=await Promise.all([
       chrome.storage.local.get([...Object.keys(occupancySessionKeys),...extra,context]),
-      fleets.some(r=>r.fleet?.cfg?.inventoryStream&&needsCleanup(r.fleet))?getMeta(INVENTORY_RUN_KEY):null
+      fleets.some(r=>r.fleet?.cfg?.inventoryStream&&needsCleanup(r.fleet))?getMeta(INVENTORY_RUN_KEY):null, handlers.overviewActivities()
     ]);
-    return buildOutlook({status,protectedIds,catalog,fleets,queue,sessionLogs,
+    return buildOutlook({status,protectedIds,catalog,fleets,queue,sessionLogs,activities:activityKinds.flatMap(k=>activities[k]||[]),
       credentials:sessionLogs[context]?.credentials??[],operation:operations.session,inventory,at});
   },
   async listFleetGroups() { return groups.list(); },

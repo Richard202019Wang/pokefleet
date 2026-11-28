@@ -1,7 +1,8 @@
+import {archivedTrainingActivities,parallelActivity} from './batch_overview.js';
 import {publicIssue,requeueFailures} from './training_retry.js';
 import {createTrainingMeter} from './training_meter.js';
 import {createTrainingBudget} from './training_shared_budget.js';
-import {createTrainingBatchStore} from './training_batch_store.js';
+import {createTrainingBatchStore,trainingOverviewHeader} from './training_batch_store.js';
 import {trainingCancellation,trainingStopJournal} from './training_stop.js';
 import {duplicateRenameRows,archiveRenameBatch} from './rename_recovery.js';
 import {RENAME_GENERATOR_VERSION} from './rename_names.js';
@@ -446,6 +447,14 @@ export function createAccountParallel({kind,makeWorker,options}){
   await publish();await releaseIfIdle();const errors=outcomes.filter(r=>r.status==='rejected');if(errors.length)throw Error(errors.map(r=>r.reason.message).join('；'));return publish();
  }
  const result={...base,
+  async overview(){
+   const data=await storage.get([key,sessionKey]);
+   const head=data[key],cached=batchStore?.current();
+   const job=rename?head:cached?.id&&cached.id===head?.id?cached:await trainingOverviewHeader(storage,key,head);
+   const current=parallelActivity(kind,job,data[sessionKey]);
+   if(rename)return current;
+   return [current,...archivedTrainingActivities(await journal.unfinished(),job?.id)].filter(Boolean);
+  },
   status:async(known)=>{const p=await read();if(!p?.parallel)return base.status();
    if(!rename&&known?.id===p.id&&known.updatedAt===p.updatedAt&&known.state===p.state&&known.cleanupAt===(p.cleanup?.updatedAt??null)){
     return {unchanged:true,id:p.id,performance:identity===p.id?meter?.snapshot(p.parallel.lanes,key,sessionKey,!!p.stoppedAt):null};

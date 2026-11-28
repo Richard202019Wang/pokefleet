@@ -32,7 +32,7 @@ export const occupancySessionKeys={
   'pokefleet_daily_name_sessions_v1':'每日互动'
 };
 
-export function buildOutlook({status,protectedIds=[],catalog=[],fleets=[],queue={},sessionLogs={},credentials=[],operation=null,inventory=null,at=Date.now()}) {
+export function buildOutlook({status,protectedIds=[],catalog=[],fleets=[],queue={},sessionLogs={},activities=[],credentials=[],operation=null,inventory=null,at=Date.now()}) {
   const max=idOf(status?.max_sessions);
   if(!max || !Array.isArray(status?.sessions)) throw Error('LPM 未返回完整会话与订阅上限，请刷新重试');
   const kept=new Set(uniq([...protectedIds]));
@@ -79,11 +79,18 @@ export function buildOutlook({status,protectedIds=[],catalog=[],fleets=[],queue=
     return {id:g.id,name:g.name,slots:Math.max(0,slots),active:true,reserve:phase==='teardown'?0:count(f.cfg?.reserve),expected:expected==null?slots:Math.min(slots,expected),
       estimate:est?.estimate,reason:est?.reason,closing:phase==='teardown'};
   });
+  const journalKinds={pokefleet_training_session_v1:'training',pokefleet_rename_session_v1:'rename',pokefleet_daily_session_v1:'daily',pokefleet_daily_name_sessions_v1:'dailyNames'};
+  const detailed=new Set(activities.flatMap(a=>a.sessions.filter(s=>s.owned).map(s=>a.kind+':'+s.cid)));
   for(const [key,value] of Object.entries(sessionLogs)){
     const label=occupancySessionKeys[key] || (key.startsWith('pokefleet_value_invite_session_')?'好友申请':null);
     if(!label || !value)continue;
     const entries=value.cid?[value]:value.owned??Object.values(value);
-    for(const j of entries)if(j?.cid)owner(j.cid,label,j.phase,null,j.phase==='activating');
+    for(const j of entries)if(j?.cid&&!detailed.has(journalKinds[key]+':'+j.cid))owner(j.cid,label,j.phase,null,j.phase==='activating');
+  }
+  for(const activity of activities)for(const session of activity.sessions){
+    const live=accounts.get(Number(session.cid))?.online;
+    if(!live&&!session.owned)continue;
+    owner(session.cid,activity.label+(session.owned?'':' · 使用已有会话'),session.phase,null,session.owned&&session.phase==='activating');
   }
   const rows=[...accounts.values()].filter(r=>r.online||r.retained||r.claim);
   const reservedEmpty=groups.reduce((sum,g)=>sum+(g.reserve||0),0);

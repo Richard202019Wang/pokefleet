@@ -24,21 +24,88 @@ export function stampGoal(rally, scope = 'rewarded') {
   return { done: true, label: '当前没有可领取的奖励' };
 }
 
+// A collection can remain in an account's list after the event has ended.
+// Older active/permanent collections may have progress but no time fields.
+const stampStartFields = new Set(['starts_at', 'start_time', 'start_timestamp', 'start_date', 'start_at']);
+const stampEndFields = new Set(['expires_at', 'expiration_time', 'expiration_timestamp', 'ends_at', 'end_time', 'end_timestamp', 'end_date', 'end_at']);
+const flag = value => {
+  if ([true, 1, '1', 'true'].includes(typeof value === 'string' ? value.trim().toLowerCase() : value)) return true;
+  if ([false, 0, '0', 'false'].includes(typeof value === 'string' ? value.trim().toLowerCase() : value)) return false;
+  return null;
+};
+function stampTime(value, milliseconds) {
+  if (value == null || value === 0 || value === '0') return null;
+  if (typeof value === 'number' || typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value.trim())) {
+    const v = Number(value);
+    const timestamp = !milliseconds && v < 1e11 ? v * 1000 : v;
+    return timestamp > 0 && Number.isFinite(new Date(timestamp).getTime()) ? timestamp : NaN;
+  }
+  // A local time without an offset cannot be compared in the operator's time zone.
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i.test(value.trim())) return NaN;
+  return Date.parse(value.trim());
+}
+export function stampAvailability(rally, now = Date.now()) {
+  let ends = Infinity, starts = -Infinity;
+  let expired = false, closed = false, upcoming = false, malformed = false;
+  for (const [key, value] of Object.entries(rally)) {
+    if (value == null) continue;
+    const field = key.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
+    const base = field.replace(/_ms$/, '');
+    if (stampEndFields.has(base) || stampStartFields.has(base)) {
+      const at = stampTime(value, field.endsWith('_ms'));
+      if (at === null) continue;
+      if (!Number.isFinite(at)) malformed = true;
+      else if (stampEndFields.has(base)) ends = Math.min(ends, at);
+      else starts = Math.max(starts, at);
+    } else if (['expired', 'is_expired', 'ended', 'is_ended', 'is_active', 'is_available'].includes(field)) {
+      const enabled = flag(value);
+      if (enabled === null) malformed = true;
+      else if (field === 'is_active' || field === 'is_available') closed ||= !enabled;
+      else expired ||= enabled;
+    } else if (field === 'status' || field === 'state' || field === 'event_status') {
+      const status = String(value).trim().toLowerCase();
+      expired ||= ['expired', 'ended', '已过期', '已结束'].includes(status);
+      closed ||= ['inactive', 'closed', 'disabled', 'cancelled', 'canceled'].includes(status);
+      upcoming ||= ['upcoming', 'scheduled', 'not_open'].includes(status);
+    }
+  }
+  if (expired || ends <= now) return { state: 'expired', reason: '已过期' };
+  if (malformed || starts >= ends) return { state: 'unknown', reason: '开放时间或状态无法确认' };
+  if (upcoming || starts > now) return { state: 'upcoming', reason: '尚未开始' };
+  if (closed) return { state: 'closed', reason: '当前未开放' };
+  return { state: 'available' };
+}
+
+export function indexStampRallies(list, now = Date.now()) {
+  if (!Array.isArray(list)) throw Error('集章列表格式无效，不能判定为没有活动');
+  const index = new Map();
+  for (const rally of list) {
+    if (!rally || typeof rally !== 'object' || !rally.id) throw Error('集章列表包含无效活动记录，不能判定为没有活动');
+    const id = String(rally.id);
+    const status = index.has(id) ? { state: 'unknown', reason: '活动编号重复，无法核对' } : stampAvailability(rally, now);
+    index.set(id, { ...status, rally });
+  }
+  return index;
+}
+
 export function chooseStampRally(list, cfg, { excluded = [], now = Date.now() } = {}) {
-  if (!Array.isArray(list)) return { error: '集章列表格式无效，不能判定为没有活动' };
-  if (list.some(r => !r || typeof r !== 'object' || !r.id)) return { error: '集章列表包含无效活动记录，不能判定为没有活动' };
-  const available = list.filter(r => r.expired !== true && !(Number(r.expires_at_ms) > 0 && Number(r.expires_at_ms) <= now));
-  const selected = cfg.stampRallyId ? available.filter(r => String(r.id) === String(cfg.stampRallyId)) : available;
-  if (cfg.stampRallyId && !selected.length) {
-    const present = list.find(r => String(r.id) === String(cfg.stampRallyId));
-    const expired = present && (present.expired === true || Number(present.expires_at_ms) > 0 && Number(present.expires_at_ms) <= now);
-    return { unavailable: true, temporary: !expired, expired: !!expired,
-      error: expired ? `活动 ${cfg.stampRallyId} 已明确标记过期` : `本次列表未找到活动 ${cfg.stampRallyId}，状态待确认` };
+  let entries;
+  try { entries = indexStampRallies(list, now); } catch (error) { return { error: error.message }; }
+  const wanted = cfg.stampRallyId ? String(cfg.stampRallyId) : '';
+  const fixed = entries.get(wanted);
+  if (wanted && fixed?.state !== 'available') {
+    return { unavailable: true, temporary: !fixed || fixed.state === 'unknown', expired: fixed?.state === 'expired',
+      error: fixed ? `活动 ${wanted} ${fixed.reason}` : `本次列表未找到活动 ${wanted}，状态待确认` };
   }
   const excludedSet = new Set(excluded.map(String));
   const candidates = [], invalid = [];
-  for (const r of selected) {
+  for (const entry of wanted ? [fixed] : entries.values()) {
+    const r = entry.rally;
     if (excludedSet.has(String(r.id))) continue;
+    if (entry.state !== 'available') {
+      if (entry.state === 'unknown') invalid.push(`「${r.name || r.id}」${entry.reason}`);
+      continue;
+    }
     const goal = stampGoal(r, cfg.stampScope);
     if (goal.error) invalid.push(`「${r.name || r.id}」${goal.error}`);
     else if (!goal.done) candidates.push({ pick: r, goal });

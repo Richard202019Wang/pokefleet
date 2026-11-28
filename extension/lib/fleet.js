@@ -2017,6 +2017,14 @@ function refillConfigOptions(cfg,type){
   return cfg.configSource==='bundle'?{config:cfg.bundleConfigs[type],useAssignments:false}
     :cfg.configSource==='preset'?{presetId:cfg.presetIds[type],useAssignments:false}:cfg.configSource==='assigned'?{}:{useAssignments:false};
 }
+function stampSendOptions(fleet) {
+  const epoch = stopEpoch, phase = fleet.phase;
+  return { beforeSend() {
+    abortIfStopping();
+    if (epoch !== stopEpoch || cache?.id !== fleet.id || cache.phase !== phase || TERMINAL.has(cache.state)) throw new StopRequested();
+  } };
+}
+
 async function phaseRefill(fleet) {
   const cfg=fleet.cfg;
   let writes=Promise.resolve();
@@ -2038,7 +2046,7 @@ async function phaseRefill(fleet) {
     onboard:mutate((cid,team,nickname)=>deps.api.onboard(cid,team,nickname,{timeoutMs:10000})),
     read:async()=>{await deps.checkGroupCapacity?.(fleet);const [sessions,tasks]=await Promise.all([deps.api.sessionStatus({timeoutMs:10000}),deps.api.listTasks({timeoutMs:10000})]);return {sessions,tasks};},
     protectedIds:()=>keep.protectedIds(),allowed:()=>timewin.checkWindow(cfg).allowed,config,
-    teleport:mutate((cid,lat,lon)=>deps.api.teleport(cid,lat,lon,false)),activate:mutate(cid=>deps.api.activate(cid)),create:mutate((cid,type,config)=>deps.api.createTask(cid,type,config)),
+    teleport:mutate((cid,lat,lon)=>deps.api.teleport(cid,lat,lon,false)),activate:mutate(cid=>deps.api.activate(cid)),create:mutate((cid,type,config)=>deps.api.createTask(cid,type,config,type==='stamp_rally'?stampSendOptions(fleet):undefined)),
     stopTask:mutate(tid=>deps.api.stopTask(tid,{timeoutMs:10000})),untether:mutate(cid=>deps.api.untether(cid,{timeoutMs:10000})),deactivate:mutate(cid=>deps.api.deactivate(cid,{timeoutMs:10000})),
     auth:error=>{if(error instanceof StopRequested||error instanceof AuthHalt)throw error;if(deps.classifyFailure(error).kind==='auth')throw new AuthHalt(error);},
     uncertain:error=>{const info=deps.classifyFailure(error);return !!(info.infra||info.temporary||error.transport);},
@@ -3397,6 +3405,15 @@ async function resolveStampConfig(credId, cfg, deadline = Infinity, excluded = [
   }
 }
 
+async function skipStampAssignment(fleet, key, message) {
+  await deps.log('info', message);
+  const batch = { ...fleet.batch, dispatchedIds: [...fleet.batch.dispatchedIds, key],
+    stampNoWork: [...(fleet.batch.stampNoWork ?? []), key] };
+  const next = { ...fleet, batch };
+  if (!(await commitIfActive(next.id, next))) throw new StopRequested();
+  return next;
+}
+
 async function recordStampIssue(fleet, cid, reason, rallyId = '', exhausted = false, options = {}) {
   const owner = Number(options.owner ?? cid), old = fleet.batch.stampDeferred?.[owner]?.[rallyId];
   const retryable = options.temporary && !!rallyId && !exhausted;
@@ -3543,7 +3560,7 @@ async function stopStampTask(fleet,task) {
  * 严格模式下必须再读回确认；否则某一项没真正启动时，旧逻辑仍会把整批判成功。
  */
 // Persist before POST. After a renderer dies, reconcile a unique server record instead of replaying.
-async function createJournaledTask(fleet,cid,type,config,key) {
+async function createJournaledTask(fleet,cid,type,config,key,stampPick=null) {
   abortIfStopping();
   if(deps.captureCollectionAudit)try{await deps.captureCollectionAudit(fleet,cid,'before',{shouldCancel:()=>stopRequested});}catch(error){await deps.log('warn','任务前对账读取失败：'+error.message);}
   abortIfStopping();
@@ -3561,17 +3578,24 @@ async function createJournaledTask(fleet,cid,type,config,key) {
   const baseline=await deps.api.listTasks();
   if(!Array.isArray(baseline)){const e=Error('无法建立派发前任务边界');e.recoveryTemporary=true;throw e;}
   if(relayClosed(fleet))throw new RelayBoundary();
-  fleet={...fleet,batch:{...fleet.batch,taskIntents:{...fleet.batch.taskIntents,[key]:{at:Date.now(),cid,type,config,baseline:baseline.map(t=>String(t.id))}}}};
+  const journal = { at: Date.now(), cid, type, config, baseline: baseline.map(t=>String(t.id)) };
+  if (stampPick) {
+    const { id, name, stamped, rewards_claimed, rewards_possible } = stampPick;
+    journal.stampPick = { id, name, stamped, rewards_claimed, rewards_possible };
+  }
+  fleet={...fleet,batch:{...fleet.batch,taskIntents:{...fleet.batch.taskIntents,[key]:journal}}};
   if(!(await commitIfActive(fleet.id,fleet)))throw new StopRequested();
   try{
-    const task=await deps.api.createTaskEnsured(cid,type,config);
+    const task=await deps.api.createTaskEnsured(cid,type,config,type==='stamp_rally'?stampSendOptions(fleet):undefined);
     if(task?.id!=null){fleet={...fleet,batch:{...fleet.batch,taskIntents:{...fleet.batch.taskIntents,[key]:{...fleet.batch.taskIntents[key],taskId:task.id}}}};if(!(await commitIfActive(fleet.id,fleet)))throw new StopRequested();}
     return {fleet,task};
   }catch(error){
     if(error instanceof StopRequested)throw error;
     const info=deps.classifyFailure(error);
-    if(info.temporary||info.kind==='auth'||error?.transport){error.recoveryTemporary=true;throw error;}
-    // Only an explicit non-transient rejection permits another POST.
+    if (!error.stampNotSent && (info.temporary || info.kind === 'auth' || error.transport)) {
+      error.recoveryTemporary = true; throw error;
+    }
+    // A failed read-only preflight or an explicit rejection cannot have created a task.
     const intents={...fleet.batch.taskIntents};delete intents[key];
     await commitIfActive(fleet.id,{...fleet,batch:{...fleet.batch,taskIntents:intents}});
     throw error;
@@ -3986,7 +4010,7 @@ async function phaseDispatch(fleet) {
       const taskType = myTypes[taskIndex];
       const key = `${credId}:${taskType}`;
       // 大号身上已有同类型在跑 → 跳过不叠加。标记为已派发，免得严格模式判"任务数不完整"。
-      if (anchorBusyTypes.get(Number(credId))?.has(taskType)) {
+      if (anchorBusyTypes.get(Number(credId))?.has(taskType) && !(taskType === 'stamp_rally' && cur.batch.taskIntents?.[key])) {
         await deps.log('warn',
           `⏭ ${formatAccount(fleet, credId)} 身上已有在跑的「${TASK_LABELS[taskType] ?? taskType}」，本批跳过不叠加`);
         if (!cur.batch.dispatchedIds.includes(key)) {
@@ -4012,15 +4036,17 @@ async function phaseDispatch(fleet) {
         await deps.log('info', `本次派发抓捕配置 · ${formatAccount(fleet, credId)}${anchorRole ? `（${anchorRole}）` : isSolo(credId) ? '（独立小号）' : '（小号）'}${sourceName ? ` · 预设「${sourceName}」` : ''}：${catchConfigSummary(taskConfig)}`);
       }
       let stampPick = null;
-      if (taskType === 'stamp_rally' && cfg.stampAuto && !independentStampKeys.has(key)) {
+      const autoStamp = taskType === 'stamp_rally' && cfg.stampAuto && !independentStampKeys.has(key);
+      const priorStamp = taskType === 'stamp_rally' && cur.batch.taskIntents?.[key];
+      if (priorStamp) {
+        // Reconcile an earlier submission even if its rally has since expired.
+        // createJournaledTask's intent branch only reads; it cannot POST.
+        taskConfig = priorStamp.config;
+        if (autoStamp && taskConfig?.rally_id) stampPick = priorStamp.stampPick ?? { id: taskConfig.rally_id };
+      } else if (autoStamp) {
         const picked = await resolveStampConfig(credId, cfg);
-        if (picked.done) {
-          await deps.log('info', picked.offline
-            ? `集章：${formatAccount(fleet, credId)} 已不在线，跳过`
-            : `集章：${formatAccount(fleet, credId)} 没有待完成的活动，跳过`);
-          cur = { ...cur, batch: { ...cur.batch, dispatchedIds: [...cur.batch.dispatchedIds, key],
-            stampNoWork: [...(cur.batch.stampNoWork ?? []), key] } };
-          if (!(await commitIfActive(cur.id, cur))) return;
+        if (picked.done || (picked.unavailable && !picked.temporary)) {
+          cur = await skipStampAssignment(cur, key, `集章：${formatAccount(fleet, credId)} · ${picked.error || '没有待完成的活动'}，跳过`);
           continue;
         }
         if (picked.error) {
@@ -4041,9 +4067,12 @@ async function phaseDispatch(fleet) {
 
       let data = null;
       let lastError = '';
-      for (let attempt = 1; attempt <= cfg.taskAttempts; attempt++) {
+      let skipStampReason = '';
+      const rejectedStamps = new Set();
+      let attempt = 1;
+      while (attempt <= cfg.taskAttempts) {
         try {
-          const created=await createJournaledTask(await loadFleet(),credId,taskType,taskConfig,key);
+          const created=await createJournaledTask(await loadFleet(),credId,taskType,taskConfig,key,stampPick);
           cur=created.fleet;data=created.task;
           break;
         } catch (err) {
@@ -4052,17 +4081,36 @@ async function phaseDispatch(fleet) {
           if(err.recoveryTemporary||info.temporary)throw err;
           cur=await loadFleet();
           lastError = info.message;
+          if (err.stampUnavailable) {
+            if (stampPick && !cfg.stampRallyId) {
+              // The audited candidate may close while the task boundary is being persisted.
+              // Repick from this account without spending a write attempt on the rejected ID.
+              rejectedStamps.add(String(stampPick.id));
+              const next = await resolveStampConfig(credId, cfg, Infinity, [...rejectedStamps]);
+              if (next.pick) { stampPick = next.pick; taskConfig = next.config; continue; }
+              if (next.done) skipStampReason = err.message + '；当前没有其他可用活动';
+              else lastError = next.error || err.message;
+            } else if (['expired', 'upcoming', 'closed'].includes(err.stampState)) {
+              skipStampReason = err.message;
+            }
+            break;
+          }
           const actualSource = anchorPlan ? sourceForPlan(anchorPlan) : (isLeader(credId) ? leaderSource : cfg.configSource);
           const hint = actualSource === 'server' && /requires|waypoint|config|invalid|not configured/i.test(info.message)
             ? ' ← 服务端没有该任务的可用配置，请改用「指定预设」（可在预设页导入 bundle），或先在站点里配置并保存一次'
             : '';
           await deps.log('warn', `✗ 派发 ${attempt}/${cfg.taskAttempts} ${TASK_LABELS[taskType] ?? taskType} → ${formatAccount(fleet, credId)}${anchorRole ? `（${anchorRole}）` : ''}：${info.message}${hint}`);
           if (attempt < cfg.taskAttempts) await delay(1200 * attempt);
+          attempt++;
         }
       }
 
+      if (skipStampReason) {
+        cur = await skipStampAssignment(cur, key, `集章：${formatAccount(fleet, credId)} · ${skipStampReason}`);
+        continue;
+      }
       if (data == null) {
-        const reason = `任务 ${TASK_LABELS[taskType] ?? taskType} → ${formatAccount(fleet, credId)} 连续 ${cfg.taskAttempts} 次未能创建：${lastError || '未知错误'}`;
+        const reason = `任务 ${TASK_LABELS[taskType] ?? taskType} → ${formatAccount(fleet, credId)} 未能创建：${lastError || '未知错误'}`;
         if (taskType === 'stamp_rally' && cfg.onBatchFailure === 'skip') {
           cur = await recordStampIssue(cur, credId, reason, taskConfig?.rally_id, true);
           cur = { ...cur, batch: { ...cur.batch, dispatchedIds: [...cur.batch.dispatchedIds, key] } };
@@ -4514,7 +4562,15 @@ async function tickStampTasks(fleet, tasks, remain) {
       fleet={...fleet,batch:{...fleet.batch,stampHandled:[...new Set([...(fleet.batch.stampHandled??[]),String(tid)])]}};
     }
     const selectedPolicy = policy.stampAuto ? policy : { ...policy, stampRallyId: rallyId };
-    const next=await resolveStampNext(fleet,cid,selectedPolicy,deadline);fleet=next.fleet;const picked=next.picked;
+    const refillKey = 'stamp-refill:' + tid;
+    const priorRefill = fleet.batch.taskIntents?.[refillKey];
+    let picked;
+    if (priorRefill) {
+      picked = { config: priorRefill.config, pick: priorRefill.stampPick ?? { id: priorRefill.config?.rally_id } };
+    } else {
+      const next = await resolveStampNext(fleet,cid,selectedPolicy,deadline);
+      fleet = next.fleet; picked = next.picked;
+    }
     if(picked.waiting){fleet=observeStamp(fleet,cid,task,{state:'retry',rallyId,reason:'其他活动已处理，等待暂时不可用活动的有限复查'});continue;}
     if (picked.error) {
       if (fleet.cfg.onBatchFailure !== 'skip') return { fleet, error: picked.error };
@@ -4525,21 +4581,22 @@ async function tickStampTasks(fleet, tasks, remain) {
       fleet = { ...fleet, batch: { ...fleet.batch, stampDone: [...new Set([...(fleet.batch.stampDone ?? []), cid])] } };
       continue;
     }
-    if (!policy.stampAuto || fleet.batch.stampSelections?.[cid] === stampProgress(picked.pick) && !fleet.batch.stampDeferred?.[cid]?.[String(picked.pick.id)]) {
+    if (!priorRefill && (!policy.stampAuto || fleet.batch.stampSelections?.[cid] === stampProgress(picked.pick) && !fleet.batch.stampDeferred?.[cid]?.[String(picked.pick.id)])) {
       const reason = !policy.stampAuto ? '指定活动任务已结束，但目标尚未完成' : '任务结束但进度未变化，停止重复派发';
       if (fleet.cfg.onBatchFailure !== 'skip') return { fleet, error: reason };
       fleet = await recordStampIssue(fleet, cid, reason, picked.pick.id, !canSwitch,{temporary:true});
       // Persist the exclusion and re-evaluate the next activity on the next tick.
       return result(false);
     }
-    if (deadline - Date.now() < STAMP_REFILL_MIN_MS) return result(false);
+    if (!priorRefill && deadline - Date.now() < STAMP_REFILL_MIN_MS) return result(false);
     let created;
-    try { const result=await createJournaledTask(fleet,cid,'stamp_rally',picked.config,'stamp-refill:'+tid);fleet=result.fleet;created=result.task; }
+    try { const result=await createJournaledTask(fleet,cid,'stamp_rally',picked.config,refillKey,picked.pick);fleet=result.fleet;created=result.task; }
     catch (error) {
       if (deps.classifyFailure(error).kind === 'auth') throw new AuthHalt(error);
       if(error.recoveryTemporary||deps.classifyFailure(error).temporary)throw error;
-      // An ambiguous write is never blindly replayed as another activity.
-      fleet = await recordStampIssue(fleet, cid, `集章续跑失败：${error?.message ?? error}`, picked.pick.id, true);
+      // Only a preflight rejection can safely move to another collection.
+      const repick = error.stampUnavailable && canSwitch;
+      fleet = await recordStampIssue(fleet, cid, `集章续跑失败：${error?.message ?? error}`, picked.pick.id, !repick);
       return result(false);
     }
     if (created?.id == null) {

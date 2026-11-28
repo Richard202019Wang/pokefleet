@@ -1,3 +1,5 @@
+import {enrichBackgroundTraits, needsBackgroundIndex} from './picker_background.js';
+import {trainingSpeciesCounts} from './collection_training_index.js';
 import { captureRankKey } from './inventory_run.js';
 import {mergeCollectionRecord} from './collection_data.js';
 import { parseFinderQuery, parseDexList } from './inventory_search.js';
@@ -58,6 +60,7 @@ export async function replaceAccountSnapshot(snapshot, { onlyNewer = false, capt
     const next=keepPokemon?{...prior}:{...snapshot.account,credentialId,items:snapshot.items??{}};
     const itemSource=prior&&priorItemAt>itemAt?prior:{...snapshot.account,items:snapshot.items??{}};
     for(const name of ['items','itemDetails','itemCount','itemCountReliable','maxItemStorage','itemsUpdatedAt','capacityUpdatedAt','rareCandy','rareCandyXl'])next[name]=itemSource[name];
+    if (!keepPokemon) next.trainingSpeciesCounts = trainingSpeciesCounts(snapshot.pokemon ?? []);
     next.health=effectiveAccountHealth(next);if(next.collection)next.collection={version:1,attemptedAt:next.collection.attemptedAt,error:next.collection.error,stats:next.collection.stats};accounts.put(next);
     if(!keepPokemon){
       const newKeys=new Set((snapshot.pokemon??[]).map(mon=>mon.key));
@@ -288,16 +291,29 @@ export async function applyTrainingSnapshot(snapshot,keys,delta=null) {
     if(previous[k]!=null)next[k]=previous[k];
   }
   for(const k of ['level','team','maxPokemonStorage','maxItemStorage','stardust'])if(next[k]==null&&previous?.[k]!=null)next[k]=previous[k];
-  accounts.put(next);
-  if(previous&&delta?.itemsOnly&&previous.trainingUpdatedAt===delta.baseAt&&previous.capturedAt===delta.baseAt){
-    await finished;db.close();return;
+  const baseMatches = previous && delta && previous.trainingUpdatedAt===delta.baseAt && previous.capturedAt===delta.baseAt;
+  if(baseMatches && delta.itemsOnly){
+    if(previous.trainingSpeciesCounts)next.trainingSpeciesCounts=previous.trainingSpeciesCounts;
+    else delete next.trainingSpeciesCounts;
+    accounts.put(next);await finished;db.close();return;
   }
-  const changed=delta && previous?.trainingUpdatedAt===delta.baseAt && previous.capturedAt===delta.baseAt
-    && snapshot.pokemon.find(row=>row.key===delta.newKey);
+  const changed=baseMatches && snapshot.pokemon.find(row=>row.key===delta.newKey);
   if(changed){
-    if(delta.oldKey!==delta.newKey)mons.delete(delta.oldKey);
+    if(previous.trainingSpeciesCounts){
+      const counts={...previous.trainingSpeciesCounts};
+      const keysToReplace=[...new Set([delta.oldKey,delta.newKey].filter(Boolean))];
+      const previousRows=await Promise.all(keysToReplace.map(key=>req(mons.get(key))));
+      for(const old of previousRows){
+        if(!old || !(old.dynamax||old.gigantamax))continue;
+        if(counts[old.speciesId]>1)counts[old.speciesId]--;else delete counts[old.speciesId];
+      }
+      if(changed.dynamax||changed.gigantamax)counts[changed.speciesId]=(counts[changed.speciesId]||0)+1;
+      next.trainingSpeciesCounts=counts;
+    }else next.trainingSpeciesCounts=trainingSpeciesCounts(snapshot.pokemon);
+    if(delta.oldKey && delta.oldKey!==delta.newKey)mons.delete(delta.oldKey);
     mons.put({...changed,trainingUpdatedAt:snapshot.capturedAt});
   }else{
+    next.trainingSpeciesCounts=trainingSpeciesCounts(snapshot.pokemon);
     const oldKeys=await req(mons.index('credentialId').getAllKeys(IDBKeyRange.only(cid)));
     const stale=new Set(oldKeys);
     for(const row of snapshot.pokemon){
@@ -306,7 +322,40 @@ export async function applyTrainingSnapshot(snapshot,keys,delta=null) {
     }
     for(const key of stale)mons.delete(key);
   }
-  await finished;db.close();
+  accounts.put(next);await finished;db.close();
+}
+
+// Upgrade only the requested legacy summaries against the live account and
+// Pokémon stores in one transaction, ordered with captures and imports.
+export async function ensureTrainingSummaries(ids) {
+  if (!ids.length) return [];
+  const db = await openInventoryDb();
+  const tx = db.transaction(['accounts','pokemon'], 'readwrite'), finished = done(tx);
+  const accounts = tx.objectStore('accounts'), index = tx.objectStore('pokemon').index('credentialId');
+  try {
+    const rows = await Promise.all(ids.map(async rawId => {
+      const id = String(rawId), account = await req(accounts.get(id));
+      if (!account) return { id, stamp:null, counts:{} };
+      if (!account.trainingSpeciesCounts) {
+        const pokemon = await req(index.getAll(IDBKeyRange.only(id)));
+        account.trainingSpeciesCounts = trainingSpeciesCounts(pokemon);
+        accounts.put(account);
+      }
+      return { id, stamp:account.capturedAt, counts:account.trainingSpeciesCounts };
+    }));
+    await finished;
+    return rows;
+  } finally { db.close(); }
+}
+
+export async function getMetaValues(keys) {
+  const db = await openInventoryDb(), tx = db.transaction('meta', 'readonly'), finished = done(tx);
+  try {
+    const store = tx.objectStore('meta');
+    const rows = await Promise.all(keys.map(key => req(store.get(key))));
+    await finished;
+    return rows.map(row => row?.value ?? null);
+  } finally { db.close(); }
 }
 
 export async function setMeta(key, value) {
@@ -401,6 +450,54 @@ export async function saveAuditRecord(key,value){
  for(const r of same.slice(29))store.delete(r.key);await finished;db.close();
 }
 
+// Read only box data for the requested legacy CIDs. No directory or LPM calls.
+export async function getPickerBackgroundBoxes(rows) {
+  const db = await openInventoryDb();
+  try {
+    const tx = db.transaction(['accounts', 'pokemon'], 'readonly'), finished = done(tx);
+    const accounts = tx.objectStore('accounts'), pokemon = tx.objectStore('pokemon').index('credentialId');
+    const boxes = await Promise.all(rows.map(async ({id, stamp}) => {
+      const account = await req(accounts.get(id));
+      if (!stamp || account?.capturedAt !== stamp) return null;
+      return {id, stamp, pokemon: await req(pokemon.getAll(IDBKeyRange.only(id)))};
+    }));
+    await finished;
+    return boxes.filter(Boolean);
+  } finally { db.close(); }
+}
+
+export async function mergePickerBackgroundIds(updates) {
+  const db = await openInventoryDb();
+  try {
+    const tx = db.transaction('meta', 'readwrite'), finished = done(tx), store = tx.objectStore('meta');
+    const key = 'cultivation-picker-index-v1', current = (await req(store.get(key)))?.value;
+    let report = current, updated = 0;
+    if (updates.length && current?.rows) {
+      const byId = new Map(updates.map(update => [update.id, update]));
+      const rows = current.rows.map(row => {
+        const update = byId.get(row.id);
+        if (!update || update.stamp !== row.stamp || !needsBackgroundIndex(row.traits)) return row;
+        const traits = enrichBackgroundTraits(row.traits, update.traits);
+        if (!traits) return row;
+        updated++;
+        return {...row, traits};
+      });
+      if (updated) {
+        report = {...current, rows};
+        store.put({key, value: report});
+      }
+    }
+    await finished;
+    return {report, updated};
+  } finally { db.close(); }
+}
+
+function retainBackgroundIds(row, previous) {
+  if (!previous || previous.stamp !== row.stamp || !needsBackgroundIndex(row.traits) || needsBackgroundIndex(previous.traits)) return row;
+  const traits = enrichBackgroundTraits(row.traits, previous.traits);
+  return traits ? {...row, traits} : row;
+}
+
 // Publish only fully committed samples. Accounts outside the run keep their previous ranking data.
 export async function publishCaptureRanking(runId) {
   const db = await openInventoryDb();
@@ -410,7 +507,9 @@ export async function publishCaptureRanking(runId) {
     const [old, samples] = await Promise.all([req(store.get(key)), req(store.getAll(IDBKeyRange.bound(prefix,prefix+'\uffff')))]);
     const rows = new Map((old?.value?.rows ?? []).map(row => [String(row.id),row]));
     for (const {value} of samples) {
-      if(value.runId === runId && !(rows.get(value.id)?.stamp > value.stamp)) rows.set(value.id,value);
+      const previous = rows.get(value.id);
+      if (value.runId !== runId || previous?.stamp > value.stamp) continue;
+      rows.set(value.id, retainBackgroundIds(value, previous));
     }
     const at=Date.now();
     store.put({key,value:{...old?.value,rows:[...rows.values()],at,inventoryRunId:runId}});
@@ -426,8 +525,13 @@ export async function savePickerScan(scanned,startedAt) {
     const tx=db.transaction('meta','readwrite'),finished=done(tx),store=tx.objectStore('meta');
     const key='cultivation-picker-index-v1',current=(await req(store.get(key)))?.value;
     let result=scanned;
+    // Another tab may have just filled background IDs from a matching box.
+    if(current?.rows && scanned.rows.some(row=>needsBackgroundIndex(row.traits))){
+      const previous=new Map(current.rows.map(row=>[row.id,row]));
+      result={...scanned,rows:scanned.rows.map(row=>retainBackgroundIds(row,previous.get(row.id)))};
+    }
     if(current?.inventoryRunId&&current.at>=startedAt){
-      const byId=new Map(scanned.rows.map(row=>[row.id,row]));
+      const byId=new Map(result.rows.map(row=>[row.id,row]));
       for(const row of current.rows){
         if(row.runId===current.inventoryRunId && (!byId.has(row.id)||byId.get(row.id).stamp<row.stamp))byId.set(row.id,row);
       }

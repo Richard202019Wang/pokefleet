@@ -74,8 +74,8 @@ export function createCapacityCleanup({ storage, getAccounts, api, keep, fleet, 
           earlyExit: true, battleFinish: { mode: 'timer' }, soakMs: p.timeoutMinutes * 60000 });
       } finally { starting = false; }
     },
-    async status() {
-      const f = await fleet.getRawFleet();
+    async status(provided) {
+      const f = provided === undefined ? await fleet.getRawFleet() : provided;
       if (!f?.cfg.capacityCleanup) return { active: false, results: [] };
       return { active: !['done', 'error'].includes(f.state) && !(f.state === 'stopped' && f.teardownDone),
         state: f.state, message: f.message, total: f.cfg.poolIds.length,

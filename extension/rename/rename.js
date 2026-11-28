@@ -15,6 +15,7 @@ function showPane(name){
 }
 $('rename-setup-tab').onclick=()=>{paneChosen=true;showPane('settings');};
 $('rename-results-tab').onclick=()=>{paneChosen=true;showPane('records');};
+if(new URLSearchParams(globalThis.location?.search).get('overview')==='records')$('rename-results-tab').click();
 async function send(cmd,args={},timeoutMs=300000){
  let timer;try{const r=await Promise.race([chrome.runtime.sendMessage({cmd,...args}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('等待引擎响应超时（'+cmd+'）。预览未确认，请重试；执行中的改名请先核对结果。')),timeoutMs);})]);if(!r?.ok)throw Error(r?.error||'引擎返回了空响应');return r.data;}finally{clearTimeout(timer);}
 }

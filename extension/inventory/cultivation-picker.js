@@ -1,5 +1,7 @@
+import {addBackgroundCounts} from '../lib/picker_background.js';
 import {shape, hasCard, forms} from './account-score.js';
 import {prepareGroups} from './value-groups.js';
+import {readSpeciesRule,matchCategorySpecies} from './category-species.js';
 import {matchesRarityPool} from '../lib/inventory_search.js';
 
 const any = {form:'', card:false, shiny:true, pool:'any', species:'', min:1};
@@ -23,14 +25,28 @@ export function indexPokemon(pokemon, formIds) {
     const regional = birdForm.get(dex), form = String(p.form ?? '').toUpperCase();
     const galar = !!regional && (form === regional || form === 'GALARIAN' || form === String(formIds[regional]));
     const trait = [dex,shape(p),Number(!!p.shiny),Number(hasCard(p)),Number(galar)];
-    const key = trait.join('|'), prev = counts.get(key);
-    if (prev) prev[5]++; else counts.set(key,[...trait,1]);
+    const key = trait.join('|');
+    let entry = counts.get(key);
+    if (!entry) {
+      entry = [...trait, 0];
+      if (trait[3]) entry.push(new Map());
+      counts.set(key, entry);
+    }
+    entry[5]++;
+    if (trait[3]) {
+      const rawId = String(p.locationCardId ?? '').trim();
+      const id = rawId && !/^0+$/.test(rawId) ? rawId : null;
+      entry[6].set(id, (entry[6].get(id) ?? 0) + 1);
+    }
   }
-  return Array.from(counts.values());
+  const indexed = Array.from(counts.values());
+  for (const trait of indexed) if (trait[3]) trait[6] = [...trait[6]];
+  return indexed;
 }
 
 export function compilePicker(groups, catalog, scored=groups.map(()=>true), weights=groups.map(()=>1)) {
   const rules = prepareGroups(groups,catalog);
+  const filters = rules.map(rule=>readSpeciesRule(rule.speciesFilter));
   const cache = new Map();
   function match(trait) {
     const [dex,max,shiny,card,galar] = trait;
@@ -47,27 +63,30 @@ export function compilePicker(groups, catalog, scored=groups.map(()=>true), weig
     }
     return cache.get(key);
   }
-  return function evaluate(traits) {
-    const counts=rules.map(()=>0), candidates=[];
+  return function evaluate(traits, complete = false, attributes = {}) {
+    const categoryEvidence=rules.map(()=>new Map()), candidates=[];
     for (const trait of traits) {
       const ids=match(trait);
       if (ids.length) {
-        for (const i of ids) counts[i]+=trait[5];
+        for (const i of ids) {
+          const entries=categoryEvidence[i], dex=trait[0];
+          entries.set(dex,(entries.get(dex)??0)+trait[5]);
+        }
         candidates.push({trait,ids});
       }
     }
-    const satisfied=counts.map((n,i)=>n>=rules[i].min);
-    const hits=candidates.filter(c=>c.ids.some(i=>satisfied[i])).map(c=>c.trait);
-    const categorySpecies=rules.map(()=>new Map());
+    const projected=categoryEvidence.map((entries,i)=>matchCategorySpecies(entries,filters[i],complete,rules[i].min));
+    const categorySpecies=projected.map(result=>result.entries??new Map());
+    const satisfied=projected.map(result=>result.state==='match');
+    const hits=[];
     const buckets=new Map(), varieties=new Set();
     let rankQuantity=0, collectionScore=0;
     for (const {trait,ids} of candidates) {
-      for(const i of ids){
-        if(satisfied[i])categorySpecies[i].set(trait[0],(categorySpecies[i].get(trait[0])??0)+trait[5]);
-      }
+      if(!ids.some(i=>categorySpecies[i].has(trait[0])))continue;
+      hits.push(trait);
       let best=-1;
       for (const i of ids) {
-        if (satisfied[i] && scored[i] && (best<0 || weights[i]>weights[best])) best=i;
+        if (categorySpecies[i].has(trait[0]) && scored[i] && (best<0 || weights[i]>weights[best])) best=i;
       }
       if (best<0) continue;
       const dex=trait[0], key=best+'|'+dex;
@@ -83,7 +102,22 @@ export function compilePicker(groups, catalog, scored=groups.map(()=>true), weig
       part.points=part.base*2*(1-2**(-part.count));
       collectionScore+=part.points;
     }
-    return {satisfied,categorySpecies,rankQuantity,collectionScore,rankSpecies:varieties.size,breakdown,
+    let backgrounds;
+    return {...attributes,get categoryBackgrounds(){
+      if (!backgrounds) {
+        backgrounds = rules.map(() => new Map());
+        for (const trait of hits) {
+          const dex = trait[0];
+          for (const i of match(trait)) {
+            if (!categorySpecies[i].has(dex)) continue;
+            const species = backgrounds[i];
+            if (!species.has(dex)) species.set(dex, new Map());
+            addBackgroundCounts(species.get(dex), trait);
+          }
+        }
+      }
+      return backgrounds;
+    },satisfied,categorySpecies,categoryEvidence,rankQuantity,collectionScore,rankSpecies:varieties.size,breakdown,
       groups:satisfied.filter(Boolean).length,quantity:hits.reduce((n,t)=>n+t[5],0),hits};
   };
 }

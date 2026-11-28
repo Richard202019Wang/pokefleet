@@ -9,6 +9,7 @@
  * 注意 error 是对象而非字符串。
  */
 
+import { indexStampRallies, stampAvailability } from './stamp_policy.js';
 import {readAllCredentials} from './credential_pages.js';
 import { retryAfterMs } from './import_timing.js';
 import { delay } from './util.js';
@@ -167,15 +168,15 @@ export class LpmApi {
 
   async #requestOnce(path, { method = 'GET', body, credentialId, signal, skipAuth = false, timeoutMs, cache, beforeSend } = {}) {
     if (this.#requestGuard) await this.#requestGuard(path.split('?')[0], method, body, credentialId);
-    beforeSend?.();
     const writing = !/^(GET|HEAD)$/i.test(method);
     if (writing) this.#activeWrites++;
     try {
     const limit = /^(GET|HEAD)$/i.test(method) ? READ_TIMEOUT_MS : DEFAULT_TIMEOUT_MS;
     timeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.min(timeoutMs, limit) : limit;
-    return await withRequestDeadline(effectiveSignal => this.#fetchResponse(path,
-      { method, body, credentialId, signal: effectiveSignal, skipAuth, cache }),
-    { signal, timeoutMs, label: `${method} ${path.split('?')[0]}` });
+    return await withRequestDeadline(effectiveSignal => {
+      beforeSend?.();
+      return this.#fetchResponse(path, { method, body, credentialId, signal: effectiveSignal, skipAuth, cache });
+    }, { signal, timeoutMs, label: `${method} ${path.split('?')[0]}` });
     } finally { if (writing) this.#activeWrites--; }
   }
 
@@ -510,7 +511,52 @@ export class LpmApi {
    * @returns {Promise<Array<{id,name,type,stop_count,stamped,progress,rewards_possible,rewards_claimed,expires_at_ms?}>>}
    */
   listStampRallies(credentialId, { timeoutMs = 10000 } = {}) {
-    return this.request('/api/game/stamp_rallies', { credentialId, timeoutMs });
+    return this.request('/api/game/stamp_rallies', { credentialId, timeoutMs, cache: 'no-store' });
+  }
+
+  // A saved preset or server default may reference a collection that has
+  // since closed. Freeze the same verified ID and settings into the actual POST.
+  async #createStampTask(credentialId, config, options) {
+    let row;
+    const checkWindow = () => {
+      const availability = stampAvailability(row);
+      if (availability.state !== 'available') throw Object.assign(
+        Error(`集章活动「${row.name || row.id}」${availability.reason}，已跳过`),
+        { stampNotSent: true, stampUnavailable: true, stampState: availability.state });
+    };
+    try {
+      if (!Number.isSafeInteger(Number(credentialId)) || Number(credentialId) < 1) throw Error('集章派发缺少账号编号');
+      if (config == null) {
+        const stored = await this.listConfigs(credentialId);
+        const matches = Array.isArray(stored) ? stored.filter(item => item?.task_type === 'stamp_rally') : [];
+        if (matches.length !== 1) throw Error('无法确认当前账号保存的集章配置');
+        config = matches[0].config;
+      }
+      if (!config?.rally_id) throw Error('集章配置缺少活动 ID，请重新选择活动');
+      const entry = indexStampRallies(await this.listStampRallies(credentialId)).get(String(config.rally_id));
+      if (!entry || entry.state !== 'available') throw Object.assign(
+        Error(`集章活动 ${config.rally_id} ${entry?.reason || '未出现在当前账号列表中'}，已跳过`),
+        { stampUnavailable: true, stampState: entry?.state || 'missing' });
+      row = entry.rally;
+      config = { ...config, rally_id: row.id };
+    } catch (error) {
+      error.stampNotSent = true;
+      throw error;
+    }
+    let sending = false;
+    try {
+      return await this.request('/api/automation/tasks', {
+        method: 'POST', credentialId, body: { type: 'stamp_rally', credential_id: credentialId, config },
+        noAuthRetry: true, beforeSend: () => {
+          options.beforeSend?.();
+          checkWindow();
+          sending = true;
+        },
+      });
+    } catch (error) {
+      if (!sending) error.stampNotSent = true;
+      throw error;
+    }
   }
 
   /**
@@ -518,8 +564,9 @@ export class LpmApi {
    * @param {string} type  见 TASK_TYPES
    * @param {object|null} config  传 null 用服务端已存配置
    */
-  createTask(credentialId, type, config = null) {
+  createTask(credentialId, type, config = null, options = {}) {
     const body = { type: canonicalTaskType(type), credential_id: credentialId };
+    if (body.type === 'stamp_rally') return this.#createStampTask(credentialId, config, options);
     if (body.type === 'trick_or_treat') throw Error('该活动已下线，请更换任务预设');
     if (body.type === 'nursery' && config != null) {
       return this.request('/api/automation/config/nursery', {
@@ -536,18 +583,18 @@ export class LpmApi {
    * createTask 的健壮版：撞 412（号未上线）时补一次 activate + 1.5s 等待再重试一次。
    * background 派发 worker 与轮换引擎 dispatch 阶段共用，别在调用方各写一份（F17 抽公共）。
    */
-  async createTaskEnsured(credentialId, type, config = null) {
+  async createTaskEnsured(credentialId, type, config = null, options = {}) {
     try {
-      return await this.createTask(credentialId, type, config);
+      return await this.createTask(credentialId, type, config, options);
     } catch (err) {
       if (!(err instanceof ApiError) || !err.noSession) throw err;
       try {
-        await this.activate(credentialId);
+        await this.activate(credentialId, options);
       } catch (e) {
         throw new ApiError(`补上线失败（可能槽位已满）：${e?.message ?? e}`, { status: e?.status, code: e?.code });
       }
       await delay(1500);
-      return this.createTask(credentialId, type, config);
+      return this.createTask(credentialId, type, config, options);
     }
   }
 

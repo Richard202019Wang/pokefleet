@@ -93,9 +93,9 @@ function locationCardOf(mon) {
   const id = first(mon, ['location_card_id', 'locationCardId', 'location_background_id', 'locationBackgroundId'],
     first(display, ['location_card_id', 'locationCardId', 'location_background_id', 'locationBackgroundId'],
       typeof nested === 'object' ? first(nested, ['id', 'location_card_id', 'locationCardId'], null) : nested));
-  const name = typeof nested === 'object'
-    ? first(nested, ['name', 'title', 'label', 'location_name', 'locationName'], null)
-    : first(mon, ['location_card_name', 'locationCardName', 'location_background_name'], null);
+  const nameKeys = ['location_card_name', 'locationCardName', 'location_background_name', 'locationBackgroundName'];
+  const name = first(nested, ['name', 'title', 'label', 'location_name', 'locationName'],
+    first(mon, nameKeys, first(display, nameKeys, null)));
   const asset = first(mon, [
     'location_card_asset', 'locationCardAsset', 'location_card_asset_name', 'locationCardAssetName',
     'location_background_asset', 'locationBackgroundAsset', 'location_card_url', 'locationCardUrl',

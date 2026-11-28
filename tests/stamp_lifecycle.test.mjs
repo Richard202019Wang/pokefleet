@@ -362,3 +362,38 @@ await test('rate limiting pauses subsequent follower reads and resumes the unfin
  const read=api.listStampRallies.bind(api);api.listStampRallies=async cid=>{if(cid!==1){seen.push(cid);if(cid===2)throw Object.assign(Error('limited'),{status:429,retryAfterMs:40000});}return read(cid);};
  try{await f.advanceFleet();assert.deepEqual(seen,[2]);assert.match((await f.getRawFleet()).batch.stampRows[2].reason,/限速/);now+=20000;await f.advanceFleet();assert.deepEqual(seen,[2]);now+=21000;await f.advanceFleet();assert.deepEqual(seen,[2,3,4]);assert.equal((await f.getRawFleet()).batch.stampLiveRound.pending.length,0);await f.stopFleet();}finally{Date.now=clock;}
 });
+
+await test('fixed expired rally skips just its task, including with stop-on-error configured', async () => {
+ const {f,api,cfg}=setup([{...rally,expires_at_ms:1},{...rally,id:'another'}]);
+ await f.startFleet({...cfg,taskTypes:['stamp_rally','raider'],stampRallyId:rally.id,onBatchFailure:'stop'});
+ await advanceUntil(f,s=>s.phase==='soak');
+ assert.deepEqual(api.tasks.map(t=>t.type),['raider']);
+ await f.stopFleet();
+});
+
+await test('late expiry preflight advances automatic choice; missing stale intent cannot be replayed', async () => {
+ const {f,api,cfg}=setup([rally,{...rally,id:'next',stop_count:12}]);
+ const create=api.createTaskEnsured.bind(api),checked=[];
+ api.createTaskEnsured=async(cid,type,config,options)=>{
+   checked.push(config.rally_id);
+   if(config.rally_id===rally.id)throw Object.assign(Error('过期'),{stampState:'expired',stampNotSent:true,stampUnavailable:true});
+   return create(cid,type,config,options);
+ };
+ await f.startFleet({...cfg,taskAttempts:1});const s=await advanceUntil(f,state=>state.phase==='soak');
+ assert.deepEqual(checked,[rally.id,'next']);assert.deepEqual(api.tasks.map(t=>t.config.rally_id),['next']);
+ assert.equal(s.batch.taskIntents['1:stamp_rally'].config.rally_id,'next');
+ await f.stopFleet();
+});
+
+await test('stopping a fleet between the stamp membership check and actual POST fences the saved intent', async () => {
+ const {f,api,cfg}=setup([rally]);const entered=Promise.withResolvers(),gate=Promise.withResolvers();
+ const create=api.createTaskEnsured.bind(api);
+ api.createTaskEnsured=async(cid,type,config,options)=>{
+   entered.resolve();await gate.promise;options.beforeSend();return create(cid,type,config);
+ };
+ await f.startFleet(cfg);
+ const advancing=advanceUntil(f,s=>s.phase==='soak'||s.state==='stopped');
+ await entered.promise;const stopped=f.stopFleet({waitForCleanup:false});
+ gate.resolve();await stopped;await advancing;
+ assert.equal(api.tasks.length,0);
+});

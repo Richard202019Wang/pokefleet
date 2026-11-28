@@ -1,3 +1,4 @@
+import {batchActivity} from './batch_overview.js';
 // This SKU spends PokéCoins. Persist an intent before sending it and retire it
 // only after a definitive result. Each worker owns just one CID at a time.
 import { createTrainingSessions } from './training_sessions.js';
@@ -434,6 +435,25 @@ export function createShopPurchase({ api, storage, lock, directory, isProtected,
     return { ...job, halted, counts, purchased, spent, cleaning, scheduleError, active: active.size,
       rows: batchRows, totalFiltered: filtered.length, page, pageCount, key };
   }
+  let lastOverviewKey, lastOverview;
+  async function overview() {
+    await load(); if (!job) return null;
+    const key = [job.id, revision, job.state, halted, active.size, scheduleError].join('/');
+    if (lastOverviewKey === key) return lastOverview;
+    let done = 0, pending = 0;
+    const sessions = [];
+    for (const row of rows.values()) {
+      const state = shown(row);
+      if (!runnable(state)) done++;
+      if (state === 'unknown') pending++;
+      if (row.session) sessions.push({ cid: row.cid, owned: true,
+        phase: row.cleanup || !runnable(state) || halted ? 'closing' : row.session.phase });
+      else if (state === 'buying' && active.has(row.cid)) sessions.push({ cid: row.cid, owned: false, phase: 'in-use' });
+    }
+    lastOverview = batchActivity({ kind: 'purchase', id: job.id, state: job.state, done, total: job.total,
+      pending, sessions, reason: scheduleError || (halted && job.state === 'stopping' ? '已停止派发，正在收队' : '') });
+    lastOverviewKey = key; return lastOverview;
+  }
   async function shortageAccounts({ id }) {
     await load();
     if (job?.id !== id) throw Error('购买批次已变化');
@@ -454,6 +474,6 @@ export function createShopPurchase({ api, storage, lock, directory, isProtected,
     if (!busyStates.includes(job?.state)) return;
     await setAlarm(true); wake(0);
   }
-  return { prepare, start, stop, tick, status, shortageAccounts, acknowledge, recover,
+  return { prepare, start, stop, tick, status, overview, shortageAccounts, acknowledge, recover,
     inFlight: () => starting || active.size > 0, busy: async () => { await load(); return starting || busyStates.includes(job?.state); } };
 }

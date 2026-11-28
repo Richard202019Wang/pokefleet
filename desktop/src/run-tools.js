@@ -16,6 +16,8 @@ export function installRunTools(){
  const offline=el('button','已在 LPM 全部下线，解除卡住状态','btn');offline.id='run-confirm-offline';
  const followup=el('button','未完成与补跑','btn');followup.id='run-followup';followup.onclick=()=>openRosterDialog({initialTab:'followup',groupId:current?.group?.id||'default',onSelect:ids=>document.dispatchEvent(new CustomEvent('pokefleet:roster-select',{detail:ids}))});
  const daily=el('button','每日互动','btn');daily.id='run-daily-interaction';daily.onclick=()=>openDailyDialog({groupId:current?.group?.id||'default',onSelect:ids=>document.dispatchEvent(new CustomEvent('pokefleet:roster-select',{detail:ids}))});
+ document.addEventListener('pokefleet:overview-daily',event=>openDailyDialog({groupId:current?.group?.id||'default',landing:event.detail,
+   onSelect:ids=>document.dispatchEvent(new CustomEvent('pokefleet:roster-select',{detail:ids}))}));
  const relay=el('button','地区接力','btn');relay.id='run-region-relay';relay.onclick=()=>openRegionRelay({groupId:current?.group?.id||'default'});
  const tools=el('section',null,'run-aux-tools');tools.setAttribute('aria-label','按需使用');tools.append(el('h2','运行工具'));
  for (const [button, glyph, detail] of [

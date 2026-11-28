@@ -3,11 +3,13 @@ import {accountSearchKey} from '../lib/account_search.js';
 import {scoreOrder} from './account-order.js';
 import {belowScore,qualifies} from './selection-review.js';
 import {shinyDetail} from './shiny-detail.js';
+import {speciesModes} from './category-species.js';
 import {installMatchSummary} from './match-summary.js';
 import {rosterDirectory,diagnoseRoster} from './value-roster.js';
 import {installRosterImport} from './value-roster-import.js';
 import {installValuePanel} from './value-batch-panel.js';
-import {getMeta,setMeta,getAccounts,getAccountSnapshot,savePickerScan} from '../lib/inventory_db.js';
+import {getMeta,setMeta,getAccounts,getAccountSnapshot,savePickerScan,getPickerBackgroundBoxes,mergePickerBackgroundIds} from '../lib/inventory_db.js';
+import {needsBackgroundIndex} from '../lib/picker_background.js';
 import {createPagination} from '../ui/pagination.js';
 import {defaultGroups,prepareGroups,activeDirectory,readDirectoryCredentials} from './value-groups.js';
 import {shortcuts,resources,indexPokemon,compilePicker,describeTrait,readResources,meetsResources,snapshotEligible} from './cultivation-picker.js';
@@ -49,7 +51,10 @@ limit.value=localStorage.getItem('vf-selected-score-limit')??'';
 limit.oninput=()=>{if(limit.validity.valid)localStorage.setItem('vf-selected-score-limit',limit.value);page=1;render();};
 limitLabel.append(limit);scoreBar.append(limitLabel,scoreNote);$('list').before(scoreBar);
 const matchSummary=installMatchSummary({before:$('list'),speciesName:dex=>byId.get(dex)||'#'+dex,
-  identity,shinyFor:row=>shinyDetail(row,byId),reviewSelected:()=>{navigate('selected');limit.focus();},select:ids=>actions.include(ids,true)});
+  identity,fillBackgroundIds,saveSpeciesRule(choice,filter){
+    if(!choices.includes(choice))return;
+    choice.rule={...choice.rule,speciesFilter:filter};change(true);
+  },shinyFor:row=>shinyDetail(row,byId),reviewSelected:()=>{navigate('selected');limit.focus();},select:ids=>actions.include(ids,true)});
 const actions=installValuePanel({list:$('list'),pager:$('pages'),identity,onPin:setPinned,onSelection:selectionChanged,inspectSelection:()=>matchSummary.showSelected()});
 function selectionChanged(ids,persist){
   selectedIds=new Set(ids);
@@ -150,6 +155,14 @@ function drawChoices(){
       }
       controls.append(caption,scale);wrap.append(controls);
     }
+    if(c.rule.speciesFilter){
+      const current=c.rule.speciesFilter, note=el('div');
+      note.className='vf-rule-species';
+      note.append(el('span',speciesModes[current.mode]+' · '+current.ids.map(id=>byId.get(id)||'#'+id).join('、')));
+      const reset=el('button','清除本类物种限制');reset.type='button';
+      reset.onclick=()=>{const {speciesFilter,...rest}=c.rule;c.rule=rest;change(true);};
+      note.append(reset);wrap.append(note);
+    }
     host.append(wrap);
   }
 }
@@ -209,8 +222,8 @@ function render(){
     matches=new Map((report?.rows||[]).map(r=>{
       const meta=inventory.get(r.id);
       const complete=r.complete??(meta?.capturedAt===r.stamp?meta?.pokemonComplete:false);
-      const row={...r,...evaluate(r.traits),complete:complete===true};
-      return [r.id,{...row,...diagnoseRoster(row,active)}];
+      const row=evaluate(r.traits,complete===true,{...r,complete:complete===true});
+      return [r.id,Object.assign(row,diagnoseRoster(row,active))];
     }));
   }
   const unknown=diagnoseRoster(null,active);
@@ -256,7 +269,7 @@ function render(){
   const slice=rows.slice((page-1)*pageSize,page*pageSize);
   $('total').textContent=({rank:'候选排行',pin:'指定名单',dir:'全部账号',selected:'已选账号'})[source]+' · '+rows.length;
   $('order-label').hidden=!sortByScore;actions.update(rows,slice,{pinned,ranked:true});
-  matchSummary.update(active.map(c=>c.rule.name),source==='rank'?rows:ranked,byCid,byScore);
+  matchSummary.update(active.map(c=>c.rule.name),source==='rank'?rows:ranked,byCid,byScore,active);
   const fmt=n=>n==null?'未读取':n.toLocaleString('zh-CN');
   for(const r of slice){
     const c=identity(r.id),row=el('div'),who=el('label'),name=el('span'),evidence=el('div'),bag=el('div'),details=el('details'),summary=el('summary','明细');
@@ -297,6 +310,31 @@ function render(){
   if(pages>1)pager.append(createPagination({page,pages,total:rows.length,label:'账号分页',onPage:n=>{page=n;render();}}));
   status(!valid&&source==='rank'?'资源门槛请填写非负整数。':(report?'仓库更新于 '+new Date(report.at).toLocaleString():'尚未更新仓库结果')+' · 轮换序号按完整账号列表计算'+(report?.failed?' · '+report.failed+' 个快照读取失败':''));
 }
+async function fillBackgroundIds(ids){
+  if(busy)throw Error('仓库结果正在更新，请稍后重试。');
+  const requested=new Set(Array.from(ids,String));
+  const rows=(report?.rows??[]).filter(row=>requested.has(row.id)&&needsBackgroundIndex(row.traits));
+  if(!rows.length)return {updated:0,unavailable:0};
+  busy=true;
+  $('run').disabled=true;
+  try{
+    const updates=[];
+    for(let i=0;i<rows.length;i+=8){
+      const boxes=await getPickerBackgroundBoxes(rows.slice(i,i+8));
+      for(const {id,stamp,pokemon} of boxes)updates.push({id,stamp,traits:indexPokemon(pokemon,formIds)});
+    }
+    const result=await mergePickerBackgroundIds(updates);
+    report=result.report;
+    matches=null;
+    render();
+    const resolved=new Set((report?.rows??[]).filter(row=>!needsBackgroundIndex(row.traits)).map(row=>row.id));
+    return {updated:result.updated,unavailable:rows.filter(row=>!resolved.has(row.id)).length};
+  }finally{
+    busy=false;
+    $('run').disabled=!ready;
+  }
+}
+
 async function scan(){
   if(busy||!ready)return;const scanStartedAt=Date.now();busy=true;$('controls').disabled=$('run').disabled=true;
   $('import').disabled=true;$('import-panel').hidden=true;actions.update([],[]);$('list').replaceChildren();$('pages').replaceChildren();

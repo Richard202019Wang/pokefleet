@@ -58,21 +58,36 @@ export function installCapacity({ getAccounts, refresh, send, showAccount, getTh
   for(const [key,label] of CANDY_RULES){const l=document.createElement('label');l.textContent=label;const input=document.createElement('input');input.id=`capacity-weight-${key}`;input.type='number';input.min='0';input.max='10000';l.append(input);$('capacity-weights').append(l);}
   const message=text=>$('capacity-message').textContent=text;
   const filters=()=>({kind:kind(),full:$('capacity-full').checked,thresholdEnabled:$('capacity-percent-on').checked,threshold:Number($('capacity-percent').value)});
-  const candidates=()=>{const q=accountSearchKey($('capacity-query').value);return capacityCandidates(getAccounts(),filters()).filter(a=>!q||[a.label,a.gameAccount,a.credentialId].some(v=>accountSearchKey(v).includes(q)));};
+  let candidateCache,warningCache;
+  function eligibleRows(){
+    const accounts=getAccounts(),config=filters(),key=JSON.stringify(config),minute=Math.floor(Date.now()/60000);
+    if(candidateCache?.accounts!==accounts||candidateCache.key!==key||candidateCache.minute!==minute){
+      candidateCache={accounts,key,minute,rows:capacityCandidates(accounts,config)};
+    }
+    return candidateCache.rows;
+  }
+  const candidates=()=>{const q=accountSearchKey($('capacity-query').value);return eligibleRows().filter(a=>!q||[a.label,a.gameAccount,a.credentialId].some(v=>accountSearchKey(v).includes(q)));};
+  function updateWarning(){
+    const accounts=getAccounts(),threshold=getThresholds().pokemon;
+    if(warningCache?.accounts===accounts&&warningCache.threshold===threshold)return;
+    const count=accounts.reduce((n,a)=>n+Number((capacityHealth(a).pokemonPercent??-1)>=threshold),0);
+    warningCache={accounts,threshold};$('capacity-warning').hidden=!count;
+    $('capacity-warning-text').textContent=`${count} 个账号精灵占用 ≥ ${threshold}% · 筛选并清理。以最后一次快照为准。`;
+  }
   const capacityPager=createPagination({label:'容量整理分页',idPrefix:'capacity',onPage:next=>{page=next;render();}});
   host.querySelector('.capacity-pager').replaceChildren(capacityPager);
   const render=()=>{try{
     if(document.activeElement!==$('capacity-percent'))$('capacity-percent').value=getThresholds()[kind()];
-    const rows=candidates(),valid=new Set(rows.map(r=>String(r.credentialId)));for(const id of selected)if(!valid.has(id))selected.delete(id);
-    page=Math.max(1,Math.min(page,Math.ceil(rows.length/50)||1));$('capacity-count').textContent=`${rows.length} 个匹配 · 已选 ${selected.size}`;
+    updateWarning();
+    if(host.hidden)return;
+    const rows=candidates(),outside=selected.size-rows.reduce((n,r)=>n+Number(selected.has(String(r.credentialId))),0);
+    page=Math.max(1,Math.min(page,Math.ceil(rows.length/50)||1));$('capacity-count').textContent=`${rows.length} 个匹配 · 已选 ${selected.size} 个${outside?' · 当前结果外 '+outside+' 个':''}`;
     capacityPager.update({page,pages:Math.ceil(rows.length/50)||1,total:rows.length});
     $('capacity-rows').replaceChildren();for(const row of rows.slice((page-1)*50,page*50)){
       const tr=document.createElement('tr'),choose=document.createElement('td'),check=document.createElement('input');check.type='checkbox';check.checked=selected.has(String(row.credentialId));check.setAttribute('aria-label',`选择 ${row.label || row.credentialId}`);check.onchange=()=>{check.checked?selected.add(String(row.credentialId)):selected.delete(String(row.credentialId));render();};choose.append(check);tr.append(choose);
       const name=document.createElement('td'),button=document.createElement('button');button.className='ghost';button.textContent=row.label||row.gameAccount||`CID ${row.credentialId}`;button.onclick=()=>showAccount(row.credentialId,1);if(globalThis.pfDesktopArtwork)name.append(globalThis.pfDesktopArtwork.avatar(row.credentialId,'capacity-avatar'));name.append(button);tr.dataset.cid=row.credentialId;tr.append(name);
       for(const text of [`${kind()==='pokemon'?row.pokemonCount:row.itemCount}/${kind()==='pokemon'?row.maxPokemonStorage:row.maxItemStorage} · ${row.capacity[kind()+'Percent'].toFixed(1)}%`,`${row.rareCandy??0} / ${row.rareCandyXl??0}`,`${new Date((kind()==='item'?row.capacityUpdatedAt:null)??row.capturedAt).toLocaleString()}${(kind()==='item'?row.capacity.itemStale:row.capacity.stale)?' · 数据较旧，执行前重查':''}`]){const td=document.createElement('td');td.textContent=text;if(globalThis.pfDesktop&&tr.children.length===2){const meter=document.createElement('progress');meter.max=100;meter.value=Math.min(100,row.capacity[kind()+'Percent']);meter.setAttribute('aria-label','容量占用');td.append(meter);td.dataset.severity=row.capacity[kind()+'Percent']>=95?'full':'near';}tr.append(td);}$('capacity-rows').append(tr);
     }
-    const full=capacityCandidates(getAccounts(),{kind:'pokemon',threshold:getThresholds().pokemon}),alert=$('capacity-warning');alert.hidden=!full.length;
-    $('capacity-warning-text').textContent=`${full.length} 个账号精灵占用 ≥ ${getThresholds().pokemon}% · 筛选并清理。以最后一次快照为准。`;
   }catch(error){message(error.message);}};
   const smartControls=smartCandyControls(host.querySelector('.capacity-rules'),{prefix:'capacity-smart'});const showSmart=()=>{smartControls.root.hidden=$('capacity-strategy').value!=='smart';};$('capacity-strategy').addEventListener('change',showSmart);
   const applyConfig=value=>{config=normalizeCandyConfig(value);$('capacity-candy-concurrency').value=config.concurrency;smartControls.set(config.smart);$('capacity-strategy').value=config.strategy;showSmart();$('capacity-preferred').value=config.preferred.join(',');$('capacity-excluded').value=config.excluded.join(',');$('capacity-iv').value=config.minIv;$('capacity-gl').value=config.glRank;$('capacity-ul').value=config.ulRank;$('capacity-capped').checked=config.excludeCapped;
@@ -86,22 +101,68 @@ export function installCapacity({ getAccounts, refresh, send, showAccount, getTh
   $('capacity-review').onclick=async()=>{try{
     $('capacity-review').disabled=true;message('正在检查候选名单…');
     const cmd=command(), cleaning=isCleanup();
-    const response=await send({cmd:cmd+'Preview',ids:[...selected],filters:filters(),batchSize:Number($('capacity-batch').value),tether:isCleanup()&&$('capacity-tether').checked,config:collect(),presetId:$('cleanup-preset').value,presetPageId:$('cleanup-page').value,timeoutMinutes:Number($('cleanup-timeout').value)});if(!response.ok)throw Error(response.error);
+    const eligible=new Set(eligibleRows().map(a=>String(a.credentialId)));
+    const ids=[...selected].filter(id=>eligible.has(id)),excluded=selected.size-ids.length;
+    if(!ids.length)throw Error('已选账号中没有符合当前容量条件的账号');
+    const response=await send({cmd:cmd+'Preview',ids,filters:filters(),batchSize:Number($('capacity-batch').value),tether:isCleanup()&&$('capacity-tether').checked,config:collect(),presetId:$('cleanup-preset').value,presetPageId:$('cleanup-page').value,timeoutMinutes:Number($('cleanup-timeout').value)});if(!response.ok)throw Error(response.error);
     const p=response.data,dialog=document.createElement('dialog');dialog.className='capacity-confirm';
     const title=document.createElement('h2');title.textContent=`确认对 ${p.ids.length} 个账号${cleaning?(kind()==='pokemon'?'清理精灵':'清理背包'):'喂糖果'}`;
     const summary=document.createElement('p');summary.textContent=cleaning?`预设「${p.presetName}」。将按该预设${kind()==='pokemon'?'转移精灵':'丢弃道具'}；每号最多 ${p.timeoutMinutes} 分钟。每批 ${p.batchSize} 个账号，${p.tether?'车头编队':'独立处理'}。只处理下方确认名单。`:[`将实际上号并消耗糖果。按当前规则选择精灵，每批 ${p.batchSize} 个账号，不使用车头。`,...['regular','xl'].filter(t=>p.config[t].enabled).map(t=>`${t==='regular'?'普通':'XL'}：每号最多 ${p.config[t].accountCap}，保留 ${p.config[t].reserve}`)].join(' ');
+    if(excluded)summary.textContent+='；另有 '+excluded+' 个勾选账号未达到容量条件，已保留勾选。';
     const list=document.createElement('div');list.className='capacity-confirm-list';for(const account of p.accounts){const row=document.createElement('p');row.textContent=`${account.label||account.id} · 占用 ${account.usage.toFixed(1)}%${cleaning?'':` · 糖果 ${account.rareCandy??0} / XL ${account.rareCandyXl??0}`}`;list.append(row);}
     const actions=document.createElement('div'),cancel=document.createElement('button'),confirm=document.createElement('button');actions.className='capacity-actions';cancel.textContent='取消';confirm.textContent='确认启动';cancel.className='ghost';actions.append(cancel,confirm);if(cleaning){const detail=document.createElement('details'),label=document.createElement('summary'),pre=document.createElement('pre');label.textContent='查看本次清理配置';pre.textContent=JSON.stringify(p.config,null,2);detail.append(label,pre);list.prepend(detail);}const startup=document.createElement('p');startup.textContent='启动前将停止并退出所有非保留账号，清场失败则不登录新账号。';dialog.append(title,summary,startup,list,actions);document.body.append(dialog);dialog.showModal();
     const close=()=>{dialog.close();dialog.remove();};cancel.onclick=close;dialog.oncancel=e=>{e.preventDefault();close();};confirm.onclick=async()=>{confirm.disabled=true;try{const r=await send({cmd:cmd+'Start',token:p.token});if(!r.ok)throw Error(r.error);activeCommand=cmd;close();message('容量整理已启动；只处理确认名单。');await status();}catch(e){message(e.message);close();}};
     message('请检查名单和规则后确认。');
   }catch(e){message(e.message);}finally{$('capacity-review').disabled=false;}};
   $('capacity-stop').onclick=async()=>{const r=await send({cmd:activeCommand+'Stop'});message(r.ok?'已请求停止并收队':r.error);};
-  async function status(){const pair=await Promise.all(['inventoryCandyCapacity','inventoryCleanup'].map(async cmd=>({cmd,...await send({cmd:cmd+'Status'})})));const running=pair.find(r=>r.ok&&r.data.active);const r=running||pair.find(r=>r.cmd===command());if(!r?.ok)return;const s=r.data;if(running)activeCommand=running.cmd;$('capacity-stop').hidden=!s.active;$('capacity-review').disabled=s.active;
-    $('capacity-state').textContent=s.total?`${s.message} · 已处理 ${s.results.filter(r=>r.state!=='running').length}/${s.total}`:'尚未启动';$('capacity-results').replaceChildren();
-    for(const item of s.results){const a=getAccounts().find(a=>Number(a.credentialId)===item.id),row=document.createElement('div');row.className=`capacity-result ${item.state}`;row.textContent=`${a?.label||item.id} · ${{success:'成功',failed:'失败',running:'清理中',skipped:'跳过',unknown:'结果未知，需核对',rejected:'服务端拒绝',preview:'预览'}[item.state]||item.state} · ${item.reason||(item.actions??[]).map(a=>`${a.itemId===1302?'XL':'普通'} ${a.count} 个 → ${a.name||'#'+a.speciesId} · ${a.state}${a.reason?'：'+a.reason:''}`).join('，')}`;$('capacity-results').append(row);}
-    if(lastActive&&!s.active){await refresh();render();}lastActive=s.active;
+  let resultPage=1, known, timer=null, reading=false, rerun=false, viewEpoch=0;
+  const visible=()=>!host.hidden&&!document.hidden;
+  const resultPager=createPagination({label:'容量整理记录分页',onPage:n=>{resultPage=n;known=undefined;void status();}});
+  $('capacity-results').after(resultPager);
+  function resultText(item,label){
+    const reason=item.reason||(item.actions??[]).map(a=>`${a.itemId===1302?'XL':'普通'} ${a.count} 个 → ${a.name||'#'+a.speciesId} · ${a.state}${a.reason?'：'+a.reason:''}`).join('，');
+    return `${label||item.id} · ${{success:'成功',failed:'失败',running:'清理中',skipped:'跳过',unknown:'结果未知，需核对',rejected:'服务端拒绝',preview:'预览'}[item.state]||item.state} · ${reason}`;
   }
-  $('capacity-kind').onchange=()=>{selected.clear();page=1;$('capacity-action').replaceChildren(...(kind()==='pokemon'?[new Option('按预设清理精灵','cleanup')]:[new Option('使用 Rare Candy','candy'),new Option('按预设清理背包','cleanup')]));renderMode();render();void loadCatalog(true).catch(e=>message(e.message));};
+  async function status(){
+    if(!visible())return;
+    if(reading){rerun=true;return;}
+    clearTimeout(timer);reading=true;
+    const epoch=viewEpoch, requested=command(), requestedPage=resultPage;
+    try{
+      const r=await send({cmd:'inventoryCapacityStatusPage',command:requested,page:requestedPage,known});
+      if(!visible()||epoch!==viewEpoch||requested!==command()||requestedPage!==resultPage)return;
+      if(!r.ok)throw Error(r.error);
+      const s=r.data;if(s.unchanged)return;
+      known=s.revision;resultPage=s.page;
+      if(s.active)activeCommand=s.command;
+      $('capacity-stop').hidden=!s.active;$('capacity-review').disabled=s.active;
+      $('capacity-state').textContent=s.total?`${s.message} · 已处理 ${s.processed}/${s.total}`:'尚未启动';
+      const names=new Map(getAccounts().map(a=>[Number(a.credentialId),a.label]));
+      const box=$('capacity-results');
+      for(const [i,item] of s.results.entries()){
+        const row=box.children[i]??document.createElement('div'), text=resultText(item,names.get(item.id)),cls='capacity-result '+item.state;
+        if(row.className!==cls)row.className=cls;
+        if(row.textContent!==text)row.textContent=text;
+        if(!row.parentNode)box.append(row);
+      }
+      while(box.children.length>s.results.length)box.lastChild.remove();
+      resultPager.hidden=s.pages<=1;resultPager.update({page:s.page,pages:s.pages,total:s.resultCount});
+      const finished=lastActive&&!s.active;lastActive=s.active;
+      if(finished){await refresh();if(visible())render();}
+    }catch(error){if(visible())message(error.message);}
+    finally{
+      reading=false;clearTimeout(timer);
+      if(visible())timer=setTimeout(()=>void status(),rerun?0:5000);
+      rerun=false;
+    }
+  }
+  function visibility(){
+    viewEpoch++;clearTimeout(timer);timer=null;
+    if(visible()){openDefaults();known=undefined;render();void status();}
+  }
+  new MutationObserver(visibility).observe(host,{attributes:true,attributeFilter:['hidden']});
+  document.addEventListener('visibilitychange',visibility);
+  $('capacity-kind').onchange=()=>{selected.clear();page=1;$('capacity-action').replaceChildren(...(kind()==='pokemon'?[new Option('按预设清理精灵','cleanup')]:[new Option('使用 Rare Candy','candy'),new Option('按预设清理背包','cleanup')]));renderMode();render();if(visible())void loadCatalog(true).catch(e=>message(e.message));};
   $('capacity-action').onchange=()=>{renderMode();void status();};
   $('capacity-percent').onchange=()=>{try{setThresholds({[kind()]:$('capacity-percent').value});message('容量阈值已保存');}catch(e){message(e.message);}};
   $('cleanup-page').onchange=()=>renderCleanupPresets('');
@@ -109,9 +170,13 @@ export function installCapacity({ getAccounts, refresh, send, showAccount, getTh
   $('cleanup-file').onchange=async()=>{try{const file=$('cleanup-file').files[0];if(file)$('cleanup-json').value=await file.text();}catch(e){message(e.message);}};
   $('cleanup-import').onclick=async()=>{try{const json=JSON.parse($('cleanup-json').value);const r=await send({cmd:'importBundle',json});if(!r.ok)throw Error(r.error);$('cleanup-page').value='';await loadCatalog();renderCleanupPresets('');message(`已导入 ${r.data.imported} 项预设，请选择对应清理任务。`);}catch(e){message(e.message);}};
   render.open=type=>{$('capacity-kind').value=type;$('capacity-kind').dispatchEvent(new Event('change'));document.querySelector('[data-view="capacity"]').click();};
-  renderMode();void loadCatalog(true).catch(e=>message(e.message));
-  applyConfig(config);let edited=false;host.addEventListener('input',()=>{edited=true;});send({cmd:'inventoryCandyCapacityDefaults'}).then(r=>{if(r.ok){if(!edited){applyConfig(r.data.config);$('capacity-batch').value=r.data.batchSize??5;}$('capacity-rule-source').textContent=r.data.source;}});
-  void status();setInterval(()=>{if(!document.hidden)void status();},5000);
+  renderMode();applyConfig(config);
+  let edited=false,opened=false;host.addEventListener('input',()=>{edited=true;});
+  function openDefaults(){
+    if(opened)return;opened=true;void loadCatalog(true).catch(e=>message(e.message));
+    void send({cmd:'inventoryCandyCapacityDefaults'}).then(r=>{if(r.ok){if(!edited){applyConfig(r.data.config);if(!isCleanup())$('capacity-batch').value=r.data.batchSize??5;}$('capacity-rule-source').textContent=r.data.source;}});
+  }
+  resultPager.hidden=true;if(visible()){openDefaults();void status();}
   return render;
 }
 

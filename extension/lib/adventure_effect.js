@@ -77,7 +77,7 @@ export function installAdventureTasks(api,storage,{now=Date.now,allow=async()=>{
   }
   return patch(id,{status:'stopped',phase:'stopped',message:t.activationConfirmed?'自动开启已停止；已生效的效果按剩余时间自然结束':'已停止；上次开启结果仍需在 LPM 核对',reviewActivation:t.outcome==='review'&&!t.activationConfirmed});
  }
- api.createTask=(cid,type,config)=>type===ADVENTURE_TASK?create(cid,config):base.createTask(cid,type,config);
+ api.createTask=(cid,type,config,options)=>type===ADVENTURE_TASK?create(cid,config):base.createTask(cid,type,config,options);
  api.listTasks=async options=>{const rows=await base.listTasks(options);if(!Array.isArray(rows))return rows;return [...rows,...await read()];};
  api.listConfigs=async cid=>{const rows=await base.listConfigs(cid);const config=(await storage.get(ADVENTURE_CONFIG))[ADVENTURE_CONFIG];return Array.isArray(rows)&&config?[...rows.filter(r=>r.task_type!==ADVENTURE_TASK),{task_type:ADVENTURE_TASK,config}]:rows;};
  api.stopTask=(id,options)=>String(id).startsWith('pf-effect-')?stop(id):base.stopTask(id,options);

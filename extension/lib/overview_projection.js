@@ -2,6 +2,7 @@ import {checkPlan} from './plan_checks.js';
 import {runtimeReason,timingReport} from './run_timing.js';
 import {safeText} from './run_insights.js';
 const key=(name,group)=>group==='default'?name:name+'_group_'+group;
+function projectJobs(data){return Object.values(data.pokefleet_jobs??{}).filter(j=>['running','waiting','paused','error'].includes(j.state)).map(j=>({id:j.id,kind:safeText(j.kind),state:j.state,done:j.done??0,total:j.total??0,message:safeText(j.message)}));}
 export function overviewKeys(catalog = []) {
  const keys = ['pokefleet_fleet','pokefleet_groups_v1','pokefleet_validation_context_v1','pokefleet_presets','pokefleet_preset_pages_v1','pokefleet_reservations_v2','pokefleet_jobs'];
  for (const group of catalog?.length ? catalog : [{id:'default'}]) {
@@ -22,7 +23,20 @@ export function projectWorkspace(data,{id,name,identity,ready},now=Date.now()){
  // Old default work may still be cleaning up after fixed groups were created.
  if(catalog.length&&data.pokefleet_fleet&&data.pokefleet_fleet.state!=='done'&&!(data.pokefleet_fleet.state==='stopped'&&data.pokefleet_fleet.teardownDone))rows.unshift({id:'default',name:'默认组 · 旧任务',runtime:runtimeReason(data.pokefleet_fleet,now),timing:timingReport(data.pokefleet_fleet,[],now),issues:[],errors:0,warnings:0,configured:false});
  const queue=data.pokefleet_reservations_v2??{items:[]},pending=queue.items.filter(r=>r.enabled&&r.status==='pending');const active=queue.items.find(r=>['preempting','launching','running'].includes(r.status));
- const jobs=Object.values(data.pokefleet_jobs??{}).filter(j=>['running','waiting','paused','error'].includes(j.state)).map(j=>({id:j.id,kind:safeText(j.kind),state:j.state,done:j.done??0,total:j.total??0,message:safeText(j.message)}));
+ const jobs=projectJobs(data);
  return {id,name:safeText(name),identity:safeText(identity),ready:!!ready,groups:rows,errors:rows.reduce((n,g)=>n+g.errors,0),warnings:rows.reduce((n,g)=>n+g.warnings,0),jobs,accountReadAt:context?.at??null,accountReadError:context?.error?safeText(context.error):null,
  queue:{paused:!!queue.paused,reason:safeText(queue.pauseReason||''),pending:pending.length,active:active?{name:safeText(active.name),status:active.status}:null,next:pending[0]?{name:safeText(pending[0].name),mode:pending[0].mode,at:pending[0].at}:null},updatedAt:now};
+}
+
+// A normal run-page refresh needs neither other groups' jobs nor draft checks.
+export function runOverviewKeys(groupId){
+ const fleet=key('pokefleet_fleet',groupId);
+ return [fleet,fleet+'_timing_history','pokefleet_jobs'];
+}
+export function projectCurrentRun(data,{id,name,identity,ready},groupId,now=Date.now()){
+ const [fleetKey,historyKey]=runOverviewKeys(groupId),fleet=data[fleetKey];
+ const runtime=runtimeReason(fleet,now),timing=timingReport(fleet,data[historyKey]||[],now);
+ return {id,name:safeText(name),identity:safeText(identity),ready,
+   groups:[{id:groupId,name:safeText(fleet?.group?.name||groupId),runId:fleet?.id||null,runtime,timing}],
+   jobs:projectJobs(data)};
 }

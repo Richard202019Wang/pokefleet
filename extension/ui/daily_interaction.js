@@ -25,7 +25,7 @@ function dailyStyles(){
  document.head.append(link);
 }
 
-export function openDailyDialog({groupId='default',onSelect=null}={}){
+export function openDailyDialog({groupId='default',onSelect=null,landing=null}={}){
  dailyStyles();
  const existing=document.querySelector('dialog.daily-workbench[open]');
  if(existing)return existing;
@@ -91,16 +91,16 @@ export function openDailyDialog({groupId='default',onSelect=null}={}){
  exclusionsPanel.ontoggle=async()=>{if(exclusionsPanel.open&&!exclusionsReady){try{await exclusionsPicker.refresh();exclusionsReady=true;}catch(e){say(e.message);}}};
  const namePanel=node('details',null,'roster-attribute'),nameSummary=node('summary','补全游戏名字与账号对应关系'),nameProgress=node('p'),nameRows=node('div'),nameMode=select([['missing','只补缺少游戏名字的账号'],['all','全部重新读取（核对改名或旧资料）']]);const nameBatch=input(20,'number');nameBatch.min=1;nameBatch.step=1;let nameJob=null,namePickerReady=false,nameJobStamp='',namePage=1;
  const namePicker=createRotationAccountPicker({title:'选择读取游戏名字的账号',load:()=>call('rosterAccountSelection'),onChange:()=>saveDraft()});
- namePanel.append(nameSummary,node('p','首次使用：选择小号范围，点击开始补全。默认每批同时读取 20 个账号，本批全部读取及清理完成后再换下一批；登录名额不足时按可用名额读取。保存游戏名字后自动重新匹配；切换页面不会停止。大号和保留号跳过，原本在线的账号保持在线。','muted'),namePicker.host,field('名字读取方式',nameMode),field('每批读取账号数（正整数）',nameBatch));
+ namePanel.append(nameSummary,node('p','默认同时读取 20 个账号。一个账号读完并释放临时会话，就补下一个；慢号独立等待。大号和保留号跳过，原本在线的账号保持在线。','muted'),namePicker.host,field('名字读取方式',nameMode),field('最多同时读取的账号数',nameBatch));
  const nameActions=node('div',null,'roster-actions');
  nameActions.append(button('开始补全游戏名字',async()=>{if(!id)throw Error('请先检查大号并保存互动名单');const scope=namePicker.read();nameJob=await call('dailyNameStart',{id,accountIds:scope.accountIds,mode:nameMode.value,batchSize:Number(nameBatch.value)});await refresh();say(nameJob.message);},{primary:true}),button('停止名字读取',async()=>{await call('dailyStop');await refresh();say('已停止开新账号；已有结果保留，临时会话会完成清理。');},{independent:true}),button('继续剩余读取',async()=>{if(!nameJob)throw Error('没有可继续的名字读取任务');await call('dailyNameResume',{id:nameJob.id,batchSize:Number(nameBatch.value)});await refresh();}),button('仅重试失败账号',async()=>{if(!nameJob)throw Error('没有名字读取任务');await call('dailyNameResume',{id:nameJob.id,failedOnly:true,batchSize:Number(nameBatch.value)});await refresh();}));
  const namePager=createPagination({label:'名字读取结果分页',onPage:p=>{namePage=p;renderNameJob();}});
  namePanel.append(nameActions,nameProgress,nameRows,namePager);maintenance.append(namePanel);
  namePanel.ontoggle=async()=>{renderNameJob();if(!namePanel.open||namePickerReady)return;try{await namePicker.refresh();namePickerReady=true;}catch(e){say(e.message);}};
- function renderNameJob(){nameRows.replaceChildren();const q=nameJob;if(!q){nameProgress.textContent='尚未读取。缺少对应关系时，先在这里补全小号游戏名字。';namePager.hidden=true;return;}namePager.hidden=false;nameSummary.textContent='补全游戏名字与账号对应关系 · '+({running:'读取中',paused:'已暂停',review:'需处理',done:'已结束'}[q.state]||q.state);nameProgress.textContent=`共 ${q.total} 个 · 已读取 ${q.done} · 失败 ${q.failed} · 待读取 ${q.pending} · 跳过 ${q.skipped} · 每批最多 ${q.batchSize??1} 个 · 第 ${q.batchNumber||0} 批。${q.message}`;
+ function renderNameJob(){nameRows.replaceChildren();const q=nameJob;if(!q){nameProgress.textContent='尚未读取。缺少对应关系时，先在这里补全小号游戏名字。';namePager.hidden=true;return;}namePager.hidden=false;nameSummary.textContent='补全游戏名字与账号对应关系 · '+({running:'读取中',paused:'已暂停',review:'需处理',done:'已结束'}[q.state]||q.state);nameProgress.textContent=`共 ${q.total} 个 · 已读取 ${q.done} · 失败 ${q.failed} · 尚未读完 ${q.pending} · 跳过 ${q.skipped} · 并发上限 ${q.batchSize??20} 个 · 读取或收队中 ${q.activeBatchIds?.length??0} 个。${q.message}`;
   if(!namePanel.open)return;
-  const rows=q.rows,ordered=[...rows.filter(r=>r.state==='reading'),...rows.filter(r=>r.state==='failed'),...rows.filter(r=>!['reading','failed'].includes(r.state))],total=Math.max(1,Math.ceil(ordered.length/20));namePage=Math.min(namePage,total);
-  for(const r of ordered.slice((namePage-1)*20,namePage*20)){const card=node('article',null,'roster-card');card.append(node('strong',r.label),node('p','游戏登录账号：'+r.username+' · 游戏内名字：'+(r.gameName||'未读取')),node('small',({pending:'待读取',reading:'读取中',done:'已读取',failed:'失败',skipped:'跳过'}[r.state]||r.state)+' · '+(r.message||'')));nameRows.append(card);}namePager.update({page:namePage,pages:total,total:ordered.length});
+  const active=new Set(q.activeBatchIds??[]),rows=q.rows,ordered=[...rows.filter(r=>active.has(r.cid)),...rows.filter(r=>!active.has(r.cid)&&r.state==='failed'),...rows.filter(r=>!active.has(r.cid)&&r.state!=='failed')],total=Math.max(1,Math.ceil(ordered.length/20));namePage=Math.min(namePage,total);
+  for(const r of ordered.slice((namePage-1)*20,namePage*20)){const card=node('article',null,'roster-card');card.append(node('strong',r.label),node('p','游戏登录账号：'+r.username+' · 游戏内名字：'+(r.gameName||'未读取')),node('small',({pending:'待读取',reading:'读取中',done:'已读取',failed:'失败',skipped:'跳过'}[r.state]||r.state)+' · '+(active.has(r.cid)&&r.state==='done'&&!r.cleanupError?'等待临时会话收队':r.message||'')));nameRows.append(card);}namePager.update({page:namePage,pages:total,total:ordered.length});
  }
  const view=select([['pending','未互动'],['unknown','待检查'],['unmatched','名称未匹配／重名'],['done','已互动'],['lucky','亮晶晶（Lucky）好友'],['all','全部'],['levels','好友等级（全部互动状态）']]),query=input('','search');query.placeholder='搜索游戏内名字 / 登录账号 / LPM 名称';const filters=node('div',null,'roster-actions daily-toolbar');filters.append(field('查找小号',query));const friendship=select([['all','全部等级']]),mainFilter=select([['all','全部大号']]);friendship.id='daily-friendship-level';mainFilter.id='daily-friendship-main';filters.append(field('好友等级',friendship),field('所属大号',mainFilter));const results=node('div',null,'daily-results');
  const resultHead=node('div',null,'daily-result-head'),stateTabs=node('div',null,'daily-state-tabs');
@@ -302,7 +302,7 @@ const giftDetails=node('details');giftDetails.id='daily-gift-results';giftDetail
   const listStamp=JSON.stringify(lists),nameStamp=JSON.stringify(names),giftStamp=JSON.stringify(gifts);
   const listsChanged=!background||lastLists!==listStamp,namesChanged=!background||lastName!==nameStamp,giftsChanged=!background||lastGift!==giftStamp;
   if(!listsChanged&&!namesChanged&&!giftsChanged)return;
-  const stamp=names?names.id+':'+names.done:'';
+  const stamp=names?names.id+':'+names.state+(names.state==='running'?'':':'+names.done):'';
   if(stamp&&stamp!==nameJobStamp){
    const a=await call('dailyAccounts');if(!dialog.isConnected||serial!==refreshSerial)return;
    nameJobStamp=stamp;setAccounts(a.credentials);renderChoices();
@@ -344,7 +344,14 @@ const giftDetails=node('details');giftDetails.id='daily-gift-results';giftDetail
  void(async()=>{const draft=(await chrome.storage.local.get(draftKey))[draftKey];const a=await call('dailyAccounts');setAccounts(a.credentials);const excluded=await call('dailySmallExclusions');exclusionsPicker.set({mode:'selected',selectedIds:excluded});showExclusions(excluded);renderChoices();const g=await call('listFleetGroups');for(const row of Array.isArray(g)?g:g.groups??[])if(row.id!=='default')group.append(new Option(row.name,row.id));group.value=groupId;await loadPresets();id=draft?.id||'';await refresh();if(!dialog.isConnected)return;
  if(draft){for(const [control,value]of [[friendship,draft.friendship],[mainFilter,draft.mainFilter]])if(value){if(![...control.options].some(o=>o.value===value))control.append(new Option('上次选择',value));control.value=value;}giftConcurrency.value=draft.giftConcurrency??3;giftPin.checked=draft.giftPin===true;mode=draft.mode==='main'||(!draft.mode&&draft.giftPanelOpen===true)?'main':'small';luckyOnly=draft.luckyOnly===true;giftMainSelection=new Set(draft.giftMains??[]);giftListId=id;nameBatch.value=draft.nameBatch??'20';exportField.value=draft.exportField==='codename'?'codename':'username';exportScope.value=draft.exportScope==='selected'?'selected':'filtered';if(draft.namePicker)namePicker.set(draft.namePicker);nameMode.value=draft.nameMode||'missing';namePanel.open=draft.namePanelOpen===true;title.value=draft.title??'每日互动';mains.value=draft.mains??'';picked=new Set(draft.picked??[]);view.value=draft.view||'pending';query.value=draft.query||'';search.value=draft.search||'';group.value=draft.group||groupId;batch.value=draft.batch??'20';minutes.value=draft.minutes??'5';tether.checked=draft.tether===true;pages=new Map(draft.pages||[]);preset.value=String(presets.findIndex(p=>p.presetId===draft.preset?.presetId&&p.pageId===draft.preset?.pageId)+1);}
  else if(all.length){id=all[0].id;saved.value=id;current=all[0];title.value=current.name;mains.value=current.mains.map(m=>accounts.find(a=>Number(a.id)===m.cid)?.auth_username||m.label).join('\n');}
- editor.open=draft?.editorOpen??!current;maintenance.open=draft?.maintenanceOpen??(draft?.namePanelOpen===true);runConfig.open=draft?.runConfigOpen===true;renderChoices();setMode(mode);render();host.inert=false;hydrated=true;saveDraft();say('');schedulePoll();})().catch(e=>{host.inert=false;status.textContent=e.message;});
+ editor.open=draft?.editorOpen??!current;maintenance.open=draft?.maintenanceOpen??(draft?.namePanelOpen===true);runConfig.open=draft?.runConfigOpen===true;if(landing){
+   if(landing.listId&&all.some(l=>l.id===landing.listId)){saved.value=landing.listId;saved.onchange();}
+   mode=landing.kind==='dailyGifts'?'main':'small';
+   if(landing.kind==='dailyNames'){maintenance.open=true;namePanel.open=true;}
+ }
+ renderChoices();setMode(mode);render();host.inert=false;hydrated=true;saveDraft();say('');schedulePoll();
+ if(landing?.kind==='dailyNames')namePanel.scrollIntoView?.({block:'center'});
+ if(landing?.kind==='dailyGifts')giftMonitor.host.scrollIntoView?.({block:'center'});})().catch(e=>{host.inert=false;status.textContent=e.message;});
  return dialog;
 }
 

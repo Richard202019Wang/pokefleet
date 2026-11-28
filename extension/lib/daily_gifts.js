@@ -48,7 +48,7 @@ export function createDailyGifts(io){
   try{const result=kind==='open'?await io.api.openGift(row.mainId,body):await io.api.sendGift(row.mainId,body);if(result?.result!=='SUCCESS')throw Object.assign(Error('LPM 返回：'+(result?.result||'结果未确认')),{definite:!!result?.result});await journal(rows=>{rows[key].state='confirmed';});return '请求成功';}
   catch(e){await journal(rows=>{rows[key].state=e.definite?'rejected':'unknown';rows[key].message=e.message;});throw e;}
  }
- async function tick(){const job=await read();if(running||job?.state!=='running')return;running=true;cancel=false;
+ async function tick(){const ticket=generation,job=await read();if(ticket!==generation||running||job?.state!=='running')return;running=true;cancel=false;
   try{await io.allow();await io.lock.acquireOperation({owner:'daily-interaction',kind:'daily',label:'大号补开送礼物'});await io.interruptCapture();await sessions.release();check();
    const credentials=await io.credentials(),ids=[...new Set(job.rows.map(r=>r.mainId))];let cursor=0;
    // Serialize login checks so parallel mains cannot all claim the same slot.

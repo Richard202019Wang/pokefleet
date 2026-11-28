@@ -1,3 +1,4 @@
+import { restoreStampPin, updateStampOptions } from './stamp_options.js';
 import { installCoordinateRoutes, parseCoordPoints, coordinateInputError } from './coordinate_routes.js';
 import {committedSearchValue} from '../ui/search-input.js';
 import {accountSearchKey} from '../lib/account_search.js';
@@ -5192,6 +5193,7 @@ function applyFleetSnapshot(snapshot) {
       if (el.type === 'checkbox' || el.type === 'radio') {
         el.checked = !!snapshot[key];
       } else if (el.tagName === 'SELECT') {
+        if (key === 'fleet-stamp-rally') restoreStampPin(el, snapshot[key]);
         if ([...el.options].some((o) => o.value === String(snapshot[key]))) el.value = String(snapshot[key]);
         else if(el.dataset.task||el.dataset.solotask||el.dataset.ltask||el.dataset.atask){
           const wanted=String(snapshot[key]||''),task=el.dataset.task||el.dataset.solotask||el.dataset.ltask||el.dataset.atask;
@@ -5436,20 +5438,11 @@ async function refreshStampRallies() {
     toast(`拉取集章列表失败：${resp.error}`);
     return;
   }
-  const keep = sel.value;
-  sel.textContent = '';
-  const auto = document.createElement('option');
-  auto.value = '';
-  auto.textContent = '— 自动挑（按上面的规则）—';
-  sel.appendChild(auto);
-  for (const r of resp.data ?? []) {
-    const o = document.createElement('option');
-    o.value = r.id;
-    o.textContent = `${r.name}（${r.stop_count} 站，${r.type === 'interval' && Number(r.rewards_possible) === 0 ? '奖励进度未知' : `奖励 ${r.rewards_claimed}/${r.rewards_possible}`}）`;
-    sel.appendChild(o);
-  }
-  sel.value = keep;
-  toast(`已拉取 ${(resp.data ?? []).length} 个集章活动`, 'ok');
+  try {
+    const counts = updateStampOptions(sel, resp.data);
+    renderFleetStamp();
+    toast(`可选 ${counts.available} 个集章活动 · 过期 ${counts.expired} 个 · 其他未开放或待核对 ${counts.other} 个`, 'ok');
+  } catch (error) { toast('集章列表读取失败：' + error.message, 'warn'); }
 }
 
 /** 集章面板只在勾了「集章」时出现；rally_id 由引擎按号现算，这里只给策略开关。 */

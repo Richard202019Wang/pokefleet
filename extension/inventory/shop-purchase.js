@@ -114,12 +114,17 @@ export function createShopPurchaseUI({ send, container }) {
       const button = cell(detail, 'button', '核对这笔'); button.type = 'button'; button.onclick = () => review(row);
     }
   }
+  let showRequestedResults=new URLSearchParams(globalThis.location?.search).get('overview')==='records';
   function render() {
     const active = running(latest);
     get('preview').disabled = active || busyAction; get('stop').hidden = !active;
     get('stop').disabled = latest?.state === 'stopping';
     get('results').hidden = !latest;
     if (!latest) return;
+    if(showRequestedResults){
+      showRequestedResults=false;
+      requestAnimationFrame(()=>get('results').scrollIntoView?.({block:'start'}));
+    }
     const done = Object.entries(latest.counts).reduce((sum, [state, count]) =>
       sum + (['queued', 'opening', 'buying'].includes(state) ? 0 : count), 0);
     get('run-state').textContent = ({ running: '购买中', stopping: '已停止派发 · 正在收队', stopped: '已停止', done: '本批已结束' })[latest.state];

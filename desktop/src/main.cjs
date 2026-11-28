@@ -24,6 +24,12 @@ const contexts=new Map(),pending=new Map(),engines=new Map(),backupTimers=new Ma
 const selectedGroups=new Map(),removingProfiles=new Set(),overviewTargets=new Map();
 const allReady=()=>[...engines.values()].every(entry=>entry.ready);
 const network=new NetworkGateway();
+const {createBatchOverviewCache}=require('./batch-overview-cache.cjs');
+const batchOverview=createBatchOverviewCache(async(profile,kinds)=>{
+ const result=await sendEngine({cmd:'overviewActivities',kinds},undefined,profile,7000);
+ if(!result?.ok)throw Error(result?.error||'任务引擎未响应');
+ return result.data;
+});
 if(TEST_MODE&&process.env.POKEFLEET_FAKE_API){network.fetcher=require('../test/fake-api.cjs').fetch;}
 function sendEngine(message,sender,profile=profiles?.active??PROFILE,timeoutMs=300000) {
  const entry=engines.get(profile),engine=entry?.window;
@@ -151,7 +157,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
   oauth=new GoogleOAuth(store,url=>shell.openExternal(url));backup=new LocalBackup(store);
   files=new DesktopFiles(dialog,owner=>profiles.identity(contexts.get(owner)?.profile));
   const portable=await import(pathToFileURL(path.join(root,'core/lib/portable_settings.js')).href);
-  const {projectWorkspace,overviewKeys}=await import(pathToFileURL(path.join(root,'core/lib/overview_projection.js')).href);
+  const {projectWorkspace,overviewKeys,projectCurrentRun,runOverviewKeys}=await import(pathToFileURL(path.join(root,'core/lib/overview_projection.js')).href);
   const ses=require('electron').session.fromPartition('persist:profile-'+PROFILE);
   ses.setPermissionRequestHandler((wc,permission,cb)=>cb(!!contexts.has(wc.id)&&['clipboard-read','clipboard-sanitized-write','fileSystem','persistent-storage'].includes(permission)));
   await ses.protocol.handle('app',async request=>{
@@ -240,6 +246,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
 
    if(['storage.get','storage.set','storage.remove'].includes(method)){if(!['local','session'].includes(args.area))throw new Error('Invalid storage area');
     const result=c.role==='ui'&&args.area==='local'?scopedStorage(store,p,args.area,c.group,method,args):method==='storage.get'?store.get(p,args.area,args.keys):method==='storage.set'?store.set(p,args.area,args.values):store.remove(p,args.area,args.keys);
+    if(args.area==='local'&&method!=='storage.get')batchOverview.invalidate(engines.get(p),method==='storage.set'?Object.keys(args.values):[args.keys].flat());
     if(method==='storage.set'&&args.area==='local'&&Object.keys(args.values).some(k=>portable.isPortableKey(k))&&backup.config(p).directory){clearTimeout(backupTimers.get(p));backupTimers.set(p,setTimeout(()=>backup.settings(p,portable.exportPortableSettings(store.getMatching(p,'local',portable.isPortableKey))).catch(()=>{}),2000));}
     return result;}
    if(method.startsWith('alarm.')){if(c.role!=='engine')throw new Error('Only engine schedules work');
@@ -339,13 +346,28 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
    }
    if(method.startsWith('overview.')){
     if(c.role!=='ui')throw Error('总览仅供桌面界面使用');
-    if(method==='overview.read')return {at:Date.now(),spaces:profiles.list().map(row=>projectWorkspace(store.get(row.id,'local',overviewKeys(store.get(row.id,'local','pokefleet_groups_v1').pokefleet_groups_v1)),{...row,ready:!!engines.get(row.id)?.ready}))};
+    if(method==='overview.read'){
+     const now=Date.now(),current=args.scope==='current',rows=current?[{...profiles.get(p),identity:profiles.identity(p)}]:profiles.list();
+     const spaces=await Promise.all(rows.map(async row=>{
+       const engine=engines.get(row.id),info={...row,ready:!!engine?.ready};
+       const projection=current?projectCurrentRun(store.get(row.id,'local',runOverviewKeys(c.group)),info,c.group,now)
+         :projectWorkspace(store.get(row.id,'local',overviewKeys(store.get(row.id,'local','pokefleet_groups_v1').pokefleet_groups_v1)),info,now);
+       return {...projection,...await batchOverview.read(row.id,engine)};
+     }));
+     return {at:now,scope:current?'current':'all',spaces};
+    }
     if(method==='overview.target'){const target=overviewTargets.get(p);overviewTargets.delete(p);return target??null;}
     if(method==='overview.navigate'){
      const profile=String(args.profileId??p),group=String(args.groupId??'default');profiles.get(profile);
      const catalog=store.get(profile,'local','pokefleet_groups_v1').pokefleet_groups_v1??[];
      if(group!=='default'&&!catalog.some(g=>g.id===group))throw Error('工作组已被删除，请刷新总览');
-     const target={groupId:group,tab:['run','fleet','jobs'].includes(args.tab)?args.tab:'fleet',pageId:typeof args.pageId==='string'?args.pageId:null,field:/^fleet-[a-z0-9-]+$/.test(args.field??'')?args.field:null,step:['accounts','formation','finish','tasks'].includes(args.step)?args.step:'tasks',taskType:/^[a-z0-9_]+$/.test(args.taskType??'')?args.taskType:null,role:['main','solo','leader','primary','secondary'].includes(args.role)?args.role:null,message:String(args.message??'').slice(0,600),fix:String(args.fix??'').slice(0,600),openQueue:!!args.openQueue};
+     const destinations={training:'core/inventory/dashboard.html?overview=records#training',purchase:'core/inventory/dashboard.html?overview=records#purchase',rename:'core/rename/index.html?overview=records'};
+     if(Object.hasOwn(destinations,args.activity)){
+       await showWorkspace(destinations[args.activity],profile,group);
+       consoleWindow.webContents.send('pf:event',{name:'desktop',args:[{type:'overview-activity',kind:args.activity}]});
+       return true;
+     }
+     const target={groupId:group,daily:['daily','dailyGifts','dailyNames'].includes(args.activity)?{kind:args.activity,listId:typeof args.listId==='string'?args.listId.slice(0,200):null}:null,tab:['run','fleet','jobs'].includes(args.tab)?args.tab:'fleet',pageId:typeof args.pageId==='string'?args.pageId:null,field:/^fleet-[a-z0-9-]+$/.test(args.field??'')?args.field:null,step:['accounts','formation','finish','tasks'].includes(args.step)?args.step:'tasks',taskType:/^[a-z0-9_]+$/.test(args.taskType??'')?args.taskType:null,role:['main','solo','leader','primary','secondary'].includes(args.role)?args.role:null,message:String(args.message??'').slice(0,600),fix:String(args.fix??'').slice(0,600),openQueue:!!args.openQueue,openSlots:!!args.openSlots};
      overviewTargets.set(profile,target);await showWorkspace('core/popup/popup.html',profile,group);
      consoleWindow.webContents.send('pf:event',{name:'desktop',args:[{type:'overview-target'}]});return true;
     }
