@@ -156,7 +156,7 @@ export function installMatchSummary({before,speciesName,identity,select,reviewSe
       };
       line.className='vf-owner-line';line.append(info,pick);owners.append(line);
     }
-    if(pages>1)owners.append(createPagination({page,pages,total:visible.length,onPage:n=>{detail.page=n;draw();}}));
+    if(pages>1)controls.after(createPagination({page,pages,total:visible.length,onPage:n=>{detail.page=n;draw();}}));
     return owners;
   }
   box.ontoggle=draw;

@@ -13,7 +13,7 @@ function call(cmd,args={}) {
 export function installValuePanel({list,pager,identity,onPin,onSelection,inspectSelection}) {
   const layout=node('div'), left=node('div'), toolbar=node('div'), panel=node('aside'), results=node('div');
   layout.className='vf-layout';toolbar.className='vf-bar vf-actions';panel.className='vf-inspector';panel.hidden=true;
-  list.before(layout);layout.append(left,panel);const bulk=node('div');bulk.className='vf-bar vf-bulk';left.append(bulk,list,pager,results);
+  list.before(layout);layout.append(left,panel);const bulk=node('div');bulk.className='vf-bar vf-bulk';pager.classList.add('warehouse-result-nav');left.append(bulk,pager,list,results);
   layout.after(toolbar);
   const selected=new Set();
   let matches=[],visible=[],frozen=[],mode='',previewPage=1,job=null,timer,submitting=false,selectionChanged=true;
@@ -92,7 +92,7 @@ export function installValuePanel({list,pager,identity,onPin,onSelection,inspect
       for(const [i,r] of frozen.slice(offset,offset+15).entries()){
         const tr=body.insertRow();for(const val of [offset+i+1,'#'+r.ordinal,(r.label||'—')+' / '+r.username,r.id])tr.insertCell().textContent=val;
       }
-      preview.append(table);if(frozen.length>15)preview.append(createPagination({page:previewPage,pages:Math.ceil(frozen.length/15),total:frozen.length,onPage:n=>{previewPage=n;draw();}}));return;
+      preview.append(table);if(frozen.length>15)preview.prepend(createPagination({page:previewPage,pages:Math.ceil(frozen.length/15),total:frozen.length,onPage:n=>{previewPage=n;draw();}}));return;
     }
     confirm.textContent='发送好友申请';
     let values,width;
@@ -107,7 +107,7 @@ export function installValuePanel({list,pager,identity,onPin,onSelection,inspect
       const row=body.insertRow();row.insertCell().textContent='#'+a.ordinal+' · '+a.username;row.insertCell().textContent=a.label;
     });
     preview.append(table);
-    if(frozen.length>15)preview.append(createPagination({page:previewPage,pages:Math.ceil(frozen.length/15),total:frozen.length,label:'预览分页',onPage:p=>{previewPage=p;draw();}}));
+    if(frozen.length>15)preview.prepend(createPagination({page:previewPage,pages:Math.ceil(frozen.length/15),total:frozen.length,label:'预览分页',onPage:p=>{previewPage=p;draw();}}));
     confirm.disabled=!values||submitting||['running','waiting','paused'].includes(job?.state);
   }
   codes.oninput=()=>{previewPage=1;draw();};

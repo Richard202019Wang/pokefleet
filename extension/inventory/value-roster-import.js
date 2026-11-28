@@ -39,7 +39,7 @@ export function installRosterImport({host,getDirectory,onApply}){
         select.value=choices.get(row.text)||'';select.onchange=()=>{choices.set(row.text,select.value);draw();};line.append(select);}
       result.append(line);
     }
-    if(matches.length>20)result.append(createPagination({page,pages:Math.ceil(matches.length/20),total:matches.length,label:'导入名单分页',onPage:n=>{page=n;draw();}}));
+    if(matches.length>20)result.prepend(createPagination({page,pages:Math.ceil(matches.length/20),total:matches.length,label:'导入名单分页',onPage:n=>{page=n;draw();}}));
   }
   input.oninput=()=>{readToken++;parse();};
   file.onchange=async()=>{const f=file.files[0];if(!f)return;const token=++readToken;apply.disabled=true;

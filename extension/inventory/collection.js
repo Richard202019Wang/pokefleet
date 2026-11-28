@@ -78,7 +78,7 @@ export function installCollection({onPendingUpdate=()=>{},getAccounts,showAccoun
  async function stock(a){const key=`${a.credentialId}:${a.capturedAt}`;if(!snapshots.has(key)){const s=await getAccountSnapshot(a.credentialId);snapshots.set(key,s);if(snapshots.size>40)snapshots.delete(snapshots.keys().next().value);}return snapshots.get(key);}
  function accountButton(a){const b=button(label(a),()=>showAccount(a.credentialId,1),'collection-link');b.title=`${a.gameAccount||''} · CID ${a.credentialId}`;return b;}
  function metric(value,labelText){const d=el('div','collection-metric');d.append(el('strong',null,value),el('span',null,labelText));return d;}
- function pager(total){const pages=Math.max(1,Math.ceil(total/60));page=Math.min(page,pages);return createPagination({page,pages,total,label:'图鉴与统计分页',className:'pager',onPage:next=>{page=next;return render();}});}
+ function pager(total){const pages=Math.max(1,Math.ceil(total/60));page=Math.min(page,pages);return createPagination({page,pages,total,label:'图鉴与统计分页',className:'pager warehouse-result-nav',onPage:next=>{page=next;return render();}});}
  function slice(rows){page=Math.min(page,Math.max(1,Math.ceil(rows.length/60)));return rows.slice((page-1)*60,page*60);}
  function indexStock(rows){const map=new Map();for(const p of rows){if(!map.has(p.speciesId))map.set(p.speciesId,[]);map.get(p.speciesId).push(p);}return map;}
  async function renderDex(accounts,seq){
@@ -111,7 +111,7 @@ export function installCollection({onPendingUpdate=()=>{},getAccounts,showAccoun
    else if(!output.length)content.append(empty(all.length?'当前筛选没有结果；请查看上方待核对数量，这不等于已经收齐。':'此范围暂没有可核对的独立目录项目，不能判断是否收齐。'));
    else{const grid=el('div','collection-gallery');for(const row of slice(output)){const t=row.t,card=el('article','collection-target '+row.state),art=el('div','collection-target-art');
      if(t.backgroundImage)art.append(targetImage(t.backgroundImage,t.label+'背景','collection-bg'));
-     art.append(targetImage(t.image,named(t.speciesId)+(t.label?' · '+t.label:''),'collection-mon'));const info=el('div','collection-target-info');info.append(el('span','collection-badge '+row.state,row.state==='owned'?(mode==='history'?(row.results.some(x=>historyTargetStatus(t,x.dex?.get(t.speciesId),false)===true)?'历史已登记':'已拥有 · 库存证明'):`当前持有 ${row.count} 只`):row.state==='missing'?'缺少':'待核对'),el('h3',null,named(t.speciesId)),note(`#${t.speciesId}${t.shiny?' · 闪光':''}${t.label?' · '+t.label:''}`),button('查看对照依据',()=>targetDetails(row,mode)));if(row.state==='unknown')info.append(note(targetUnknownReason(t,row.results.flatMap(x=>x.stock?.get(t.speciesId)??[]),mode,row.results.every(x=>x.complete)),'warning'));card.append(art,info);grid.append(card);}content.append(grid,pager(output.length));}
+     art.append(targetImage(t.image,named(t.speciesId)+(t.label?' · '+t.label:''),'collection-mon'));const info=el('div','collection-target-info');info.append(el('span','collection-badge '+row.state,row.state==='owned'?(mode==='history'?(row.results.some(x=>historyTargetStatus(t,x.dex?.get(t.speciesId),false)===true)?'历史已登记':'已拥有 · 库存证明'):`当前持有 ${row.count} 只`):row.state==='missing'?'缺少':'待核对'),el('h3',null,named(t.speciesId)),note(`#${t.speciesId}${t.shiny?' · 闪光':''}${t.label?' · '+t.label:''}`),button('查看对照依据',()=>targetDetails(row,mode)));if(row.state==='unknown')info.append(note(targetUnknownReason(t,row.results.flatMap(x=>x.stock?.get(t.speciesId)??[]),mode,row.results.every(x=>x.complete)),'warning'));card.append(art,info);grid.append(card);}content.append(pager(output.length),grid);}
    const times=contexts.map(x=>x.at).filter(Boolean);status.textContent=`${accounts.length} 个账号 · ${output.length} 个筛选结果 · ${times.length?'最近采集 '+time(Math.max(...times)):'尚无有效采集'} · 待核对不算缺少`;
    const actions=el('div','collection-footer');actions.append(button('立即更新对照目录',()=>refreshCatalog()),note('图片按具体形态或背景显示；加载失败会明确提示。'));content.append(actions);
  }
@@ -143,7 +143,7 @@ export function installCollection({onPendingUpdate=()=>{},getAccounts,showAccoun
    const headers=['账号',...DEFAULT_STATS.map(k=>STAT_LABELS[k]),'持有闪光 / 背卡','最近采集','采集诊断'];exportRows=[['账号','CID',...DEFAULT_STATS.flatMap(k=>[STAT_LABELS[k],STAT_LABELS[k]+'读取时间',STAT_LABELS[k]+'来源']),'持有闪光 / 背卡','最近采集']];
    for (const a of rows){const rec=records[a.credentialId];exportRows.push([label(a),a.credentialId,...DEFAULT_STATS.flatMap(k=>{const v=rec?.data?.stats?.[k];return [v?.value??'',v?time(v.at):'',v?.source??''];}),rec?.summary?`${rec.summary.shiny} / ${rec.summary.background}`:'',time(a.capturedAt)]);}
    const tr=slice(rows).map(a=>{const rec=records[a.credentialId];const statCells=DEFAULT_STATS.map(k=>{const v=rec?.data?.stats?.[k],d=el('span',v?'':'muted',v?n(v.value):'未读到 · 查看诊断');d.title=v?`${time(v.at)} · ${v.source}${v.at<rec.capturedAt?' · 保留的旧统计，最新采集未返回此项':''}`:('本次没有可显示的统计值，请打开采集诊断定位原因');return d;});return [accountButton(a),...statCells,rec?.summary?`${n(rec.summary.shiny)} / ${n(rec.summary.background)}`:'待采集',time(a.capturedAt),button('查看诊断',()=>{scope.value=String(a.credentialId);tab='diagnostics';void render();})];});
-   content.append(tr.length?table(headers,tr):empty('还没有符合条件的账号。'),pager(rows.length));status.textContent='悬停统计值可查看读取时间与来源；离线账号展示已保存快照。';
+   content.append(pager(rows.length),tr.length?table(headers,tr):empty('还没有符合条件的账号。'));status.textContent='悬停统计值可查看读取时间与来源；离线账号展示已保存快照。';
  }
  function deltaTable(stats){return table(['统计','之前','之后','变化'],Object.entries(stats??{}).filter(([k])=>Object.hasOwn(STAT_LABELS,k)).map(([k,v])=>[STAT_LABELS[k]??k,n(v.before),n(v.after),v.reset?'数值回退，待核对':`${v.delta>0?'+':''}${n(v.delta)}`]));}
  async function renderChanges(accounts){
@@ -157,7 +157,7 @@ export function installCollection({onPendingUpdate=()=>{},getAccounts,showAccoun
      if(Object.keys(e.stats??{}).length)d.append(deltaTable(e.stats));
      if(Object.keys(e.items??{}).length)d.append(table(['道具 ID','之前','之后','净变化'],Object.entries(e.items).map(([id,v])=>[id,n(v.before),n(v.after),`${v.delta>0?'+':''}${v.delta}`])));
      d.append(accountButton(e.a));content.append(d);
-   }if(!events.length)content.append(empty('还没有变化记录。完成两次成功采集后即可比较。'));else content.append(pager(events.length));status.textContent=`${events.length} 条记录 · “本次未见”不推断转移、交换或删除原因`;
+   }if(!events.length)content.append(empty('还没有变化记录。完成两次成功采集后即可比较。'));else content.prepend(pager(events.length));status.textContent=`${events.length} 条记录 · “本次未见”不推断转移、交换或删除原因`;
  }
  async function renderAudits(accounts,seq){
    const cfg=(await chrome.storage.local.get(AUDIT_SETTINGS_KEY))[AUDIT_SETTINGS_KEY]??{};if(seq!==sequence)return;const checkbox=input('collection-audit-enabled','','checkbox');checkbox.checked=!!cfg.enabled;const l=el('label','collection-toggle');l.append(checkbox,el('span',null,'自动记录任务前后数据'));filters.append(l);
@@ -201,7 +201,7 @@ export function installCollection({onPendingUpdate=()=>{},getAccounts,showAccoun
      }else if(items.reason)d.append(note(items.reason,'warning'));
      content.append(d);
    }
-   if(!audits.length)content.append(empty('尚无任务对账记录。开启后从下一次任务开始，不会用旧缓存补造任务前数据。'));else content.append(pager(audits.length));status.textContent='对账记录账号在读取区间内的变化；其他同时发生的操作也可能计入，不能单凭差值归因。';
+   if(!audits.length)content.append(empty('尚无任务对账记录。开启后从下一次任务开始，不会用旧缓存补造任务前数据。'));else content.prepend(pager(audits.length));status.textContent='对账记录账号在读取区间内的变化；其他同时发生的操作也可能计入，不能单凭差值归因。';
  }
  async function renderMedals(accounts,seq){
    const goals=await getMeta('collection-medal-goals')??{};if(seq!==sequence)return;const q=accountSearchKey(query.value),rows=[];
@@ -209,7 +209,7 @@ export function installCollection({onPendingUpdate=()=>{},getAccounts,showAccoun
    rows.sort((a,b)=>(a.remaining??Infinity)-(b.remaining??Infinity));exportRows=[['账号','CID','奖牌','当前','目标','还差'],...rows.map(r=>[label(r.a),r.a.credentialId,r.m.name,r.m.value,r.target,r.remaining])];
    const rendered=slice(rows).map(r=>{const target=input('','目标','number');target.min='1';target.step='1';target.value=r.target>0?r.target:'';target.setAttribute('aria-label',r.m.name+'目标');const save=button('保存',async()=>{const value=Number(target.value);if(!Number.isSafeInteger(value)||value<1){toast('目标需为正整数');return;}await setMeta('collection-medal-goals',{...goals,[r.m.id]:value});await render();});const group=el('div','collection-inline');group.append(target,save);return [accountButton(r.a),r.m.name,n(r.m.value),group,r.remaining==null?'目标未提供':r.remaining===0?'已达目标':n(r.remaining)];});
    content.append(note('默认使用 LPM 返回的下一等级目标，也可以保存自己的目标；按还差数量排序。自定目标不冒充游戏白金要求。'));
-   content.append(rows.length?table(['账号','奖牌','当前进度','目标','还差'],rendered):empty('上游尚未返回奖牌记录。更新在线账号后重新核对。'));if(rows.length)content.append(pager(rows.length));status.textContent='同一种奖牌共用你的目标，方便比较不同账号。';
+   content.append(rows.length?table(['账号','奖牌','当前进度','目标','还差'],rendered):empty('上游尚未返回奖牌记录。更新在线账号后重新核对。'));if(rows.length)content.prepend(pager(rows.length));status.textContent='同一种奖牌共用你的目标，方便比较不同账号。';
  }
  function trainingCard(r,target) {
    const card=el('article','collection-training');const top=el('div','collection-training-top');top.append(button(named(r.p.speciesId),()=>showPokemon({...r.p,account:r.a}),'collection-link'),el('span','collection-badge',r.p.gigantamax?'超级巨化':'极巨化'),accountButton(r.a));card.append(top,note(`IV ${n(r.p.iv)} · 等级 ${n(r.p.level)} → ${target} · CP ${n(r.p.cp)}`),note(`普通招式：${r.p.moveFast??'未提供'} / ${r.p.moveCharged1??'未提供'} / ${r.p.moveCharged2??'未提供'}`));
@@ -218,8 +218,8 @@ export function installCollection({onPendingUpdate=()=>{},getAccounts,showAccoun
  }
  async function renderTraining(accounts,seq){
    filters.append(field('强化目标',controls.level));
-   const list=el('div'), footer=el('div');
-   content.append(note('只检查当前仓库中的极巨化／超级巨化精灵；强化成本按普通基础成本计算。'),list,footer);
+   const list=el('div'), footer=el('div','warehouse-result-nav');
+   content.append(note('只检查当前仓库中的极巨化／超级巨化精灵；强化成本按普通基础成本计算。'),footer,list);
    const current=()=>seq===sequence&&!root.hidden&&!document.hidden;
    const costs=powerupCosts??=await (await fetch('catalogs/powerup.json')).json();
    const q=accountSearchKey(query.value),target=Number(controls.level.value);
@@ -311,7 +311,7 @@ export function installCollection({onPendingUpdate=()=>{},getAccounts,showAccoun
      const actions=el('div','collection-footer');actions.append(button('重新采集这个账号',()=>captureAccount(a.credentialId)));
      if(d){actions.append(button('导出脱敏诊断',()=>{const blob=new Blob([JSON.stringify(d,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=`PokeFleet-0.3.32-CID-${d.credentialId}-diagnostic.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}));card.append(table(['读取步骤','结果','耗时'],(d.steps??[]).map(s=>[({listCredentials:'账号列表',getPlayer:'玩家资料',syncPokemon:'精灵库存',syncInventory:'道具库存',gameState:'账号状态'})[s.name]??s.name,({ok:'成功',failed:'读取失败',timeout:'超时',cancelled:'已中止'})[s.status]??s.status,`${s.durationMs} ms${s.httpStatus?' · HTTP '+s.httpStatus:''}`])));
      }card.append(actions);content.append(card);}
-   if(!accounts.length)content.append(empty('先选择已采集的账号。'));else content.append(pager(accounts.length));
+   if(!accounts.length)content.append(empty('先选择已采集的账号。'));else content.prepend(pager(accounts.length));
    status.textContent=`${accounts.length} 个账号 · 显示本页 ${visible.length} 个诊断`;
  }
  async function render(){

@@ -28,7 +28,7 @@ function accountList(label, owners, identity) {
       body.append(node('p', (c.label || c.username || 'CID ' + row.id) + ' · CID ' + row.id +
         (row.count != null ? ' · 命中 ' + row.count + ' 只' : ' · 快照未读取或不完整')));
     }
-    if (pages > 1) body.append(createPagination({ page, pages, total: owners.length, onPage: show }));
+    if (pages > 1) body.prepend(createPagination({ page, pages, total: owners.length, onPage: show }));
   }
   details.ontoggle = () => { if (details.open && !body.children.length) show(1); };
   return details;

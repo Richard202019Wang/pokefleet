@@ -40,7 +40,7 @@ export function createTrainingRecords({host,getAccounts=()=>[],getCatalog,onActi
       const move=n=>{panelPages.set(key,page+n);fill();};
       const prev=button('上一页',()=>move(-1)),next=button('下一页',()=>move(1));
       prev.disabled=page===0;next.disabled=page===pages-1;
-      pager.append(prev,node('span','muted',`第 ${page+1} / ${pages} 页`),next);body.append(pager);
+      pager.append(prev,node('span','muted',`第 ${page+1} / ${pages} 页`),next);body.prepend(pager);
     }
     if(panel.open)fill();
     panel.ontoggle=()=>{

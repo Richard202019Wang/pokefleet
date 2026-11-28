@@ -1,4 +1,5 @@
 import '../ui/search-input.js';
+import {warehouseAccountIndex,warehouseAccountMatcher} from './warehouse-account-search.js';
 import {accountSearchKey,withDirectoryNames} from '../lib/account_search.js';
 import {installCaptureProgress} from './capture-progress.js';
 import {readDirectory} from './value-groups.js';
@@ -27,8 +28,21 @@ import { desktopRestoreDirectory, desktopArchiveWriter } from '../lib/desktop_fi
 
 const $ = (id) => document.getElementById(id);
 const PAGE_SIZE = 60;
+// Main scrolls independently in Electron; the extension scrolls the document.
+const warehouseNav=document.querySelector('main > nav');
+const warehouseHeader=document.querySelector('body > .topbar');
+const syncNavOffsets=()=>{
+  const header=globalThis.pfDesktop?0:warehouseHeader.offsetHeight;
+  document.documentElement.style.setProperty('--warehouse-header-height',header+'px');
+  document.documentElement.style.setProperty('--warehouse-nav-height',warehouseNav.offsetHeight+'px');
+};
+const warehouseSizing=new ResizeObserver(syncNavOffsets);
+warehouseSizing.observe(warehouseNav);
+warehouseSizing.observe(warehouseHeader);
+syncNavOffsets();
 let accountPage = 1, exclusionPage = 1;
 let accounts = [];
+let snapshotRows=[], accountLookup=[], directorySize=0;
 let renderCapacity = () => {};
 let collectionView = null;
 let pendingRevision = 0, appliedRevision = 0, lastCheckedRevision = null, displayLoadSerial = 0;
@@ -159,7 +173,7 @@ function pvpText(label, pvp, row) {
   return `${label} #${pvp.rank}${target}`;
 }
 
-function accountCard(account) {
+function accountCard(account, ordinal) {
   const card = node('article', 'account-card');
   const avatar = node('div', `avatar team-${account.team || 0}`);
   const emblem = node('span', 'fleet-emblem');
@@ -171,7 +185,7 @@ function accountCard(account) {
   avatar.title = `${teamLabel(account.team)} · CID ${account.credentialId}`;
   const body = node('div');
   const head = node('div', 'card-head');
-  head.append(node('h3', '', account.label || account.gameAccount || `账号 ${account.credentialId}`), node('span', 'cid', `CID ${account.credentialId}`));
+  head.append(node('h3', '', account.label || account.gameAccount || `账号 ${account.credentialId}`), node('span', 'cid', [ordinal && '#'+ordinal,'CID '+account.credentialId].filter(Boolean).join(' · ')));
   body.append(head);
   const health = effectiveAccountHealth(account, thresholds);
   const status = node('div', `health ${health}`, healthLabel(health));
@@ -219,13 +233,21 @@ const exclusionPager = createPagination({label: '排除账号分页', onPage: pa
   $('exclude-list').scrollTop = 0;
 }});
 $('exclude-list').after(exclusionPager);
-function renderAccounts() {
-  if ($('view-accounts').hidden) return;
-  const q = accountSearchKey($('account-query').value);
-  const health = $('health-filter').value;
-  const capacity = $('capacity-filter').value;
-  const rows = accounts.filter((account) => {
-    if (q && ![account.credentialId, account.label, account.gameAccount, account.playerName].some((value) => accountSearchKey(value).includes(q))) return false;
+let accountResultCache;
+function accountResults(query,health,capacity) {
+  const cache=accountResultCache;
+  if(cache && cache.index===accountLookup && cache.thresholds===thresholds &&
+      cache.query===query && cache.health===health && cache.capacity===capacity) return cache;
+  const matches=warehouseAccountMatcher(query,directorySize);
+  let missing=0;
+  const rows = accountLookup.filter(row => {
+    if (matches && !matches(row)) return false;
+    const account=row.snapshot;
+    if (!account) {
+      if (!matches) return false;
+      missing++;
+      return !health && !capacity;
+    }
     const state = effectiveAccountHealth(account, thresholds);
     if (health === 'unhealthy' ? !['near-full', 'full', 'overflow'].includes(state) : health && state !== health) return false;
     if (capacity === 'pokemon-limit' && !capacityHealth(account).pokemonFull) return false;
@@ -235,7 +257,16 @@ function renderAccounts() {
       && capacityHealth(account).itemPercent >= thresholds.item)) return false;
     return true;
   });
-  $('account-result').textContent = `${rows.length} 个匹配 · 点击账号查看最新仓库`;
+  accountResultCache={index:accountLookup,thresholds,query,health,capacity,rows,missing,matches};
+  return accountResultCache;
+}
+function renderAccounts() {
+  if ($('view-accounts').hidden) return;
+  const health=$('health-filter').value, capacity=$('capacity-filter').value;
+  const {rows,missing,matches}=accountResults($('account-query').value,health,capacity);
+  $('account-result').textContent = rows.length+' 个匹配'+(missing?' · '+missing+' 个尚无仓库快照'+(health||capacity?'，未计入状态或容量筛选':''):'')+
+    (matches && !rows.length ? (health||capacity?' · 可清除状态或容量筛选再查':' · 请核对名称、序号或 CID') : '')+
+    (matches && !directorySize?' · 当前仅查本地快照，轮换序号需载入 LPM 账号目录':'');
   const list = $('account-list');
   list.textContent = '';
   const frag = document.createDocumentFragment();
@@ -244,7 +275,15 @@ function renderAccounts() {
   $('health-pages').hidden = pages === 1;
   healthPager.update({page: accountPage, pages, total: rows.length});
   const start = (accountPage - 1) * PAGE_SIZE;
-  rows.slice(start, start + PAGE_SIZE).forEach(row => frag.append(accountCard(row)));
+  for (const row of rows.slice(start,start+PAGE_SIZE)) {
+    if (row.snapshot) frag.append(accountCard(row.snapshot,row.ordinal));
+    else {
+      const card=node('article','account-card warehouse-missing-account');
+      card.append(node('h3','',row.label||row.username||row.id),node('span','cid',`#${row.ordinal} · CID ${row.id}`),
+        node('div','player',row.username||''),node('span','muted','尚无仓库快照'));
+      frag.append(card);
+    }
+  }
   list.append(frag);
 }
 
@@ -385,7 +424,7 @@ async function showAccount(id, page = 1) {
   if (Number(snapshot.account.inventorySchema ?? 1) < 3) pokemonPane.append(node('p', 'muted', '旧版快照可能缺少 PvP 排名，下次成功采集后补齐。'));
   const grid = node('div', 'pokemon-grid');
   result.rows.forEach((row) => grid.append(pokemonCard(row)));
-  pokemonPane.append(grid, pager(result.page, result.pages, (nextPage) => showAccount(id, nextPage), 'dialog-pager'),node('p','muted',snapshotText(result)));
+  pokemonPane.append(pager(result.page, result.pages, (nextPage) => showAccount(id, nextPage), 'dialog-pager'),grid,node('p','muted',snapshotText(result)));
   if(accountTab==='items')renderAccountItems(itemsPane,snapshot);
   body.scrollTop = 0;
 }
@@ -413,7 +452,7 @@ function renderAccountItems(host, snapshot) {
       const copy=node('div','item-copy');copy.append(node('strong','',row.name),node('small','muted',row.english),node('small','muted',`ID ${row.id}`));card.append(slot,copy,node('strong','item-count',`×${row.count.toLocaleString()}`));grid.append(card);
     }
     if(!rows.length)results.append(node('p','muted',Object.keys(snapshot.items??{}).length?'没有匹配的道具':'这份快照没有道具记录；可在账号在线时刷新。'));
-    results.append(grid,pager(itemPage,pages,n=>{itemPage=n;draw();},'item-pager'));disposeItemArt=loadItemArt(grid);
+    results.append(pager(itemPage,pages,n=>{itemPage=n;draw();},'item-pager'),grid);disposeItemArt=loadItemArt(grid);
   };
   search.oninput=()=>{itemQuery=search.value;itemPage=1;draw();};select.onchange=()=>{itemCategory=select.value;itemPage=1;draw();};draw();
 }
@@ -651,13 +690,21 @@ async function updateDirectoryNames(){
   if(request!==directoryRequest)return;
   const updated=withDirectoryNames(accounts,directoryNames);
   if(updated.some((a,i)=>a!==accounts[i]))await refresh();
+  else {
+    indexAccounts(directoryNames);
+    renderAccounts();
+  }
+}
+function indexAccounts(directory){
+  directorySize=directory.length;
+  accountLookup=warehouseAccountIndex(snapshotRows,directory,accounts);
 }
 function refresh(){
  if(displayWork)return displayWork;
  const revision=pendingRevision;++displayLoadSerial;
  displayWork=(async()=>{
   const [{rows,revision:accountRevision},stats,status,directory]=await Promise.all([getAccountsWithRevision(),inventoryStats(),send({cmd:'getInventoryOverview'}),cachedNames()]);
-  accounts=withDirectoryNames(rows,directory);trainingUI.refresh();lastCheckedRevision=accountRevision;
+  snapshotRows=rows;accounts=withDirectoryNames(rows,directory);indexAccounts(directory);trainingUI.refresh();lastCheckedRevision=accountRevision;
   updateCaptureStatus(status);
   $('account-count').textContent=stats.accounts.toLocaleString();
   $('pokemon-count').textContent=stats.pokemon.toLocaleString();
@@ -693,6 +740,7 @@ async function refreshBackupState() {
 }
 
 document.querySelectorAll('.nav').forEach((button) => button.addEventListener('click', () => {
+  const wasActive=button.classList.contains('active');
   if(button.dataset.view==='training')void trainingUI.open();
   if(button.dataset.view==='rosters'&&!$('view-rosters').dataset.ready){$('view-rosters').dataset.ready='true';createRosterCenter($('view-rosters'),{onTraining:async id=>{document.querySelector('[data-view=training]').click();await trainingUI.useDynamic(id);}});}
   document.querySelectorAll('.nav').forEach((item) => item.classList.toggle('active', item === button));
@@ -700,8 +748,26 @@ document.querySelectorAll('.nav').forEach((button) => button.addEventListener('c
   if (button.dataset.view === 'purchase') void shopUI.open(); else shopUI.close();
   if (button.dataset.view === 'accounts') renderAccounts();
   if (button.dataset.view === 'finder') renderExclusions();
+  if (!wasActive && document.querySelector('main > nav :focus')===button) {
+    document.getElementById('view-'+button.dataset.view).scrollIntoView({block:'start'});
+  }
 }));
-['account-query', 'health-filter', 'capacity-filter'].forEach((id) => $(id).addEventListener('input', () => { accountPage=1; renderAccounts(); }));
+// Search inputs flatten line breaks on paste. Keep each pasted identity separate.
+$('account-query').addEventListener('paste',event=>{
+  const text=event.clipboardData?.getData('text/plain');
+  if (!text || !/[\r\n]/.test(text)) return;
+  event.preventDefault();
+  const field=event.currentTarget;
+  field.setRangeText(text.trim().replace(/[\r\n]+/g,', '),field.selectionStart,field.selectionEnd,'end');
+  field.dispatchEvent(new Event('input',{bubbles:true}));
+});
+let accountSearchTimer;
+$('account-query').addEventListener('input',()=>{
+  clearTimeout(accountSearchTimer);
+  accountPage=1;
+  accountSearchTimer=setTimeout(renderAccounts,100);
+});
+['health-filter', 'capacity-filter'].forEach((id) => $(id).addEventListener('input', () => { accountPage=1; renderAccounts(); }));
 installFinderControls(document.querySelector('.finder-filters'),'finder',()=>runFinder(1));
 installSavedSearches(document.querySelector('.finder-filters'), 'finder', () => runFinder(1));
 $('finder-run').addEventListener('click', () => runFinder(1));

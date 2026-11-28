@@ -246,3 +246,30 @@ body[data-pane-size=compact] #view-scores .vf-columns,
 #view-scores .vf-columns[data-stack-filters] {grid-template-columns:minmax(0,1fr)}
 #view-scores .vf-results-head>.vf-bar {min-width:0;max-width:100%}
 @media(max-width:850px){#view-scores .vf-columns{grid-template-columns:minmax(0,1fr)}}
+
+/* Keep navigation inside its own warehouse pane, including detached windows. */
+main > .warehouse-navigation {
+  position:sticky; top:var(--warehouse-header-height,0px); z-index:6;
+  background:var(--desktop-panel,var(--panel)); isolation:isolate;
+}
+.warehouse-result-nav:not(:empty), .pg-group-body > .pf-pagination,
+.training-diagnostic-pager {
+  position:sticky; top:calc(var(--warehouse-header-height,0px) + var(--warehouse-nav-height,0px));
+  z-index:3; background:var(--desktop-panel,var(--panel));
+}
+.warehouse-result-nav:empty { display:none; }
+.warehouse-result-nav .pf-pagination, .warehouse-result-nav.pf-pagination {
+  margin:0; padding:5px 4px; gap:4px 12px; border-bottom:1px solid var(--line);
+}
+.warehouse-result-nav .warehouse-result-nav { position:static; }
+.warehouse-navigation ~ .view, #account-result, #pokemon-list {
+  scroll-margin-top:calc(var(--warehouse-header-height,0px) + var(--warehouse-nav-height,0px) + 8px);
+}
+.dialog-body :is(.dialog-pager,.item-pager) {
+  position:sticky; top:0; bottom:auto; z-index:2; margin:0; background:var(--desktop-panel,var(--panel));
+}
+.warehouse-account-field { display:grid; flex:1 1 280px; gap:4px; min-width:0; }
+#view-accounts .warehouse-account-field input { width:100%; min-width:0; }
+#account-search-help { margin:4px 0 8px; font-size:12px; }
+.account-grid .warehouse-missing-account { display:flex; flex-direction:column; align-items:flex-start; gap:4px; cursor:default; }
+.warehouse-missing-account h3 { margin:0; overflow-wrap:anywhere; }

@@ -176,5 +176,5 @@ export function createBackgroundList({variants, view, speciesName, selected, sel
   }
   search.oninput=()=>{view.query=search.value;view.page=1;draw();};
   view.refreshFill = () => { if (host.isConnected) draw(); };
-  host.append(bar,list,foot,batch); draw(); return host;
+  host.append(bar,foot,list,batch); draw(); return host;
 }

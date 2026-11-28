@@ -187,7 +187,7 @@ export function createRosterCenter(host,{initialTab='power',groupId='default',ru
      }));
     groupBody.append(groupOps);
     for(const [r,t] of g.rows.slice((page-1)*20,page*20))groupBody.append(rowCard(r,t));
-    if(pageCount>1){const pager=createPagination({label:MAX_TYPES[type]+'属性账号分页',onPage:p=>{pages.set(type,p);drawGroup();}});pager.update({page,pages:pageCount,total:g.rows.length});groupBody.append(pager);}
+    if(pageCount>1){const pager=createPagination({label:MAX_TYPES[type]+'属性账号分页',onPage:p=>{pages.set(type,p);drawGroup();}});pager.update({page,pages:pageCount,total:g.rows.length});groupOps.after(pager);}
    }
    group.ontoggle=()=>{if(!group.isConnected)return;opened.set(type,group.open);if(group.open&&!groupBody.childElementCount)drawGroup();};
    if(group.open)drawGroup();rowsHost.append(group);

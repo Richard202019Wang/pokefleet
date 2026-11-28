@@ -37,7 +37,7 @@
     </section>
 
     <button id="capacity-warning" class="capacity-warning" hidden><span id="capacity-warning-text"></span></button>
-    <nav>
+    <nav class="warehouse-navigation" aria-label="仓库页面">
       <button class="nav active" data-view="accounts">账号与容量</button>
       <button class="nav" data-view="scores">找有价值的号</button>
       <button class="nav" data-view="rosters">属性战力缺口</button>
@@ -93,7 +93,7 @@
         <span id="health-threshold-message" class="muted" role="status">达到阈值即标记；修改后自动保存。</span>
       </div></details>
       <div class="filters">
-        <input id="account-query" type="search" placeholder="搜索 LPM 名称 / 游戏账号 / 训练师名 / ID">
+        <label class="warehouse-account-field"><span>搜索账号</span><input id="account-query" type="search" placeholder="名称、登录名、训练师名、#序号或 CID" aria-describedby="account-search-help"></label>
         <select id="health-filter">
           <option value="">全部状态</option>
           <option value="healthy">Healthy</option>
@@ -113,9 +113,10 @@
           <option value="item-full">道具容量达到阈值</option>
         </select>
       </div>
-      <p id="account-result" class="muted"></p>
+      <p id="account-search-help" class="muted">可输入部分名称。查多个号可粘贴完整名称、#12–#20 或 CID:123，用逗号或换行分隔。</p>
+      <p id="account-result" class="muted" role="status"></p>
+      <div id="health-pages" class="warehouse-result-nav"></div>
       <div id="account-list" class="account-grid"></div>
-      <div id="health-pages"></div>
     </section>
 
     <section id="view-finder" class="view" hidden>
@@ -195,7 +196,7 @@
         <button id="exclude-clear" class="ghost">清空排除名单</button>
       </details>
 </div>
-      <div class="result-row">
+      <div class="result-row warehouse-result-nav">
         <h2 class="finder-results-title">查找结果</h2><p id="finder-result" class="muted" role="status">选择条件后点击查找精灵。</p>
         <div id="finder-pager" class="pager" hidden>
           <button id="finder-prev" class="ghost">上一页</button>
@@ -248,9 +249,10 @@
             <button id="capture-retry" type="button" class="ghost" hidden>重试未采账号</button>
             <button id="capture-rank" type="button" class="ghost" hidden>查看账号排名</button>
           </div>
-          <details id="capture-errors" hidden><summary>失败或临时占用的账号</summary><ul id="capture-error-list"></ul>
+          <details id="capture-errors" hidden><summary>失败或临时占用的账号</summary>
             <button type="button" id="capture-prev" class="ghost">上一页</button>
             <span id="capture-page"></span> <button type="button" id="capture-next" class="ghost">下一页</button>
+            <ul id="capture-error-list"></ul>
           </details>
         </section>
       </article>

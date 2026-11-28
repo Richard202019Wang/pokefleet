@@ -26,7 +26,7 @@ export function createRotationAccountPicker({load,onChange=()=>{},title='选择�
   for(const c of found.slice((page-1)*20,page*20)){const line=node('div');line.className='roster-actions';const check=input('','checkbox');check.checked=selected.has(Number(c.id));check.disabled=blocked.has(Number(c.id))||c.locked||c.is_locked;check.onchange=()=>{check.checked?selected.add(Number(c.id)):selected.delete(Number(c.id));mode.value='selected';changed();};
    line.append(field(`#${c.ordinal} · ${c.label||c.auth_username} · 账号 ${c.auth_username||'未记录'}${check.disabled?' · 保留账号':''}`,check));
    for(const [label,n]of [['设为起始',from],['设为结束',to]])line.append(button(label,()=>{mode.value='range';n.value=c.ordinal;changed();}));choices.append(line);}
-  const nav=node('div');nav.className='roster-actions';if(page>1)nav.append(button('上一页',()=>{page--;render();}));if(page<total)nav.append(button('下一页',()=>{page++;render();}));choices.append(nav);
+  const nav=node('div');nav.className='roster-actions';if(page>1)nav.append(button('上一页',()=>{page--;render();}));if(page<total)nav.append(button('下一页',()=>{page++;render();}));if(nav.childElementCount)choices.firstElementChild.after(nav);
  }
  async function refresh(){data=null;render();try{data=await load();render();}catch(e){summary.textContent='读取账号失败：'+e.message;throw e;}}
  actions.append(button('沿用轮换选号设置',()=>{if(!data)throw Error('请先刷新账号列表');set(rotationSelectionFromSaved(data.saved));changed();}),button('清空勾选',()=>{selected.clear();mode.value='selected';changed();}),button('刷新账号列表',async()=>{await refresh();onChange();}));

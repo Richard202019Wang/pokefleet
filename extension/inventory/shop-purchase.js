@@ -184,13 +184,14 @@ export function createShopPurchaseUI({ send, container }) {
         <div><small>金币不足账号</small><strong data-shop="short"></strong></div>
       </div>
       <div class="shop-tools"><label>筛选 <select data-shop="filter"><option value="all">全部账号</option><option value="insufficient">金币不足</option><option value="unknown">结果待确认</option><option value="success">已买足</option><option value="failed">失败</option><option value="skipped">已跳过</option><option value="stopped">已停止</option><option value="cleanup">收队中</option></select></label><button data-shop="copy" type="button">复制金币不足账号</button></div>
+      <div class="shop-pages warehouse-result-nav" data-shop="pages"><button data-shop="prev">上一页</button><span data-shop="page"></span><button data-shop="next">下一页</button></div>
       <div class="shop-table"><table><thead><tr><th>账号</th><th>状态</th><th>已买 / 目标</th><th>余额</th><th>说明</th></tr></thead><tbody data-shop="rows"></tbody></table></div>
-      <div class="shop-pages" data-shop="pages"><button data-shop="prev">上一页</button><span data-shop="page"></span><button data-shop="next">下一页</button></div>
     </section>
     <dialog data-shop="dialog" aria-labelledby="shop-preview-heading"><div class="shop-dialog-body">
       <h2 id="shop-preview-heading" data-shop="dialog-title"></h2><p data-shop="dialog-detail"></p>
-      <p data-shop="budget" class="shop-budget"></p><p data-shop="names" class="shop-names"></p>
+      <p data-shop="budget" class="shop-budget"></p>
       <div data-shop="preview-nav" class="shop-pages"><button data-shop="preview-prev">上一页</button><span data-shop="preview-page"></span><button data-shop="preview-next">下一页</button></div>
+      <p data-shop="names" class="shop-names"></p>
       <div class="shop-dialog-actions"><button data-shop="cancel">返回</button><button class="shop-primary" data-shop="confirm"></button></div>
     </div></dialog>`;
     form = get('form');
