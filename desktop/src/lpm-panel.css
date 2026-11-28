@@ -15,7 +15,7 @@
 #lpm-view-slot{flex:1;min-height:0;min-width:0;position:relative;background:var(--desktop-soft)}.lpm-placeholder{position:absolute;inset:0;display:grid;place-items:center;color:var(--desktop-muted)}
 .desktop-navigation #desktop-lpm-open.lpm-active{background:var(--desktop-tint);color:var(--desktop-accent);font-weight:650}
 /* Respond to the reduced workspace width, not the full native window width. */
-.desktop-page[data-lpm-mode=split] .guided-plan .plan-workspace,.desktop-page[data-lpm-mode=split] .accounts-workspace,.desktop-page[data-lpm-mode=split] .import-grid,.desktop-page[data-lpm-mode=split] .capacity-workspace,.desktop-page[data-lpm-mode=split] .settings-grid{grid-template-columns:minmax(0,1fr)!important}
+.desktop-page[data-lpm-mode=split] .guided-plan .plan-workspace,.desktop-page[data-lpm-mode=split] .import-grid,.desktop-page[data-lpm-mode=split] .capacity-workspace,.desktop-page[data-lpm-mode=split] .settings-grid{grid-template-columns:minmax(0,1fr)!important}
 .desktop-page[data-lpm-mode=split] .guided-plan .guided-summary{position:static}
 .desktop-page[data-lpm-mode=split] .live-tiles{grid-template-columns:repeat(4,minmax(0,1fr))!important}
 .desktop-page[data-lpm-mode=split] .live-metrics{grid-template-columns:repeat(2,minmax(0,1fr))!important}
@@ -24,7 +24,6 @@
 .desktop-page[data-lpm-mode=split] .utility-tools{gap:4px;flex-wrap:wrap}.desktop-page[data-lpm-mode=split] .utility-action{padding:4px 7px}
 .desktop-page[data-lpm-mode=split] .plan-steps button span{display:none}
 .desktop-page[data-lpm-mode=split] .guided-plan .fleet-actions{flex-wrap:wrap}
-.desktop-page[data-lpm-mode=split] .account-inspector{display:none}
 .desktop-page[data-lpm-mode=split] #desktop-lpm-panel #lpm-external{margin-left:auto}
 @media(max-width:1160px){#desktop-lpm-panel .lpm-toolbar{gap:8px}}
 

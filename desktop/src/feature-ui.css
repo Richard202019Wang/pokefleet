@@ -86,9 +86,9 @@
 .desktop-page[data-pane-size=compact] .desktop-page-heading {min-height:0;padding-right:0}
 .desktop-page[data-pane-size=compact] .desktop-page-heading .page-mascot {display:none}
 .desktop-page[data-pane-size=compact] :is(.desktop-page-heading,.run-controlbar,.sheet-subbar,.sheet-links,.rename-actions,.fleet-actions,.capacity-kind-tabs) {flex-wrap:wrap;gap:7px}
-.desktop-page[data-pane-size=compact] :is(.desktop-space-list,.training-grid,.training-grid.three,.finder-filter-grid,.bulk-groups,.rename-grid,.plan-workspace,.accounts-workspace,.reservation-layout,.theme-preview-grid) {grid-template-columns:minmax(0,1fr)}
+.desktop-page[data-pane-size=compact] :is(.desktop-space-list,.training-grid,.training-grid.three,.finder-filter-grid,.bulk-groups,.rename-grid,.plan-workspace,.reservation-layout,.theme-preview-grid) {grid-template-columns:minmax(0,1fr)}
 .desktop-page[data-pane-size=compact] .account-grid {grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr))}
-.desktop-page[data-pane-size=compact] :is(.live-metrics,.account-metrics,.overview-stats,.training-result-stats,.hero) {grid-template-columns:repeat(2,minmax(0,1fr))}
+.desktop-page[data-pane-size=compact] :is(.live-metrics,.overview-stats,.training-result-stats,.hero) {grid-template-columns:repeat(2,minmax(0,1fr))}
 .desktop-page[data-pane-size=compact] .live-tiles {grid-template-columns:repeat(auto-fill,minmax(min(88px,100%),1fr))!important}
 .desktop-page[data-pane-size=compact] :is(.workbench-card,.rename-main>section,.settings-grid>section,.panel.vf-panel) {padding:14px}
 .desktop-page[data-pane-size=compact] :is(.rename-run-actions,.guided-summary) {position:static}
@@ -97,8 +97,6 @@
 .desktop-page[data-pane-size=compact] :is(.rename-grid label,.training-field,.top-actions) {min-width:0}
 .desktop-page[data-pane-size=compact] :is(#tabs,main>nav:not(.desktop-navigation),.sheet-edit-tabs,.settings-tabs) {max-width:100%;overflow-x:auto}
 .desktop-page[data-pane-size=compact] :is(#tabs,main>nav,.settings-tabs)>button {flex:none;white-space:nowrap}
-.desktop-page[data-pane-size=compact] .reference-design .account-inspector.inspector-visible,
-.desktop-page[data-pane-size=compact] .accounts-workspace .account-inspector.inspector-visible {display:block;max-width:100%}
 .desktop-inventory.warehouse-split[data-compact-nav] {grid-template-columns:var(--desktop-sidebar) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) minmax(150px,27vh)}
 .desktop-inventory.warehouse-split[data-compact-nav] .warehouse-console {grid-column:2;grid-row:3;overflow:auto}
 .desktop-inventory.warehouse-split[data-compact-nav]>main {grid-column:2;grid-row:2}

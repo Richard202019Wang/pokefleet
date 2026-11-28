@@ -16,14 +16,51 @@ function installAccounts(){
     const b=node('button',null,label);b.type='button';b.dataset.accountFilter=value;b.setAttribute('aria-pressed',String(value==='all'));
     b.onclick=()=>{for(const x of filters.children)x.setAttribute('aria-pressed',String(x===b));event('pokefleet:account-filter',value);};filters.append(b);
   }
-  list.querySelector('.ops').before(filters);
+  const filterBar=node('div','account-filter-bar');
+  const batchToggle=node('button','btn account-ops-toggle','批量操作');
+  batchToggle.type='button';
+  batchToggle.setAttribute('aria-expanded','false');
+  batchToggle.setAttribute('aria-controls','account-batch-controls');
+  batchToggle.onclick=()=>batchToggle.setAttribute('aria-expanded',String(batchToggle.getAttribute('aria-expanded')!=='true'));
+  filterBar.append(filters,batchToggle);
+  const ops=list.querySelector('.ops'),batch=node('div','account-batch-controls');
+  batch.id='account-batch-controls';
+  ops.before(filterBar,batch);
+  batch.append(ops,$('dispatch-panel'));
+  const controls=node('div','account-list-controls');
+  const viewport=list.querySelector('#vlist');
+  while(list.firstElementChild!==viewport) controls.append(list.firstElementChild);
+  list.prepend(controls);
+  side.setAttribute('aria-label','账号详情');
   side.innerHTML='<div class="inspector-empty"><h3>账号详情</h3><p>点击账号右侧的详情按钮，查看会话与保留状态。</p></div>';
-  side.prepend(mascot(25,'inspector-mascot'));document.addEventListener('pokefleet:inspect-open',()=>side.classList.add('inspector-visible'));
+  side.prepend(mascot(25,'inspector-mascot'));
+  const back=node('button','btn inspector-dismiss','← 返回账号列表');
+  back.type='button';
+  let trigger;
+  function closeInspector(){
+    side.classList.remove('inspector-visible');
+    const target=trigger?.isConnected && trigger.getClientRects().length ? trigger : $('search');
+    target.focus({preventScroll:true});
+  }
+  back.onclick=closeInspector;
+  side.prepend(back);
+  document.addEventListener('pokefleet:inspect-open',()=>{
+    trigger=document.activeElement;
+    side.classList.add('inspector-visible');
+    if(back.getClientRects().length) back.focus({preventScroll:true});
+  });
+  host.addEventListener('keydown',e=>{
+    if(e.key==='Escape' && !e.defaultPrevented && back.getClientRects().length){
+      e.preventDefault();
+      closeInspector();
+    }
+  });
   document.addEventListener('pokefleet:accounts',e=>{
     const d=e.detail;for(const n of stats.querySelectorAll('[data-count]'))n.textContent=d[n.dataset.count]??'—';
     const c=d.inspected;if(!c)return;
     const signature=JSON.stringify(c);if(side.dataset.signature===signature)return;side.dataset.signature=signature;
-    side.replaceChildren();const close=node('button','inspector-dismiss','×');close.type='button';close.setAttribute('aria-label','关闭账号详情');close.onclick=()=>side.classList.remove('inspector-visible');side.append(close);const title=node('div','inspector-title');title.append(avatar(c.id),node('div',null));title.lastChild.append(node('strong',null,c.username||c.label),node('span','muted',`#${c.index} · ${c.online?'在线':'离线'}`));side.append(title);
+    for(const child of [...side.children]) if(child!==back) child.remove();
+    const title=node('div','inspector-title');title.append(avatar(c.id),node('div',null));title.lastChild.append(node('strong',null,c.username||c.label),node('span','muted',`#${c.index} · ${c.online?'在线':'离线'}`));side.append(title);
     const dl=node('dl','inspector-fields');for(const [k,v]of [['LPM 保存名称',c.label],['游戏账号',c.username],['会话状态',c.session||'未连接'],['账号状态',c.status||'未返回异常'],['冷却',c.cooldown||'无冷却记录'],['保留账号',c.kept?'已保留':'未保留'],['主大号',c.focused?'当前主大号':'未设为主大号']])dl.append(node('dt',null,k),node('dd',null,v||'—'));side.append(dl);
     const actions=node('div','inspector-actions');for(const [action,label]of [['focus','设为主大号'],['keep',c.kept?'管理保留状态':'保留此账号']]){const b=node('button','btn',label);b.type='button';b.onclick=()=>event('pokefleet:account-action',{id:c.id,action});actions.append(b);}side.append(actions,node('p','muted','容量与精灵详情请在仓库中查看。'));
   });
