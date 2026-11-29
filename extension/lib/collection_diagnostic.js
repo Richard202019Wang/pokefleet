@@ -3,7 +3,8 @@ export const DIAGNOSTIC_PREFIX='collection-diagnostic:';
 export function diagnosticReason(d){
  if(!d)return '尚未采集，请先更新此账号';
  if(d.status==='cancelled')return '采集已停止或让位于任务；保留上次库存';
- if(d.status==='failed')return d.reason ? '库存未更新：'+d.reason : '库存采集失败；请查看失败步骤';
+ if(d.status==='failed')return d.reason ? (d.bagSaved?'道具已更新；精灵待确认：':'精灵待确认：')+d.reason : '库存采集失败；请查看失败步骤';
+ if(d.itemWarning)return '精灵已更新，道具待确认：'+d.itemWarning;
  if(d.steps?.some(s=>s.status!=='ok'))return '库存已保存；部分读取步骤未成功，请查看下方结果';
  return d.status==='complete'?'库存采集完成':'正在读取库存';
 }

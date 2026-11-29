@@ -239,6 +239,8 @@ function accountCard(account, ordinal) {
       meter.append(node('span',null,`${label} · ${pct!=null?Math.round(pct)+'%':'待采集'}`),bar);storage.append(meter);
     }
   }
+  if(account.stockWarning)storage.append(node('div','muted',account.stockWarning+' · '+(account.capturedAt?'保留上次精灵快照':'尚无完整精灵快照')));
+  if(account.itemWarning)storage.append(node('div','muted','道具待确认：'+account.itemWarning));
   body.append(storage,historical(account.credentialId)?chip('仅历史快照'):captureChoice(account.credentialId));
   const missing=document.createElement('button');missing.className='collection-account-open';missing.textContent='查看这个账号缺什么';missing.type='button';missing.addEventListener('click',event=>{event.stopPropagation();void collectionView?.openAccount(account.credentialId);});body.append(missing);
   const cap = capacityHealth(account);
@@ -481,6 +483,7 @@ async function showAccount(id, page = 1) {
   pokemonPane.hidden=accountTab!=='pokemon';itemsPane.hidden=accountTab!=='items';
   pokemonPane.append(node('p','muted',`精灵库存 ${snapshot.total.toLocaleString()} 只 · 匹配 ${result.total.toLocaleString()} 只 · 最近同步 ${timeLabel(snapshot.capturedAt)}`),accountFilterControls);
   if (Number(snapshot.account.inventorySchema ?? 1) < 3) pokemonPane.append(node('p', 'muted', '旧版快照可能缺少 PvP 排名，下次成功采集后补齐。'));
+  if(snapshot.account.stockWarning)pokemonPane.prepend(node('p','muted',snapshot.account.stockWarning+' · '+(snapshot.capturedAt?'正在显示上次保存的库存':'尚无完整精灵快照')));
   const grid = node('div', 'pokemon-grid');
   result.rows.forEach((row) => grid.append(pokemonCard(row)));
   pokemonPane.append(pager(result.page, result.pages, (nextPage) => showAccount(id, nextPage), 'dialog-pager'),grid,node('p','muted',snapshotText(result)));
@@ -493,6 +496,7 @@ function renderAccountItems(host, snapshot) {
   const a=snapshot.account, summary=node('div','item-summary');
   summary.append(node('strong','',`道具背包 ${bagUsage(a)}`));
   const at=a.itemsUpdatedAt??a.capturedAt;
+  if(a.itemWarning)summary.append(node('p','muted','道具待确认：'+a.itemWarning));
   summary.append(node('p','muted',`最近同步 ${timeLabel(at)} · 离线可查看最后一次快照`));
   const refreshButton=node('button','ghost','刷新此账号');refreshButton.type='button';
   const status=node('p','muted');status.setAttribute('role','status');
@@ -1126,7 +1130,7 @@ for(const box of document.querySelectorAll('[data-show-history]'))box.onchange=(
 for(const b of document.querySelectorAll('[data-recapture]'))b.onclick=()=>prepareCapture([...selectedCapture].filter(id=>!historical(id)));
 for(const b of document.querySelectorAll('[data-clear-recapture]'))b.onclick=()=>{selectedCapture.clear();syncCaptureSelection();};
 const repair=document.createElement('button');repair.type='button';repair.textContent='补采筛选中缺快照的账号';
-repair.onclick=()=>prepareCapture(currentWarehouseRows().filter(r=>!r.snapshot||r.snapshot.pokemonComplete!==true).map(r=>r.id));
+repair.onclick=()=>prepareCapture(currentWarehouseRows().filter(r=>!r.snapshot||r.snapshot.pokemonComplete!==true||r.snapshot.stockWarning).map(r=>r.id));
 $('account-result').before(repair);
 const fullCapture = installCaptureProgress({send,toast,onSaved:markPendingUpdate});
 

@@ -1,6 +1,7 @@
+import {readPokemonPages,stockIsVerified} from './inventory_pages.js';
 import {smartCandyOptions,planSmartCandy} from './smart_candy.js';
 import { ONLINE_STATUSES } from './api.js';
-import { normalizeInventorySnapshot, inventoryItemCounts, isPerfectPokemon, hasCostume } from './inventory_normalize.js';
+import { normalizeInventorySnapshot, completeInventoryItemCounts, inventoryItemCounts, isPerfectPokemon, hasCostume } from './inventory_normalize.js';
 import { withCandyAccount, CANDY_INTENT_PREFIX } from './candy_guard.js';
 
 export const CANDY_RULES = [
@@ -175,13 +176,15 @@ export function createBatchCandy({ api, storage, saveItems = async () => {}, sav
     const player = await api.getPlayer(Number(cid));
     await assertActive();
     const stockReadStartedAt=Date.now();
-    const pokemon = await api.syncPokemon(Number(cid));
+    const pokemon = await readPokemonPages(pagePath=>api.syncPokemon(Number(cid),{pagePath,wireEnvelope:true}),cid);
     await assertActive();
     const inventory = await api.syncInventory(Number(cid));
-    const snapshot = normalizeInventorySnapshot({ credential, player, pokemon, inventory });
+    const snapshot = normalizeInventorySnapshot({ credential, player, pokemon, inventory },null,completeInventoryItemCounts(inventory));
     await assertActive();
     if(!snapshot.pokemon.length && snapshot.account.pokemonComplete===false)throw Error('精灵清单不完整，保留上次仓库');
-    await saveSnapshot(snapshot,{captureStartedAt:stockReadStartedAt});
+    snapshot.stockVerified=stockIsVerified(snapshot,pokemon,player);
+    snapshot.account.stockReadStartedAt=stockReadStartedAt;
+    if(snapshot.stockVerified)await saveSnapshot(snapshot,{captureStartedAt:stockReadStartedAt});
     if (cfg.bagThreshold) {
       const { maxItemStorage, itemCount, itemCountReliable } = snapshot.account;
       if (!(maxItemStorage > 0) || itemCountReliable !== true || !Number.isFinite(Number(itemCount)))

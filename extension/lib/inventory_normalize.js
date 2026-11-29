@@ -138,12 +138,16 @@ function speciesIdOf(mon) {
   return hit ? numberOr(hit[1], null) : null;
 }
 
+export function pokemonInstanceId(mon){
+  return first(mon, ['id', 'pokemon_uid', 'pokemonUid', 'unique_id', 'uniqueId', 'pokemon_id_long'],
+    mon.pokedex_id != null || mon.pokedexId != null ? first(mon, ['pokemon_id', 'pokemonId']) : null);
+}
+
 export function normalizePokemon(mon, credentialId, index) {
   const display=first(mon,['pokemon_display','pokemonDisplay','display'],{});mon={...display,...mon};
   const card = locationCardOf(mon);
   const speciesId = speciesIdOf(mon);
-  const instanceId = first(mon, ['id', 'pokemon_uid', 'pokemonUid', 'unique_id', 'uniqueId', 'pokemon_id_long'],
-    mon.pokedex_id != null || mon.pokedexId != null ? first(mon, ['pokemon_id', 'pokemonId']) : null);
+  const instanceId = pokemonInstanceId(mon);
   const atk = numberOr(first(mon, ['individual_attack', 'individualAttack', 'iv_attack', 'attack_iv', 'attack']), null);
   const def = numberOr(first(mon, ['individual_defense', 'individualDefense', 'iv_defense', 'defense_iv', 'defense']), null);
   const sta = numberOr(first(mon, ['individual_stamina', 'individualStamina', 'iv_stamina', 'stamina_iv', 'stamina']), null);

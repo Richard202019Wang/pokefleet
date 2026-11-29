@@ -3,7 +3,8 @@ export function validateInventoryBackup(snapshot) {
   const a = snapshot?.account;
   if (!a || !/^\d+$/.test(String(a.credentialId)) || !Array.isArray(snapshot.pokemon))
     throw new Error('不是完整的 PokeFleet 账号快照');
-  if (!(Number(a.capturedAt) > 0) || !Number.isFinite(Number(a.capturedAt)))
+  const pending=a.capturedAt===0 && a.pokemonComplete===false && a.pokemonIndexed===0 && !snapshot.pokemon.length && typeof a.stockWarning==='string';
+  if (!pending && (!(Number(a.capturedAt) > 0) || !Number.isFinite(Number(a.capturedAt))))
     throw new Error('快照缺少有效采集时间');
   if (a.pokemonIndexed != null && Number(a.pokemonIndexed) !== snapshot.pokemon.length)
     throw new Error('快照不完整：精灵数量与索引数量不符');

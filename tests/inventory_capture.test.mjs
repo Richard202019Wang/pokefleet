@@ -21,7 +21,7 @@ async function setup() {
     eq(options.noAuthRetry, true, 'collector cannot trigger token recovery');
     if (fail) throw fail;
     await afterRead?.(name, id, options);
-    if (name === 'getPlayer') return { name: 'Trainer', team: 1 };
+    if (name === 'getPlayer') return { name: 'Trainer', team: 1, pokemon_count: 1 };
     if (name === 'syncPokemon') return { data: [{ pokedex_id: 25, pokemon_id: '123' }] };
     return { data: { items: [] } };
   };

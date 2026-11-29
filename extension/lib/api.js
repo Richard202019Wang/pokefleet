@@ -214,11 +214,11 @@ export class LpmApi {
     if (res.ok && (method === 'HEAD' || res.status === 204 || res.status === 205)) return null;
     let json = null;
     try {
-      if (exactPokemonIds && path === '/api/game/pokemon?sync=true' && res.ok && typeof res.text === 'function') {
+      if (exactPokemonIds && path.split('?')[0] === '/api/game/pokemon' && res.ok && typeof res.text === 'function') {
         // JSON.parse's source context preserves LPM instance IDs sent as bare uint64s.
         const raw = await res.text();
-        json = !/"(?:pokemon_id|id)"\s*:\s*\d{16,}/.test(raw) ? JSON.parse(raw) : JSON.parse(raw, (key,value,context) =>
-          (key==='pokemon_id'||key==='id') && typeof value==='number' && !Number.isSafeInteger(value) &&
+        json = !/"(?:pokemon_id|pokemonId|pokemon_uid|pokemonUid|unique_id|uniqueId|pokemon_id_long|id)"\s*:\s*\d{16,}/.test(raw) ? JSON.parse(raw) : JSON.parse(raw, (key,value,context) =>
+          ['pokemon_id','pokemonId','pokemon_uid','pokemonUid','unique_id','uniqueId','pokemon_id_long','id'].includes(key) && typeof value==='number' && !Number.isSafeInteger(value) &&
           /^\d{16,20}$/.test(context?.source ?? '') ? context.source : value);
       } else json = await res.json();
     } catch (cause) {
@@ -495,8 +495,14 @@ export class LpmApi {
   }
 
   /** 同步完整宝可梦仓库；只读，不会暂停或修改正在运行的 Automation。 */
-  syncPokemon(credentialId, options = {}) {
-    return this.request('/api/game/pokemon?sync=true', { ...options, credentialId });
+  async syncPokemon(credentialId, options = {}) {
+    const {pagePath='/api/game/pokemon?sync=true',wireEnvelope=false,...settings}=options;
+    const url=new URL(pagePath,BASE);
+    if(url.origin!==new URL(BASE).origin||url.pathname!=='/api/game/pokemon')throw Error('精灵分页地址无效');
+    let envelope;
+    const result=await this.request(url.pathname+url.search,{...settings,cache:'no-store',credentialId,exactPokemonIds:true,
+      validateResponse:json=>{if(wireEnvelope)envelope=json;settings.validateResponse?.(json);}});
+    return wireEnvelope ? envelope??result : result;
   }
 
   smartHealBulk(credentialId, pokemon, options = {}) {

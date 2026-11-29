@@ -1,3 +1,4 @@
+import {readPokemonPages,stockIsVerified} from './inventory_pages.js';
 import {formPlan,formRule,currentForm} from './training_form.js';
 import {autoEvolveOptions,autoEvolutionCandidates,autoEvolveProtected,buddyPokemonId} from './auto_evolve.js';
 import {smartCandyOptions,planSmartCandy} from './smart_candy.js';
@@ -6,7 +7,7 @@ import {normalizeTrainingGoals,allocateGoalSlots,assignGoalCandidates,describeGo
 import {isMaxTrainingPokemon,trainingSelection,rankedTrainingCandidates,trainingGoalReached} from './training_selection.js';
 import {resolveEvolvedPokemon,evolutionResponseId} from './training_identity.js';
 import {assertPokemonInstance, ONLINE_STATUSES, TASK_TERMINAL_STATUSES} from './api.js';
-import {normalizeInventorySnapshot,normalizePokemon} from './inventory_normalize.js';
+import {normalizeInventorySnapshot,normalizePokemon,completeInventoryItemCounts} from './inventory_normalize.js';
 import {createTrainingSessions,TRAINING_OWNER} from './training_sessions.js';
 import {TRAINING_RISK_KEY} from './training_stop.js';
 import {nextRetry,retryLimit,unknownKey,sameDebit,issueFor} from './training_retry.js';
@@ -155,6 +156,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
   // Batch retries are scheduled once by the worker; nested sleeps used to
   // multiply 429 timeouts and keep a lane occupied.
   const readRetry=fn=>fn();
+  const readBox=cid=>readPokemonPages(pagePath=>api.syncPokemon(Number(cid),{pagePath,wireEnvelope:true,noAuthRetry:true,timeoutMs:20000}),cid);
   async function handleCleanupBlock(job,error,cid){
     if(stopRequested||job.stopRequested)return;
     cid=String(cid);error.cleanupCid=cid;
@@ -196,13 +198,16 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
     recentInventory=null;
     await onlineIdle(cid);
     const stockReadStartedAt=now();
-    const [inventory,pokemon]=await Promise.all([readRetry(()=>api.syncInventory(Number(cid),{noAuthRetry:true,timeoutMs:20000})),readRetry(()=>api.syncPokemon(Number(cid),{noAuthRetry:true,timeoutMs:20000}))]);
+    const [inventory,pokemon]=await Promise.all([readRetry(()=>api.syncInventory(Number(cid),{noAuthRetry:true,timeoutMs:20000})),readRetry(()=>readBox(cid))]);
     const inv=unwrap(inventory),raw=unwrap(pokemon),rawRows=Array.isArray(raw)?raw:raw?.pokemon??raw?.pokemons??raw?.pokemon_box;
     if(!inv||!Array.isArray(inv.items)||!Array.isArray(rawRows))throw readIssue('库存读取不完整，保留原背包并等待重读');
     const player=inv.player_level!=null||!needsPlayer?{level:inv.player_level,stardust:inv.stardust}:
       await readRetry(()=>api.getPlayer(Number(cid),{noAuthRetry:true,timeoutMs:15000}));
-    const snapshot=normalizeInventorySnapshot({credential:{id:cid},inventory,pokemon,player,capturedAt:now()});
-    if(snapshot.emptyPokemonUnconfirmed)snapshot.stockReadStartedAt=stockReadStartedAt;
+    let counts;
+    try{counts=completeInventoryItemCounts(inventory);}catch(e){throw readIssue(e.message);}
+    const snapshot=normalizeInventorySnapshot({credential:{id:cid},inventory,pokemon,player,capturedAt:now()},null,counts);
+    snapshot.stockVerified=stockIsVerified(snapshot,pokemon,player);
+    snapshot.account.stockReadStartedAt=stockReadStartedAt;
     // IDs already rounded by JSON parsing cannot be repaired by String(...).
     if(Array.isArray(rawRows)&&rawRows.some(r=>[r.id,r.pokemon_id,r.pokemon_uid].some(id=>typeof id==='number'&&!Number.isSafeInteger(id))))throw Error('LPM 返回的精灵 ID 不是精确字符串，已停止培养');
     await saveSnapshot(snapshot,keys);
@@ -597,13 +602,12 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
     }else if(action.kind==='evolve'){
       patch=evolutionReceipt(response,cid,intent,snapshot);
     }
-    let rows;
+    let rows, liveBox;
     if(patch){
       rows=rawRows.slice();
       rows[index]={...rawRows[index],...patch};
     }else{
-      const box=unwrap(await api.syncPokemon(Number(cid),{noAuthRetry:true,timeoutMs:20000}));
-      rows=Array.isArray(box)?box:box?.pokemon??box?.pokemons??box?.pokemon_box;
+      liveBox=await readBox(cid);rows=liveBox.pokemon;
     }
     if(!Array.isArray(rows)||rows.some(p=>[p.id,p.pokemon_id,p.pokemon_uid].some(id=>typeof id==='number'&&!Number.isSafeInteger(id))))return null;
     const nextInventory=clone(inventory), inv=unwrap(nextInventory);
@@ -629,6 +633,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
       normalized[index]=normalizePokemon(rows[index],cid,index);
     }
     const next=normalizeInventorySnapshot({credential:{id:cid},inventory:nextInventory,pokemon:rows,player,capturedAt:now()},normalized);
+    next.stockVerified=patch?false:stockIsVerified(next,liveBox,player);
     const current=action.kind==='evolve'?resolveEvolvedPokemon(next.pokemon,intent,job.catalog):getRow({snapshot:next},before.key);
     const field={fast:'moveFast',charged:'moveCharged1',second:'moveCharged2'}[action.slot];
     if(action.kind==='tm' && Number(current[field])===Number(before[field]))return null;
@@ -667,14 +672,15 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
     return {other,before,resources,plan,action:{kind:'evolve',branch,cost:evolutionCost(job.catalog,before,branch)}};
   }
   async function readPairBox(cid,cache,first,second){
-    const box=unwrap(await api.syncPokemon(Number(cid),{noAuthRetry:true,timeoutMs:20000}));
-    const rawRows=Array.isArray(box)?box:box?.pokemon??box?.pokemons??box?.pokemon_box;
+    const box=await readBox(cid);
+    const rawRows=box.pokemon;
     if(!Array.isArray(rawRows)||rawRows.some(p=>[p.id,p.pokemon_id,p.pokemon_uid].some(id=>typeof id==='number'&&!Number.isSafeInteger(id))))throw readIssue('两只进化的精灵盒数据不完整');
     const inventory=clone(cache.inventory), inv=unwrap(inventory);
     const family=(inv.candy??inv.candies??[]).find(c=>Number(c.family_id??c.familyId)===first.before.familyId);
     const debit=first.action.cost.candy+(second.rejected?0:second.action.cost.candy);
     if(debit>0){if(!family||!(family.candy>=debit))throw readIssue('这两只精灵的同族糖果余额需要重新读取');family.candy-=debit;}
     const snapshot=normalizeInventorySnapshot({credential:{id:cid},inventory,pokemon:rawRows,player:cache.player,capturedAt:now()});
+    snapshot.stockVerified=stockIsVerified(snapshot,box,cache.player);
     return {inventory,rawRows,snapshot,player:cache.player};
   }
   async function confirmPair(job,data) {

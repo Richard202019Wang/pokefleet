@@ -1,8 +1,10 @@
 import {createDiagnostic,diagnosticStep,DIAGNOSTIC_PREFIX} from './collection_diagnostic.js';
 import {setMeta} from './inventory_db.js';
 import {indexPokemon, readResources} from '../inventory/cultivation-picker.js';
-import { inventoryResponseChecks, normalizeCompleteInventorySnapshot } from './inventory_normalize.js';
-import { replaceAccountSnapshot, backupSnapshot, inventoryStats, getAccountSnapshot } from './inventory_db.js';
+import {extractCollectionData} from './collection_data.js';
+import {readPokemonPages,stockIsVerified} from './inventory_pages.js';
+import { inventoryResponseChecks, normalizeInventorySnapshot,completeInventoryItemCounts } from './inventory_normalize.js';
+import { replaceAccountSnapshot, backupSnapshot, inventoryStats, getAccountSnapshot, retainStockAfterRead } from './inventory_db.js';
 
 const QUEUE_KEY = 'pokefleet_inventory_capture_queue_v1';
 const STATS_KEY = 'pokefleet_inventory_capture_stats_v1';
@@ -147,24 +149,75 @@ async function wait(ms, signal) {
     signal.addEventListener('abort', abort, { once: true });
   });
 }
+// An invalid bag must not veto verified Pokémon, and a partial box must not
+// remove previous individuals. Authentication and cancellation still stop the job.
+async function readWarehouse(credential,read,check,diagnostic){
+  const cid=credential.id;
+  function checkOwner(payload){
+    for(const node of [payload,payload?.data]){
+      const owner=node?.credential_id??node?.credentialId;
+      if(owner!=null && String(owner)!==String(cid))throw Object.assign(Error('回包账号与当前 CID 不一致'),{captureRetry:true});
+    }
+  }
+  const scoped=(method,ms)=>read(method,ms,{validateResponse:payload=>{checkOwner(payload);inventoryResponseChecks[method]?.(payload);}});
+  function localFailure(e){
+    if(e?.name==='AbortError'||e?.noSession||e?.status===412||e?.auth||[401,403,429].includes(e?.status)||e?.isRateLimited)throw e;
+    return e;
+  }
+  let player=null, box=null, inventory=null, counts=null, state=null, stockError=null, itemError=null;
+  try {player=await scoped('getPlayer',15000);checkOwner(player);}
+  catch(e){localFailure(e);if(e.captureRetry)stockError=e;}
+  try {box=await readPokemonPages(path=>read('syncPokemon',20000,{pagePath:path,wireEnvelope:true,validateResponse:undefined}),cid);}
+  catch(e){stockError=localFailure(e);}
+  try{
+    inventory=await scoped('syncInventory',15000);checkOwner(inventory);
+    counts=completeInventoryItemCounts(inventory);
+  }catch(e){itemError=localFailure(e);}
+  let snapshot;
+  if(!stockError && box){
+    snapshot=normalizeInventorySnapshot({credential,player,pokemon:box.pokemon,inventory:itemError?{}:inventory,capturedAt:Date.now()},null,counts??{});
+    try{
+      if(!stockIsVerified(snapshot,box,player))throw Error('本次读到 '+box.pokemon.length+' 只，接口未提供总数或末页确认');
+    }catch(e){stockError=e;}
+  }
+  if(!itemError){
+    const a=snapshot?.account??normalizeInventorySnapshot({credential,player,inventory,pokemon:[]},[],counts).account;
+    if(a.itemCount>0 && !Object.values(counts).some(n=>n>0))itemError=Error('道具总数与空清单不符');
+  }
+  if(stockError){
+    await check();
+    const reason=stockError.message;
+    await (deps.retainStock??retainStockAfterRead)(credential,diagnostic.startedAt,reason,itemError?null:{player,inventory,counts},itemError?.message);
+    diagnostic.bagSaved=!itemError;
+    throw Object.assign(stockError,{captureRetry:true});
+  }
+  let readError=null;
+  if(typeof deps.api.gameState==='function'){
+    try{state=await read('gameState',5000);}
+    catch(e){readError=localFailure(e).message;}
+  }
+  await check();
+  if(state||readError)snapshot.account.collection=extractCollectionData({player,inventory:itemError?{}:inventory,state,readError,capturedAt:snapshot.capturedAt});
+  snapshot.stockVerified=true;
+  snapshot.account.stockReadStartedAt=diagnostic.startedAt;
+  snapshot.account.pokemonComplete=true;
+  if(itemError){snapshot.itemReadError=itemError.message;diagnostic.itemWarning=itemError.message;}
+  return snapshot;
+}
 async function captureOne(item, standalone = false) {
   const g = generation;
   const own = new AbortController();
-  let timedOut = false;
   const diagnostic=createDiagnostic(item.id);
   controller = own; currentId = item.id; currentManual = manualRequest(item);
   try {
     const cfg = await settings();
     await wait(Math.max(0, (item.queuedAt || 0) + 2000 - Date.now()), own.signal);
-    const read = async (method) => {
+    const read = async (method,timeoutMs,extra={}) => {
       const decision = await guard(item, g, own.signal, standalone);
-      const timeout = setTimeout(() => { timedOut = true; own.abort(); }, Math.min(15_000, decision.until ? Math.max(1, decision.until - Date.now()) : 15_000));
-      try {
-        const options = { signal: own.signal, backgroundRead: true, noAuthRetry: true, validateResponse:inventoryResponseChecks[method] };
-        return await diagnosticStep(diagnostic,method,()=>method === 'listCredentials' ? deps.api.listCredentials(options) : deps.api[method](item.id, options));
-      }
-      catch (error) { if (timedOut) throw new DOMException('仓库读取超时', 'TimeoutError'); throw error; }
-      finally { clearTimeout(timeout); }
+      const budget=Math.min(timeoutMs??15000,decision.until?Math.max(1,decision.until-Date.now()):Infinity);
+      const options={signal:own.signal,timeoutMs:budget,backgroundRead:true,noAuthRetry:true,validateResponse:inventoryResponseChecks[method],...extra};
+      return diagnosticStep(diagnostic,method,()=>method==='listCredentials'?deps.api.listCredentials(options):deps.api[method](item.id,options));
+
     };
     let credential = item;
     if (!item.label || !item.auth_username) {
@@ -174,16 +227,12 @@ async function captureOne(item, standalone = false) {
       }
       credential = credentialCache.rows.find(row => Number(row.id) === item.id) ?? item;
     }
-    const player = await read('getPlayer');
-    await wait(standalone ? 250 : cfg.gapMs, own.signal);
-    const pokemon = await read('syncPokemon');
-    await wait(standalone ? 250 : cfg.gapMs, own.signal);
-    const inventory = await read('syncInventory');
-    await guard(item, g, own.signal, standalone);
-    let state=null, readError=null;
-    if(typeof deps.api.gameState==='function'){try{await wait(standalone?250:cfg.gapMs,own.signal);await guard(item,g,own.signal,standalone);state=await diagnosticStep(diagnostic,'gameState',()=>deps.api.gameState(item.id,{signal:own.signal,timeoutMs:4000,backgroundRead:true,noAuthRetry:true}));}catch(error){if(own.signal.aborted)throw error;readError=error.message;}}
-    await guard(item,g,own.signal,standalone);
-    const snapshot = normalizeCompleteInventorySnapshot({ credential, player, pokemon, inventory, state, readError, capturedAt: Date.now() });
+    let firstRead=true;
+    const readPart=async(...args)=>{
+      if(!firstRead)await wait(standalone?250:cfg.gapMs,own.signal);
+      firstRead=false;return read(...args);
+    };
+    const snapshot=await readWarehouse(credential,readPart,()=>guard(item,g,own.signal,standalone),diagnostic);
     await (deps.saveSnapshot ?? replaceAccountSnapshot)(snapshot,{captureStartedAt: diagnostic.startedAt});
     diagnostic.status='complete';
     await recordResult('completed');
@@ -191,7 +240,7 @@ async function captureOne(item, standalone = false) {
     void (async()=>{const saved=deps.saveSnapshot?snapshot:await getAccountSnapshot(item.id);await (deps.backup ?? backupSnapshot)(saved??snapshot);})().catch(() => false);
     deps.emit?.({ evt: 'inventoryCaptured', credentialId: item.id });
     return snapshot;
-  } catch(error) {diagnostic.status=own.signal.aborted&&!timedOut?'cancelled':'failed';if(error?.captureRetry)diagnostic.reason=error.message;throw error;} finally {
+  } catch(error) {diagnostic.status=own.signal.aborted?'cancelled':'failed';if(error?.captureRetry)diagnostic.reason=error.message;throw error;} finally {
     diagnostic.finishedAt=Date.now();
     await (deps.saveDiagnostic??((id,data)=>setMeta(DIAGNOSTIC_PREFIX+id,data)))(item.id,diagnostic).catch(()=>{});
     deps.emit?.({evt:'collectionDiagnosticUpdated',credentialId:item.id});
@@ -303,20 +352,12 @@ async function backupFullAccount(snapshot){
 export async function captureFullAccount(credential,runId,signal) {
   const cid=credential.id, diagnostic=createDiagnostic(cid);
   const check=()=>signal.throwIfAborted();
-  const read=(method,timeoutMs)=>diagnosticStep(diagnostic,method,()=>{
+  const read=(method,timeoutMs,extra={})=>diagnosticStep(diagnostic,method,()=>{
     check();
-    return deps.api[method](cid,{signal,timeoutMs,beforeSend:check,validateResponse:inventoryResponseChecks[method]});
+    return deps.api[method](cid,{signal,timeoutMs,beforeSend:check,validateResponse:inventoryResponseChecks[method],...extra});
   });
   try {
-    const player=await read('getPlayer',15000);
-    const pokemon=await read('syncPokemon',20000);
-    const inventory=await read('syncInventory',15000);
-    let state=null,readError=null;
-    if(typeof deps.api.gameState==='function'){
-      try{state=await read('gameState',5000);}
-      catch(error){check();if(error?.auth||error?.status===401||error?.status===429||error?.isRateLimited)throw error;readError=error.message;}
-    }
-    const snapshot=normalizeCompleteInventorySnapshot({credential,player,pokemon,inventory,state,readError});
+    const snapshot=await readWarehouse(credential,read,check,diagnostic);
     const a=snapshot.account, forms=await (deps.captureForms??captureForms)();
     const row={id:String(cid),runId,complete:true,stamp:a.capturedAt,
       label:[a.label,a.gameAccount,a.playerName].filter(Boolean).join(' · '),
