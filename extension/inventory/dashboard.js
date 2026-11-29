@@ -731,7 +731,7 @@ function updateCaptureStatus(status){
       $('capture-state').textContent = state.join(' · ');
     } else {
       const state = currentId != null ? '正在采集 CID '+currentId : waiting ? '采集等待任务/服务恢复' : '采集空闲';
-      $('capture-state').textContent = `${state} · 待采 ${pending} · 累计成功 ${completed} / 失败 ${failed}`;
+      $('capture-state').textContent = `${state} · 待采 ${pending} 个账号 · 历史采集次数（含重复采集）：成功 ${completed} 次，失败 ${failed} 次`;
     }
   }
 }
