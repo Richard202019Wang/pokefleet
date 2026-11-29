@@ -54,7 +54,7 @@ function secureWindow(role,page,show=true,profile=profiles.active) {
 }
 function openURL(url,profile=profiles.active) {
  const u=new URL(url);
- if(u.protocol==='app:'&&u.host===profiles.get(profile).host){if(u.pathname==='/core/inventory/dashboard.html'||u.pathname==='/core/rename/index.html'||u.pathname==='/desktop.html')return showWorkspace(u.pathname.slice(1)+u.search+u.hash,profile);return;}
+ if(u.protocol==='app:'&&u.host===profiles.get(profile).host){if(u.pathname==='/core/inventory/dashboard.html'||u.pathname==='/core/rename/index.html'||u.pathname==='/desktop.html'||u.pathname==='/activities.html')return showWorkspace(u.pathname.slice(1)+u.search+u.hash,profile);return;}
  if(u.protocol==='https:')shell.openExternal(url);
 }
 function showWorkspace(page='core/popup/popup.html',profile=profiles.active,group=selectedGroups.get(profile)??'default'){
@@ -99,7 +99,7 @@ function restoreConsole(){
   consoleWindow.show();consoleWindow.focus();return Promise.resolve();
  }
  const saved=store.get(profiles.active,'desktop').workspacePage;
- const allowed=/^(core\/(popup\/popup|inventory\/dashboard|rename\/index)\.html|desktop\.html)([?#].*)?$/;
+ const allowed=/^(core\/(popup\/popup|inventory\/dashboard|rename\/index)\.html|(?:desktop|activities)\.html)([?#].*)?$/;
  return showWorkspace(typeof saved==='string'&&allowed.test(saved)?saved:'core/popup/popup.html');
 }
 function restartEngine(profile,entry,reason){
@@ -145,6 +145,17 @@ async function quitSafely(){
 if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
  app.on('second-instance',()=>{if(store)restoreConsole();});
  app.whenReady().then(async()=>{
+  const activityFeed=require('./activity-feed.cjs').createFeed({
+   file:path.join(app.getPath('userData'),'activity-feed-v1.json'),
+   fetchText:async url=>{
+    const response=await net.fetch(url,{credentials:'omit',signal:AbortSignal.timeout(15000)});
+    if(!response.ok)throw Error('HTTP '+response.status);
+    return response.text();
+   }
+  });
+  const updateActivities=()=>activityFeed.refresh().catch(()=>{});
+  setTimeout(updateActivities,30000).unref();
+  setInterval(updateActivities,600000).unref();
   if(!TEST_MODE&&(!safeStorage.isEncryptionAvailable()||(process.platform==='linux'&&safeStorage.getSelectedStorageBackend()==='basic_text')))throw new Error('系统凭据加密不可用，无法安全保存登录信息。请先启用系统钥匙串/凭据存储。');
   const crypto=TEST_MODE?{encryptString:s=>Buffer.from(s),decryptString:b=>b.toString()}:safeStorage;
   store=new ProfileStore(path.join(app.getPath('userData'),'pokefleet.sqlite'),crypto);
@@ -208,6 +219,10 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
   ipcMain.handle('pf:call',async(e,{method,args={},source})=>{
    const c=verify(e,source),p=c.profile;
    if(removingProfiles.has(p)&&!['storage.get','engine.heartbeat','engine.progress'].includes(method))throw Error('此空间正在处理账号，请稍后');
+   if(method==='activities.list' || method==='activities.article'){
+    if(c.role!=='ui'||new URL(c.url).pathname!=='/activities.html')throw Error('请在活动资讯页使用');
+    return method==='activities.list'?activityFeed.refresh(args.refresh===true):activityFeed.article(String(args.id),args.source);
+   }
    if(method.startsWith('appearance.')){
     if(c.role!=='ui')throw new Error('外观设置仅供界面使用');
     const interfacePrefs=()=>({density:store.get('_app','desktop','density').density??'comfortable',motion:store.get('_app','desktop','motion').motion??'normal'});

@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN" class="desktop-root" data-theme="light">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>活动资讯 · PokeFleet</title>
+<link rel="stylesheet" href="desktop.css"><link rel="stylesheet" href="polish.css"><link rel="stylesheet" href="refinement.css"><link rel="stylesheet" href="workspace.css"><link rel="stylesheet" href="reference-design.css"><link rel="stylesheet" href="feature-ui.css"><link rel="stylesheet" href="activities.css">
+<script type="module" src="navigation.js"></script><script type="module" src="activities.js"></script>
+</head>
+<body class="desktop-page desktop-activities" data-desktop-page="activities">
+<main class="activity-main">
+<header class="activity-top"><h1>活动资讯</h1><div><small id="checked" role="status"></small><button id="refresh" type="button">↻ 刷新</button></div></header>
+<nav class="activity-tabs" aria-label="资讯栏目"><button id="calendar" aria-pressed="true">活动日历</button><button id="news" aria-pressed="false">官方公告</button></nav>
+<div class="activity-filters"><input type="search" id="query" aria-label="搜索活动或精灵" placeholder="搜索活动或精灵"><select id="region" aria-label="按地区筛选"></select><select id="kind" aria-label="按类型筛选"></select><label>时区 <select id="zone" aria-label="活动当地时区"></select></label></div>
+<div id="feed-error" role="status" hidden></div>
+<div class="activity-grid"><section id="list" aria-label="活动列表"></section><section id="detail" aria-label="活动详情"></section></div>
+<footer class="activity-credit">活动整理 · Leek Duck / ScrapedDuck　　官方公告 · Pokémon GO</footer>
+</main></body></html>
