@@ -97,6 +97,7 @@
       </div></details>
       <div class="filters">
         <label class="warehouse-account-field"><span>搜索账号</span><input id="account-query" type="search" placeholder="名称、登录名、训练师名、#序号或 CID" aria-describedby="account-search-help"></label>
+        <button id="toggle-account-resources" type="button" class="ghost" aria-expanded="false" aria-controls="account-resources">星尘与经验</button>
         <select id="health-filter">
           <option value="">全部状态</option>
           <option value="healthy">Healthy</option>
@@ -118,7 +119,17 @@
       </div>
       <p id="account-search-help" class="muted">可输入部分名称。查多个号可粘贴完整名称、#12–#20 或 CID:123，用逗号或换行分隔。</p>
       <p id="account-result" class="muted" role="status"></p>
+      <label id="resource-sort-label" hidden>排序
+        <select id="resource-sort" aria-label="星尘与经验排序">
+          <option value="stardust-desc">星尘 · 从高到低</option><option value="stardust-asc">星尘 · 从低到高</option>
+          <option value="experience-desc">累计经验 · 从高到低</option><option value="experience-asc">累计经验 · 从低到高</option>
+        </select>
+      </label>
       <div id="health-pages" class="warehouse-result-nav"></div>
+      <div id="account-resources" hidden>
+        <p id="resource-status" role="status" class="muted"></p>
+        <table aria-label="账号星尘与累计经验"><thead><tr><th scope="col">账号</th><th scope="col">等级</th><th scope="col">星尘</th><th scope="col">累计经验</th></tr></thead><tbody></tbody></table>
+      </div>
       <div id="account-list" class="account-grid"></div>
     </section>
 

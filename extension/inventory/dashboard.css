@@ -273,3 +273,11 @@ main > .warehouse-navigation {
 #account-search-help { margin:4px 0 8px; font-size:12px; }
 .account-grid .warehouse-missing-account { display:flex; flex-direction:column; align-items:flex-start; gap:4px; cursor:default; }
 .warehouse-missing-account h3 { margin:0; overflow-wrap:anywhere; }
+
+#account-resources { overflow-x:auto; max-width:100% }
+#account-resources table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums }
+#account-resources th,#account-resources td { padding:10px 8px; text-align:right; border-bottom:1px solid var(--desktop-line,#ccd4de) }
+#account-resources th:first-child { text-align:left; overflow-wrap:anywhere }
+#account-resources small { display:block; font-size:.82em; font-weight:normal; opacity:.72 }
+#resource-status:empty { display:none }
+#view-accounts #account-list[hidden],#view-accounts #resource-sort-label[hidden],#account-resources[hidden] { display:none }

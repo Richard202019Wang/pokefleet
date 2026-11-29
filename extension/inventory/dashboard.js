@@ -1,3 +1,4 @@
+import {createResourceTable} from './account-resources.js';
 import {createHealthUI} from './health-rotation.js';
 import {restorePreview,confirmRestore} from '../lib/restore_preview.js';
 import {cidListsButton} from '../ui/cid-lists.js';
@@ -19,7 +20,7 @@ import { installCollection } from './collection.js';
 import { installCapacity } from './capacity.js';
 import { capacityHealth, capacitySettings, CAPACITY_SETTINGS_KEY } from '../lib/inventory_capacity.js';
 import {
-  getAccounts, getAccountsWithRevision, getAccountRevision, getAccountSnapshot, getAccountPokemonPage, searchPokemonPage, inventoryStats, clearInventoryIndex, INVENTORY_CLEAR_KEY,
+  getMetaValues, getAccounts, getAccountsWithRevision, getAccountRevision, getAccountSnapshot, getAccountPokemonPage, searchPokemonPage, inventoryStats, clearInventoryIndex, INVENTORY_CLEAR_KEY,
   setBackupDirectory, getBackupDirectory, backupAll, restoreFromDirectory, replaceAccountSnapshot,
 } from '../lib/inventory_db.js';
 import { effectiveAccountHealth, isPerfectPokemon, formatIv, hasCostume } from '../lib/inventory_normalize.js';
@@ -270,6 +271,18 @@ const currentWarehouseRows=()=>accountResults($('account-query').value,$('health
 $('account-result').before(cidListsButton({label:'保存筛选账号为名单',getIds:()=>currentWarehouseRows().map(row=>row.id)}));
 let finderMatchedIds=[];
 $('finder-result').after(cidListsButton({label:'保存匹配精灵的账号',getIds:()=>finderMatchedIds}));
+const resourcePanel=$('account-resources'), resourceButton=$('toggle-account-resources');
+const resourceTable=createResourceTable({body:resourcePanel.querySelector('tbody'),loadRecords:getMetaValues});
+let resourceRender=0;
+resourceButton.onclick=()=>{
+  resourcePanel.hidden=!resourcePanel.hidden;
+  resourceButton.setAttribute('aria-expanded',String(!resourcePanel.hidden));
+  resourceButton.textContent=resourcePanel.hidden?'星尘与经验':'返回容量视图';
+  $('resource-sort-label').hidden=resourcePanel.hidden;
+  $('account-list').hidden=!resourcePanel.hidden;
+  accountPage=1;renderAccounts();
+};
+$('resource-sort').onchange=()=>{accountPage=1;renderAccounts();};
 function renderAccounts() {
   if ($('view-accounts').hidden) return;
   const health=$('health-filter').value, capacity=$('capacity-filter').value;
@@ -285,6 +298,16 @@ function renderAccounts() {
   $('health-pages').hidden = pages === 1;
   healthPager.update({page: accountPage, pages, total: rows.length});
   const start = (accountPage - 1) * PAGE_SIZE;
+  const request=++resourceRender;
+  if (!resourcePanel.hidden) {
+    resourcePanel.querySelector('tbody').replaceChildren();
+    $('resource-status').textContent='正在读取本地统计…';
+    void resourceTable.page(rows,$('resource-sort').value,start,PAGE_SIZE).then(()=>{
+      if(request===resourceRender)$('resource-status').textContent=rows.length?'':'没有匹配的账号';
+    }).catch(e=>{if(request===resourceRender)$('resource-status').textContent='读取本地统计失败：'+e.message;});
+    return;
+  }
+  resourceTable.cancel();
   for (const row of rows.slice(start,start+PAGE_SIZE)) {
     if (row.snapshot) frag.append(accountCard(row.snapshot,row.ordinal));
     else {

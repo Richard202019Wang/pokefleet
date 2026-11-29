@@ -61,7 +61,7 @@ export function extractCollectionData({player,inventory,state,streamState,protoc
     const nodes=envelopes(root),entries=inventoryEntries(root);
     const statNodes=[...nodes,...entries.map(x=>x.playerStats??x.player_stats).filter(Boolean)];
     for(const n of statNodes)for(const key of Object.keys(STAT_LABELS)){
-      const value=numeric(field(n,key,...(key==='experience'?['xp']:[])));
+      const value=numeric(field(n,key,...(key==='experience'?['xp','player_xp','playerXP']:[])));
       if(value!=null)stats[key]={value,at:capturedAt,source};
     }
     for(const n of nodes){

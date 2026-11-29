@@ -99,6 +99,16 @@ export async function replaceAccountSnapshot(snapshot, { onlyNewer = false, capt
   }
 }
 
+// A partial refresh can observe one account counter without observing the other.
+function latestResourceStats(current, incoming) {
+  const stats={...current};
+  for (const key of ['stardust','experience']) {
+    const fresh=incoming?.[key], old=stats[key];
+    if (fresh?.value!=null && (!old || Number(fresh.at??0)>=Number(old.at??0))) stats[key]=fresh;
+  }
+  return stats;
+}
+
 async function storeSnapshot(tx, txDone, snapshot, onlyNewer, captureRank, captureStartedAt) {
   const accounts=tx.objectStore('accounts'), mons=tx.objectStore('pokemon'), meta=tx.objectStore('meta');
   const credentialId=String(snapshot.account.credentialId), key='collection:'+credentialId;
@@ -129,7 +139,7 @@ async function storeSnapshot(tx, txDone, snapshot, onlyNewer, captureRank, captu
     const itemSource=prior&&priorItemAt>itemAt?prior:{...snapshot.account,items:snapshot.items??{}};
     for(const name of ['items','itemDetails','itemCount','itemCountReliable','maxItemStorage','itemsUpdatedAt','capacityUpdatedAt','rareCandy','rareCandyXl'])next[name]=itemSource[name];
     if (!keepPokemon) next.trainingSpeciesCounts = trainingSpeciesCounts(snapshot.pokemon ?? []);
-    next.health=effectiveAccountHealth(next);if(next.collection)next.collection={version:1,attemptedAt:next.collection.attemptedAt,error:next.collection.error,stats:next.collection.stats};accounts.put(next);
+    next.health=effectiveAccountHealth(next);if(next.collection)next.collection={version:1,attemptedAt:next.collection.attemptedAt,error:next.collection.error,stats:next.collection.stats};
     markAccountsChanged(tx);
     if(!keepPokemon){
       const newKeys=new Set((snapshot.pokemon??[]).map(mon=>mon.key));
@@ -139,6 +149,9 @@ async function storeSnapshot(tx, txDone, snapshot, onlyNewer, captureRank, captu
       const imported=snapshot.collectionRecord;
       const value=imported?.version===1&&Number(imported.capturedAt)===fullAt&&onlyNewer?imported:
         mergeCollectionRecord(previous,snapshot,prior?{account:prior,pokemon:previousMons,items:prior.items??{}}:null);
+      const stats=latestResourceStats(next.collection?.stats,prior?.collection?.stats);
+      next.collection={...next.collection,stats:latestResourceStats(stats,value.data?.stats)};
+      next.resourceStatsIndexed=true;
       meta.put({key,value});
       if(captureRank){
         const row={...captureRank,candy:next.rareCandy,xl:next.rareCandyXl};
@@ -146,6 +159,7 @@ async function storeSnapshot(tx, txDone, snapshot, onlyNewer, captureRank, captu
         committed={...snapshot,account:next,items:next.items,collectionRecord:value};
       }
     }
+    accounts.put(next);
   }
   await txDone;
   if(captureRank&&!committed)throw Object.assign(Error('已有更新的仓库快照，重新读取'),{captureRetry:true});
@@ -377,7 +391,8 @@ export async function applyTrainingSnapshot(snapshot,keys,delta=null) {
   markAccountsChanged(tx);
   const next={...previous,...snapshot.account,credentialId:cid,items:snapshot.items,itemsUpdatedAt:snapshot.capturedAt,trainingUpdatedAt:snapshot.capturedAt};
   for(const k of ['label','gameAccount','playerName'])if(!next[k]&&previous?.[k])next[k]=previous[k];
-  if(previous?.collection)next.collection=previous.collection;
+  if(previous?.collection)next.collection={...previous.collection,
+    stats:latestResourceStats(previous.collection.stats,snapshot.account.collection?.stats)};
   if(previous)for(const k of ['banned','suspended','warned','accountStatus','isActive','health','lpmIndex']){
     if(previous[k]!=null)next[k]=previous[k];
   }
