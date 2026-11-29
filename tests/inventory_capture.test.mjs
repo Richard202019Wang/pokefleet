@@ -21,7 +21,7 @@ async function setup() {
     eq(options.noAuthRetry, true, 'collector cannot trigger token recovery');
     if (fail) throw fail;
     await afterRead?.(name, id, options);
-    if (name === 'getPlayer') return { name: 'Trainer', team: 1, pokemon_count: 1 };
+    if (name === 'getPlayer') return { name: 'Trainer', team: 1, pokemon_count: 2 };
     if (name === 'syncPokemon') return { data: [{ pokedex_id: 25, pokemon_id: '123' }] };
     return { data: { items: [] } };
   };
@@ -39,6 +39,7 @@ try {
   decision = { allow:true }; await capture.processInventoryQueue();
   eq(calls.map(x=>x[0]),['getPlayer','syncPokemon','syncInventory'],'only the three inventory reads');
   eq(saves.length,1,'one complete successful snapshot');
+  eq(saves[0].account.pokemonCount,1,'passive capture counts the returned individuals despite concurrent transfers');
 
   await setup(); await queued([1,2]); decision={allow:true};
   afterRead=async name=>{if(name==='getPlayer')await capture.stopInventoryCapture();};

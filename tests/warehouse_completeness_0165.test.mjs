@@ -12,8 +12,8 @@ const mons=Array.from({length:312},(_,i)=>({pokedex_id:i%2?25:849,pokemon_id:Str
 const wait=()=>new Promise(r=>setTimeout(r,3));
 async function fixture(){
   await clearInventoryIndex();await wait();
-  const state={calls:[],count:312,box:{pokemon:mons},items:[{item_id:1,count:9}]};
-  const api={getPlayer:async()=>({level:40,pokemon_count:state.count}),
+  const state={calls:[],count:312,playerReads:0,box:{pokemon:mons},items:[{item_id:1,count:9}]};
+  const api={getPlayer:async()=>{state.playerReads++; return {level:40,pokemon_count:state.count};},
     syncPokemon:async(id,opts)=>{assert.equal(id,cid);state.calls.push(opts.pagePath);return typeof state.box==='function'?state.box(opts.pagePath):state.box;},
     syncInventory:async()=>({items:state.items})};
   initInventoryCapture({api,captureForms:async()=>({}),backup:async()=>{},saveDiagnostic:async()=>{}});
@@ -31,10 +31,33 @@ test('a short page never erases known individuals or publishes a new rank; an ex
   state.box=mons.slice(0,60);state.count=60;await run();const confirmed=await snapshot();
   assert.equal(confirmed.pokemon.length,60);assert.equal(confirmed.account.stockWarning,undefined);
 });
-test('unmarked short, empty, and repeat reads remain pending; an explicit end marker can confirm zero',async()=>{
-  const {state,run,snapshot}=await fixture();state.count=undefined;
-  for(const box of [mons.slice(0,60),[],[]]){state.box=box;await assert.rejects(run(),/未提供总数或末页/);assert.equal((await snapshot()).pokemon.length,312);}
-  state.box={pokemon:[],pagination:{has_more:false}};await run();assert.equal((await snapshot()).pokemon.length,0);
+test('a live count can drift in either direction or be absent without rereading player or box', async () => {
+  const {state, run, snapshot} = await fixture();
+  const rows = mons.slice(0, 280);
+  state.box = {success:true, data:rows};
+  for (const count of [279, 307, undefined]) {
+    state.count = count;
+    const previousReads = state.playerReads, previousPages = state.calls.length;
+    await run();
+    const saved = await snapshot();
+    assert.equal(state.playerReads, previousReads + 1);
+    assert.equal(state.calls.length, previousPages + 1);
+    assert.equal(saved.account.pokemonCount, rows.length);
+    assert.equal(saved.account.pokemonComplete, true);
+    assert.deepEqual(new Set(saved.pokemon.map(row => row.instanceId)), new Set(rows.map(row => row.pokemon_id)));
+  }
+});
+test('an unexplained empty list retains stock, and an explicit end marker confirms zero', async () => {
+  const {state, run, snapshot} = await fixture();
+  state.box = {success:true, data:[]};
+  for (const count of [312, undefined]) {
+    state.count = count;
+    await assert.rejects(run(), /清单为空/);
+    assert.equal((await snapshot()).pokemon.length, 312);
+  }
+  state.box = {pokemon:[], pagination:{has_more:false}};
+  await run();
+  assert.equal((await snapshot()).pokemon.length, 0);
 });
 test('broken bag updates only Pokémon, preserves bag time and avoids a spurious item-loss event',async()=>{
   const {state,run,snapshot}=await fixture(),before=await snapshot();
@@ -84,8 +107,8 @@ test('wire metadata and bare uint64 individual IDs survive subsequent page reque
 
 test('the first partial read saves the bag without inventing an empty Pokémon capture; backup round-trip preserves that distinction',async()=>{
   await clearInventoryIndex();await wait();
-  initInventoryCapture({api:{getPlayer:async()=>({level:44}),syncPokemon:async()=>mons.slice(0,60),syncInventory:async()=>({items:[{item_id:1,count:12}]})},captureForms:async()=>({}),saveDiagnostic:async()=>{}});
-  await assert.rejects(captureFullAccount(credential,'pending',new AbortController().signal),/未提供总数/);
+  initInventoryCapture({api:{getPlayer:async()=>({level:44}),syncPokemon:async()=>({data:mons.slice(0,60),pagination:{total:312}}),syncInventory:async()=>({items:[{item_id:1,count:12}]})},captureForms:async()=>({}),saveDiagnostic:async()=>{}});
+  await assert.rejects(captureFullAccount(credential,'pending',new AbortController().signal),/60 \/ 312/);
   const saved=await getAccountSnapshot(cid);
   assert.equal(saved.account.capturedAt,0);assert.equal(saved.account.pokemonComplete,false);assert.equal(saved.items[1],12);
   await clearInventoryIndex();await replaceAccountSnapshot(saved,{onlyNewer:true});

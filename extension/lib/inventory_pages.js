@@ -96,11 +96,15 @@ export function stockIsVerified(snapshot,box,player){
   const expected=raw==null?box.total:integer(raw,'玩家精灵总数');
   if(expected!=null && expected!==rows.length)throw error('本次读到 '+rows.length+' / '+expected+' 只，精灵清单不全');
   if(expected==null && !box.end)return false;
+  validateStockIndividuals(rows);
+  return true;
+}
+
+export function validateStockIndividuals(rows) {
   const ids=new Set();
   for(const row of rows){
     if(!row.instanceId || /^0+$/.test(row.instanceId) || ids.has(row.instanceId) || !Number.isSafeInteger(row.speciesId) || row.speciesId<1)
       throw error('精灵个体编号缺失、重复或种类无效，完整性待确认');
     ids.add(row.instanceId);
   }
-  return true;
 }

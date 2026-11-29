@@ -2,7 +2,7 @@ import {createDiagnostic,diagnosticStep,DIAGNOSTIC_PREFIX} from './collection_di
 import {setMeta} from './inventory_db.js';
 import {indexPokemon, readResources} from '../inventory/cultivation-picker.js';
 import {extractCollectionData} from './collection_data.js';
-import {readPokemonPages,stockIsVerified} from './inventory_pages.js';
+import {readPokemonPages,validateStockIndividuals} from './inventory_pages.js';
 import { inventoryResponseChecks, normalizeInventorySnapshot,completeInventoryItemCounts } from './inventory_normalize.js';
 import { replaceAccountSnapshot, backupSnapshot, inventoryStats, getAccountSnapshot, retainStockAfterRead } from './inventory_db.js';
 
@@ -177,7 +177,15 @@ async function readWarehouse(credential,read,check,diagnostic){
   if(!stockError && box){
     snapshot=normalizeInventorySnapshot({credential,player,pokemon:box.pokemon,inventory:itemError?{}:inventory,capturedAt:Date.now()},null,counts??{});
     try{
-      if(!stockIsVerified(snapshot,box,player))throw Error('本次读到 '+box.pokemon.length+' 只，接口未提供总数或末页确认');
+      // The player and box requests can straddle a catch or transfer.
+      // Use this list for both the snapshot and its displayed count.
+      const rows = snapshot.pokemon;
+      if (!rows.length && box.total !== 0 && !box.end &&
+          (snapshot.emptyPokemonUnconfirmed || snapshot.account.pokemonCount !== 0)) {
+        throw Error('精灵清单为空且未确认，保留上次快照');
+      }
+      validateStockIndividuals(rows);
+      snapshot.account.pokemonCount = rows.length;
     }catch(e){stockError=e;}
   }
   if(!itemError){
