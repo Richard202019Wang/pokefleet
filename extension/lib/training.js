@@ -195,12 +195,14 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
     await flushCandy();
     recentInventory=null;
     await onlineIdle(cid);
+    const stockReadStartedAt=now();
     const [inventory,pokemon]=await Promise.all([readRetry(()=>api.syncInventory(Number(cid),{noAuthRetry:true,timeoutMs:20000})),readRetry(()=>api.syncPokemon(Number(cid),{noAuthRetry:true,timeoutMs:20000}))]);
     const inv=unwrap(inventory),raw=unwrap(pokemon),rawRows=Array.isArray(raw)?raw:raw?.pokemon??raw?.pokemons??raw?.pokemon_box;
     if(!inv||!Array.isArray(inv.items)||!Array.isArray(rawRows))throw readIssue('库存读取不完整，保留原背包并等待重读');
     const player=inv.player_level!=null||!needsPlayer?{level:inv.player_level,stardust:inv.stardust}:
       await readRetry(()=>api.getPlayer(Number(cid),{noAuthRetry:true,timeoutMs:15000}));
     const snapshot=normalizeInventorySnapshot({credential:{id:cid},inventory,pokemon,player,capturedAt:now()});
+    if(snapshot.emptyPokemonUnconfirmed)snapshot.stockReadStartedAt=stockReadStartedAt;
     // IDs already rounded by JSON parsing cannot be repaired by String(...).
     if(Array.isArray(rawRows)&&rawRows.some(r=>[r.id,r.pokemon_id,r.pokemon_uid].some(id=>typeof id==='number'&&!Number.isSafeInteger(id))))throw Error('LPM 返回的精灵 ID 不是精确字符串，已停止培养');
     await saveSnapshot(snapshot,keys);

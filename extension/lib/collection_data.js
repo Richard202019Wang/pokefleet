@@ -101,6 +101,7 @@ export function summarizeStock(pokemon){
   return summary;
 }
 const compactMon=p=>({key:p.key,instanceId:p.instanceId,speciesId:p.speciesId,name:p.name,form:p.form,costume:p.costume,shiny:p.shiny,iv:p.iv,locationCardId:p.locationCardId,dynamax:p.dynamax,gigantamax:p.gigantamax});
+const comparedFields=['speciesId','form','costume','locationCardId','shiny','dynamax','gigantamax','cp','iv','level','moveFast','moveCharged1','moveCharged2'];
 export function compareSnapshots(before,after){
   if(!before)return {baseline:true,at:after.account.capturedAt,added:[],removed:[],addedCount:0,removedCount:0,stats:{},items:{}};
   const old=new Map(before.pokemon.map(p=>[p.key,p])),cur=new Map(after.pokemon.map(p=>[p.key,p]));
@@ -109,14 +110,30 @@ export function compareSnapshots(before,after){
   const stats={},items={};
   for(const key of Object.keys(STAT_LABELS)){
     const a=before.account.collection?.stats?.[key]?.value,b=after.account.collection?.stats?.[key]?.value;
-    if(a!=null&&b!=null)stats[key]={before:a,after:b,delta:b-a,reset:b<a&&!['stardust','pokecoins'].includes(key)};
+    if(a!=null&&b!=null&&a!==b)stats[key]={before:a,after:b,delta:b-a,reset:b<a&&!['stardust','pokecoins'].includes(key)};
   }
   for(const id of new Set([...Object.keys(before.items??{}),...Object.keys(after.items??{})])){
     const a=Number(before.items?.[id]??0),b=Number(after.items?.[id]??0);if(a!==b)items[id]={before:a,after:b,delta:b-a};
   }
-  return {at:after.account.capturedAt,from:before.account.capturedAt,baseline:false,stockReliable:reliable,
+  const updated=[];
+  let updatedCount=0;
+  if(reliable)for(const p of after.pokemon){
+    const prior=old.get(p.key);
+    if(!prior)continue;
+    if(comparedFields.some(k=>(p[k]??null)!==(prior[k]??null))){
+      updatedCount++;
+      if(updated.length<200)updated.push(compactMon(p));
+    }
+  }
+  return {updated,updatedCount,at:after.account.capturedAt,from:before.account.capturedAt,baseline:false,stockReliable:reliable,
     added:added.slice(0,200).map(compactMon),removed:removed.slice(0,200).map(compactMon),addedCount:added.length,removedCount:removed.length,
-    truncated:added.length>200||removed.length>200,stats,items};
+    truncated:added.length>200||removed.length>200||updatedCount>200,stats,items};
+}
+export function stockChanged(change){
+  return Boolean(change.addedCount || change.removedCount || change.updatedCount);
+}
+export function keepChange(change){
+  return change.baseline || stockChanged(change) || Object.values(change.stats??{}).some(s=>s.delta!==0 && s.before!==s.after) || Object.keys(change.items??{}).length>0;
 }
 export function mergeHistoricalEntry(old,next){
  if(!old)return next;const result={...old,...next,categories:{...old.categories,...next.categories}};
@@ -132,8 +149,9 @@ export function mergeCollectionRecord(previous,snapshot,before){
   let pokedex={...fresh.pokedex,complete:false,completenessVersion:2};
   if(!pokedex.source)pokedex={...old?.pokedex,...pokedex,entries:old?.pokedex?.entries??[],source:old?.pokedex?.source??null,at:old?.pokedex?.at??null};
   else if(old?.pokedex?.entries){const merged=new Map(old.pokedex.entries.map(r=>[r.speciesId,r]));for(const r of pokedex.entries)merged.set(r.speciesId,mergeHistoricalEntry(merged.get(r.speciesId),r));pokedex={...pokedex,entries:[...merged.values()]};}
-  const changes=[...(previous?.changes??[])];
-  if(!changes.some(r=>r.at===snapshot.account.capturedAt))changes.push(compareSnapshots(before,snapshot));
+  const changes=(previous?.changes??[]).filter(keepChange);
+  const change=compareSnapshots(before,snapshot);
+  if(keepChange(change)&&!changes.some(r=>r.at===change.at))changes.push(change);
   return {version:1,capturedAt:snapshot.account.capturedAt,data:{...fresh,stats,pokedex,medals:fresh.medals.length?fresh.medals:old?.medals??[],candy:{...old?.candy,...fresh.candy}},
     summary:summarizeStock(snapshot.pokemon),changes:changes.slice(-30)};
 }

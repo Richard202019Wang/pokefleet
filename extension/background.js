@@ -147,7 +147,7 @@ const inventoryActions = createInventoryActions({ api, storage: chrome.storage.l
   onSuccess: (id) => inventoryCapture.enqueueInventoryCapture([id], 'candy-used') });
 const maxReference=createMaxReference({storage:chrome.storage.local,loadBase:async()=> (await fetch(chrome.runtime.getURL('inventory/catalogs/max-reference.json'))).json(),loadIdentity:async()=> (await fetch(chrome.runtime.getURL('inventory/catalogs/identity.json'))).json()});
 const batchCandy = createBatchCandy({ api, storage: chrome.storage.local, saveItems: saveFreshItems, loadSmartData:async()=>({catalog:await training.catalog(),reference:await maxReference.get()}),
-  saveSnapshot: async snapshot => { await replaceAccountSnapshot(snapshot); emit({ evt: 'inventoryCaptured', credentialId: Number(snapshot.account.credentialId) }); },
+  saveSnapshot: async (snapshot,options) => { await replaceAccountSnapshot(snapshot,options); emit({ evt: 'inventoryCaptured', credentialId: Number(snapshot.account.credentialId) }); },
   onSuccess: (id) => inventoryCapture.enqueueInventoryCapture([id], 'batch-candy-used') });
 
 /**
@@ -1884,6 +1884,7 @@ const bannedCleanup=createBannedCleanup({
     check();if(keep.protectedIdsSync().has(row.id))throw Error('此账号已设为保留');
   }})
 });
+let warehouseDirectoryRead;
 const handlers = {
   async bannedCleanupPreview(){await restoreToken();return bannedCleanup.preview();},
   async bannedCleanupStart({token}){return bannedCleanup.start(token);},
@@ -1921,7 +1922,17 @@ const handlers = {
 
   async getSearchDirectory() {
     await restoreToken();
-    return (await api.listCredentials()).map(({id,label,auth_username})=>({id,label,auth_username}));
+    if (!warehouseDirectoryRead) warehouseDirectoryRead=(async()=>{
+      const validateResponse=payload=>{
+        for(const node of [payload,payload?.data,payload?.pagination,payload?.data?.pagination,payload?.meta,payload?.data?.meta]){
+          if(node?.partial===true || node?.complete===false || node?.is_complete===false || node?.ready===false || node?.success===false)throw Error('账号目录尚未完整');
+        }
+      };
+      const rows=(await api.listCredentials({validateResponse})).map(({id,label,auth_username,account_status})=>({id,label,auth_username,account_status}));
+      await chrome.storage.local.set({pokefleet_warehouse_directory_v1:{at:Date.now(),rows}});
+      return rows;
+    })().finally(()=>{warehouseDirectoryRead=null;});
+    return warehouseDirectoryRead;
   },
 
   async getInventoryOverview() {

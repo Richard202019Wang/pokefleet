@@ -109,6 +109,15 @@ function latestResourceStats(current, incoming) {
   return stats;
 }
 
+async function confirmEmpty(meta,txDone,credentialId,priorFullAt,fullAt,captureStartedAt){
+  const key='warehouse-empty-check:'+credentialId, first=(await req(meta.get(key)))?.value;
+    if(!first || first.priorAt!==priorFullAt || first.finishedAt>=captureStartedAt || captureStartedAt-first.finishedAt>15*60_000){
+      meta.put({key,value:{priorAt:priorFullAt,finishedAt:fullAt}});
+      await txDone;throw Object.assign(Error('空仓待确认，保留上次库存，仅重新读取此账号'),{captureRetry:true,code:'TRAINING_READ_STATE'});
+    }
+    meta.delete(key);
+}
+
 async function storeSnapshot(tx, txDone, snapshot, onlyNewer, captureRank, captureStartedAt) {
   const accounts=tx.objectStore('accounts'), mons=tx.objectStore('pokemon'), meta=tx.objectStore('meta');
   const credentialId=String(snapshot.account.credentialId), key='collection:'+credentialId;
@@ -122,14 +131,10 @@ async function storeSnapshot(tx, txDone, snapshot, onlyNewer, captureRank, captu
   const priorFullAt=Number(prior?.capturedAt||0),priorItemAt=Number(prior?.itemsUpdatedAt??priorFullAt);
   // A sync may explicitly return two empty lists before the player reports a
   // box count. Require a second independent read only if it would erase stock.
-  if(captureStartedAt!=null && snapshot.emptyUnconfirmed===true && priorFullAt<=fullAt &&
-      (previousMons.length || Object.values(prior?.items??{}).some(n=>n>0))){
-    const key='warehouse-empty-check:'+credentialId, first=(await req(meta.get(key)))?.value;
-    if(!first || first.priorAt!==priorFullAt || first.finishedAt>=captureStartedAt || captureStartedAt-first.finishedAt>15*60_000){
-      meta.put({key,value:{priorAt:priorFullAt,finishedAt:fullAt}});
-      await txDone;throw Object.assign(Error('精灵与道具同时返回空列表，保留旧仓库并再次确认'),{captureRetry:true});
-    }
-    meta.delete(key);
+  const verifyEmptyPokemon=snapshot.emptyPokemonUnconfirmed===true && previousMons.length>0;
+  const verifyEmptyAll=snapshot.emptyUnconfirmed===true && (previousMons.length>0 || Object.values(prior?.items??{}).some(n=>n>0));
+  if(captureStartedAt!=null && priorFullAt<=fullAt && (verifyEmptyPokemon||verifyEmptyAll)){
+    await confirmEmpty(meta,txDone,credentialId,priorFullAt,fullAt,captureStartedAt);
   }
   let changed=false, committed=null;
   if(!(onlyNewer&&prior&&priorFullAt>=fullAt&&priorItemAt>=itemAt)){
@@ -388,6 +393,14 @@ export async function applyTrainingSnapshot(snapshot,keys,delta=null) {
   const accounts=tx.objectStore('accounts'),mons=tx.objectStore('pokemon'),cid=String(snapshot.account.credentialId);
   const previous=await req(accounts.get(cid));
   if(Number(previous?.capturedAt||0)>Number(snapshot.capturedAt||0)){await finished;db.close();return;}
+  if(snapshot.pokemon.length===0 && Number(previous?.pokemonIndexed??previous?.pokemonCount)>0){
+    if(snapshot.account.pokemonComplete===false){await finished;db.close();throw Object.assign(Error('精灵总数与空列表不符，保留上次库存'),{code:'TRAINING_READ_STATE'});}
+    if(snapshot.emptyPokemonUnconfirmed){
+      if(snapshot.stockReadStartedAt==null){await finished;db.close();throw Object.assign(Error('空仓待确认，保留上次库存'),{code:'TRAINING_READ_STATE'});}
+      try {await confirmEmpty(tx.objectStore('meta'),finished,cid,previous.capturedAt,snapshot.capturedAt,snapshot.stockReadStartedAt);}
+      catch(e){db.close();throw e;}
+    }
+  }
   markAccountsChanged(tx);
   const next={...previous,...snapshot.account,credentialId:cid,items:snapshot.items,itemsUpdatedAt:snapshot.capturedAt,trainingUpdatedAt:snapshot.capturedAt};
   for(const k of ['label','gameAccount','playerName'])if(!next[k]&&previous?.[k])next[k]=previous[k];

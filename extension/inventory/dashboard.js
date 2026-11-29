@@ -6,7 +6,7 @@ import '../ui/search-input.js';
 import {warehouseAccountIndex,warehouseAccountMatcher} from './warehouse-account-search.js';
 import {accountSearchKey,withDirectoryNames} from '../lib/account_search.js';
 import {installCaptureProgress} from './capture-progress.js';
-import {readDirectory} from './value-groups.js';
+import {activeDirectory} from './value-groups.js';
 import {installInventoryViewState} from './view-state.js';
 import {createRosterCenter} from '../ui/roster_center.js';
 import {createShopPurchaseUI} from './shop-purchase.js';
@@ -46,6 +46,26 @@ warehouseSizing.observe(warehouseHeader);
 syncNavOffsets();
 let accountPage = 1, exclusionPage = 1;
 let accounts = [];
+let directoryIds=null, activeIds=null,showHistory=false;
+const selectedCapture=new Set();
+const historical=id=>directoryIds!==null&&!directoryIds.has(String(id));
+function syncCaptureSelection(){
+  for(const b of document.querySelectorAll('[data-recapture]')){b.disabled=!selectedCapture.size;b.textContent='补采所选账号（'+selectedCapture.size+'）';}
+  for(const b of document.querySelectorAll('[data-clear-recapture]'))b.hidden=!selectedCapture.size;
+  for(const c of document.querySelectorAll('[data-capture-cid]'))c.checked=selectedCapture.has(c.dataset.captureCid);
+}
+function captureChoice(id){
+  const label=document.createElement('label'),input=document.createElement('input');
+  id=String(id);label.className='warehouse-capture-pick';input.type='checkbox';input.dataset.captureCid=id;input.checked=selectedCapture.has(id);
+  label.append(input,' 选择补采');label.onclick=e=>e.stopPropagation();label.onkeydown=e=>e.stopPropagation();
+  input.onchange=()=>{if(input.checked)selectedCapture.add(id);else selectedCapture.delete(id);syncCaptureSelection();};
+  return label;
+}
+function ageOfSnapshot(at){
+  if(!at)return '采集时间未知';
+  const mins=Math.max(0,Math.floor((Date.now()-at)/60000));
+  return (mins<1?'刚刚':mins<60?mins+' 分钟前':mins<1440?Math.floor(mins/60)+' 小时前':Math.floor(mins/1440)+' 天前')+'采集';
+}
 let snapshotRows=[], accountLookup=[], directorySize=0;
 let renderCapacity = () => {};
 let collectionView = null;
@@ -77,7 +97,7 @@ let excludeSave = Promise.resolve();
 let finderPage = 1;
 let inventoryViewState=null;
 let finderPages = 1;
-let finderSearchSequence = 0;
+let finderSearchSequence = 0, finderScopeDirty = false;
 let accountDialogId = null;
 let accountTab = 'pokemon', itemPage = 1, itemQuery = '', itemCategory = 'all';
 let disposeItemArt = () => {};
@@ -219,7 +239,7 @@ function accountCard(account, ordinal) {
       meter.append(node('span',null,`${label} · ${pct!=null?Math.round(pct)+'%':'待采集'}`),bar);storage.append(meter);
     }
   }
-  body.append(storage);
+  body.append(storage,historical(account.credentialId)?chip('仅历史快照'):captureChoice(account.credentialId));
   const missing=document.createElement('button');missing.className='collection-account-open';missing.textContent='查看这个账号缺什么';missing.type='button';missing.addEventListener('click',event=>{event.stopPropagation();void collectionView?.openAccount(account.credentialId);});body.append(missing);
   const cap = capacityHealth(account);
   if (cap.pokemonFull || cap.itemFull) body.append(node('div', 'capacity-account-warning', [cap.pokemonFull ? '精灵仓库已满' : '', cap.itemFull ? '道具背包已满' : ''].filter(Boolean).join(' · ')));
@@ -248,6 +268,7 @@ function accountResults(query,health,capacity) {
   const matches=warehouseAccountMatcher(query,directorySize);
   let missing=0;
   const rows = accountLookup.filter(row => {
+    if (!showHistory && historical(row.id)) return false;
     if (matches && !matches(row)) return false;
     const account=row.snapshot;
     if (!account) {
@@ -272,7 +293,7 @@ $('account-result').before(cidListsButton({label:'保存筛选账号为名单',g
 let finderMatchedIds=[];
 $('finder-result').after(cidListsButton({label:'保存匹配精灵的账号',getIds:()=>finderMatchedIds}));
 const resourcePanel=$('account-resources'), resourceButton=$('toggle-account-resources');
-const resourceTable=createResourceTable({body:resourcePanel.querySelector('tbody'),loadRecords:getMetaValues});
+const resourceTable=createResourceTable({body:resourcePanel.querySelector('tbody'),loadRecords:getMetaValues,accountAction:id=>historical(id)?chip('仅历史快照'):captureChoice(id)});
 let resourceRender=0;
 resourceButton.onclick=()=>{
   resourcePanel.hidden=!resourcePanel.hidden;
@@ -289,6 +310,7 @@ function renderAccounts() {
   const {rows,missing,matches}=accountResults($('account-query').value,health,capacity);
   $('account-result').textContent = rows.length+' 个匹配'+(missing?' · '+missing+' 个尚无仓库快照'+(health||capacity?'，未计入状态或容量筛选':''):'')+
     (matches && !rows.length ? (health||capacity?' · 可清除状态或容量筛选再查':' · 请核对名称、序号或 CID') : '')+
+    (directoryIds===null?' · 账号目录尚未核实':'')+
     (matches && !directorySize?' · 当前仅查本地快照，轮换序号需载入 LPM 账号目录':'');
   const list = $('account-list');
   list.textContent = '';
@@ -314,7 +336,7 @@ function renderAccounts() {
       const card=node('article','account-card warehouse-missing-account');
       card.append(node('h3','',row.label||row.username||row.id),node('span','cid',`#${row.ordinal} · CID ${row.id}`),
         node('div','player',row.username||''),node('span','muted','尚无仓库快照'));
-      frag.append(card);
+      card.append(captureChoice(row.id));frag.append(card);
     }
   }
   list.append(frag);
@@ -324,7 +346,7 @@ const healthUI=createHealthUI({send,container:$('view-heal')});
 const shopUI=createShopPurchaseUI({send,container:$('view-purchase')});
 const trainingUI=createTrainingUI({send,toast,container:$('view-training'),getAccounts:()=>accounts,getSnapshot:getAccountSnapshot});
 
-function pokemonCard(row) {
+function pokemonCard(row, selectable=false) {
   const cardArt = locationCardArt(row);
   const hasLocationCard = Boolean(row.locationCardId || row.locationCardName || row.locationCardAsset);
   const card = node('article', `pokemon-card${hasLocationCard ? ' has-card' : ''}`);
@@ -365,6 +387,9 @@ function pokemonCard(row) {
     applyBackdrop(card, row, badge);
   }
   body.append(stats);
+  const stamp=node('small','muted',ageOfSnapshot(row.account?.capturedAt));stamp.title=timeLabel(row.account?.capturedAt);body.append(stamp);
+  if(historical(row.credentialId))body.append(chip('仅历史快照'));
+  else if(selectable)body.append(captureChoice(row.credentialId));
   card.append(artSlot, body);
   const open = () => showPokemon(row);
   card.addEventListener('click', open);
@@ -641,7 +666,7 @@ function candyPanel(row, sequence) {
 }
 
 async function runFinder(page = 1, { scroll = true, filters = null } = {}) {
-  const sequence = ++finderSearchSequence;finderMatchedIds=[];
+  const sequence = ++finderSearchSequence;finderMatchedIds=[];finderScopeDirty=false;
   const stale = accounts.filter((a) => Number(a.inventorySchema ?? 1) < 3).length;
   $('schema-warning').hidden = !stale;
   $('schema-warning').textContent = `${stale} 个账号为旧版快照，可能缺少 PvP 或体型字段。下一次成功采集会补齐，现有库存保留。`;
@@ -652,7 +677,9 @@ async function runFinder(page = 1, { scroll = true, filters = null } = {}) {
     await finderScopeReady;
     if (sequence !== finderSearchSequence) return;
     const searchFilters=filters??finderFilters();
-    const allowed = await readDirectory();
+    // Search only local stock, using the last verified full directory. Before
+    // first verification the records are unclassified and remain searchable.
+    const allowed=new Set(accounts.filter(a=>historical(a.credentialId)?showHistory:!activeIds||activeIds.has(String(a.credentialId))).map(a=>String(a.credentialId)));
     const liveFilters = {...searchFilters, includedCredentialIds: searchFilters.includedCredentialIds == null
       ? [...allowed] : searchFilters.includedCredentialIds.filter(id => allowed.has(String(id)))};
     // A newer search may have been entered while the account directory was loading.
@@ -660,7 +687,7 @@ async function runFinder(page = 1, { scroll = true, filters = null } = {}) {
     const result = await searchPokemonPage(liveFilters, finderPage, PAGE_SIZE, accounts);
     if (sequence !== finderSearchSequence) return;
     if (result.total && result.page > result.pages) return runFinder(result.pages,{scroll,filters:searchFilters});
-    $('finder-snapshot-times').textContent=snapshotText(result);
+    $('finder-snapshot-times').textContent=[snapshotText(result),directoryIds===null?'账号目录尚未核实':''].filter(Boolean).join(' · ');
     finderPage = result.page;
     finderPages = result.pages;finderMatchedIds=result.matchedAccountIds;
     $('finder-result').textContent = `${result.total.toLocaleString()} 个匹配 · 本页 ${result.rows.length} 个${includeEnabled ? ` · 仅指定 ${includedCredentialIds.length} 个账号（排除名单仍生效）` : ''}`;
@@ -669,7 +696,7 @@ async function runFinder(page = 1, { scroll = true, filters = null } = {}) {
     const list = $('pokemon-list');
     list.textContent = '';
     const frag = document.createDocumentFragment();
-    result.rows.forEach((row) => frag.append(pokemonCard(row)));
+    result.rows.forEach((row) => frag.append(pokemonCard(row,true)));
     list.append(frag);
     inventoryViewState?.searched(searchFilters);
     if (scroll) window.scrollTo({ top: document.querySelector('#view-finder').offsetTop - 70, behavior: 'smooth' });
@@ -715,24 +742,32 @@ function pollInventory(){
  })().finally(()=>{pollWork=null;});return pollWork;
 }
 let directoryNames=null, directoryRequest=0;
+function acceptDirectory(rows){
+  finderScopeDirty=true;
+  directoryNames=rows;directoryIds=new Set(rows.map(r=>String(r.id)));activeIds=activeDirectory(rows);
+  for(const id of selectedCapture)if(historical(id))selectedCapture.delete(id);
+  syncCaptureSelection();accountResultCache=null;
+}
 async function cachedNames(){
   if(directoryNames)return directoryNames;
-  const cached=await chrome.storage.local.get('pokefleet_validation_context_v1').catch(()=>({}));
+  const cached=await chrome.storage.local.get(['pokefleet_warehouse_directory_v1','pokefleet_validation_context_v1']).catch(()=>({}));
+  if(!directoryNames&&Array.isArray(cached.pokefleet_warehouse_directory_v1?.rows))acceptDirectory(cached.pokefleet_warehouse_directory_v1.rows);
   return directoryNames??cached.pokefleet_validation_context_v1?.credentials??[];
 }
-async function updateDirectoryNames(){
+async function updateDirectoryNames(refreshFinder=true){
   const request=++directoryRequest;
   const reply=await send({cmd:'getSearchDirectory'}).catch(()=>null);
-  if(request!==directoryRequest || !Array.isArray(reply?.data))return;
-  directoryNames=reply.data;
+  if(request!==directoryRequest || !reply?.ok || !Array.isArray(reply.data))return;
+  acceptDirectory(reply.data);
   await displayWork;
   if(request!==directoryRequest)return;
-  const updated=withDirectoryNames(accounts,directoryNames);
-  if(updated.some((a,i)=>a!==accounts[i]))await refresh();
+  const updated=withDirectoryNames(snapshotRows,directoryNames);
+  if(updated.some((a,i)=>a.label!==accounts[i]?.label||a.gameAccount!==accounts[i]?.gameAccount))await refresh();
   else {
     indexAccounts(directoryNames);
-    renderAccounts();
+    renderAccounts();renderCapacity();void collectionView?.refresh();
   }
+  if(refreshFinder && finderSearchSequence && !$('view-finder').hidden)await runFinder(finderPage,{scroll:false});
 }
 function indexAccounts(directory){
   directorySize=directory.length;
@@ -754,7 +789,7 @@ function refresh(){
  })().finally(()=>{displayWork=null;});return displayWork;
 }
 async function applyVisibleUpdates(){
- void updateDirectoryNames().catch(()=>{});
+ await updateDirectoryNames(false).catch(()=>{});
  const buttons=[$('apply-inventory-updates'),$('apply-account-updates')];for(const button of buttons)button.disabled=true;
  const scrolls=[document.scrollingElement,...document.querySelectorAll('dialog[open],dialog[open] *')].filter(e=>e&&e.scrollHeight>e.clientHeight).map(e=>[e,e.scrollTop,e.scrollLeft]);
  try{
@@ -787,7 +822,10 @@ document.querySelectorAll('.nav').forEach((button) => button.addEventListener('c
   if (button.dataset.view === 'heal') void healthUI.open(); else healthUI.close();
   if (button.dataset.view === 'purchase') void shopUI.open(); else shopUI.close();
   if (button.dataset.view === 'accounts') renderAccounts();
-  if (button.dataset.view === 'finder') renderExclusions();
+  if (button.dataset.view === 'finder') {
+    renderExclusions();
+    if(finderScopeDirty && finderSearchSequence)void runFinder(1,{scroll:false});
+  }
   if (!wasActive && document.querySelector('main > nav :focus')===button) {
     document.getElementById('view-'+button.dataset.view).scrollIntoView({block:'start'});
   }
@@ -1075,10 +1113,18 @@ $('capture-resume').addEventListener('click', async () => {
   toast(r.ok ? '已恢复；自动模式将在后续挂机批次采集' : r.error); await pollInventory();
 });
 function prepareCapture(ids){
-  if(!ids.length){toast('没有需要补采的账号');return;}
+  ids=ids.filter(id=>!historical(id));
+  if(!ids.length){toast('没有可补采的当前账号');return;}
   document.querySelector('[data-view="backup"]').click();fullCapture.choose([...new Set(ids.map(Number))]);$('capture-run').scrollIntoView({block:'start'});
 }
 document.addEventListener('pf-prepare-capture',event=>prepareCapture(event.detail));
+for(const box of document.querySelectorAll('[data-show-history]'))box.onchange=()=>{
+  showHistory=box.checked;finderScopeDirty=true;accountResultCache=null;accountPage=1;
+  for(const other of document.querySelectorAll('[data-show-history]'))other.checked=showHistory;
+  renderAccounts();if(!$('view-finder').hidden)void runFinder(1,{scroll:false});
+};
+for(const b of document.querySelectorAll('[data-recapture]'))b.onclick=()=>prepareCapture([...selectedCapture].filter(id=>!historical(id)));
+for(const b of document.querySelectorAll('[data-clear-recapture]'))b.onclick=()=>{selectedCapture.clear();syncCaptureSelection();};
 const repair=document.createElement('button');repair.type='button';repair.textContent='补采筛选中缺快照的账号';
 repair.onclick=()=>prepareCapture(currentWarehouseRows().filter(r=>!r.snapshot||r.snapshot.pokemonComplete!==true).map(r=>r.id));
 $('account-result').before(repair);
@@ -1100,7 +1146,7 @@ chrome.runtime.onMessage.addListener(message => {
 });
 setInterval(() => { if (!document.hidden&&!fullCapture.active()) void pollInventory().catch(() => {}); }, 5000);
 
-renderCapacity = installCapacity({ getAccounts: () => accounts, refresh, send, showAccount, getThresholds: () => thresholds, setThresholds });
+renderCapacity = installCapacity({ getAccounts: () => accounts.filter(a=>!historical(a.credentialId)), refresh, send, showAccount, getThresholds: () => thresholds, setThresholds });
 for (const kind of ['pokemon', 'item']) $('health-' + kind + '-threshold').addEventListener('change', event => {
   try { setThresholds({ [kind]: event.target.value }); $('health-threshold-message').textContent = '达到阈值即标记；设置已保存。'; }
   catch (error) { $('health-threshold-message').textContent = error.message; }
@@ -1116,7 +1162,7 @@ chrome.storage.local.get(CAPACITY_SETTINGS_KEY).then(got => {
 }).catch(error => toast('容量设置读取失败：' + error.message));
 renderCapacity();
 
-collectionView = installCollection({onPendingUpdate:markPendingUpdate,getAccounts:()=>accounts,showAccount,showPokemon,send,toast,openFinder:(id,category)=>{
+collectionView = installCollection({onPendingUpdate:markPendingUpdate,getAccounts:()=>showHistory?accounts:accounts.filter(a=>!historical(a.credentialId)),showAccount,showPokemon,send,toast,openFinder:(id,category)=>{
   document.querySelector('[data-view="finder"]').click();
   for(const control of document.querySelectorAll('.finder-filters input')){if(control.type==='checkbox')control.checked=false;else if(!['finder-save-name','finder-pvp-rank'].includes(control.id))control.value='';}
   $('finder-pvp').value='';$('finder-query').value='#'+id;

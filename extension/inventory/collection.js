@@ -5,7 +5,7 @@ import {buildTargets,currentTargetStatus,historyTargetStatus,historicalTargetWit
 import {diagnosticReason,DIAGNOSTIC_PREFIX} from '../lib/collection_diagnostic.js';
 import {loadVariantCatalog,refreshVariantCatalog} from './collection-catalog-store.js';
 import {ensureTrainingSummaries,getMetaValues,getAccountSnapshot,getAuditRecords,getMeta,setMeta} from '../lib/inventory_db.js';
-import {CATEGORY_LABELS,STAT_LABELS,pokemonCategory,summarizeStock,dexStatus,csvText} from '../lib/collection_data.js';
+import {stockChanged,keepChange,CATEGORY_LABELS,STAT_LABELS,pokemonCategory,summarizeStock,dexStatus,csvText} from '../lib/collection_data.js';
 import {AUDIT_SETTINGS_KEY,auditItemEvidence} from '../lib/collection_audit.js';
 
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;};
@@ -146,18 +146,22 @@ export function installCollection({onPendingUpdate=()=>{},getAccounts,showAccoun
    content.append(pager(rows.length),tr.length?table(headers,tr):empty('还没有符合条件的账号。'));status.textContent='悬停统计值可查看读取时间与来源；离线账号展示已保存快照。';
  }
  function deltaTable(stats){return table(['统计','之前','之后','变化'],Object.entries(stats??{}).filter(([k])=>Object.hasOwn(STAT_LABELS,k)).map(([k,v])=>[STAT_LABELS[k]??k,n(v.before),n(v.after),v.reset?'数值回退，待核对':`${v.delta>0?'+':''}${n(v.delta)}`]));}
+ const onlyPokemon=input('changes-only-pokemon','','checkbox');
+ onlyPokemon.setAttribute('aria-label','只看精灵变化');
+ onlyPokemon.onchange=()=>{page=1;void render();};
  async function renderChanges(accounts){
-   const q=accountSearchKey(query.value);const events=[];for(const a of accounts){for(const change of records[a.credentialId]?.changes??[]){if(q&&!accountMatch(a,q)&&![...change.added,...change.removed].some(p=>matchSpecies(p.speciesId,q)))continue;events.push({a,...change});}}
-   events.sort((a,b)=>b.at-a.at);content.append(note('从安装本版本并采集后开始记录；每个账号保留最近 30 次采集差异。首次采集建立基线，不把整个仓库当作新增。'));
-   exportRows=[['账号','CID','采集时间','上次时间','新增数量','本次未见数量','状态'],...events.map(e=>[label(e.a),e.a.credentialId,time(e.at),time(e.from),e.addedCount,e.removedCount,e.baseline?'建立基线':e.stockReliable?'已比较':'无法完整比较'])];
-   for(const e of slice(events)){const d=el('details','collection-change');const summary=el('summary');summary.append(el('strong',null,label(e.a)),el('span',null,time(e.at)),el('span','collection-badge',e.baseline?'建立基线':e.stockReliable===false?'完整性不足':`新增 ${e.addedCount} · 本次未见 ${e.removedCount}`));d.append(summary);
+   filters.append(field('只看精灵变化',onlyPokemon));
+   const q=accountSearchKey(query.value);const events=[];for(const a of accounts){for(const change of records[a.credentialId]?.changes??[]){if(!keepChange(change)||onlyPokemon.checked&&!stockChanged(change))continue;if(q&&!accountMatch(a,q)&&![...change.added,...change.removed,...(change.updated??[])].some(p=>matchSpecies(p.speciesId,q)))continue;events.push({a,...change});}}
+   events.sort((a,b)=>b.at-a.at);content.append(note('从安装本版本并采集后开始记录；每个账号保留最近 30 条变化，重复采集不占名额。首次采集建立基线，不把整个仓库当作新增。'));
+   exportRows=[['账号','CID','采集时间','上次时间','新增数量','本次未见数量','更新数量','状态'],...events.map(e=>[label(e.a),e.a.credentialId,time(e.at),time(e.from),e.addedCount,e.removedCount,e.updatedCount??0,e.baseline?'建立基线':e.stockReliable?'已比较':'无法完整比较'])];
+   for(const e of slice(events)){const d=el('details','collection-change');const summary=el('summary');summary.append(el('strong',null,label(e.a)),el('span',null,time(e.at)),el('span','collection-badge',e.baseline?'建立基线':e.stockReliable===false?'完整性不足':`新增 ${e.addedCount} · 本次未见 ${e.removedCount} · 已更新 ${e.updatedCount??0}`));d.append(summary);
      if(e.stockReliable===false)d.append(note('缺少唯一精灵 ID 或仓库数据不完整，未生成精灵新增／消失结论。','warning'));
-     for(const [k,l] of [['added','新增'],['removed','本次未见']])if(e[k]?.length)d.append(table([l,'IV','形态 / 服装 / 背卡'],e[k].map(p=>[named(p.speciesId),n(p.iv),[p.form,p.costume,p.locationCardId].map(x=>x??'—').join(' / ')])));
+     for(const [k,l] of [['added','新增'],['removed','本次未见'],['updated','已更新']])if(e[k]?.length)d.append(table([l,'IV','形态 / 服装 / 背卡'],e[k].map(p=>[named(p.speciesId),n(p.iv),[p.form,p.costume,p.locationCardId].map(x=>x??'—').join(' / ')])));
      if(e.truncated)d.append(note('变动较多，此处保存前 200 只的详情，数量为全部变动总数。'));
      if(Object.keys(e.stats??{}).length)d.append(deltaTable(e.stats));
      if(Object.keys(e.items??{}).length)d.append(table(['道具 ID','之前','之后','净变化'],Object.entries(e.items).map(([id,v])=>[id,n(v.before),n(v.after),`${v.delta>0?'+':''}${v.delta}`])));
      d.append(accountButton(e.a));content.append(d);
-   }if(!events.length)content.append(empty('还没有变化记录。完成两次成功采集后即可比较。'));else content.prepend(pager(events.length));status.textContent=`${events.length} 条记录 · “本次未见”不推断转移、交换或删除原因`;
+   }if(!events.length)content.append(empty(onlyPokemon.checked?'当前范围暂无精灵变化。':'当前范围暂无变化记录。'));else content.prepend(pager(events.length));status.textContent=`${events.length} 条记录 · “本次未见”不推断转移、交换或删除原因`;
  }
  async function renderAudits(accounts,seq){
    const cfg=(await chrome.storage.local.get(AUDIT_SETTINGS_KEY))[AUDIT_SETTINGS_KEY]??{};if(seq!==sequence)return;const checkbox=input('collection-audit-enabled','','checkbox');checkbox.checked=!!cfg.enabled;const l=el('label','collection-toggle');l.append(checkbox,el('span',null,'自动记录任务前后数据'));filters.append(l);

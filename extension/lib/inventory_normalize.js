@@ -343,7 +343,8 @@ export function normalizeInventorySnapshot({ credential, player, pokemon, invent
   };
   account.health = effectiveAccountHealth(account);
   account.inventorySchema = 4;
-  return { version: 4, capturedAt: Number(capturedAt), account, pokemon: pokemons, items };
+  return { version: 4, capturedAt: Number(capturedAt), account, pokemon: pokemons, items,
+    ...(!pokemons.length && first(p,POKEMON_COUNT_KEYS)==null ? {emptyPokemonUnconfirmed:true} : {}) };
 }
 
 export function normalizePvp(value) {

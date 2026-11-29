@@ -274,7 +274,18 @@ export class LpmApi {
 
   /** @returns {Promise<Array<{id,label,auth_provider,auth_username,is_active,account_status,last_lat,last_lon}>>} */
   listCredentials(options = {}) {
-    return readAllCredentials((path,opts)=>this.request(path,opts),options);
+    return readAllCredentials(async (path,opts)=>{
+      let envelope;
+      const data=await this.request(path,{...opts,validateResponse:json=>{
+        envelope=json;
+        opts.validateResponse?.(json);
+      }});
+      // Some LPM versions put pagination alongside data instead of inside it.
+      if(envelope?.data===data && data && typeof data==='object'){
+        return Array.isArray(data)?{...envelope,credentials:data}:{...envelope,...data};
+      }
+      return data;
+    },options);
   }
 
   /**

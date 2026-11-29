@@ -26,7 +26,7 @@ export function resourceOrder(rows,stats,order){
     return (x-y)*factor;
   });
 }
-export function createResourceTable({body,loadRecords}){
+export function createResourceTable({body,loadRecords,accountAction}){
   const cache=new WeakMap();
   let revision=0,sorted=null,priorRows,priorOrder;
   function stats(row){return cache.get(row.snapshot)??resources(row.snapshot);}
@@ -50,7 +50,7 @@ export function createResourceTable({body,loadRecords}){
       for(const row of sorted.slice(start,start+count)){
         const tr=document.createElement('tr'), a=row.snapshot, name=document.createElement('th');
         name.scope='row';name.textContent=row.label||a?.label||row.username||a?.gameAccount||'账号';
-        const sub=document.createElement('small');sub.textContent='CID '+row.id+(row.ordinal?' · #'+row.ordinal:'');name.append(sub);tr.append(name);
+        const sub=document.createElement('small');sub.textContent='CID '+row.id+(row.ordinal?' · #'+row.ordinal:'');name.append(sub);if(accountAction)name.append(accountAction(row.id));tr.append(name);
         const level=document.createElement('td');level.textContent=a?.level??a?.collection?.stats?.level?.value??'—';tr.append(level);
         for(const k of keys){
           const td=document.createElement('td'),v=stats(row)[k];

@@ -174,12 +174,14 @@ export function createBatchCandy({ api, storage, saveItems = async () => {}, sav
     await assertActive();
     const player = await api.getPlayer(Number(cid));
     await assertActive();
+    const stockReadStartedAt=Date.now();
     const pokemon = await api.syncPokemon(Number(cid));
     await assertActive();
     const inventory = await api.syncInventory(Number(cid));
     const snapshot = normalizeInventorySnapshot({ credential, player, pokemon, inventory });
     await assertActive();
-    await saveSnapshot(snapshot);
+    if(!snapshot.pokemon.length && snapshot.account.pokemonComplete===false)throw Error('精灵清单不完整，保留上次仓库');
+    await saveSnapshot(snapshot,{captureStartedAt:stockReadStartedAt});
     if (cfg.bagThreshold) {
       const { maxItemStorage, itemCount, itemCountReliable } = snapshot.account;
       if (!(maxItemStorage > 0) || itemCountReliable !== true || !Number.isFinite(Number(itemCount)))

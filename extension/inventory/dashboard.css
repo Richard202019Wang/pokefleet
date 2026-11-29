@@ -281,3 +281,7 @@ main > .warehouse-navigation {
 #account-resources small { display:block; font-size:.82em; font-weight:normal; opacity:.72 }
 #resource-status:empty { display:none }
 #view-accounts #account-list[hidden],#view-accounts #resource-sort-label[hidden],#account-resources[hidden] { display:none }
+.warehouse-scope { display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; margin:8px 0 }
+.warehouse-scope label,.warehouse-capture-pick { display:inline-flex; align-items:center; gap:6px; font-size:.9em; cursor:pointer }
+.warehouse-capture-pick input,.warehouse-scope input { width:auto; min-width:0 }
+.pokemon-copy .warehouse-capture-pick,#account-resources th .warehouse-capture-pick { display:flex; margin-top:4px }

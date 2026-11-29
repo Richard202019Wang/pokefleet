@@ -1,7 +1,7 @@
 {
   "name": "pokefleet-desktop",
   "productName": "PokeFleet Desktop",
-  "version": "0.3.163",
+  "version": "0.3.164",
   "private": true,
   "description": "PokeFleet Desktop: batch cultivation and configurable concurrency; core v1.13.87",
   "author": "Richard",

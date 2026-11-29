@@ -118,6 +118,7 @@
         </select>
       </div>
       <p id="account-search-help" class="muted">可输入部分名称。查多个号可粘贴完整名称、#12–#20 或 CID:123，用逗号或换行分隔。</p>
+      <div class="warehouse-scope"><label><input type="checkbox" data-show-history> 显示历史账号</label><button type="button" data-recapture disabled>补采所选账号（0）</button><button type="button" data-clear-recapture hidden>清空选择</button></div>
       <p id="account-result" class="muted" role="status"></p>
       <label id="resource-sort-label" hidden>排序
         <select id="resource-sort" aria-label="星尘与经验排序">
@@ -211,7 +212,7 @@
       </details>
 </div>
       <div class="result-row warehouse-result-nav">
-        <h2 class="finder-results-title">查找结果</h2><p id="finder-result" class="muted" role="status">选择条件后点击查找精灵。</p>
+        <h2 class="finder-results-title">查找结果</h2><div class="warehouse-scope"><label><input type="checkbox" data-show-history> 显示历史账号</label><button type="button" data-recapture disabled>补采所选账号（0）</button><button type="button" data-clear-recapture hidden>清空选择</button></div><p id="finder-result" class="muted" role="status">选择条件后点击查找精灵。</p>
         <div id="finder-pager" class="pager" hidden>
           <button id="finder-prev" class="ghost">上一页</button>
           <span id="finder-page">第 1 / 1 页</span>
