@@ -151,7 +151,7 @@ async function wait(ms, signal) {
 }
 // An invalid bag must not veto verified Pokémon, and a partial box must not
 // remove previous individuals. Authentication and cancellation still stop the job.
-async function readWarehouse(credential,read,check,diagnostic){
+async function readWarehouse(credential,read,check,diagnostic,verifyCount=false){
   const cid=credential.id;
   function checkOwner(payload){
     for(const node of [payload,payload?.data]){
@@ -165,10 +165,40 @@ async function readWarehouse(credential,read,check,diagnostic){
     return e;
   }
   let player=null, box=null, inventory=null, counts=null, state=null, stockError=null, itemError=null;
-  try {player=await scoped('getPlayer',15000);checkOwner(player);}
-  catch(e){localFailure(e);if(e.captureRetry)stockError=e;}
-  try {box=await readPokemonPages(path=>read('syncPokemon',20000,{pagePath:path,wireEnvelope:true,validateResponse:undefined}),cid);}
-  catch(e){stockError=localFailure(e);}
+  let reportedCount = null;
+  const readPair = async () => {
+    player = null;
+    reportedCount = null;
+    try {
+      player = await scoped('getPlayer',15000);
+      checkOwner(player);
+      const profile = inventoryResponseChecks.getPlayer(player);
+      const raw = profile.pokemon_count ?? profile.pokemonCount ?? profile.currentPokemonStorage;
+      if ((typeof raw === 'number' || (typeof raw === 'string' && /^\d+$/.test(raw))) &&
+          Number.isSafeInteger(Number(raw)) && Number(raw) >= 0) reportedCount = Number(raw);
+    } catch (err) {
+      localFailure(err);
+      if (verifyCount || err.captureRetry) throw err;
+    }
+    box = await readPokemonPages(path => read('syncPokemon',20000,{
+      pagePath:path, wireEnvelope:true, validateResponse:undefined
+    }),cid);
+  };
+  const countReading = () => '玩家 '+reportedCount+' 只，清单 '+box.pokemon.length+' 只';
+  try {
+    await readPair();
+    if (verifyCount && reportedCount !== null && reportedCount !== box.pokemon.length) {
+      const first = countReading();
+      await check();
+      await readPair();
+      if (reportedCount === null || reportedCount !== box.pokemon.length) {
+        const second = reportedCount === null ? '玩家数量缺失，清单 '+box.pokemon.length+' 只' : countReading();
+        throw Object.assign(Error('CID '+cid+' 数量未核实。第一轮：'+first+'；第二轮：'+second),{countCheckFinal:true});
+      }
+    }
+    if (verifyCount && reportedCount === null)
+      throw Object.assign(Error('CID '+cid+' 玩家资料缺少有效精灵数量，无法核对清单'),{countCheckFinal:true});
+  } catch (err) {stockError=localFailure(err);}
   try{
     inventory=await scoped('syncInventory',15000);checkOwner(inventory);
     counts=completeInventoryItemCounts(inventory);
@@ -186,6 +216,8 @@ async function readWarehouse(credential,read,check,diagnostic){
       }
       validateStockIndividuals(rows);
       snapshot.account.pokemonCount = rows.length;
+      if (!verifyCount && reportedCount !== null && reportedCount !== rows.length)
+        snapshot.account.stockCountReading = {player:reportedCount, listed:rows.length, at:snapshot.capturedAt};
     }catch(e){stockError=e;}
   }
   if(!itemError){
@@ -195,8 +227,13 @@ async function readWarehouse(credential,read,check,diagnostic){
   if(stockError){
     await check();
     const reason=stockError.message;
-    await (deps.retainStock??retainStockAfterRead)(credential,diagnostic.startedAt,reason,itemError?null:{player,inventory,counts},itemError?.message);
+    const priorSaved = await (deps.retainStock??retainStockAfterRead)(credential,diagnostic.startedAt,reason,itemError?null:{player,inventory,counts},itemError?.message);
     diagnostic.bagSaved=!itemError;
+    if (stockError.countCheckFinal) {
+      stockError.message += priorSaved ? '。已保留上次精灵快照' : '。本次精灵未保存，暂无历史快照';
+      diagnostic.reason = stockError.message;
+      throw stockError;
+    }
     throw Object.assign(stockError,{captureRetry:true});
   }
   let readError=null;
@@ -240,7 +277,7 @@ async function captureOne(item, standalone = false) {
       if(!firstRead)await wait(standalone?250:cfg.gapMs,own.signal);
       firstRead=false;return read(...args);
     };
-    const snapshot=await readWarehouse(credential,readPart,()=>guard(item,g,own.signal,standalone),diagnostic);
+    const snapshot=await readWarehouse(credential,readPart,()=>guard(item,g,own.signal,standalone),diagnostic,standalone && item.verifyCount === true);
     await (deps.saveSnapshot ?? replaceAccountSnapshot)(snapshot,{captureStartedAt: diagnostic.startedAt});
     diagnostic.status='complete';
     await recordResult('completed');
@@ -365,7 +402,7 @@ export async function captureFullAccount(credential,runId,signal) {
     return deps.api[method](cid,{signal,timeoutMs,beforeSend:check,validateResponse:inventoryResponseChecks[method],...extra});
   });
   try {
-    const snapshot=await readWarehouse(credential,read,check,diagnostic);
+    const snapshot=await readWarehouse(credential,read,check,diagnostic,true);
     const a=snapshot.account, forms=await (deps.captureForms??captureForms)();
     const row={id:String(cid),runId,complete:true,stamp:a.capturedAt,
       label:[a.label,a.gameAccount,a.playerName].filter(Boolean).join(' · '),

@@ -483,6 +483,9 @@ async function showAccount(id, page = 1) {
   pokemonPane.hidden=accountTab!=='pokemon';itemsPane.hidden=accountTab!=='items';
   pokemonPane.append(node('p','muted',`精灵库存 ${snapshot.total.toLocaleString()} 只 · 匹配 ${result.total.toLocaleString()} 只 · 最近同步 ${timeLabel(snapshot.capturedAt)}`),accountFilterControls);
   if (Number(snapshot.account.inventorySchema ?? 1) < 3) pokemonPane.append(node('p', 'muted', '旧版快照可能缺少 PvP 排名，下次成功采集后补齐。'));
+  const reading = snapshot.account.stockCountReading;
+  if (reading && reading.at === snapshot.capturedAt)
+    pokemonPane.append(node('p','muted',`采集时读数 · 玩家 ${reading.player} 只 · 精灵清单 ${reading.listed} 只`));
   if(snapshot.account.stockWarning)pokemonPane.prepend(node('p','muted',snapshot.account.stockWarning+' · '+(snapshot.capturedAt?'正在显示上次保存的库存':'尚无完整精灵快照')));
   const grid = node('div', 'pokemon-grid');
   result.rows.forEach((row) => grid.append(pokemonCard(row)));

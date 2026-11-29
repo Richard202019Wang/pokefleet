@@ -4049,7 +4049,7 @@ async function phaseDispatch(fleet) {
           captureAttempts++;
           abortIfStopping();
           try {
-            await deps.captureStandalone({ id, label: ref.label, auth_username: ref.username,
+            await deps.captureStandalone({ id, verifyCount:cfg.inventoryOnly, label: ref.label, auth_username: ref.username,
               fleetId: fleet.id, batchNo: fleet.batchNo });
             await deps.log('info', `✓ 仓库采集完成：${formatAccount(fleet, id)}`);
             captureResult = {outcome:'done',reason:'仓库采集成功，已更新快照',at:Date.now()};
@@ -4065,8 +4065,9 @@ async function phaseDispatch(fleet) {
             }
             const reason = deps.classifyFailure(err);
             if (reason.kind === 'auth' || (!cfg.capacityCandy && (reason.infra || reason.temporary))) throw err;
-            await deps.log('warn', `仓库采集失败，保留旧快照：${formatAccount(fleet, id)}：${err?.message ?? err}`);
-            captureResult = {outcome:'failed',reason:`仓库采集失败，保留旧快照：${err?.message ?? err}`,at:Date.now()};
+            const detail = err?.countCheckFinal ? err.message : `仓库采集失败，保留旧快照：${err?.message ?? err}`;
+            await deps.log('warn', `${formatAccount(fleet, id)}：${detail}`);
+            captureResult = {outcome:'failed',reason:detail,at:Date.now()};
             finished = true;
           }
         }

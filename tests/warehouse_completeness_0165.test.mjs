@@ -12,10 +12,10 @@ const mons=Array.from({length:312},(_,i)=>({pokedex_id:i%2?25:849,pokemon_id:Str
 const wait=()=>new Promise(r=>setTimeout(r,3));
 async function fixture(){
   await clearInventoryIndex();await wait();
-  const state={calls:[],count:312,playerReads:0,box:{pokemon:mons},items:[{item_id:1,count:9}]};
+  const state={calls:[],count:312,playerReads:0,bagReads:0,box:{pokemon:mons},items:[{item_id:1,count:9}]};
   const api={getPlayer:async()=>{state.playerReads++; return {level:40,pokemon_count:state.count};},
     syncPokemon:async(id,opts)=>{assert.equal(id,cid);state.calls.push(opts.pagePath);return typeof state.box==='function'?state.box(opts.pagePath):state.box;},
-    syncInventory:async()=>({items:state.items})};
+    syncInventory:async()=>{state.bagReads++;return {items:state.items};}};
   initInventoryCapture({api,captureForms:async()=>({}),backup:async()=>{},saveDiagnostic:async()=>{}});
   const run=async()=>{await wait();return captureFullAccount(credential,'run',new AbortController().signal);};
   await run();return {state,run,snapshot:()=>getAccountSnapshot(cid)};
@@ -31,33 +31,53 @@ test('a short page never erases known individuals or publishes a new rank; an ex
   state.box=mons.slice(0,60);state.count=60;await run();const confirmed=await snapshot();
   assert.equal(confirmed.pokemon.length,60);assert.equal(confirmed.account.stockWarning,undefined);
 });
-test('a live count can drift in either direction or be absent without rereading player or box', async () => {
+test('only mismatches reread a fresh pair, and only once; bag and ranking stay independent', async () => {
   const {state, run, snapshot} = await fixture();
-  const rows = mons.slice(0, 280);
-  state.box = {success:true, data:rows};
-  for (const count of [279, 307, undefined]) {
-    state.count = count;
-    const previousReads = state.playerReads, previousPages = state.calls.length;
-    await run();
-    const saved = await snapshot();
-    assert.equal(state.playerReads, previousReads + 1);
-    assert.equal(state.calls.length, previousPages + 1);
-    assert.equal(saved.account.pokemonCount, rows.length);
-    assert.equal(saved.account.pokemonComplete, true);
-    assert.deepEqual(new Set(saved.pokemon.map(row => row.instanceId)), new Set(rows.map(row => row.pokemon_id)));
-  }
+  const before = await snapshot();
+  assert.equal(state.playerReads, 1);
+  assert.equal(state.calls.length, 1);
+  state.count = 279;
+  state.box = () => {
+    if (state.calls.length === 2) { state.count = 280; return {data:mons.slice(0,280)}; }
+    return {data:mons.slice(0,281)};
+  };
+  await assert.rejects(run(), err => {
+    assert.match(err.message, /CID 71.*第一轮：玩家 279 只，清单 280 只；第二轮：玩家 280 只，清单 281 只.*保留上次/);
+    assert.ok(!err.captureRetry);
+    return true;
+  });
+  assert.equal((await snapshot()).account.capturedAt, before.account.capturedAt);
+  assert.equal(state.calls.length, 3);
+  assert.equal(state.playerReads, 3);
+  assert.equal(state.bagReads, 2);
+  state.box = () => state.calls.length === 4 ? {data:mons.slice(0,279)} : {data:mons.slice(1,281)};
+  await run();
+  const saved = await snapshot();
+  assert.equal(saved.account.pokemonCount, 280);
+  assert.equal(saved.account.stockWarning, undefined);
+  assert.deepEqual(new Set(saved.pokemon.map(r => r.instanceId)), new Set(mons.slice(1,281).map(r => r.pokemon_id)));
+  assert.equal(state.playerReads, 5);
+  assert.equal(state.calls.length, 5);
+  assert.equal(state.bagReads, 3);
 });
-test('an unexplained empty list retains stock, and an explicit end marker confirms zero', async () => {
+test('missing count and persistent zero-list conflict preserve stock; matched zero can clear', async () => {
   const {state, run, snapshot} = await fixture();
   state.box = {success:true, data:[]};
-  for (const count of [312, undefined]) {
-    state.count = count;
-    await assert.rejects(run(), /清单为空/);
-    assert.equal((await snapshot()).pokemon.length, 312);
-  }
-  state.box = {pokemon:[], pagination:{has_more:false}};
+  state.count = undefined;
+  await assert.rejects(run(), /缺少有效精灵数量/);
+  state.count = 312;
+  await assert.rejects(run(), /第二轮：玩家 312 只，清单 0 只/);
+  assert.equal((await snapshot()).pokemon.length, 312);
+  state.count = 0;
   await run();
   assert.equal((await snapshot()).pokemon.length, 0);
+});
+test('a first capture with two conflicting counts has no historical snapshot', async () => {
+  await clearInventoryIndex(); await wait();
+  initInventoryCapture({api:{getPlayer:async()=>({pokemon_count:2}),syncPokemon:async()=>({data:mons.slice(0,1)}),
+    syncInventory:async()=>({items:[]})},saveDiagnostic:async()=>{}});
+  await assert.rejects(captureFullAccount(credential,'first',new AbortController().signal), /第二轮.*暂无历史快照/);
+  assert.equal((await getAccountSnapshot(cid)).account.capturedAt,0);
 });
 test('broken bag updates only Pokémon, preserves bag time and avoids a spurious item-loss event',async()=>{
   const {state,run,snapshot}=await fixture(),before=await snapshot();
@@ -129,4 +149,28 @@ test('a slow second page on one CID never holds the other CID or mixes rows',asy
  try{await captureFullAccount({id:72},'parallel',new AbortController().signal);assert.equal((await getAccountSnapshot(72)).pokemon[0].instanceId,mons[2].pokemon_id);}
  finally{resume();await first;}
  assert.equal((await getAccountSnapshot(cid)).pokemon.length,2);
+});
+
+test('waiting on a second count check does not hold another CID', async () => {
+  await clearInventoryIndex(); await wait();
+  let release, entered, reads = 0;
+  const pending = new Promise(r => { release = r; });
+  const second = new Promise(r => { entered = r; });
+  initInventoryCapture({api:{
+    getPlayer:async () => ({pokemon_count:1}),
+    syncInventory:async () => ({items:[]}),
+    syncPokemon:async id => {
+      if (id !== cid) return {data:[mons[2]]};
+      if (++reads === 1) return {data:mons.slice(0,2)};
+      entered(); await pending; return {data:[mons[1]]};
+    }
+  },captureForms:async()=>({}),backup:async()=>{},saveDiagnostic:async()=>{}});
+  const signal = new AbortController().signal;
+  const slow = captureFullAccount(credential,'parallel',signal);
+  await second;
+  try {
+    await captureFullAccount({id:72},'parallel',signal);
+    assert.equal((await getAccountSnapshot(72)).pokemon[0].instanceId, mons[2].pokemon_id);
+  } finally { release(); await slow; }
+  assert.equal((await getAccountSnapshot(cid)).pokemon[0].instanceId, mons[1].pokemon_id);
 });

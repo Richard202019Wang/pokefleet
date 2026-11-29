@@ -132,6 +132,7 @@ export async function retainStockAfterRead(credential,startedAt,reason,bag,itemE
     }
     next.health=effectiveAccountHealth(next);store.put(next);markAccountsChanged(tx);
     await finished;
+    return Boolean(prior?.capturedAt);
   }finally{db.close();}
 }
 
