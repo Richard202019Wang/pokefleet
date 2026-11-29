@@ -957,7 +957,7 @@
           </div>
         </div>
         <div class="dp-row">
-          <span id="fleet-anchor-hint" class="muted">留空 = 不启用打团。大号常驻在线，不上下线、不编队；启动顺序：车头 → 大号2 → 大号1，收队反向。</span>
+          <span id="fleet-anchor-hint" class="muted">选中的主副号会在开工前自动上线。留空可仅运行小号。</span>
         </div>
 
         <div class="dp-row">
@@ -1159,6 +1159,9 @@
         </div>
 
         <div class="toolbar fleet-actions">
+          <label class="cb-label" title="适用于本次轮换的全部任务页。关闭时保留手动在线账号；开启时，每批开始前下线未参与的非保留账号。">
+            <input id="fleet-release-unused" type="checkbox" data-fleet-transient="true"> 自动下线空闲号
+          </label>
           <button id="btn-fleet-start" class="btn primary solid">启动轮换</button>
           <button id="btn-fleet-stop" class="btn danger" disabled>停止轮换</button>
         </div>

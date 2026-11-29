@@ -2228,6 +2228,45 @@ async function phaseInventory(fleet) {
   }finally{if(inventoryAbort===controller)inventoryAbort=null;}
 }
 
+// Persist the per-CID request before sending it. A slow reply or worker restart
+// must not spend the same slot a second time while LPM is still opening it.
+async function ensureInteractionOnline(fleet, status) {
+  const ids = fleet.cfg.anchorIds;
+  const missing = () => inspectRecovery(null, {ids, sessions: status.sessions}).missing;
+  let waiting = missing();
+  if (!waiting.length) { fleet.anchorLogin = null; return status; }
+  const now = Date.now();
+  const pending = fleet.anchorLogin ??= {startedAt: now, sentAt: {}};
+  if (Object.keys(pending.sentAt).length && now - pending.startedAt >= recoveryLimits(fleet.cfg).totalMs) {
+    fleet.anchorLogin = null;
+    await transition(fleet.id, {...fleet, state: 'error', message: '互动主副号未能上线，请检查 Apex 名额或账号后重新启动：' + formatAccounts(fleet, waiting)});
+    return null;
+  }
+  const live = new Map(status.sessions.map(s => [Number(s.credential_id), String(s.status ?? '').toLowerCase()]));
+  const inactive = new Set(['offline', 'disconnected', 'failed', 'error']);
+  const slots = Math.max(0, Number(status.max_sessions ?? 22) - [...live.values()].filter(v => !inactive.has(v)).length);
+  const due = waiting.filter(id => (!live.has(id) || inactive.has(live.get(id)))
+    && (pending.sentAt[id] == null || now - pending.sentAt[id] >= 90000));
+  const opening = waiting.filter(id => !live.has(id) && pending.sentAt[id] != null && now - pending.sentAt[id] < 90000).length;
+  const send = due.slice(0, Math.max(0, slots - opening));
+  if (send.length && !admissionsPaused(fleet) && !relayClosed(fleet)) {
+    if (!Object.keys(pending.sentAt).length) pending.startedAt = now;
+    for (const id of send) pending.sentAt[id] = now;
+    if (!(await commitIfActive(fleet.id, fleet))) return null;
+    const results = await mapConcurrent(send, send.length, id => { abortIfStopping(); return deps.api.activate(id); });
+    throwIfAuth(results);
+    for (let i = 0; i < results.length; i++) if (!results[i].ok) {
+      await deps.log('warn', '互动号 ' + formatAccount(fleet, send[i]) + ' 上线请求待核对：' + (results[i].error?.message ?? results[i].error));
+    }
+    abortIfStopping();
+    status = await deps.api.sessionStatus();
+    waiting = missing();
+  }
+  if (!waiting.length) { fleet.anchorLogin = null; return status; }
+  await transition(fleet.id, {...fleet, state: 'waiting', message: (slots ? '等待互动主副号上线确认：' : '等待 Apex 空位，互动主副号待上线：') + formatAccounts(fleet, waiting)}, Date.now() + 5000);
+  return null;
+}
+
 async function phaseConnect(fleet) {
   if(await handleRelayBoundary(fleet))return;
   if(admissionsPaused(fleet)){await transition(fleet.id,{...fleet,state:'waiting',message:'已暂停上新号；点击继续上号恢复'},Date.now()+5000);return;}
@@ -2280,15 +2319,6 @@ async function phaseConnect(fleet) {
   }
 
 
-  // 互动模式每一批都从干净的大号任务状态开始。首批尤其重要：大号可能在用户
-  // 启动 PokeFleet 前已手动跑着旧任务；不先 Stop 并确认终态就会与本批叠任务。
-  if (cfg.anchorIds.length && timewin.checkWindow(cfg).allowed) {
-    await stopAnchorsSerial(fleet, {
-      context: `第 ${Array.isArray(fleet.forcedBatchIds) && fleet.forcedBatchIds.length ? fleet.batchNo : fleet.batchNo + 1} 批启动前`,
-      timeoutMs: 90_000,
-    });
-  }
-
   await deps.checkGroupCapacity?.(fleet);
   let status = await deps.api.sessionStatus();
   const owned = fleet.group ? new Set(fleet.group.ownedIds.map(Number)) : null;
@@ -2299,29 +2329,46 @@ async function phaseConnect(fleet) {
   };
   let maxSessions = readMaxSessions(status);
   const protectedSet = await keep.protectedIds();
-  // 打团大号常驻在线、不参与上下线，和保留账号一样要从候选里剔除
+  // 互动主副号单独补上线，和保留账号一样要从轮换候选里剔除
   //（区别只在 dispatch/teardown：大号要跟着车头启动、并先于车头停）
   const offLimits = new Set([...protectedSet, ...cfg.anchorIds]);
+  const groupBatchCap = fleet.group
+    ? fleet.group.slots - cfg.anchorIds.filter(id => !protectedSet.has(id)).length - cfg.reserve
+    : maxSessions;
 
-  if(cfg.refill.independent){
-    const refill=fleet.refill??createRefill(cfg);
-    await transition(fleet.id,{...fleet,refill,batch:emptyBatch(),batchNo:fleet.batchNo+1,phase:'refill',state:'running',message:'独立小号轮换：只管理本组账号'});
-    return;
-  }
-
-  // ——— ① 严格清场门禁：所有在线、但不受保护的号都必须先退出 ———
-  // 与 3.16.21 一样，每批前清掉全部未保留账号，而不只清当前账号池。
-  {
-    const onlineNow = new Set((status?.sessions ?? []).map((s) => s.credential_id));
-    const heldLogins = new Set(fleet.loginResume?.ids ?? []);
-    const orphans = [...onlineNow].filter((id) => !offLimits.has(id) && owns(id) && !heldLogins.has(id));
+  const exclusive = !!(cfg.capacityCandy || cfg.capacityCleanup);
+  if (exclusive || cfg.releaseUnusedOnline === true) {
+    const heldLogins = new Set((fleet.loginResume?.ids ?? []).map(Number));
+    const others = fleet.group && !exclusive ? await deps.otherSessionClaims?.() : null;
+    const onlineNow = new Map(status.sessions.map(session => [Number(session.credential_id), session]));
+    if (!exclusive) {
+      // Preserve this batch's actual candidates, including hand-logged participants.
+      const otherOnline = [...onlineNow.keys()].filter(id => others?.has(id) && !offLimits.has(id)).length;
+      const limit = Math.min(cfg.autoBatchSize ? maxSessions : cfg.batchSize,
+        groupBatchCap, maxSessions - offLimits.size - cfg.reserve - otherOnline);
+      const hold = id => {
+        if (offLimits.has(id) || (fleet.quarantine[id] ?? 0) >= cfg.quarantineAfter) return;
+        if (cfg.skipCooldownMs > 0 && cooldownRemaining(onlineNow.get(id)) > cfg.skipCooldownMs) return;
+        heldLogins.add(id);
+      };
+      if (cfg.refill.enabled || fleet.forcedBatchIds?.length) {
+        for (const id of fleet.forcedBatchIds?.length ? fleet.forcedBatchIds : cfg.poolIds) heldLogins.add(id);
+      } else {
+        for (const id of fleet.deferred) { if (heldLogins.size >= limit) break; hold(id); }
+        for (let i = fleet.cursor; i < cfg.poolIds.length && heldLogins.size < limit; i++) hold(cfg.poolIds[i]);
+      }
+    }
+    const releasable = id => !offLimits.has(id) && !others?.has(id) && !heldLogins.has(id)
+      && (owns(id) || fleet.group?.id === 'default');
+    const orphans = [...onlineNow.keys()].filter(releasable);
     if (orphans.length) {
       await deps.log('warn', `连接前严格清场（清理上一批残留）：${orphans.length} 个未保留账号仍在线，正在下线：${formatAccounts(fleet, orphans)}`);
+      const tasks = (await deps.api.listTasks()) ?? [];
       await mapConcurrent(orphans, 6, async (id) => {
+        abortIfStopping();
         try {
-          const tasks = (await deps.api.listTasks()) ?? [];
           const mine = tasks
-            .filter((t) => t.credential_id === id && !TASK_TERMINAL_STATUSES.has(String(t.status).toLowerCase()))
+            .filter((t) => Number(t.credential_id) === id && !TASK_TERMINAL_STATUSES.has(String(t.status).toLowerCase()))
             .map((t) => t.id);
           for (const tid of mine) await deps.api.stopTask(tid).catch(() => {});
           if (mine.length) await delay(1500);
@@ -2333,8 +2380,7 @@ async function phaseConnect(fleet) {
       status = await deps.api.sessionStatus(); // 清理后重拉，容量要用最新的
       maxSessions = readMaxSessions(status);
       const left = (status?.sessions ?? [])
-        .map((s) => s.credential_id)
-        .filter((id) => !offLimits.has(id) && owns(id) && !heldLogins.has(id));
+        .map((s) => Number(s.credential_id)).filter(releasable);
       if (!left.length && fleet.cleanupAttempt) {
         fleet = { ...fleet, cleanupAttempt: 0 }; // 清干净了，计数归零
       }
@@ -2371,11 +2417,32 @@ async function phaseConnect(fleet) {
     }
   }
 
+  if (cfg.anchorIds.length) {
+    status = await ensureInteractionOnline(fleet, status);
+    if (!status) return;
+    maxSessions = readMaxSessions(status);
+  }
+
+  // 互动模式每一批都从干净的大号任务状态开始。首批尤其重要：大号可能在用户
+  // 启动 PokeFleet 前已手动跑着旧任务；不先 Stop 并确认终态就会与本批叠任务。
+  if (cfg.anchorIds.length && timewin.checkWindow(cfg).allowed) {
+    await stopAnchorsSerial(fleet, {
+      context: `第 ${Array.isArray(fleet.forcedBatchIds) && fleet.forcedBatchIds.length ? fleet.batchNo : fleet.batchNo + 1} 批启动前`,
+      timeoutMs: 90_000,
+    });
+  }
+
+  if(cfg.refill.independent){
+    const refill=fleet.refill??createRefill(cfg);
+    await transition(fleet.id,{...fleet,refill,batch:emptyBatch(),batchNo:fleet.batchNo+1,phase:'refill',state:'running',message:'独立小号轮换：只管理本组账号'});
+    return;
+  }
+
   // ——— ② 保留号自愈：语义是"全程在线"，掉了就补回来 ———
   // 必须在算容量之前做，这样补上线占掉的槽位会体现在随后的 sessionStatus 里，
   // 不会让本批多挑号然后超额失败。
   {
-    const sess = new Map((status?.sessions ?? []).map((s) => [s.credential_id, s]));
+    const sess = new Map((status?.sessions ?? []).map((s) => [Number(s.credential_id), s]));
     const revived = await keep.reviveKept(deps.api, sess, deps.log);
     if (revived) {
       status = await deps.api.sessionStatus();
@@ -2389,7 +2456,7 @@ async function phaseConnect(fleet) {
     return;
   }
 
-  const sessions = new Map((status?.sessions ?? []).map((s) => [s.credential_id, s]));
+  const sessions = new Map((status?.sessions ?? []).map((s) => [Number(s.credential_id), s]));
   // 智能批量不能只看“现在在线多少”。保留号/互动大号即使此刻离线，后面也必须
   // 补上线或创建任务，必须现在就给它留槽。否则工具号会先吃满 max_sessions，
   // 到 dispatch 才发现大号无槽可上，表现就是“智能批量勾了也没用”。两集合取并集防重复扣。
@@ -2398,7 +2465,6 @@ async function phaseConnect(fleet) {
 
   // ——— ③ 候选挑选：先回收上批顺延的号（重查冷却），再从池游标续扫 ———
   // 容量在挑完候选之后才算得准，所以先按 max_sessions 给一个上界，挑完再裁。
-  const groupBatchCap = fleet.group ? fleet.group.slots - cfg.anchorIds.length - cfg.reserve : maxSessions;
   const upperBound = Math.max(1, Math.min(maxSessions, groupBatchCap));
   const size0 = cfg.autoBatchSize ? upperBound : Math.min(cfg.batchSize, upperBound);
 
@@ -2643,7 +2709,7 @@ async function phaseConnect(fleet) {
       if (info.kind === 'auth') throw new AuthHalt(info.message);
       await deps.log('warn', `车头预选：读取会话冷却失败，按本批冻结顺序选择第一个账号：${info.message}`);
     }
-    const leaderSessions = new Map((leaderStatus?.sessions ?? []).map((s) => [s.credential_id, s]));
+    const leaderSessions = new Map((leaderStatus?.sessions ?? []).map((s) => [Number(s.credential_id), s]));
     leaderId = chooseLeader(activated, leaderSessions, soloThisBatch).leaderId;
     await deps.log('info', `第 ${pre.batchNo} 批已冻结车头：${formatAccount(fleet, leaderId)}；账号初始化与后续编队沿用此车头`);
   }
@@ -2710,7 +2776,11 @@ async function phaseAwaitWindow(fleet) {
   }
   // A status read can itself cross the boundary. Never dispatch on a stale gate.
   if (!timewin.checkWindow(fleet.cfg).allowed) return holdForWindow(fleet, fleet.preloginResumePhase);
-  if (fleet.cfg.anchorIds.length) await stopAnchorsSerial(fleet, { context: `第 ${fleet.batchNo} 批预登录开工前`, timeoutMs: 90_000 });
+  if (fleet.cfg.anchorIds.length) {
+    const ensure = () => ensureInteractionOnline(fleet, status);
+    if (!(await (deps.withSession ? deps.withSession(ensure) : ensure()))) return;
+    await stopAnchorsSerial(fleet, { context: `第 ${fleet.batchNo} 批预登录开工前`, timeoutMs: 90_000 });
+  }
   abortIfStopping();
   if (!timewin.checkWindow(fleet.cfg).allowed) return holdForWindow(fleet, fleet.preloginResumePhase);
   await windowEvent(fleet, '执行时段恢复，开始本批', '在线复查通过，开始正常初始化、编队及派发；派发完成后才启动 Timer。');
@@ -3348,7 +3418,7 @@ async function phaseTether(fleet) {
   const cfg = fleet.cfg;
   const activated = fleet.batch.activated;
   let status = await deps.api.sessionStatus();
-  const sessions = new Map((status?.sessions ?? []).map((s) => [s.credential_id, s]));
+  const sessions = new Map((status?.sessions ?? []).map((s) => [Number(s.credential_id), s]));
 
   // connect 已经选好并冻结车头，这里必须沿用，保证 onboarding 推送和真实编队一致。
   // 只在旧断点没有 leaderId 时兼容性补选一次。
@@ -3379,7 +3449,7 @@ async function phaseTether(fleet) {
     // API 返回成功只说明指令被接受；必须重新查询服务端 tethered_to 才算真正完成。
     await delay(800);
     status = await deps.api.sessionStatus();
-    const byId = new Map((status?.sessions ?? []).map((s) => [s.credential_id, s]));
+    const byId = new Map((status?.sessions ?? []).map((s) => [Number(s.credential_id), s]));
     for (const fid of followers) {
       if (Number(byId.get(fid)?.tethered_to) === Number(leaderId)) confirmed.add(fid);
     }
@@ -3696,6 +3766,10 @@ async function resolveWithPage(cfg, credIds, taskType, opts) {
 
 async function phaseDispatch(fleet) {
   const cfg = fleet.cfg;
+  if (cfg.anchorIds.length) {
+    const ensure = async () => ensureInteractionOnline(fleet, await deps.api.sessionStatus());
+    if (!(await (deps.withSession ? deps.withSession(ensure) : ensure()))) return;
+  }
   const battle = normalizeBattleFinish(cfg.battleFinish); // pre-v1.11.8 checkpoints keep Timer behavior
   // 独立小号：不跟车，所以车头模式下也要单独派任务给它们。
   // 而且要**最后启动** —— 你要的顺序是"先开 19 那波，再开独立那个"。

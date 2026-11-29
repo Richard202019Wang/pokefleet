@@ -44,6 +44,13 @@ export class FleetGroups {
     return { ...d,
       log: (level, text) => d.log(level, scoped() ? `【${name()}】${text}` : text),
       emit: payload => d.emit({ ...payload, groupId: id }),
+      otherSessionClaims: async () => {
+        const claims = [...this.admissions].filter(([key]) => key !== id).map(([, claim]) => claim);
+        for (const row of await this.raw()) {
+          if (row.id !== id && needsCleanup(row.fleet)) claims.push(row.fleet.group);
+        }
+        return new Set(claims.flatMap(claim => claim?.ownedIds ?? []).map(Number));
+      },
       prepareGroup: data => this.prepare(id, data),
       checkGroupCapacity: async f => {if(!f.group)return;const result=await this.checkCapacity();const current=this.catalog.find(g=>g.id===id);if(current?.autoRemaining)f.group.slots=current.slots;return result;},
       acquireOperation: async args => {
@@ -91,10 +98,11 @@ export class FleetGroups {
       const current = await this.instance(id).getRawFleet();
       if (needsCleanup(current)) throw new Error('本组尚未收干净，请先停止并等待收队完成');
       await this.checkCapacity();
+      const retained = await this.deps.keep.protectedIds();
       const pages = symbiosis?.pages ?? [{ cfg }];
       for (const page of pages) {
         const c = page.cfg;
-        const room = group.slots - c.anchorIds.length - c.reserve;
+        const room = group.slots - c.anchorIds.filter(cid => !retained.has(cid)).length - c.reserve;
         if (room < 1) throw new Error(`「${page.name || group.name}」的大号和预留占满了本组 ${group.slots} 个名额`);
         if (!c.refill?.enabled && !c.autoBatchSize && c.batchSize > room) throw new Error(`「${page.name || group.name}」每批 ${c.batchSize} 超过本组可用 ${room}；请调小批量或启用智能批量`);
       }

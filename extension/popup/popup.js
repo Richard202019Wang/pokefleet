@@ -4896,6 +4896,7 @@ function collectFleetConfig(snapshot = null) {
 
   const cfg = {
     poolIds,
+    releaseUnusedOnline: $('fleet-release-unused').checked,
     accountSelection,
     anchorIds,
     ...anchorCfg,
@@ -5040,6 +5041,7 @@ function fleetRangeSlice() {
 
 /* ---------------- 轮换表单记忆 ---------------- */
 
+const RELEASE_UNUSED_KEY = 'pokefleet_release_unused_online';
 const FLEET_FORM_KEY = 'pokefleet_fleet_form';
 const FLEET_SYM_KEY = 'pokefleet_symbiosis_pages_v1';
 let savedFleetForm = null;
@@ -5396,7 +5398,10 @@ function applyFleetForm() {
 }
 
 async function restoreFleetForm() {
-  const got = await chrome.storage.local.get([FLEET_FORM_KEY, FLEET_SYM_KEY]).catch(() => ({}));
+  const got = await chrome.storage.local.get([FLEET_FORM_KEY, FLEET_SYM_KEY, RELEASE_UNUSED_KEY]).catch(() => ({}));
+  const release = $('fleet-release-unused');
+  release.checked = got?.[RELEASE_UNUSED_KEY] === true;
+  release.onchange = () => chrome.storage.local.set({[RELEASE_UNUSED_KEY]: release.checked}).catch(err => toast(String(err)));
   savedFleetForm = got?.[FLEET_FORM_KEY] ?? null;
   const raw = got?.[FLEET_SYM_KEY];
   if (raw && Array.isArray(raw.pages) && raw.pages.length) {
@@ -5553,13 +5558,13 @@ function renderFleetAnchors() {
   const ids = fleetAnchorIds();
   const hint = $('fleet-anchor-hint');
   if (!ids.length) {
-    hint.textContent = '留空 = 不启用打团。大号常驻在线、不参与上下线和编队；主/副大号可分别保存任务与 Bundle。';
+    hint.textContent = '选中的主副号会在开工前自动上线。留空可仅运行小号。';
     return;
   }
   const name = (id) => S.credById.get(id)?.label ?? id;
   const startOrder = ['车头', ...[...ids].reverse().map(name)].join(' → ');
   const stopOrder = [...ids.map(name), '车头'].join(' → ');
-  hint.textContent = `启动：${startOrder}　｜　收队：${stopOrder} → 工具号全部下线（主/副大号保持在线；各用自己的方案）`;
+  hint.textContent = `主副号离线时自动补上线。任务启动：${startOrder}　｜　收队：${stopOrder} → 工具号全部下线（主/副大号保持在线；各用自己的方案）`;
 }
 
 /**

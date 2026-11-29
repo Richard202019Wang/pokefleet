@@ -166,3 +166,60 @@ await test('capacity cleanup excludes disjoint parallel groups, including pendin
   await groups.stop('default', { waitForCleanup: true });
   assert.equal(api.calls.filter(([op]) => op === 'activate').length, 0);
 });
+
+await test('interaction opens both missing anchors and respects the outer idle-session switch', async () => {
+  for (const releaseUnusedOnline of [false, true]) {
+    for (const key of Object.keys(data)) delete data[key];
+    alarms.clear(); fleet.resetFleetCacheForTests(); keep.resetKeepCacheForTests();
+    const api = new Api(); api.max = 8;
+    const groups = new FleetGroups(depsFor(api)); await groups.ready;
+    await keep.setKeep({ids: [7, 9], autoOnline: false});
+    await api.activate(9); await api.activate(10); await api.activate(1);
+    api.calls.length = 0;
+    await groups.start('default', {...cfg([1]), anchorIds: [7, 8], releaseUnusedOnline, tether: false});
+    await groups.instance().advanceFleet();
+    assert.equal((await groups.instance().getRawFleet()).phase, 'soak', logs.slice(-6).join('\n'));
+    assert.deepEqual(api.calls.filter(([op]) => op === 'activate').map(call => call[1]).sort(), [7, 8]);
+    assert.deepEqual(api.calls.filter(([op]) => op === 'deactivate').map(call => call[1]), releaseUnusedOnline ? [10] : []);
+    assert.deepEqual(api.tasks.map(task => task.credential_id), [1, 8, 7]);
+    await groups.stop('default', {waitForCleanup: true});
+  }
+});
+
+await test('a delayed interaction login is checked across ticks without duplicate requests', async () => {
+  for (const key of Object.keys(data)) delete data[key];
+  alarms.clear(); fleet.resetFleetCacheForTests(); keep.resetKeepCacheForTests();
+  const api = new Api(), groups = new FleetGroups(depsFor(api)); await groups.ready;
+  const activate = api.activate.bind(api);
+  api.activate = async id => {
+    if (id !== 7) return activate(id);
+    api.calls.push(['pending', id]);
+    api.sessions.set(id, {credential_id: String(id), status: 'connecting'});
+  };
+  await groups.start('default', {...cfg([1]), anchorIds: [7], tether: false});
+  await groups.instance().advanceFleet();
+  fleet.resetFleetCacheForTests();
+  await groups.instance().advanceFleet();
+  assert.equal(api.tasks.length, 0);
+  assert.equal(api.calls.filter(([op]) => op === 'pending').length, 1);
+  api.sessions.get(7).status = 'online';
+  await groups.instance().advanceFleet();
+  assert.deepEqual(api.tasks.map(task => task.credential_id), [1, 7]);
+  await groups.stop('default', {waitForCleanup: true});
+});
+
+await test('opt-in cleanup leaves another group and the current batch online, including at full capacity', async () => {
+  for (const key of Object.keys(data)) delete data[key];
+  alarms.clear(); fleet.resetFleetCacheForTests(); keep.resetKeepCacheForTests();
+  const api = new Api(), groups = new FleetGroups(depsFor(api)); await groups.ready;
+  await groups.save({id: 'default', name: 'A', slots: 3});
+  const b = (await groups.save({name: 'B', slots: 1})).id;
+  for (const id of [1, 2, 3, 9]) await api.activate(id);
+  await groups.start(b, {...cfg([3]), tether: false});
+  await groups.start('default', {...cfg([1, 2]), anchorIds: [7], releaseUnusedOnline: true, tether: false});
+  await groups.instance().advanceFleet();
+  assert.deepEqual(api.calls.filter(([op]) => op === 'deactivate'), [['deactivate', 9]]);
+  assert.deepEqual([...api.sessions.keys()].sort(), [1, 2, 3, 7]);
+  await groups.stop('default', {waitForCleanup: true});
+  await groups.stop(b, {waitForCleanup: true});
+});
