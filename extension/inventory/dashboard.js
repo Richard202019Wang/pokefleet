@@ -1,3 +1,4 @@
+import {createHealthUI} from './health-rotation.js';
 import {restorePreview,confirmRestore} from '../lib/restore_preview.js';
 import {cidListsButton} from '../ui/cid-lists.js';
 import '../ui/search-input.js';
@@ -296,6 +297,7 @@ function renderAccounts() {
   list.append(frag);
 }
 
+const healthUI=createHealthUI({send,container:$('view-heal')});
 const shopUI=createShopPurchaseUI({send,container:$('view-purchase')});
 const trainingUI=createTrainingUI({send,toast,container:$('view-training'),getAccounts:()=>accounts,getSnapshot:getAccountSnapshot});
 
@@ -759,6 +761,7 @@ document.querySelectorAll('.nav').forEach((button) => button.addEventListener('c
   if(button.dataset.view==='rosters'&&!$('view-rosters').dataset.ready){$('view-rosters').dataset.ready='true';createRosterCenter($('view-rosters'),{onTraining:async id=>{document.querySelector('[data-view=training]').click();await trainingUI.useDynamic(id);}});}
   document.querySelectorAll('.nav').forEach((item) => item.classList.toggle('active', item === button));
   document.querySelectorAll('.view').forEach((view) => { view.hidden = view.id !== `view-${button.dataset.view}`; });
+  if (button.dataset.view === 'heal') void healthUI.open(); else healthUI.close();
   if (button.dataset.view === 'purchase') void shopUI.open(); else shopUI.close();
   if (button.dataset.view === 'accounts') renderAccounts();
   if (button.dataset.view === 'finder') renderExclusions();
@@ -1099,6 +1102,7 @@ collectionView = installCollection({onPendingUpdate:markPendingUpdate,getAccount
   void runFinder(1);
 }});
 
+if(location.hash==='#heal')document.querySelector('[data-view=heal]').click();
 if(location.hash==='#purchase')document.querySelector('[data-view=purchase]').click();
 if(location.hash==='#training')document.querySelector('[data-view=training]').click();
 if(location.hash==='#rosters')document.querySelector('[data-view=rosters]').click();

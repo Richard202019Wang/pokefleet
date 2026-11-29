@@ -19,10 +19,11 @@ const icons = {
 };
 icons.plans='<path d="M6 3h12v18H6zM9 7h6M9 11h6M9 15h4"/>';icons.accounts='<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/>';
 icons.training='<path d="M12 3v18M3 12h18M6 6l12 12M18 6 6 18"/>';
+icons.heal='<path d="M8 3h8v5h5v8h-5v5H8v-5H3V8h5z"/>';
 icons.purchase='<path d="M3 4h2l2.3 11h11.8l2-8H6"/><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/>';
 icons.activities='<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 11h18m-13 4h3"/>';
 icons.rename=icons.accounts;icons.independent=icons.plans;
-const labels = { console: '运行', plans:'方案', independent:'独立小号', accounts:'账号', rename:'批量改名', inventory: '仓库', training:'精灵培养', purchase:'轮换购买', activities:'活动资讯', settings: '桌面设置' };
+const labels = { console: '运行', plans:'方案', independent:'独立小号', accounts:'账号', rename:'批量改名', inventory: '仓库', training:'精灵培养', purchase:'轮换购买',heal:'轮换回血', activities:'活动资讯', settings: '桌面设置' };
 const consoleTabs={console:'run',plans:'fleet',accounts:'accounts'};
 const sidebar = document.createElement('aside');
 sidebar.className = 'desktop-sidebar';
@@ -37,7 +38,7 @@ document.querySelectorAll('[data-open]').forEach(button => button.addEventListen
   if(button.dataset.open==='independent'){void openIndependent();return;}
   if(['console','plans'].includes(button.dataset.open)&&new URL(location.href).searchParams.get('group')===INDEPENDENT_GROUP){sessionStorage.setItem('pf-desktop-console-tab',button.dataset.open==='plans'?'fleet':'run');pfDesktop.call('groups.select',{id:'default'}).catch(error=>alert(error.message));return;}
   if(button.dataset.open==='rename'){pfDesktop.call('open',{url:new URL('/core/rename/index.html',location.href).href}).catch(error=>{document.querySelector('#desktop-engine-state').textContent=error.message;});return;}
-  if(['training','purchase'].includes(button.dataset.open)){
+  if(['training','purchase','heal'].includes(button.dataset.open)){
     const view=button.dataset.open;
     if(page==='inventory'){document.querySelector('[data-view='+view+']')?.click();location.hash=view;}
     else pfDesktop.call('open',{url:new URL('/core/inventory/dashboard.html#'+view,location.href).href}).catch(error=>{document.querySelector('#desktop-engine-state').textContent=error.message;});
@@ -126,11 +127,11 @@ if(page==='console'){
 }
 
 if(page==='inventory'){
-  const sections=['training','purchase'];
+  const sections=['training','purchase','heal'];
   const syncWarehouseNav=()=>{
     const view=sections.find(key=>document.querySelector('#view-'+key)?.hidden===false)||'inventory';
     const title=document.querySelector('.topbar .subtitle');
-    if(title)title.textContent={inventory:'仓库中心',training:'批量精灵培养',purchase:'轮换购买'}[view];
+    if(title)title.textContent={inventory:'仓库中心',training:'批量精灵培养',purchase:'轮换购买',heal:'轮换回血'}[view];
     for(const key of [...sections,'inventory']){
       const button=sidebar.querySelector('[data-open='+key+']');
       if(key===view)button?.setAttribute('aria-current','page');else button?.removeAttribute('aria-current');

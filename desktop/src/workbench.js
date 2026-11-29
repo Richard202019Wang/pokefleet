@@ -67,6 +67,7 @@ export function installWorkbench() {
     else if(has(node,'fleet-batch-size'))target=batch;
     else if(has(node,'fleet-soak-min'))target=timing;
     else if(has(node,'fleet-tether')){target=roles;const early=$('fleet-early-exit').closest('label');timing.append(early);}
+    else if(has(node,'fleet-heal-before'))target=roles;
     else if(node.id==='fleet-refill-options')target=roles;
     else if(node.id==='fleet-refill-settings')target=battle;
     else if(node.id==='fleet-independent-settings')target=pool;

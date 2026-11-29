@@ -4145,6 +4145,7 @@ function bindV13() {
       r.addEventListener('change', () => { buildAnchorPresetRows(slot); saveFleetForm(); });
     }
   }
+  $('fleet-heal-before').addEventListener('change',saveFleetForm);
   $('fleet-coord-on').addEventListener('change', () => { renderCoordHint(); saveFleetForm(); });
   coordinateRoutes = installCoordinateRoutes({ changed: () => {
     renderCoordHint();
@@ -4900,6 +4901,7 @@ function collectFleetConfig(snapshot = null) {
     accountSelection,
     anchorIds,
     ...anchorCfg,
+    healBeforeTasks: $('fleet-heal-before').checked,
     ...coordCfg,
     ...onFailCfg,
     ...presetPageCfg,
@@ -5114,7 +5116,7 @@ function applyFleetSnapshot(snapshot) {
   // Old pages lack Candy fields: restore safe defaults instead of inheriting the
   // previous page's enabled/execute state. Only the new add-on is reset here.
   if(snapshot['fleet-refill-retry-startup']==null&&snapshot['fleet-refill-retries']!=null)snapshot={...snapshot,'fleet-refill-retry-startup':snapshot['fleet-refill-retries']};
-  snapshot = { ...Object.fromEntries(Object.entries(defaultFleetSnapshot ?? {}).filter(([k]) => k.startsWith('fleet-coord-') || k === 'fleet-stop-researcher' || k.startsWith('fleet-refill-') || k.startsWith('fleet-recovery-') || k.startsWith('fleet-candy-') || k.startsWith('fleet-smart-') || k.startsWith('fleet-battle-') || ['fleet-window-prelogin', 'fleet-stamp-end', 'fleet-stamp-poll', 'fleet-stamp-concurrency', 'fleet-account-order', 'fleet-coord-concurrency'].includes(k))), ...snapshot };
+  snapshot = { ...Object.fromEntries(Object.entries(defaultFleetSnapshot ?? {}).filter(([k]) => k.startsWith('fleet-coord-') || k === 'fleet-heal-before' || k === 'fleet-stop-researcher' || k.startsWith('fleet-refill-') || k.startsWith('fleet-recovery-') || k.startsWith('fleet-candy-') || k.startsWith('fleet-smart-') || k.startsWith('fleet-battle-') || ['fleet-window-prelogin', 'fleet-stamp-end', 'fleet-stamp-poll', 'fleet-stamp-concurrency', 'fleet-account-order', 'fleet-coord-concurrency'].includes(k))), ...snapshot };
   for (const slot of Object.keys(ANCHOR_SLOTS)) {
     const sourceName = anchorDef(slot).sourceName;
     for (const value of ['bundle', 'inherit', 'server', 'preset', 'assigned']) {

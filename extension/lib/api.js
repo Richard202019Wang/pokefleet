@@ -167,7 +167,7 @@ export class LpmApi {
     return healthy;
   }
 
-  async #requestOnce(path, { method = 'GET', body, credentialId, signal, skipAuth = false, timeoutMs, cache, beforeSend, validateResponse } = {}) {
+  async #requestOnce(path, { method = 'GET', body, credentialId, signal, skipAuth = false, timeoutMs, cache, beforeSend, validateResponse, exactPokemonIds } = {}) {
     if (this.#requestGuard) await this.#requestGuard(path.split('?')[0], method, body, credentialId);
     const writing = !/^(GET|HEAD)$/i.test(method);
     if (writing) this.#activeWrites++;
@@ -176,12 +176,12 @@ export class LpmApi {
     timeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.min(timeoutMs, limit) : limit;
     return await withRequestDeadline(effectiveSignal => {
       beforeSend?.();
-      return this.#fetchResponse(path, { method, body, credentialId, signal: effectiveSignal, skipAuth, cache, validateResponse });
+      return this.#fetchResponse(path, { method, body, credentialId, signal: effectiveSignal, skipAuth, cache, validateResponse, exactPokemonIds });
     }, { signal, timeoutMs, label: `${method} ${path.split('?')[0]}` });
     } finally { if (writing) this.#activeWrites--; }
   }
 
-  async #fetchResponse(path, { method, body, credentialId, signal, skipAuth, cache, validateResponse }) {
+  async #fetchResponse(path, { method, body, credentialId, signal, skipAuth, cache, validateResponse, exactPokemonIds }) {
     const headers = {};
     const sentToken = this.#token;
     if (sentToken && !skipAuth) headers['Authorization'] = `Bearer ${sentToken}`;
@@ -214,7 +214,13 @@ export class LpmApi {
     if (res.ok && (method === 'HEAD' || res.status === 204 || res.status === 205)) return null;
     let json = null;
     try {
-      json = await res.json();
+      if (exactPokemonIds && path === '/api/game/pokemon?sync=true' && res.ok && typeof res.text === 'function') {
+        // JSON.parse's source context preserves LPM instance IDs sent as bare uint64s.
+        const raw = await res.text();
+        json = !/"(?:pokemon_id|id)"\s*:\s*\d{16,}/.test(raw) ? JSON.parse(raw) : JSON.parse(raw, (key,value,context) =>
+          (key==='pokemon_id'||key==='id') && typeof value==='number' && !Number.isSafeInteger(value) &&
+          /^\d{16,20}$/.test(context?.source ?? '') ? context.source : value);
+      } else json = await res.json();
     } catch (cause) {
       if (signal.aborted) throw signal.reason;
       // Body timeouts/cancellation are failures too; never convert them to a
@@ -480,6 +486,17 @@ export class LpmApi {
   /** 同步完整宝可梦仓库；只读，不会暂停或修改正在运行的 Automation。 */
   syncPokemon(credentialId, options = {}) {
     return this.request('/api/game/pokemon?sync=true', { ...options, credentialId });
+  }
+
+  smartHealBulk(credentialId, pokemon, options = {}) {
+    if (!Array.isArray(pokemon) || !pokemon.length) throw Error('未选择待恢复精灵');
+    for (const p of pokemon) {
+      assertPokemonInstance(p.pokemon_id);
+      if (!Number.isSafeInteger(p.hp) || !Number.isSafeInteger(p.max_hp) || p.hp < 0 || p.hp >= p.max_hp)
+        throw Error('精灵 HP 无效');
+    }
+    return this.request('/api/game/smart_heal_bulk', {...options, method:'POST', credentialId, noAuthRetry:true,
+      timeoutMs:45000, body:{pokemon}});
   }
 
   /**

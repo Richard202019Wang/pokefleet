@@ -2,10 +2,10 @@
 // purchase intents or historical training rows through the desktop overview.
 import { safeText } from './run_insights.js';
 
-export const activityKinds = ['training', 'rename', 'purchase', 'dailyNames', 'dailyGifts', 'daily'];
+export const activityKinds = ['training', 'rename', 'purchase', 'heal', 'dailyNames', 'dailyGifts', 'daily'];
 const runStates = new Set(['running','reading','queued','waiting','starting','stopping','verifying']);
 const reviewStates = new Set(['paused','review','verify','error']);
-const title = {training:'精灵培养', rename:'批量改名', purchase:'轮换购买',
+const title = {training:'精灵培养', rename:'批量改名', purchase:'轮换购买',heal:'轮换回血',
   dailyNames:'每日互动 · 补全游戏名字', dailyGifts:'每日互动 · 大号补礼物', daily:'每日互动'};
 const names = {running:'执行中',queued:'排队中',waiting:'等待中',starting:'准备中',reading:'读取中',verifying:'复核中',
   verify:'等待复核',paused:'已暂停',review:'待核对',stopping:'正在收队',stopped:'已停止',error:'异常',done:'已结束'};

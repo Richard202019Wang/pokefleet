@@ -273,6 +273,10 @@ export async function tickRefill(fleet,io) {
           const [lat,lon]=cfg.refill.startPoint.split(/[,，]/).map(Number);
           await io.teleport(job.cid,lat,lon);job.positioned=true;await save();
         }
+        if(cfg.healBeforeTasks&&!job.healthDone){
+          await io.heal(job,sessions.sessions.find(s=>Number(s.credential_id)===job.cid),tasks);
+          job.healthDone=true;await save();await io.assertActive();
+        }
         job.companions ??= job.nursery ? {nursery: job.nursery} : {};
         for (const extra of cfg.taskTypes) {
           if (extra === type || job.companions[extra]?.id != null) continue;

@@ -22,7 +22,10 @@ async function setup(extra={}) {
     activate:async id=>{events.push('on:'+id);sessions.set(id,{credential_id:id,status:'online',tethered_to:null});return {ok:true};},
     deactivate:async id=>{events.push('off:'+id);assert.ok(!tasks.some(t=>t.credential_id===id&&t.status==='running'),'stop before disconnect');sessions.delete(id);return {ok:true};},
     focus:async()=>({ok:true}),getPlayer:async id=>({name:'Trainer'+id,team:1}),listStampRallies:async()=>[],
-    tether:async(l,f)=>{sessions.get(f).tethered_to=l;return {ok:true};},untether:async id=>{events.push('untether:'+id);sessions.get(id).tethered_to=null;return {ok:true};},
+    teleport:async cid=>{assert(!sessions.get(cid).tethered_to);events.push('fly:'+cid);},
+    syncPokemon:async cid=>{assert(!sessions.get(cid).tethered_to);events.push('hp:'+cid);return [{id:String(10000+cid),hp:0,max_hp:100}];},
+    smartHealBulk:async(cid,p,opts)=>{opts.beforeSend();assert(!sessions.get(cid).tethered_to);events.push('heal:'+cid);return {healed:p.length};},
+    tether:async(l,f)=>{events.push('bind:'+f);sessions.get(f).tethered_to=l;return {ok:true};},untether:async id=>{events.push('untether:'+id);sessions.get(id).tethered_to=null;return {ok:true};},
     listTasks:async()=>{reads++;if(fail)throw Object.assign(new Error('backend maintenance'),{status:503});return structuredClone(tasks);},
     stopTask:async id=>{events.push('stop:'+id);const t=tasks.find(t=>String(t.id)===String(id));if(t)t.status='stopped';return {ok:true};},
     listConfigs:async()=>['raider','max_battler','mega_rotator'].map(task_type=>({task_type})),
@@ -43,6 +46,24 @@ async function setup(extra={}) {
 }
 async function tick(){clock=Math.max(clock+1000,alarms.get(fleet.FLEET_ALARM)?.when??0);await fleet.advanceFleet();return fleet.getRawFleet();}
 try {
+  const flight={coordEnabled:true,coordPoints:[{lat:1,lon:2}],coordMode:'fixed',coordDwellMs:100};
+  const on=await setup({...flight,healBeforeTasks:true});
+  const activeIds=[1,2,3,9];
+  for(const key of ['fly','hp','heal']){
+    eq(on.events.filter(x=>typeof x==='string'&&x.startsWith(key+':')).sort(),activeIds.map(id=>key+':'+id).sort(),key+' covers entire batch');
+    for(const id of activeIds)assert(on.events.indexOf(key+':'+id)<on.events.findIndex(x=>typeof x==='string'&&x.startsWith('bind:')));
+  }
+  const current=await fleet.getRawFleet();
+  await fleet.controlRun({id:current.id,action:'healCurrent',batchNo:current.batchNo,activatedAt:current.batch.activatedAt});
+  on.pause([1,2,3]);await tick();await tick();
+  for(const cid of [1,2,3]){
+    const last=on.events.lastIndexOf('heal:'+cid);assert(last>on.events.indexOf('create:1:raider'));assert(last<on.events.indexOf('off:'+cid));
+  }
+  const off=await setup({...flight});
+  eq(off.events.filter(x=>typeof x==='string'&&x.startsWith('hp:')),[],'switch off produces no health reads');
+  const stopped=await fleet.getRawFleet();await fleet.controlRun({id:stopped.id,action:'healCurrent',batchNo:stopped.batchNo,activatedAt:stopped.batch.activatedAt});
+  await fleet.stopFleet();await fleet.advanceFleet();
+  eq(off.events.filter(x=>typeof x==='string'&&x.startsWith('heal:')),[],'manual stop never spends medicine');
   await setup({battleFinish:{mode:'timer'}});
   const checkpoint=await fleet.getRawFleet();
   delete checkpoint.cfg.battleFinish;delete checkpoint.batch.battleMonitor;

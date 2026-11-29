@@ -250,6 +250,8 @@ function completeRows(payload, keys, label) {
   incomplete('未收到'+label);
 }
 
+export function completePokemonRows(payload) { return completeRows(payload, POKEMON_KEYS, '精灵列表'); }
+
 export function completeInventoryItemCounts(payload) {
   const rows = completeRows(payload, ITEM_KEYS, '背包道具列表'), counts = {};
   for (const row of rows) {

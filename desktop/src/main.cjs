@@ -188,7 +188,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
    for(const profile of engines.keys()){
     const data=store.get(profile,'local');
     const fleets=Object.entries(data).filter(([key])=>key==='pokefleet_fleet'||/^pokefleet_fleet_group_g_[a-f0-9]{32}$/.test(key)).map(([,value])=>value);
-    for(const fleet of fleets.length?fleets:[null])idleForUpdate({fleet,jobs:data.pokefleet_jobs,shopPurchase:data.pokefleet_shop_purchase_v1,training:data.pokefleet_training_v1,trainingSession:data.pokefleet_training_session_v1,rename:data.pokefleet_trainer_rename_v1,renameSession:data.pokefleet_rename_session_v1,adventureTasks:data.pokefleet_adventure_tasks_v1,dailyGifts:data.pokefleet_daily_gifts_v1,dailyGiftSessions:data.pokefleet_daily_gift_sessions_v1,dailyNameJob:data.pokefleet_daily_names_job_v1,dailySession:data.pokefleet_daily_session_v1,dailyNameSessions:data.pokefleet_daily_name_sessions_v1,dailyLists:data.pokefleet_daily_interaction_v1,relayPlans:data.pokefleet_region_relay_v1});
+    for(const fleet of fleets.length?fleets:[null])idleForUpdate({fleet,jobs:data.pokefleet_jobs,shopPurchase:data.pokefleet_shop_purchase_v1,healthRotation:data.pokefleet_health_rotation_v1,training:data.pokefleet_training_v1,trainingSession:data.pokefleet_training_session_v1,rename:data.pokefleet_trainer_rename_v1,renameSession:data.pokefleet_rename_session_v1,adventureTasks:data.pokefleet_adventure_tasks_v1,dailyGifts:data.pokefleet_daily_gifts_v1,dailyGiftSessions:data.pokefleet_daily_gift_sessions_v1,dailyNameJob:data.pokefleet_daily_names_job_v1,dailySession:data.pokefleet_daily_session_v1,dailyNameSessions:data.pokefleet_daily_name_sessions_v1,dailyLists:data.pokefleet_daily_interaction_v1,relayPlans:data.pokefleet_region_relay_v1});
    }
    for(const profile of engines.keys()){
     const capture=await sendEngine({cmd:'getInventoryOverview'},undefined,profile);if(!capture.ok)throw new Error(capture.error||'无法确认库存采集状态');
@@ -376,7 +376,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
      const profile=String(args.profileId??p),group=String(args.groupId??'default');profiles.get(profile);
      const catalog=store.get(profile,'local','pokefleet_groups_v1').pokefleet_groups_v1??[];
      if(group!=='default'&&!catalog.some(g=>g.id===group))throw Error('工作组已被删除，请刷新总览');
-     const destinations={training:'core/inventory/dashboard.html?overview=records#training',purchase:'core/inventory/dashboard.html?overview=records#purchase',rename:'core/rename/index.html?overview=records'};
+     const destinations={heal:'core/inventory/dashboard.html#heal',training:'core/inventory/dashboard.html?overview=records#training',purchase:'core/inventory/dashboard.html?overview=records#purchase',rename:'core/rename/index.html?overview=records'};
      if(Object.hasOwn(destinations,args.activity)){
        await showWorkspace(destinations[args.activity],profile,group);
        consoleWindow.webContents.send('pf:event',{name:'desktop',args:[{type:'overview-activity',kind:args.activity}]});
@@ -445,7 +445,7 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
      const r=await dialog.showSaveDialog({title:'导出桌面配置',defaultPath:'PokeFleetSettings.json',filters:[{name:'PokeFleet 配置',extensions:['json']}]});
      if(r.canceled)return false;await atomicJSON(r.filePath,value);return true;}
     const data=store.get(p,'local'),fleets=Object.entries(data).filter(([key])=>key==='pokefleet_fleet'||/^pokefleet_fleet_group_g_[a-f0-9]{32}$/.test(key)).map(([,value])=>value),jobs=data.pokefleet_jobs??[];
-    if(fleets.some(f=>f&&f.state!=='done'&&!(f.state==='stopped'&&f.teardownDone))||Object.values(jobs).some(j=>['running','waiting'].includes(j.state))||['running','stopping'].includes(data.pokefleet_shop_purchase_v1?.state)||['running','waiting','queued'].includes(data.pokefleet_training_v1?.state)||data.pokefleet_training_v1?.pending||data.pokefleet_training_session_v1||['running','review'].includes(data.pokefleet_trainer_rename_v1?.state)||data.pokefleet_trainer_rename_v1?.pending||data.pokefleet_rename_session_v1)throw new Error('请先停止所有轮换、培养和作业后导入配置');
+    if(fleets.some(f=>f&&f.state!=='done'&&!(f.state==='stopped'&&f.teardownDone))||Object.values(jobs).some(j=>['running','waiting'].includes(j.state))||['running','stopping'].includes(data.pokefleet_shop_purchase_v1?.state)||['running','stopping'].includes(data.pokefleet_health_rotation_v1?.state)||['running','waiting','queued'].includes(data.pokefleet_training_v1?.state)||data.pokefleet_training_v1?.pending||data.pokefleet_training_session_v1||['running','review'].includes(data.pokefleet_trainer_rename_v1?.state)||data.pokefleet_trainer_rename_v1?.pending||data.pokefleet_rename_session_v1)throw new Error('请先停止所有轮换、培养和作业后导入配置');
     const r=await dialog.showOpenDialog({title:'导入插件/桌面配置',properties:['openFile'],filters:[{name:'PokeFleet 配置',extensions:['json']}]});if(r.canceled)return false;
     const st=await fs.promises.stat(r.filePaths[0]);if(st.size>32*1024*1024)throw new Error('配置文件超过 32MB；库存请从仓库恢复 ZIP');
     const values=portable.importPortableSettings(JSON.parse(await fs.promises.readFile(r.filePaths[0],'utf8')));

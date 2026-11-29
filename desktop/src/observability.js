@@ -106,6 +106,7 @@ export function installObservability(sidebar,page){
    if(e.type!=='overview-activity')return;
    if(e.kind==='rename')document.querySelector('#rename-results-tab')?.click();
    else if(e.kind==='training'){document.querySelector('[data-view=training]')?.click();document.querySelector('[data-training-tab=records]')?.click();}
+   else if(e.kind==='heal'){document.querySelector('[data-view=heal]')?.click();}
    else if(e.kind==='purchase'){document.querySelector('[data-view=purchase]')?.click();document.querySelector('[data-shop=results]')?.scrollIntoView({block:'start'});}
  });
 

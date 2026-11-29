@@ -1,3 +1,4 @@
+import {runHealth,healthSessionProblem} from './healing.js';
 import { newInventoryRun, inventoryCapacity, confirmedInventorySession, unconfirmedInventoryResult, inventoryProgress, restoreCommittedReads, runInventorySlice } from './inventory_run.js';
 import {bannedCredential} from './banned_cleanup.js';
 import {relayClosed,relayNoAdmission,relayCoordinate,recordRelayReceipt} from './relay_runtime.js';
@@ -50,6 +51,7 @@ const FLEET_WATCHDOG_ALARM = stateKey + '_watchdog';
 const WATCHDOG_PERIOD_MINUTES = 1;
 const MISSED_WAKE_GRACE_MS = 30_000;
 const FLEET_KEY = stateKey;
+let healRequest = null;
 let inventoryAbort=null, inventoryLive=null;
 const KEEP_KEY = 'pokefleet_keep_ids';
 // v4 按服务端实时返回的 quest_id 分账。旧版把某一次活动 ID 写死在代码里，
@@ -333,7 +335,8 @@ async function loadFleet() {
   if (cache !== undefined) return cache;
   if (!loadPromise) {
     loadPromise = (async () => {
-      const got = await chrome.storage.local.get([FLEET_KEY, FLEET_KEY+'_admissions']);
+      const got = await chrome.storage.local.get([FLEET_KEY, FLEET_KEY+'_admissions', FLEET_KEY+'_heal_request']);
+      healRequest ??= got[FLEET_KEY+'_heal_request'] ?? null;
       admissionControl ??= got[FLEET_KEY+'_admissions'] ?? null;
       const stored = got[FLEET_KEY] ?? null;
       // 扩展更新时，storage 里可能还是 v1.1.0 的运行快照。为旧快照补齐严格模式
@@ -510,6 +513,7 @@ function publicFleet(fleet) {
       relationshipCheck:fleet.batch.relationshipCheck??null,
       taskCount: fleet.batch.taskIds.length,
       activatedCount: fleet.batch.activated.length,
+      activatedAt: fleet.batch.activatedAt,
     },
     soakUntil: fleet.soakUntil,
     soakClock: fleet.soakClock ?? null,
@@ -549,6 +553,7 @@ async function getPublicFleet() {
 
 /** 离线测试隔离：正式运行不会调用。 */
 function resetFleetCacheForTests() {
+  healRequest = null;
   admissionControl = null;
   cache = undefined;
   loadPromise = null;
@@ -759,6 +764,7 @@ function normalizeCfg(raw) {
   cfg.leaderBundleEnabled = cfg.leaderPlanEnabled && cfg.leaderConfigSource === 'bundle';
   cfg.leaderBundleConfigs = normalizeTaskMap(cfg.leaderBundleConfigs);
   Object.assign(cfg, timewin.normalizeWindowCfg(cfg));
+  cfg.healBeforeTasks = cfg.healBeforeTasks === true;
   cfg.coordEnabled = cfg.coordEnabled === true;
   cfg.coordScan = cfg.coordScan !== false;
   cfg.coordMode = ['tour', 'per_batch', 'per_loop', 'fixed'].includes(cfg.coordMode) ? cfg.coordMode : 'tour';
@@ -2043,6 +2049,12 @@ async function phaseRefill(fleet) {
   const mutate=fn=>async(...args)=>{await assertActive();return fn(...args);};
   const tick=()=>tickRefill(fleet,{now:Date.now,save:persist,assertActive,
     admissionsPaused:()=>admissionsPaused(fleet)||relayNoAdmission(fleet),reference:cid=>accountRef(fleet,cid),
+    heal:async(job,session,tasks)=>{
+      const problem=healthSessionProblem(session,tasks,job.cid);
+      if(problem){await deps.log('warn',formatAccount(fleet,job.cid)+'：跳过回血，'+problem);return;}
+      const result=await runHealth({api:deps.api,storage:chrome.storage.local,cid:job.cid,token:[fleet.id,fleet.refill.key,job.admittedAt,job.cid].join('/'),write:true,check:abortIfStopping});
+      await deps.log(result.state==='success'?'info':'warn',formatAccount(fleet,job.cid)+'：'+result.reason);
+    },
     getPlayer:cid=>deps.api.getPlayer(cid,{timeoutMs:10000}),
     onboard:mutate((cid,team,nickname)=>deps.api.onboard(cid,team,nickname,{timeoutMs:10000})),
     read:async()=>{await deps.checkGroupCapacity?.(fleet);const [sessions,tasks]=await Promise.all([deps.api.sessionStatus({timeoutMs:10000}),deps.api.listTasks({timeoutMs:10000})]);return {sessions,tasks};},
@@ -2084,7 +2096,17 @@ async function controlRefill({key,action,cid}={}) {
   await transition(fleet.id,{...fleet,state:'waiting'},Date.now()+1000);return {ok:true};
 }
 
-async function controlRun({id,action,cid}={}) {
+async function controlRun({id,action,cid,batchNo,activatedAt}={}) {
+  if(action==='healCurrent') {
+    const f=await loadFleet();
+    if (!f || f.id!==id || batchNo!==f.batchNo || !activatedAt || activatedAt!==f.batch.activatedAt ||
+        !f.batch.activated.length || stopRequested || TERMINAL.has(f.state) ||
+        !['tether','dispatch','onboard','candy','soak','prelogin'].includes(f.phase)) throw Error('当前批次已变化或正在收队');
+    const intent={key:healBatchKey(f)};
+    await chrome.storage.local.set({[FLEET_KEY+'_heal_request']:intent});
+    healRequest=intent;
+    return {message:'已安排本批回血，跟车或执行任务中的账号将在正常解队后处理'};
+  }
   if(action==='pauseAdmissions'||action==='resumeAdmissions') {
     const f=await loadFleet();
     if(!f||f.id!==id||stopRequested||TERMINAL.has(f.state))throw Error('运行已经变化，请刷新');
@@ -3414,6 +3436,118 @@ async function phaseCandy(fleet) {
 }
 
 /** Use the frozen leader; independent solo accounts never become followers. */
+function healBatchKey(fleet) {
+  return [fleet.id,fleet.batchNo,fleet.batch.activatedAt].join('/');
+}
+function batchHealthWanted(fleet,ending) {
+  return !fleet.batch[ending?'endHealthDone':'prepHealthDone'] &&
+    ((!ending && fleet.cfg.healBeforeTasks) || healRequest?.key===healBatchKey(fleet));
+}
+async function healFleetBatch(fleet,ids,status,ending=false) {
+  if (!batchHealthWanted(fleet,ending)) return fleet;
+  const key=healBatchKey(fleet), requested=healRequest?.key===key;
+  const tasks=await deps.api.listTasks(), sessions=new Map((status?.sessions??[]).map(s=>[Number(s.credential_id),s]));
+  const outcomes=await Promise.allSettled([...new Set(ids)].map(async cid=>{
+    abortIfStopping();
+    const problem=healthSessionProblem(sessions.get(Number(cid)),tasks,cid);
+    if(problem) return {state:'skipped',reason:problem};
+    return runHealth({api:deps.api,storage:chrome.storage.local,cid,token:key+(ending?'/end':'/prep'),write:true,check:abortIfStopping});
+  }));
+  const issues=outcomes.flatMap((r,i)=>r.status==='rejected'||r.value.state!=='success'?[formatAccount(fleet,ids[i])+' '+(r.reason?.message??r.value?.reason)]:[]);
+  const healed=outcomes.reduce((n,r)=>n+(r.value?.healed||0),0);
+  await deps.log(issues.length?'warn':'info','本批回血 · '+outcomes.length+' 个账号 · 已恢复 '+healed+' 只'+(issues.length?' · '+issues.join('；'):''));
+  abortIfStopping();
+  fleet={...fleet,batch:{...fleet.batch,[ending?'endHealthDone':'prepHealthDone']:true}};
+  if (!await commitIfActive(fleet.id,fleet)) throw new StopRequested();
+  if(requested && healRequest?.key===key) { await chrome.storage.local.remove(FLEET_KEY+'_heal_request'); healRequest=null; }
+  return fleet;
+}
+async function runFleetCoordinates(fleet,order,beforeTether) {
+  const cfg=fleet.cfg;
+  const parallel=beforeTether?order.length:Math.max(1,Math.min(cfg.coordConcurrency,order.length));
+  // Account-specific teleport requests run concurrently across accounts.
+  // Exact completed indices survive out-of-order finishes and worker restarts.
+  if (cfg.coordEnabled && cfg.coordPoints.length) {
+    const pts = cfg.coordPoints;
+    // 编排出完整行程：[{credId, pointIndex}]
+    let stops = [];
+    if (cfg.coordMode === 'tour') {
+      if (cfg.coordOrder === 'by_point') {
+        for (let pi = 0; pi < pts.length; pi += 1) for (const id of order) stops.push({ id, pi });
+      } else {
+        for (const id of order) for (let pi = 0; pi < pts.length; pi += 1) stops.push({ id, pi });
+      }
+    } else {
+      // 单点模式：本批所有号飞同一个点
+      const pi = cfg.coordMode === 'fixed' ? 0
+        : cfg.coordMode === 'per_loop' ? (fleet.loop % pts.length)
+          : ((cfg.coordCursor ?? 0) % pts.length);
+      stops = order.map((id) => ({ id, pi }));
+    }
+
+    const completed = fleet.batch.coordCompleted ?? Array.from({length:Number(fleet.batch.coordDone)||0}, (_,i)=>i);
+    const doneCount = completed.length;
+    if (doneCount < stops.length) {
+      const totalMs = (stops.length - doneCount) * (cfg.coordDwellMs + 800) / parallel;
+      await deps.log('info', `📍 坐标轮换开始：${stops.length} 站（${order.length} 个号 × ${cfg.coordMode === 'tour' ? pts.length + ' 个点' : '1 个点'}），并发 ${parallel} 个账号，每站停留 ${(cfg.coordDwellMs / 1000).toFixed(1)}s，预计 ${Math.ceil(totalMs / 60_000)} 分钟`);
+
+      let failed = 0;
+      await runCoordinateStops({stops, concurrency:parallel, byPoint:cfg.coordOrder==='by_point', completed,
+        check:abortIfStopping, run:async ({id,pi},i) => {
+        const pt = pts[pi];
+        const label = pt.name || `${pt.lat.toFixed(5)}, ${pt.lon.toFixed(5)}`;
+        try {
+          await deps.api.teleport(id, pt.lat, pt.lon, cfg.coordScan);
+          await deps.log('info', `📍 [${i + 1}/${stops.length}] ${formatAccount(fleet, id)} → 「${label}」，停留 ${(cfg.coordDwellMs / 1000).toFixed(1)}s`);
+        } catch (err) {
+          // 登录态失效不能当成"这个号飞不了"——必须整体停下，否则会把全部行程走完再报错
+          if (deps.classifyFailure(err).kind === 'auth') throw new AuthHalt(err);
+          failed += 1;
+          await deps.log('warn', `✗ [${i + 1}/${stops.length}] ${formatAccount(fleet, id)} 飞往「${label}」失败：${err?.message ?? err}`);
+          if (beforeTether) throw err;
+          if (cfg.coordResearcher) return;
+        }
+        if (cfg.coordResearcher) {
+          abortIfStopping();
+          const task = await deps.api.createTask(id, 'researcher');
+          if (!task?.id) throw new Error('Researcher 启动未返回任务编号，停止巡游');
+          try {
+            await deps.log('info', `📍 ${formatAccount(fleet, id)} · ${label}：Researcher 已启动 #${task.id}`);
+            await delay(cfg.coordDwellMs);
+          } finally {
+            try { await deps.api.stopTask(task.id); }
+            catch (error) { if (error?.status !== 404) throw error; }
+          }
+        } else {
+          await delay(cfg.coordDwellMs);
+        }
+        abortIfStopping(); // 9 分钟的巡游，必须每站都能被打断
+
+        }, checkpoint:async indices => {
+          fleet = {...fleet, batch:{...fleet.batch, coordCompleted:indices, coordDone:indices.length}};
+          if (!await commitIfActive(fleet.id, fleet)) throw new StopRequested();
+          await chrome.alarms.create(FLEET_ALARM, {
+            when:Date.now()+Math.max(SAFETY_MS,cfg.coordDwellMs+30_000), persistAcrossSessions:true,
+          });
+        }
+      });
+
+      if (failed) {
+        const reason = `坐标轮换有 ${failed}/${stops.length} 站失败`;
+        await deps.log('warn', `✗ ${reason}`);
+        if (cfg.strictBatch) { await failCurrentBatch(fleet, reason); return null; }
+      } else {
+        await deps.log('info', `✓ 坐标轮换完成：${stops.length} 站全部到位`);
+      }
+
+    }
+    fleet = {...fleet, cfg: cfg.coordMode === 'per_batch' ? {...cfg,coordCursor:((cfg.coordCursor ?? 0)+1)%pts.length} : cfg,
+      batch:{...fleet.batch,coordsFinished:true}};
+    if (!await commitIfActive(fleet.id,fleet)) return null;
+  }
+  return fleet;
+}
+
 async function phaseTether(fleet) {
   const cfg = fleet.cfg;
   const activated = fleet.batch.activated;
@@ -3434,6 +3568,18 @@ async function phaseTether(fleet) {
   if (solo.size) {
     await deps.log('info', `编队：跳过 ${solo.size} 个独立小号（它们不跟车，自己跑）`);
   }
+  const members=[...new Set([...activated,...cfg.anchorIds])];
+  if (cfg.coordEnabled && !fleet.batch.coordsFinished) {
+    if (members.some(id=>!sessions.has(Number(id)) || Number(sessions.get(Number(id)).tethered_to)>0 ||
+        Number(sessions.get(Number(id)).leader_credential_id)>0)) {
+      await failCurrentBatch(fleet,'编队前飞坐标需要账号在线并已解队'); return;
+    }
+    fleet=await runFleetCoordinates(fleet,members,true);
+    if (!fleet) return;
+    if (batchHealthWanted(fleet,false)) status=await deps.api.sessionStatus();
+  }
+  fleet=await healFleetBatch(fleet,members,status);
+  abortIfStopping();
   const confirmed = new Set();
   let missing = followers.slice();
 
@@ -3770,6 +3916,9 @@ async function phaseDispatch(fleet) {
     const ensure = async () => ensureInteractionOnline(fleet, await deps.api.sessionStatus());
     if (!(await (deps.withSession ? deps.withSession(ensure) : ensure()))) return;
   }
+  if (!fleet.batch.tethered?.length && batchHealthWanted(fleet,false)) {
+    fleet=await healFleetBatch(fleet,[...new Set([...fleet.batch.activated,...cfg.anchorIds])],await deps.api.sessionStatus());
+  }
   const battle = normalizeBattleFinish(cfg.battleFinish); // pre-v1.11.8 checkpoints keep Timer behavior
   // 独立小号：不跟车，所以车头模式下也要单独派任务给它们。
   // 而且要**最后启动** —— 你要的顺序是"先开 19 那波，再开独立那个"。
@@ -3878,86 +4027,9 @@ async function phaseDispatch(fleet) {
     await deps.log('info', `互动模式：${summaries.join('；')}；小号跑 [${cfg.taskTypes.map((t) => TASK_LABELS[t] ?? t).join(' → ') || '不派任务'}]`);
   }
 
-  // Account-specific teleport requests run concurrently across accounts.
-  // Exact completed indices survive out-of-order finishes and worker restarts.
-  if (cfg.coordEnabled && cfg.coordPoints.length) {
-    const pts = cfg.coordPoints;
-    // 编排出完整行程：[{credId, pointIndex}]
-    let stops = [];
-    if (cfg.coordMode === 'tour') {
-      if (cfg.coordOrder === 'by_point') {
-        for (let pi = 0; pi < pts.length; pi += 1) for (const id of order) stops.push({ id, pi });
-      } else {
-        for (const id of order) for (let pi = 0; pi < pts.length; pi += 1) stops.push({ id, pi });
-      }
-    } else {
-      // 单点模式：本批所有号飞同一个点
-      const pi = cfg.coordMode === 'fixed' ? 0
-        : cfg.coordMode === 'per_loop' ? (fleet.loop % pts.length)
-          : ((cfg.coordCursor ?? 0) % pts.length);
-      stops = order.map((id) => ({ id, pi }));
-    }
-
-    const completed = fleet.batch.coordCompleted ?? Array.from({length:Number(fleet.batch.coordDone)||0}, (_,i)=>i);
-    const doneCount = completed.length;
-    if (doneCount < stops.length) {
-      const totalMs = (stops.length - doneCount) * (cfg.coordDwellMs + 800) / Math.min(cfg.coordConcurrency, order.length);
-      await deps.log('info', `📍 坐标轮换开始：${stops.length} 站（${order.length} 个号 × ${cfg.coordMode === 'tour' ? pts.length + ' 个点' : '1 个点'}），并发 ${cfg.coordConcurrency} 个账号，每站停留 ${(cfg.coordDwellMs / 1000).toFixed(1)}s，预计 ${Math.ceil(totalMs / 60_000)} 分钟`);
-
-      let failed = 0;
-      await runCoordinateStops({stops, concurrency:cfg.coordConcurrency, byPoint:cfg.coordOrder==='by_point', completed,
-        check:abortIfStopping, run:async ({id,pi},i) => {
-        const pt = pts[pi];
-        const label = pt.name || `${pt.lat.toFixed(5)}, ${pt.lon.toFixed(5)}`;
-        try {
-          await deps.api.teleport(id, pt.lat, pt.lon, cfg.coordScan);
-          await deps.log('info', `📍 [${i + 1}/${stops.length}] ${formatAccount(fleet, id)} → 「${label}」，停留 ${(cfg.coordDwellMs / 1000).toFixed(1)}s`);
-        } catch (err) {
-          // 登录态失效不能当成"这个号飞不了"——必须整体停下，否则会把全部行程走完再报错
-          if (deps.classifyFailure(err).kind === 'auth') throw new AuthHalt(err);
-          failed += 1;
-          await deps.log('warn', `✗ [${i + 1}/${stops.length}] ${formatAccount(fleet, id)} 飞往「${label}」失败：${err?.message ?? err}`);
-          if (cfg.coordResearcher) return;
-        }
-        if (cfg.coordResearcher) {
-          abortIfStopping();
-          const task = await deps.api.createTask(id, 'researcher');
-          if (!task?.id) throw new Error('Researcher 启动未返回任务编号，停止巡游');
-          try {
-            await deps.log('info', `📍 ${formatAccount(fleet, id)} · ${label}：Researcher 已启动 #${task.id}`);
-            await delay(cfg.coordDwellMs);
-          } finally {
-            try { await deps.api.stopTask(task.id); }
-            catch (error) { if (error?.status !== 404) throw error; }
-          }
-        } else {
-          await delay(cfg.coordDwellMs);
-        }
-        abortIfStopping(); // 9 分钟的巡游，必须每站都能被打断
-
-        }, checkpoint:async indices => {
-          fleet = {...fleet, batch:{...fleet.batch, coordCompleted:indices, coordDone:indices.length}};
-          if (!await commitIfActive(fleet.id, fleet)) throw new StopRequested();
-          await chrome.alarms.create(FLEET_ALARM, {
-            when:Date.now()+Math.max(SAFETY_MS,cfg.coordDwellMs+30_000), persistAcrossSessions:true,
-          });
-        }
-      });
-
-      if (failed) {
-        const reason = `坐标轮换有 ${failed}/${stops.length} 站失败`;
-        await deps.log('warn', `✗ ${reason}`);
-        if (cfg.strictBatch) { await failCurrentBatch(fleet, reason); return; }
-      } else {
-        await deps.log('info', `✓ 坐标轮换完成：${stops.length} 站全部到位`);
-      }
-
-      if (cfg.coordMode === 'per_batch') {
-        const next = ((cfg.coordCursor ?? 0) + 1) % pts.length;
-        fleet = { ...fleet, cfg: { ...cfg, coordCursor: next } };
-        if (!(await commitIfActive(fleet.id, fleet))) return;
-      }
-    }
+  if (cfg.coordEnabled && !fleet.batch.coordsFinished) {
+    fleet=await runFleetCoordinates(fleet,order,false);
+    if (!fleet) return;
   }
 
   if (!hasPlannedTasks) {
@@ -5177,6 +5249,9 @@ async function runTeardown(fleet, { dedicatedStop = false } = {}) {
     if (!untethered) {
       await untetherAll();
       untethered = true;
+    }
+    if (!dedicatedStop && !stopRequested && !left && batchHealthWanted(fleet,true)) {
+      fleet=await healFleetBatch(fleet,[...new Set([...b.activated,...anchorIds])],await deps.api.sessionStatus(),true);
     }
     const results = await mapConcurrent(pending, 8, (id) => deps.api.deactivate(id));
     throwIfAuth(results);

@@ -1,6 +1,6 @@
 'use strict';
 const prefixes={training:['pokefleet_training_v1','pokefleet_training_session_v1','pokefleet_training_background_cleanup_v1'],
-  rename:['pokefleet_trainer_rename_v1','pokefleet_rename_session_v1'],purchase:['pokefleet_shop_purchase_v1'],
+  rename:['pokefleet_trainer_rename_v1','pokefleet_rename_session_v1'],purchase:['pokefleet_shop_purchase_v1'],heal:['pokefleet_health_rotation_v1'],
   dailyNames:['pokefleet_daily_names_job_v1','pokefleet_daily_name_sessions_v1'],
   dailyGifts:['pokefleet_daily_gifts_v1','pokefleet_daily_gift_sessions_v1'],
   daily:['pokefleet_daily_interaction_v1','pokefleet_daily_session_v1']};
@@ -27,7 +27,7 @@ function createBatchOverviewCache(load){
      const changed=Object.keys(prefixes).filter(kind=>{
        const item=entry.rows.get(kind);
        // Wait-for-slot and in-flight state can change without a durable debit.
-       return !item||item.version!==(entry.versions.get(kind)||0)||(kind==='purchase'&&item.rows.some(r=>r.active));
+       return !item||item.version!==(entry.versions.get(kind)||0)||(['purchase','heal'].includes(kind)&&item.rows.some(r=>r.active));
      });
      if(changed.length){
        const versions=new Map(entry.versions);

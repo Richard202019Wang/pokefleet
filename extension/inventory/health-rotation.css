@@ -1,0 +1,8 @@
+#view-heal .hp-panel { padding:clamp(14px,2vw,28px);margin-bottom:16px;min-width:0 }
+.hp-controls,.hp-history,.hp-row { display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap }
+.hp-controls label { display:inline-flex;align-items:center;gap:8px }
+.hp-controls input[type=number] { width:6em }
+.hp-row { padding:10px 0;border-bottom:1px solid #cbd5e1 }
+.hp-row span { flex:1 1 220px;overflow-wrap:anywhere }
+.hp-bag { max-width:min(700px,90vw);max-height:80vh;overflow:auto;border:1px solid #cbd5e1;border-radius:12px;padding:24px }
+.hp-bag li { padding:.4em 0;overflow-wrap:anywhere }

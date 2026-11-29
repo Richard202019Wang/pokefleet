@@ -1,3 +1,4 @@
+import {runHealth,healthSessionProblem} from './healing.js';
 import {batchActivity} from './batch_overview.js';
 // This SKU spends PokéCoins. Persist an intent before sending it and retire it
 // only after a definitive result. Each worker owns just one CID at a time.
@@ -6,8 +7,6 @@ import { createTrainingSessions } from './training_sessions.js';
 export const SHOP_ITEM = Object.freeze({ sku: 'pgorelease.itemstorageupgrade.1', name: '道具背包扩容', maxPrice: 200 });
 export const SHOP_JOB = 'pokefleet_shop_purchase_v1';
 export const SHOP_ALARM = 'pokefleet_shop_purchase_wake';
-const SCOPE = SHOP_JOB + ':accounts';
-const accountKey = cid => SHOP_JOB + ':cid:' + cid;
 const busyStates = ['running', 'stopping'];
 const runnable = state => ['queued', 'opening', 'buying'].includes(state);
 const messages = {
@@ -69,20 +68,24 @@ function checkpointWriter(storage) {
 }
 
 export function createShopPurchase({ api, storage, lock, directory, isProtected, isProtectedNow = () => false, interruptCapture,
-  setAlarm = async () => {}, wake, now = Date.now, sessionOptions = {} }) {
+  setAlarm = async () => {}, wake, now = Date.now, sessionOptions = {}, health = false }) {
+  const jobKey = health ? 'pokefleet_health_rotation_v1' : SHOP_JOB;
+  const SCOPE = jobKey + ':accounts', accountKey = cid => jobKey + ':cid:' + cid;
+  const label = health ? '轮换回血' : '轮换购买';
   const persist = checkpointWriter(storage);
   const active = new Set(), reads = new Map();
+  let retainedScope=new Set();
   let job, accounts = [], rows = new Map(), loading, preview, revision = 0;
   let scheduling = false, rerun = false, starting = false, halted = false, stopSequence = 0;
   let metaWrites = Promise.resolve(), scheduleError = '', cooldown = 0, heldId, leaseAt = 0, finishing, reviewing = false;
   async function acquire(id) {
     if (heldId === id && now() - leaseAt < 3600000) return;
-    await lock.acquireOperation({ owner: owner(id), kind: 'shopPurchase', label: '轮换购买' });
+    await lock.acquireOperation({ owner: owner(id), kind: health ? 'healthRotation' : 'shopPurchase', label });
     heldId = id; leaseAt = now();
   }
   function headerWrite(value) {
     const copy = structuredClone(value);
-    const next = metaWrites.then(() => storage.set({ [SHOP_JOB]: copy }));
+    const next = metaWrites.then(() => storage.set({ [jobKey]: copy }));
     metaWrites = next.catch(() => {});
     return next;
   }
@@ -114,13 +117,13 @@ export function createShopPurchase({ api, storage, lock, directory, isProtected,
   async function load() {
     if (job !== undefined) return;
     loading ??= (async () => {
-      const stored = await storage.get([SHOP_JOB, SCOPE]);
-      const header = stored[SHOP_JOB];
+      const stored = await storage.get([jobKey, SCOPE]);
+      const header = stored[jobKey];
       if (!header) { job = null; return; }
       const scope = stored[SCOPE];
       if (scope?.id !== header.id || scope.accounts?.length !== header.total) throw Error('轮换购买名单断点不完整，已停止派发');
       const recovered = await loadRows(header, scope.accounts);
-      accounts = scope.accounts; rows = recovered; job = header; halted = header.state !== 'running'; revision++;
+      accounts = scope.accounts; retainedScope=new Set(accounts.filter(a=>a.retained).map(a=>a.cid)); rows = recovered; job = header; halted = header.state !== 'running'; revision++;
     })().finally(() => { loading = null; });
     return loading;
   }
@@ -133,13 +136,13 @@ export function createShopPurchase({ api, storage, lock, directory, isProtected,
   function check(id) {
     if (halted || job?.id !== id || job.state !== 'running') throw stoppedError();
   }
-  function beforeWrite(id, cid) {
+  function beforeWrite(id, cid, treating=false) {
     check(id);
-    if (isProtectedNow(cid)) throw Object.assign(Error('账号已设为保留'), { shopProtected: true });
+    if (isProtectedNow(cid) && !(health && treating && retainedScope.has(cid))) throw Object.assign(Error('账号已设为保留'), { shopProtected: true });
   }
-  const owner = id => 'shopPurchase:' + id;
-  async function prepare({ ids, count, concurrency }) {
-    if (!Array.isArray(ids) || !ids.length) throw Error('请先选择购买账号');
+  const owner = id => (health ? 'healthRotation:' : 'shopPurchase:') + id;
+  async function prepare({ ids, count, concurrency, treatment = false }) {
+    if (!Array.isArray(ids) || !ids.length) throw Error('请先选择账号');
     const wanted = [...new Set(ids.map(cid => positiveInteger(cid, '账号编号')))];
     count = positiveInteger(count, '每号购买次数'); concurrency = positiveInteger(concurrency, '并发账号数');
     const maxCoins = count * SHOP_ITEM.maxPrice * wanted.length;
@@ -147,12 +150,13 @@ export function createShopPurchase({ api, storage, lock, directory, isProtected,
     const data = await directory();
     const indexed = new Map(data.credentials.map(c => [Number(c.id), c]));
     const protectedSet = new Set(data.protectedIds.map(Number));
+    const retained=new Set(health?data.onlineRetained:[]);
     const scope = wanted.map(cid => {
       const c = indexed.get(cid);
       if (!c || c.locked || c.is_locked || protectedSet.has(cid)) throw Error('账号名单已变化或包含保留账号，请刷新选号');
-      return { cid, label: c.label || '', username: c.auth_username || '' };
+      return { cid, label: c.label || '', username: c.auth_username || '', ...(retained.has(cid)?{retained:true}:{}) };
     });
-    preview = { token: crypto.randomUUID(), at: now(), count, concurrency, accounts: scope, maxCoins };
+    preview = { token: crypto.randomUUID(), at: now(), ...(health ? {treatment: treatment === true} : {}), count, concurrency, accounts: scope, maxCoins };
     return { ...preview, sku: SHOP_ITEM.sku, maxPrice: SHOP_ITEM.maxPrice };
   }
   async function start({ token }) {
@@ -163,19 +167,19 @@ export function createShopPurchase({ api, storage, lock, directory, isProtected,
     try {
       await load();
       if (finishing) await finishing;
-      if (busyStates.includes(job?.state) || active.size) throw Error('上一批购买仍在执行或收队');
+      if (busyStates.includes(job?.state) || active.size) throw Error('上一批仍在执行或收队');
       const draft = preview;
-      if (!draft || token !== draft.token || now() - draft.at > 300000) throw Error('购买预览已失效，请重新预览');
+      if (!draft || token !== draft.token || now() - draft.at > 300000) throw Error('预览已失效，请重新选择');
       const header = { id: token, count: draft.count, concurrency: draft.concurrency, total: draft.accounts.length,
-        state: 'running', startedAt: now(), sku: SHOP_ITEM.sku };
+        state: 'running', startedAt: now(), ...(health ? {treatment:draft.treatment} : {sku:SHOP_ITEM.sku}) };
       await acquire(token);
       acquired = token;
       await interruptCapture?.();
       const next = await loadRows(header, draft.accounts);
       if (sequence !== stopSequence) throw stoppedError();
       await setAlarm(true);
-      await storage.set({ [SHOP_JOB]: header, [SCOPE]: { id: token, accounts: draft.accounts } });
-      committed = true; preview = null; job = header; accounts = draft.accounts; rows = next;
+      await storage.set({ [jobKey]: header, [SCOPE]: { id: token, accounts: draft.accounts } });
+      committed = true; preview = null; job = header; accounts = draft.accounts; retainedScope=new Set(accounts.filter(a=>a.retained).map(a=>a.cid)); rows = next;
       halted = sequence !== stopSequence; cooldown = 0; scheduleError = ''; revision++;
       if (halted) { job.state = 'stopping'; await headerWrite(job); }
       wake(0);
@@ -187,7 +191,7 @@ export function createShopPurchase({ api, storage, lock, directory, isProtected,
   }
 
   function sessionsFor(cid, id) {
-    return createTrainingSessions({ now, ...sessionOptions, activityLabel: '商店购买', sessionKey: 'session', isProtected,
+    return createTrainingSessions({ now, ...sessionOptions, activityLabel: label, sessionKey: 'session', isProtected,
       storage: {
         get: async () => ({ session: rows.get(cid).session }),
         set: async ({ session }) => { await save(cid, { session }); }
@@ -308,15 +312,24 @@ export function createShopPurchase({ api, storage, lock, directory, isProtected,
     let keepOpening = false;
     try {
       check(id);
-      if (await isProtected(cid)) { await save(cid, { state: 'skipped', reason: '保留账号，已跳过' }); return; }
+      if (await isProtected(cid) && !(health && retainedScope.has(cid))) {
+        await save(cid,{state:'skipped',reason:'账号已设为保留'});return;
+      }
       await save(cid, { state: 'opening', retryAt: 0 });
       await sessions.ensure(cid);
       check(id);
-      await buy(cid, id);
+      if (health) {
+        const [status,tasks]=await Promise.all([sharedRead('sessionStatus'),sharedRead('listTasks')]);
+        const session=status?.sessions?.find(s=>Number(s.credential_id)===cid);
+        const reason=healthSessionProblem(session,tasks,cid);
+        if(reason){await save(cid,{state:'skipped',reason});return;}
+        const result=await runHealth({api,storage,cid,token:id,write:job.treatment===true,check:()=>beforeWrite(id,cid,true)});
+        await save(cid,{state:result.state,reason:result.reason});
+      } else await buy(cid, id);
     } catch (error) {
       const row = rows.get(cid);
       if (row.pending) await uncertain(cid, '购买结果待确认，不会重复提交');
-      else if (halted || error.shopStopped) await save(cid, { state: 'stopped', reason: '已停止后续购买' });
+      else if (halted || error.shopStopped) await save(cid, { state: 'stopped', reason: '已停止派发' });
       else if (error.code === 'TRAINING_SESSION_PENDING' && row.session?.phase === 'activating' && now() - row.session.at < 90000) {
         keepOpening = true;
         await save(cid, { state: 'queued', retryAt: now() + 600, reason: '上线稍慢，正在确认原会话' });
@@ -450,7 +463,7 @@ export function createShopPurchase({ api, storage, lock, directory, isProtected,
         phase: row.cleanup || !runnable(state) || halted ? 'closing' : row.session.phase });
       else if (state === 'buying' && active.has(row.cid)) sessions.push({ cid: row.cid, owned: false, phase: 'in-use' });
     }
-    lastOverview = batchActivity({ kind: 'purchase', id: job.id, state: job.state, done, total: job.total,
+    lastOverview = batchActivity({ kind: health ? 'heal' : 'purchase', id: job.id, state: job.state, done, total: job.total,
       pending, sessions, reason: scheduleError || (halted && job.state === 'stopping' ? '已停止派发，正在收队' : '') });
     lastOverviewKey = key; return lastOverview;
   }
