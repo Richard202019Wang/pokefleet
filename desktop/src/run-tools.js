@@ -1,3 +1,4 @@
+import {openRunPresets} from './run-preset-dialog.js';
 import {icon} from './ui-icons.js';
 import {accountSearchKey} from '/core/lib/account_search.js';
 import {installEmergencyStop} from './emergency-ui.js';
@@ -13,6 +14,7 @@ export async function exportAccountDiagnostic(f,cid){const d=await command(f,'ge
 export function installRunTools(){
  const tab=document.getElementById('tab-run'),heading=tab.querySelector('.desktop-page-heading');
  const bar=el('section',null,'run-controlbar');bar.setAttribute('aria-label','运行操作');const pause=el('button','暂停上新号','btn'),stop=el('button','停止并收队','btn danger'),resume=el('button','断点继续','btn'),summary=el('button','运行结果总结','btn');
+ const presetButton=el('button','下批预设','btn');
  const heal=el('button','本批回血','btn');heal.title='本批账号自动用药，任务中的账号在正常解队后处理';
  const offline=el('button','已在 LPM 全部下线，解除卡住状态','btn');offline.id='run-confirm-offline';
  const followup=el('button','未完成与补跑','btn');followup.id='run-followup';followup.onclick=()=>openRosterDialog({initialTab:'followup',groupId:current?.group?.id||'default',onSelect:ids=>document.dispatchEvent(new CustomEvent('pokefleet:roster-select',{detail:ids}))});
@@ -35,16 +37,17 @@ export function installRunTools(){
    button.replaceChildren(symbol,copy);
    tools.append(button);
  }
- const status=el('span',null,'muted');status.setAttribute('role','status');bar.append(pause,stop,resume,heal,summary,offline,status);heading.after(bar);bar.after(tools);installEmergencyStop(bar);
+ const status=el('span',null,'muted');status.setAttribute('role','status');bar.append(pause,stop,resume,heal,presetButton,summary,offline,status);heading.after(bar);bar.after(tools);installEmergencyStop(bar);
  const reportCard=el('section',null,'workbench-card run-report-card');reportCard.hidden=true;reportCard.append(el('h2','本次运行结果'));const counts=el('p');reportCard.append(counts);const detail=el('button','查看账号结果／导出','btn');reportCard.append(detail);tools.after(reportCard);
  let current=null,busy=false,reportSignature='';
  const act=fn=>async()=>{if(busy||!current)return;const f=current;busy=true;render();try{const result=await fn(f);status.textContent=result?.message||'请求已提交，等待状态更新';}catch(e){status.textContent=e.message;}finally{busy=false;render();}};
+ presetButton.onclick=async()=>{try{if(current)await openRunPresets(current,command);}catch(e){status.textContent=e.message;}};
  pause.onclick=act(f=>command(f,'controlRun',{id:f.id,action:f.admissionsPaused?'resumeAdmissions':'pauseAdmissions'}));
  heal.onclick=act(f=>command(f,'controlRun',{action:'healCurrent',id:f.id,batchNo:f.batchNo,activatedAt:f.batch.activatedAt}));
  stop.onclick=()=>document.getElementById('btn-fleet-stop').click();
  offline.onclick=act(async f=>{if(!confirm('仅在你已通过 LPM 确认本组相关账号全部下线、任务全部停止后使用。此操作结束本地轮换并保留记录，不发送下线指令，也不表示系统已复核离线。确认已经处理完成？'))return;await command(f,'confirmFleetOffline',{id:f.id,confirmed:true});});
  resume.onclick=()=>{if(current?.canResume)document.getElementById('btn-fleet-start').click();else document.getElementById('fleet-checkpoint-next').click();};
- function render(){const f=current,ended=!f||['done','stopped','error'].includes(f.state);heal.disabled=busy||ended||!f?.batch?.activatedAt||!['tether','dispatch','onboard','candy','soak','prelogin'].includes(f.phase);pause.disabled=busy||ended;pause.textContent=f?.admissionsPaused?'继续上新号':'暂停上新号';pause.title='已启动任务继续计时与收队；暂停只阻止派发新的登录请求';stop.disabled=!f||f.state==='done'||f.state==='stopped'&&f.stopCleanup?.done;resume.disabled=busy||!(f?.canResume||f?.checkpoint?.ready);resume.textContent=f?.checkpoint?.individual?'继续未完成账号':'断点继续';summary.disabled=busy||!f;offline.hidden=!f||!(f.state==='error'||f.state==='stopped'&&!f.stopCleanup?.done);offline.disabled=busy;
+ function render(){const f=current,ended=!f||['done','stopped','error'].includes(f.state);presetButton.disabled=busy||ended;heal.disabled=busy||ended||!f?.batch?.activatedAt||!['tether','dispatch','onboard','candy','soak','prelogin'].includes(f.phase);pause.disabled=busy||ended;pause.textContent=f?.admissionsPaused?'继续上新号':'暂停上新号';pause.title='已启动任务继续计时与收队；暂停只阻止派发新的登录请求';stop.disabled=!f||f.state==='done'||f.state==='stopped'&&f.stopCleanup?.done;resume.disabled=busy||!(f?.canResume||f?.checkpoint?.ready);resume.textContent=f?.checkpoint?.individual?'继续未完成账号':'断点继续';summary.disabled=busy||!f;offline.hidden=!f||!(f.state==='error'||f.state==='stopped'&&!f.stopCleanup?.done);offline.disabled=busy;
  const sig=JSON.stringify([f?.id,f?.state,f?.runSummary?.counts,f?.runSummary?.pending]);if(sig!==reportSignature){reportSignature=sig;reportCard.hidden=!f||!ended;if(f?.runSummary)counts.textContent=Object.entries(f.runSummary.counts).map(([k,v])=>`${outcomeLabels[k]??k} ${v}`).join(' · ')+` · 待执行 ${f.runSummary.pending}`;}
  }
  async function showReport(){

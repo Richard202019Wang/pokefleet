@@ -2822,6 +2822,9 @@ const handlers = {
     return groups.resume(groupId, { mode, key, allowSkip });
   },
 
+  async runPresetVersions({groupId='default',id,edit,library}) {
+    await groups.ready;return groups.instance(groupId).runPresetControl({id,edit,library});
+  },
   async controlRun({groupId='default',id,action,cid,batchNo,activatedAt}={}) { await groups.ready;return groups.instance(groupId).controlRun({id,action,cid,batchNo,activatedAt}); },
   async getAccountDiagnostic({groupId='default',id,cid}={}) { await groups.ready;return groups.instance(groupId).getAccountDiagnostic({id,cid}); },
   async relayLists(){return relay.list();},

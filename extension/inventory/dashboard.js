@@ -393,7 +393,7 @@ function pokemonCard(row, selectable=false) {
   if(historical(row.credentialId))body.append(chip('仅历史快照'));
   else if(selectable)body.append(captureChoice(row.credentialId));
   card.append(artSlot, body);
-  const open = () => showPokemon(row);
+  const open = () => showPokemon(row, selectable);
   card.addEventListener('click', open);
   card.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); }
@@ -418,8 +418,8 @@ function openDialog(dialog) {
   syncModalBodyState();
 }
 
-async function showAccount(id, page = 1) {
-  const newAccount = accountDialogId !== String(id);
+async function showAccount(id, page = 1, resetFilters = false) {
+  const newAccount = resetFilters || accountDialogId !== String(id);
   if(newAccount){ accountTab='pokemon'; itemQuery=''; itemCategory='all'; itemPage=1; }
   disposeItemArt();
   accountDialogId = String(id);
@@ -528,7 +528,7 @@ function detailPair(list, name, value) {
   list.append(node('dt', '', name), node('dd', '', String(value)));
 }
 
-function showPokemon(row) {
+function showPokemon(row, fromFinder = false) {
   const sequence = ++detailSequence;
   const body = $('pokemon-detail-body');
   body.textContent = '';
@@ -547,6 +547,15 @@ function showPokemon(row) {
   const copy = node('div', 'pokemon-detail-copy');
   copy.append(node('h2', '', row.name || `#${row.speciesId ?? '?'}`));
   copy.append(node('p', 'muted', `${row.account?.label || row.account?.gameAccount || row.credentialId} · ${row.account?.playerName || ''}`));
+  if (fromFinder && row.credentialId != null) {
+    const owner = node('button','ghost','查看所属账号的全部库存');
+    owner.type = 'button';
+    owner.onclick = () => {
+      $('pokemon-dialog').close();
+      void showAccount(row.credentialId, 1, true);
+    };
+    copy.append(owner);
+  }
   const badges = node('div', 'stats');
   if (row.shiny) badges.append(chip('✦ Shiny', 'shiny'));
   if (row.lucky) badges.append(chip('Lucky'));

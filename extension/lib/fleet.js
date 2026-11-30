@@ -5,6 +5,7 @@ import {relayClosed,relayNoAdmission,relayCoordinate,recordRelayReceipt} from '.
 import {syncDailyRun} from './daily_interaction.js';
 import {runCoordinateStops} from './coordinate_parallel.js';
 import {syncFollowupReport} from './followup_lists.js';
+import {runPresetView,editRunPreset,bindBatchVersions} from './run_preset_versions.js';
 import {bindPresetConfig} from './preset_binding.js';
 import {captureTiming,timingReport,timingHistoryRow,runtimeReason} from './run_timing.js';
 import {resolveAccountSelection,sortAccountCredentials} from './account_selection.js';
@@ -329,13 +330,16 @@ function initFleet(injected) {
 let cache; // undefined=未加载；null=无轮换
 let loadPromise = null;
 let admissionControl = null;
+let presetBook = null, presetWrite = null;
+const withPresetBook = fleet => ({...fleet,presetRevisions:presetBook?.runId===fleet.id ? presetBook : null});
 const admissionsPaused = f => admissionControl?.id === f.id ? admissionControl.paused : !!f.admissionsPaused;
 
 async function loadFleet() {
   if (cache !== undefined) return cache;
   if (!loadPromise) {
     loadPromise = (async () => {
-      const got = await chrome.storage.local.get([FLEET_KEY, FLEET_KEY+'_admissions', FLEET_KEY+'_heal_request']);
+      const got = await chrome.storage.local.get([FLEET_KEY, FLEET_KEY+'_admissions', FLEET_KEY+'_heal_request', FLEET_KEY+'_preset_versions']);
+      presetBook = got[FLEET_KEY+'_preset_versions'] ?? null;
       healRequest ??= got[FLEET_KEY+'_heal_request'] ?? null;
       admissionControl ??= got[FLEET_KEY+'_admissions'] ?? null;
       const stored = got[FLEET_KEY] ?? null;
@@ -366,6 +370,8 @@ async function loadFleet() {
 }
 
 async function saveFleet(fleet) {
+  if(cache?.id===fleet.id && fleet.batchNo>cache.batchNo && presetBook?.runId===fleet.id)
+    fleet.cfg = bindBatchVersions(withPresetBook(fleet));
   fleet.admissionsPaused = admissionsPaused(fleet);
   captureRunInsights(fleet);
   captureTiming(fleet);
@@ -405,8 +411,11 @@ async function commitIfActive(fleetId, next) {
   // 已经请求停止就别再往前写了 —— 每个 phase 都在关键处调 commitIfActive，
   // 在这里统一拦下，等于给所有 phase 免费加了一个中断点。
   if (stopRequested) return false;
-  const cur = await loadFleet();
-  if (!cur || cur.id !== fleetId || TERMINAL.has(cur.state)) return false;
+  await loadFleet();
+  // Only a new batch waits for a simultaneous local version save.
+  if(presetWrite && next.batchNo>cache?.batchNo)await presetWrite.catch(()=>{});
+  const cur = cache;
+  if (stopRequested || !cur || cur.id !== fleetId || TERMINAL.has(cur.state)) return false;
   if (next.phase !== cur.phase) next.phaseStartedAt = Date.now();
   await saveFleet(next);
   advanceProgressAt = Date.now();
@@ -886,7 +895,7 @@ function normalizeCfg(raw) {
  * popup 收到「message port closed」。这份数据全页共用，缓存一次就够。
  */
 async function prepareCfg(rawCfg, creds, protectedSet, pageName = '', configCache = null) {
-  const cfg = await bindPresetConfig(normalizeCfg(await resolveRolePresets(rawCfg, configCache?.rolePresets)), presets, {onRepair: message=>deps.log('warn', message)});
+  const cfg = await bindPresetConfig(normalizeCfg(await resolveRolePresets(rawCfg, configCache?.rolePresets)), presets, {capture:!rawCfg?.pinnedPresets,onRepair: message=>deps.log('warn', message)});
   const prefix = pageName ? `共生任务页「${pageName}」：` : '';
   if (cfg.configSource === 'bundle' && cfg.taskTypes.some(t => !cfg.bundleConfigs[t])) throw new Error(`${prefix}任务 Bundle 缺少配置`);
   if (cfg.capacityCleanup && (cfg.taskTypes.length !== 1 || cfg.taskTypes[0] !== cleanupTask(cfg.capacityCleanup.filters?.kind)
@@ -2094,6 +2103,27 @@ async function controlRefill({key,action,cid}={}) {
     await deps.log('info',`${formatAccount(fleet,id)}：已取消本页待重试`);
   }else throw Error('不支持的补位操作');
   await transition(fleet.id,{...fleet,state:'waiting'},Date.now()+1000);return {ok:true};
+}
+
+async function runPresetControl({id,edit,library=false}) {
+  await loadFleet();
+  const fleet=cache;
+  if(!fleet||fleet.id!==id||stopRequested||TERMINAL.has(fleet.state))throw Error('当前轮换已结束或已切换');
+  if(edit){
+    if(presetWrite)throw Error('预设正在保存，请稍后重试');
+    const book={runId:id,...editRunPreset(withPresetBook(fleet),edit)};
+    presetWrite=chrome.storage.local.set({[FLEET_KEY+'_preset_versions']:book}).then(()=>{presetBook=book;});
+    try {await presetWrite;} finally {presetWrite=null;}
+    if(cache?.id!==id || TERMINAL.has(cache.state))throw Error('原轮换已结束');
+
+  }
+  const view=runPresetView(withPresetBook(cache));
+  if(library){
+    const cfg=cache.cfg;
+    const map=cfg.presetPageId?(await presets.readPresetPage(cfg.presetPageId))?.presets:await presets.listPresetsMap();
+    view.library=Object.values(map??{}).filter(p=>view.slots.some(s=>s.task===p.taskType));
+  }
+  return view;
 }
 
 async function controlRun({id,action,cid,batchNo,activatedAt}={}) {
@@ -5719,10 +5749,10 @@ async function phaseGap(fleet) {
   await transition(fleet.id, next, Date.now() + Math.max(NEXT_PHASE_MS, cfg.batchGapMs));
 }
 
-return { FLEET_ALARM, FLEET_WATCHDOG_ALARM, initFleet, publicFleet, getPublicFleet, controlRun, getAccountDiagnostic, getRunReports, getReplayPlan, controlRefill, resetFleetCacheForTests, listKeepIds, setKeepIds, listAnchorIds, resolveRelayConfig, startFleet, resumeFleet, getRawFleet, stopFleet, confirmOfflineStop, advanceFleet, handleFleetError, rehydrateFleet };
+return { FLEET_ALARM, FLEET_WATCHDOG_ALARM, initFleet, publicFleet, getPublicFleet, runPresetControl, controlRun, getAccountDiagnostic, getRunReports, getReplayPlan, controlRefill, resetFleetCacheForTests, listKeepIds, setKeepIds, listAnchorIds, resolveRelayConfig, startFleet, resumeFleet, getRawFleet, stopFleet, confirmOfflineStop, advanceFleet, handleFleetError, rehydrateFleet };
 }
 
 const singleton = createFleet();
-export const { FLEET_ALARM, FLEET_WATCHDOG_ALARM, initFleet, publicFleet, getPublicFleet, controlRun, getAccountDiagnostic, getRunReports, getReplayPlan, controlRefill, resetFleetCacheForTests, listKeepIds, setKeepIds, listAnchorIds, resolveRelayConfig, startFleet, resumeFleet, getRawFleet, stopFleet, confirmOfflineStop, advanceFleet, handleFleetError, rehydrateFleet } = singleton;
+export const { FLEET_ALARM, FLEET_WATCHDOG_ALARM, initFleet, publicFleet, getPublicFleet, runPresetControl, controlRun, getAccountDiagnostic, getRunReports, getReplayPlan, controlRefill, resetFleetCacheForTests, listKeepIds, setKeepIds, listAnchorIds, resolveRelayConfig, startFleet, resumeFleet, getRawFleet, stopFleet, confirmOfflineStop, advanceFleet, handleFleetError, rehydrateFleet } = singleton;
 
 

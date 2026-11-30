@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fleet from '../extension/lib/fleet.js';
+import {savePreset} from '../extension/lib/presets.js';
 import * as keep from '../extension/lib/keep.js';
 import * as lock from '../extension/lib/operation_lock.js';
 import { FleetGroups, GROUP_OWNER } from '../extension/lib/fleet_groups.js';
@@ -222,4 +223,59 @@ await test('opt-in cleanup leaves another group and the current batch online, in
   assert.deepEqual([...api.sessions.keys()].sort(), [1, 2, 3, 7]);
   await groups.stop('default', {waitForCleanup: true});
   await groups.stop(b, {waitForCleanup: true});
+});
+
+await test('a running fleet switches its task payload at new batches and can return to an earlier revision', async () => {
+  for(const key of Object.keys(data))delete data[key];
+  alarms.clear(); fleet.resetFleetCacheForTests(); keep.resetKeepCacheForTests();
+  const api=new Api(), groups=new FleetGroups(depsFor(api));
+  const payloads=[];
+  api.createTaskEnsured=async(cid,type,config)=>{
+    payloads.push(config.route);return api.createTask(cid,type);
+  };
+  const timer=globalThis.setTimeout;
+  globalThis.setTimeout=(fn,ms,...args)=>realTimeout(fn,Math.min(ms,2),...args);
+  try{
+    await groups.ready;
+    const {preset:original}=await savePreset({name:'版本测试',taskType:'raider',config:{route:'A'}});
+    await groups.start('default',{...cfg([1,2,3,4]),batchSize:1,autoBatchSize:false,tether:false,batchGapMs:0,
+      configSource:'preset',presetIds:{raider:original.id}});
+    let engine=groups.instance();
+    const id=(await engine.getRawFleet()).id;
+    const edit=async(action,extra={})=>{
+      const v=await engine.runPresetControl({id});
+      return engine.runPresetControl({id,edit:{revision:v.revision,batchNo:v.batchNo,page:v.page,key:v.slots[0].key,action,...extra}});
+    };
+    async function nextBatch(){
+      const old=(await engine.getRawFleet()).batchNo;
+      const f=await engine.getRawFleet();
+      if(f.phase==='soak'){
+        f.soakClock={remainingMs:0,updatedAt:Date.now(),paused:false}; f.soakUntil=Date.now();
+      }
+      for(let n=0;n<15;n++){
+        await engine.advanceFleet();
+        const cur=await engine.getRawFleet();
+        if(cur.phase==='soak' && cur.batchNo>old)return;
+      }
+      assert.fail(JSON.stringify((await engine.getPublicFleet()).message));
+    }
+    await nextBatch();
+    await savePreset({...original,config:{route:'B'}});
+    const before=await engine.runPresetControl({id,library:true});
+    assert.equal(before.slots[0].versions[0].route,'A');
+    const revised=before.library.find(p=>p.id===original.id).config;
+    const saved=await edit('save',{config:revised});
+    assert.equal(saved.slots[0].next,0);
+    await edit('use',{version:1});
+    await assert.rejects(engine.runPresetControl({id,edit:{key:before.slots[0].key,action:'use',version:0,
+      revision:before.revision,page:before.page,batchNo:before.batchNo}}),/版本已变化/);
+    assert.equal((await engine.getRawFleet()).cfg.pinnedPresets[original.id].config.route,'A');
+    await nextBatch();
+    await edit('use',{version:0});
+    engine.resetFleetCacheForTests();
+    await nextBatch();
+    await edit('use',{version:1});
+    await nextBatch();
+    assert.deepEqual(payloads,['A','B','A','B']);
+  }finally{await groups.stop('default',{waitForCleanup:true});globalThis.setTimeout=timer;}
 });

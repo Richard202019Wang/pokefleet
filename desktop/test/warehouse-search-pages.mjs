@@ -56,7 +56,8 @@ try {
     for(let i=0;i<180;i++){
       const id=String(7000+i);
       tx.objectStore('accounts').put({credentialId:id,label:'旧名'+(i+1),gameAccount:'old'+i,playerName:'Trainer '+(i+1),
-        capturedAt:Date.now(),pokemonCount:3,maxPokemonStorage:100,itemCount:100,maxItemStorage:100,itemCountReliable:true,pokemonIndexed:3,inventorySchema:3});
+        capturedAt:Date.now(),pokemonCount:4,maxPokemonStorage:100,itemCount:100,maxItemStorage:100,itemCountReliable:true,pokemonIndexed:4,inventorySchema:3});
+      tx.objectStore('pokemon').put({key:id+':4',credentialId:id,speciesId:849,name:'颤弦蝾螈'});
       for(let n=1;n<=3;n++)tx.objectStore('pokemon').put({key:id+':'+n,credentialId:id,speciesId:25,name:'皮卡丘',speciesName:'皮卡丘'});
     }
     await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);});db.close();
@@ -109,6 +110,18 @@ try {
   assert.ok(finderBox.y>0 && finderBox.y+finderBox.height<=810);
   await finder.getByRole('button',{name:'下一页'}).click();
   await page.waitForFunction(()=>document.querySelector('#finder-page').textContent.includes('2 / 9'));
+  assert.equal(await page.locator('#finder-query').inputValue(),'#25');
+  await page.locator('#pokemon-list .pokemon-card').first().click();
+  const detail=page.locator('#pokemon-dialog');
+  const owner=await detail.locator('dt').filter({hasText:/^CID$/}).evaluate(e=>e.nextElementSibling.textContent);
+  await detail.getByRole('button',{name:'查看所属账号的全部库存'}).click();
+  const account=page.locator('#account-dialog');
+  await account.getByText('CID '+owner,{exact:true}).waitFor();
+  await account.getByText('颤弦蝾螈',{exact:false}).first().waitFor();
+  assert.equal(await account.locator('.pokemon-card').count(),4);
+  assert.equal(await account.locator('#account-finder-query').inputValue(),'');
+  await account.locator('#dialog-close').click();
+  assert.match(await page.locator('#finder-page').innerText(),/2 \/ 9/);
   assert.equal(await page.locator('#finder-query').inputValue(),'#25');
   assert.deepEqual(errors,[]);
   console.log('Warehouse search and docked pagination verified with 5,400 credentials, 180 saved inventories, desktop and LPM split.');
