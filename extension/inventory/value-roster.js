@@ -47,11 +47,11 @@ export function diagnoseRoster(row, choices) {
   choices.forEach((c,i)=>{
     if(c.scored!==false){total++;if(observed[i])points++;}
     if(observed[i])return;
-    if(row?.complete===true){missing.push(c.rule.name);if(c.required)requiredMissing.push(c.rule.name);}
+    if((row?.ruleComplete?.[i] ?? row?.complete)===true){missing.push(c.rule.name);if(c.required)requiredMissing.push(c.rule.name);}
     else{unknown.push(c.rule.name);if(c.required)requiredUnknown.push(c.rule.name);}
   });
   return {points,total,missing,unknown,requiredMissing,requiredUnknown,
-    zero:choices.length>0&&row?.complete===true&&!observed.some(Boolean)};
+    zero:choices.length>0&&row?.complete===true&&!unknown.length&&!observed.some(Boolean)};
 }
 
 // A hit on an earlier rule takes precedence over every later rule combined.

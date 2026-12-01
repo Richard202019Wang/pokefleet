@@ -99,10 +99,13 @@ function remember(){
 function change(rulesChanged=false){
   if(rulesChanged){matches=null;drawChoices();}
   page=1;render();
-  if(ready)remember();
+  if(ready) {
+    remember();
+    if (rulesChanged && choices.some(c=>c.enabled && c.rule.size) && report?.rows.some(r=>!r.sizeIndexed)) void scan();
+  }
 }
 function sameRule(a,b){
-  return ['form','shiny','card','pool','species','min'].every(k=>a[k]===b[k]);
+  return (a.size||'')===(b.size||'') && ['form','shiny','card','pool','species','min'].every(k=>a[k]===b[k]);
 }
 function apply(cfg,fromPreset=false){
   if(cfg?.version===2 && Array.isArray(cfg.choices))choices=structuredClone(cfg.choices);
@@ -181,10 +184,11 @@ $('rule-form').onsubmit=ev=>{
   ev.preventDefault();
   try{
     const pool=$('pool').value,species=pool==='list'?$('species').value.trim():'';
+    const size=$('size').value;
     const form=$('shape').value,card=$('card').checked,shiny=$('shiny').checked,min=Number($('min').value);
     const name=$('rule-name').value.trim()||[pool==='list'?species:pool==='legendary'?'传说':pool==='ultra'?'究极异兽':pool==='legendaryOrUltra'?'传说或究极异兽':pool==='birds'?'伽勒尔三鸟':'',
-      form?$('shape').selectedOptions[0].text:'',card?'背景':'',shiny?'闪光':'',min>1?'≥'+min+'只':''].filter(Boolean).join(' · ')||'任意精灵';
-    const rule={name,form,card,shiny,pool,species,min};
+      form?$('shape').selectedOptions[0].text:'',card?'背景':'',shiny?'闪光':'',size?$('size').selectedOptions[0].text:'',min>1?'≥'+min+'只':''].filter(Boolean).join(' · ')||'任意精灵';
+    const rule={name,form,card,shiny,pool,species,min,size};
     prepareGroups([rule],byName);
     const existing=choices.find(c=>sameRule(c.rule,rule));
     if(existing)existing.enabled=true;else choices.push({rule,enabled:true,weight:5});
@@ -232,7 +236,8 @@ function render(){
     matches=new Map((report?.rows||[]).map(r=>{
       const meta=inventory.get(r.id);
       const complete=r.complete??(meta?.capturedAt===r.stamp?meta?.pokemonComplete:false);
-      const row=evaluate(r.traits,complete===true,{...r,complete:complete===true});
+      const row=evaluate(r.traits,complete===true,{...r,sizeIndexed:r.sizeIndexed===true,complete:complete===true});
+      row.complete = row.complete && row.ruleComplete.every(Boolean);
       return [r.id,Object.assign(row,diagnoseRoster(row,active))];
     }));
   }
@@ -318,7 +323,7 @@ function render(){
   }
   if(!rows.length)list.append(el('p',source==='pin'&&!specified.length?'导入名单并勾选「同时加入指定名单」，或从已选账号加入。':source==='rank'&&!report?'点击「更新仓库结果」读取已有快照。':'当前没有匹配账号。'));
   if(pages>1)pager.append(createPagination({page,pages,total:rows.length,label:'账号分页',onPage:n=>{page=n;render();}}));
-  status(!valid&&source==='rank'?'资源门槛请填写非负整数。':(report?'仓库更新于 '+new Date(report.at).toLocaleString():'尚未更新仓库结果')+' · 轮换序号按完整账号列表计算'+(report?.failed?' · '+report.failed+' 个快照读取失败':''));
+  status(!valid&&source==='rank'?'资源门槛请填写非负整数。':(report?'仓库更新于 '+new Date(report.at).toLocaleString():'尚未更新仓库结果')+' · 轮换序号按完整账号列表计算'+(active.some(c=>c.rule.size)&&report?.rows.some(r=>!r.sizeIndexed)?' · 旧排名缺少体型，点「更新仓库结果」读取本地快照':'')+(report?.failed?' · '+report.failed+' 个快照读取失败':''));
 }
 async function fillBackgroundIds(ids){
   const beforeFill=clearSerial;
@@ -332,7 +337,7 @@ async function fillBackgroundIds(ids){
     const updates=[];
     for(let i=0;i<rows.length;i+=8){
       const boxes=await getPickerBackgroundBoxes(rows.slice(i,i+8));
-      for(const {id,stamp,pokemon} of boxes)updates.push({id,stamp,traits:indexPokemon(pokemon,formIds)});
+      for(const {id,stamp,pokemon} of boxes)updates.push({id,stamp,traits:indexPokemon(pokemon,formIds,false)});
     }
     const result=await mergePickerBackgroundIds(updates);
     if(beforeFill!==clearSerial)return {updated:0,unavailable:rows.length};
@@ -354,17 +359,18 @@ async function scan(){
     const clearEpoch=await getMeta(INVENTORY_CLEAR_KEY);
     await refreshDirectory(true);
     const accounts=[...inventory.values()].filter(a=>directory.has(String(a.credentialId))&&snapshotEligible(a));
+    const needsSize=choices.some(c=>c.enabled && c.rule.size);
     const old=new Map((report?.rows||[]).map(r=>[r.id,r])),rows=[];let failed=0;
     for(let i=0;i<accounts.length;i++){
       const a=accounts[i],id=String(a.credentialId),saved=old.get(id);
       if(i%25===0){status('读取仓库 '+(i+1)+' / '+accounts.length);await new Promise(resolve=>setTimeout(resolve,0));}
       try{
-        let traits=saved?.traits,source=a;
-        if(!traits||!a.capturedAt||saved.stamp!==a.capturedAt){
+        let traits=saved?.traits,source=a,sizeIndexed=saved?.sizeIndexed===true;
+        if(!traits||(needsSize&&!sizeIndexed)||!a.capturedAt||saved.stamp!==a.capturedAt){
           const snap=await getAccountSnapshot(id);if(!snap||!snapshotEligible(snap.account))continue;
-          traits=indexPokemon(snap.pokemon,formIds);source=snap.account;
+          traits=indexPokemon(snap.pokemon,formIds);source=snap.account;sizeIndexed=true;
         }
-        rows.push({id,complete:source.pokemonComplete===true,stamp:source.capturedAt,label:[source.label,source.gameAccount,source.playerName].filter(Boolean).join(' · '),...readResources(source),traits});
+        rows.push({id,sizeIndexed,complete:source.pokemonComplete===true,stamp:source.capturedAt,label:[source.label,source.gameAccount,source.playerName].filter(Boolean).join(' · '),...readResources(source),traits});
       }catch{failed++;}
     }
     const next={rows,at:Date.now(),failed};

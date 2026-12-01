@@ -1,4 +1,5 @@
 import {addBackgroundCounts} from '../lib/picker_background.js';
+import {specimenSize, matchesSize} from '../lib/pokemon_size.js';
 import {shape, hasCard, forms} from './account-score.js';
 import {prepareGroups} from './value-groups.js';
 import {readSpeciesRule,matchCategorySpecies} from './category-species.js';
@@ -17,7 +18,7 @@ export const resources = {dust:'星尘', candy:'普通彩糖', xl:'XL 彩糖'};
 const birdForm = new Map([[144,'ARTICUNO_GALARIAN'],[145,'ZAPDOS_GALARIAN'],[146,'MOLTRES_GALARIAN']]);
 
 // Store only traits used by the picker. Identical individuals share a count.
-export function indexPokemon(pokemon, formIds) {
+export function indexPokemon(pokemon, formIds, includeSize = true) {
   const counts = new Map();
   for (const p of pokemon) {
     const dex = Number(p.speciesId);
@@ -25,11 +26,13 @@ export function indexPokemon(pokemon, formIds) {
     const regional = birdForm.get(dex), form = String(p.form ?? '').toUpperCase();
     const galar = !!regional && (form === regional || form === 'GALARIAN' || form === String(formIds[regional]));
     const trait = [dex,shape(p),Number(!!p.shiny),Number(hasCard(p)),Number(galar)];
-    const key = trait.join('|');
+    const size = includeSize ? specimenSize(p) : '';
+    const key = trait.join('|') + '|' + size;
     let entry = counts.get(key);
     if (!entry) {
       entry = [...trait, 0];
       if (trait[3]) entry.push(new Map());
+      if (includeSize && size !== '体型未知') entry[7] = size;
       counts.set(key, entry);
     }
     entry[5]++;
@@ -49,12 +52,13 @@ export function compilePicker(groups, catalog, scored=groups.map(()=>true), weig
   const filters = rules.map(rule=>readSpeciesRule(rule.speciesFilter));
   const byBackground=filters.some(f=>f?.variants);
   const cache = new Map();
-  function match(trait) {
+  function match(trait, size = trait[7] || '体型未知') {
     const [dex,max,shiny,card,galar] = trait;
-    const key = [dex,max,shiny,card,galar].join('|');
+    const key = [dex,max,shiny,card,galar,size].join('|');
     if (!cache.has(key)) {
       const ids=[];
       rules.forEach((g,i)=>{
+        if (!matchesSize(g.size, size)) return;
         if (g.form && g.form!==max || g.shiny && !shiny || g.card && !card) return;
         if (!matchesRarityPool(g.pool,{speciesId:dex})) return;
         if (g.pool==='birds' && !galar || g.pool==='list' && !g.ids.has(dex)) return;
@@ -66,6 +70,8 @@ export function compilePicker(groups, catalog, scored=groups.map(()=>true), weig
   }
   return function evaluate(traits, complete = false, attributes = {}) {
     const categoryEvidence=rules.map(()=>new Map()), candidates=[];
+    const hasSizeRule = rules.some(rule=>rule.size);
+    const uncertain = new Set();
     function collect(trait,ids){
       if (ids.length) {
         for (const i of ids) {
@@ -76,6 +82,16 @@ export function compilePicker(groups, catalog, scored=groups.map(()=>true), weig
       }
     }
     for(const trait of traits){
+      if (complete && hasSizeRule && !trait[7] && attributes.sizeIndexed !== false) {
+        for (const size of ['XXL','XXS']) {
+          for (const i of match(trait,size)) {
+            const filter = filters[i];
+            if (!rules[i].size || filter?.mode === 'include' && !filter.ids.has(trait[0]) ||
+                filter?.mode === 'omit' && filter.ids.has(trait[0])) continue;
+            uncertain.add(i);
+          }
+        }
+      }
       const matching=match(trait);
       if(!byBackground||!matching.some(i=>filters[i]?.variants)){collect(trait,matching);continue;}
       const normal=matching.filter(i=>!filters[i]?.variants);
@@ -83,10 +99,11 @@ export function compilePicker(groups, catalog, scored=groups.map(()=>true), weig
       for(const [bg,count] of trait[6]){
         const key=trait[0]+'/id:'+bg;
         const ids=matching.filter(i=>!filters[i]?.variants||filters[i].variants.has(key));
-        collect([...trait.slice(0,5),count,[[bg,count]]],ids);
+        collect([...trait.slice(0,5),count,[[bg,count]],trait[7]],ids);
       }
     }
-    const projected=categoryEvidence.map((entries,i)=>matchCategorySpecies(entries,filters[i],complete,rules[i].min));
+    const ruleComplete = rules.map((rule,i) => complete && (!rule.size || (attributes.sizeIndexed !== false && !uncertain.has(i))));
+    const projected=categoryEvidence.map((entries,i)=>matchCategorySpecies(entries,filters[i],ruleComplete[i],rules[i].min));
     const categorySpecies=projected.map(result=>result.entries??new Map());
     const satisfied=projected.map(result=>result.state==='match');
     const hits=[];
@@ -128,14 +145,14 @@ export function compilePicker(groups, catalog, scored=groups.map(()=>true), weig
         }
       }
       return backgrounds;
-    },satisfied,categorySpecies,categoryEvidence,rankQuantity,collectionScore,rankSpecies:varieties.size,breakdown,
+    },satisfied,ruleComplete,categorySpecies,categoryEvidence,rankQuantity,collectionScore,rankSpecies:varieties.size,breakdown,
       groups:satisfied.filter(Boolean).length,quantity:hits.reduce((n,t)=>n+t[5],0),hits};
   };
 }
 
-export function describeTrait([dex,max,shiny,card,galar,qty], catalog) {
+export function describeTrait([dex,max,shiny,card,galar,qty,,size], catalog) {
   return [(galar?'伽勒尔':'')+(catalog.get(dex)||'#'+dex),
-    ['dmax','gmax'].includes(max)?forms[max]+'化':'',card?'背景':'',shiny?'闪光':'',qty>1?'×'+qty:''].filter(Boolean).join(' · ');
+    ['dmax','gmax'].includes(max)?forms[max]+'化':'',card?'背景':'',shiny?'闪光':'',['XXL','XXS'].includes(size)?size:'',qty>1?'×'+qty:''].filter(Boolean).join(' · ');
 }
 export function readResources(a) {
   return {dust:a.collection?.stats?.stardust?.value??null,candy:a.rareCandy??null,xl:a.rareCandyXl??null};

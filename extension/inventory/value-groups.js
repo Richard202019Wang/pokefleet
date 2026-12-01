@@ -1,3 +1,4 @@
+import {specimenSize, matchesSize} from '../lib/pokemon_size.js';
 import {shape, hasCard} from './account-score.js';
 import {matchesRarityPool} from '../lib/inventory_search.js';
 
@@ -36,7 +37,7 @@ export function prepareGroups(groups, catalog){
 
 export function matchGroups(pokemon,groups){
   return groups.map(g=>{
-    const hits=pokemon.filter(p=>(!g.form || shape(p)===g.form) && (!g.shiny || p.shiny) &&
+    const hits=pokemon.filter(p=>matchesSize(g.size,specimenSize(p)) && (!g.form || shape(p)===g.form) && (!g.shiny || p.shiny) &&
       (!g.card || hasCard(p)) && matchesRarityPool(g.pool,p) &&
       (g.pool!=='list'||g.ids.has(Number(p.speciesId))));
     return hits.length>=g.min ? hits : [];

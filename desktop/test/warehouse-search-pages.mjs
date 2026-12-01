@@ -123,6 +123,64 @@ try {
   await account.locator('#dialog-close').click();
   assert.match(await page.locator('#finder-page').innerText(),/2 \/ 9/);
   assert.equal(await page.locator('#finder-query').inputValue(),'#25');
+  await page.evaluate(async()=>{
+    const {openInventoryDb}=await import('/core/lib/inventory_db.js');
+    const db=await openInventoryDb(), tx=db.transaction(['accounts','pokemon','meta'],'readwrite');
+    for(const cid of ['7000','7001','7002']){
+      const request=tx.objectStore('accounts').get(cid);
+      request.onsuccess=()=>tx.objectStore('accounts').put({...request.result,pokemonComplete:true,capturedAt:100000});
+    }
+    const add=(id,n,fields)=>tx.objectStore('pokemon').put({credentialId:id,key:id+':g'+n,speciesId:94,name:'Gengar',maxTraitsKnown:true,form:'0',...fields});
+    add('7000',1,{level:35.5,dynamax:1,xxl:1,shiny:1});
+    add('7000',2,{level:35.5,dynamax:1,gigantamax:1,xxs:1});
+    add('7000',3,{level:20,size:3,form:'COSTUME'});
+    add('7001',1,{level:50,gigantamax:1,xxl:1});
+    tx.objectStore('meta').put({key:'cultivation-picker-index-v1',value:{at:100000,rows:[
+      {id:'7000',stamp:100000,complete:true,traits:[[94,'dmax',1,0,0,1]]}
+    ]}});
+    await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);});db.close();
+  });
+  await page.locator('#finder-query').fill('耿鬼');
+  await page.locator('#finder-view').selectOption('accounts');
+  await page.locator('#finder-range').fill('#1-3、CID:7180');
+  await page.locator('#finder-run').click();
+  const report=page.locator('#finder-account-report');
+  const rows=report.locator('article');
+  await page.getByText(/范围 4 个账号 · 2 个号有匹配 · 已记录 4 只 · 确认 0 只 1 个号 · 待确认 1 个号/).waitFor();
+  const first=await rows.first().innerText();
+  for(const expected of ['CID 7000','Lv.35.5 ×2','极巨化（JJH） ×1','超极巨化（CJJH） ×1','XXL ×1','XXS ×1','COSTUME ×1'])assert.ok(first.includes(expected),expected);
+  await rows.first().locator('summary').click();
+  await rows.first().getByRole('button',{name:/Lv.20 · CP/}).waitFor();
+  await rows.first().getByRole('button',{name:'查看全部库存'}).click();
+  await account.getByText('CID 7000',{exact:true}).waitFor();
+  await account.locator('#dialog-close').click();
+  await report.getByLabel('排序').selectOption('level');
+  assert.match(await rows.first().innerText(),/CID 7001/);
+  await report.getByLabel('显示').selectOption('zero');
+  assert.match(await rows.first().innerText(),/CID 7002/);
+  await report.getByLabel('显示').selectOption('unknown');
+  assert.match(await rows.first().innerText(),/CID 7180/);
+  await page.locator('#finder-dynamax').check();
+  await page.locator('#finder-run').click();
+  await page.getByText(/范围 4 个账号 · 1 个号有匹配 · 已记录 1 只/).waitFor();
+  await nav.locator('[data-view="scores"]').click();
+  const settings=page.locator('.account-filter-disclosure');
+  if(await settings.count() && !await settings.evaluate(e=>e.open)) await settings.locator(':scope > summary').click();
+  await page.locator('#vf-custom summary').click();
+  await page.locator('#vf-pool').selectOption('list');
+  await page.locator('#vf-species').fill('耿鬼');
+  await page.locator('#vf-size').selectOption('XXL');
+  await page.locator('#vf-shape').selectOption('dmax');
+  await page.locator('#vf-shiny').check();
+  await page.locator('#vf-rule-form button').click();
+  await page.waitForFunction(()=>document.querySelector('#vf-list').textContent.includes('互动0001')&&!document.querySelector('#vf-run').disabled);
+  const indexed=await page.evaluate(async()=>{
+    const {getMeta}=await import('/core/lib/inventory_db.js');
+    return (await getMeta('cultivation-picker-index-v1')).rows.find(r=>r.id==='7000');
+  });
+  assert.equal(indexed.sizeIndexed,true);
+  assert.ok(indexed.traits.some(t=>t[0]===94&&t[1]==='dmax'&&t[2]===1&&t[7]==='XXL'));
+  assert.ok(indexed.traits.some(t=>t[0]===94&&t[1]==='gmax'&&t[7]==='XXS'));
   assert.deepEqual(errors,[]);
   console.log('Warehouse search and docked pagination verified with 5,400 credentials, 180 saved inventories, desktop and LPM split.');
 }finally{await browser.close();}

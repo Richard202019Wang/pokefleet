@@ -64,6 +64,7 @@
               <form id="vf-rule-form" class="vf-bar">
                 <label>精灵范围<select id="vf-pool"><option value="any">所有物种</option><option value="legendary">传说宝可梦</option><option value="ultra">究极异兽</option><option value="legendaryOrUltra">传说或究极异兽</option><option value="list">指定名称或编号</option><option value="birds">伽勒尔三鸟</option></select></label>
                 <label id="vf-species-field" hidden>精灵名单<input id="vf-species" placeholder="耿鬼, 808, 384"></label>
+                <label>体型<select id="vf-size"><option value="">不限体型</option><option>XXL</option><option>XXS</option><option value="either">XXL 或 XXS</option></select></label>
                 <label>形态<select id="vf-shape"><option value="">任意形态</option><option value="normal">普通</option><option value="dmax">极巨化</option><option value="gmax">超极巨化</option></select></label>
                 <label><input type="checkbox" id="vf-shiny" checked>闪光</label><label><input type="checkbox" id="vf-card">有背景</label>
                 <label>至少几只<input type="number" min="1" step="1" value="1" id="vf-min" required></label>
@@ -136,6 +137,10 @@
 
     <section id="view-finder" class="view" hidden>
       <section class="panel filters finder-filters" aria-label="精灵查找条件">
+        <div class="finder-report-options">
+          <label>结果视图 <select id="finder-view"><option value="individual">逐只查看</option><option value="accounts">按账号汇总</option></select></label>
+          <label id="finder-range-field" hidden>轮换序号或账号 <input id="finder-range" placeholder="例如 #1-50、CID:123、账号名"></label>
+        </div>
         <div class="finder-primary">
           <label class="finder-field"><span>精灵名称、图鉴编号或账号</span><input id="finder-query" type="search" placeholder="例如 铁哑铃 或 #374"></label>
           <label class="finder-field"><span>背景卡编号</span><input id="finder-card-id" type="number" min="1" step="1" placeholder="不限"></label>
@@ -219,6 +224,7 @@
           <button id="finder-next" class="ghost">下一页</button>
         </div>
       </div>
+      <section id="finder-account-report" hidden aria-label="按账号汇总"></section>
       <div id="pokemon-list" class="pokemon-grid"></div>
       <p id="finder-snapshot-times" class="muted search-help"></p>
       <p id="assets-state" class="muted" role="status"></p>

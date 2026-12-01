@@ -1,3 +1,4 @@
+import {specimenSize} from './pokemon_size.js';
 import {accountSearchKey} from '../lib/account_search.js';
 import { extractCollectionData } from './collection_data.js';
 import { isLegendary, parseFinderQuery, parseDexList } from './inventory_search.js';
@@ -374,6 +375,7 @@ export function inventoryTraits(mon) {
   const breadMode = numberOr(first(mon, ['bread_mode', 'breadMode']), null);
   return {
     size, breadMode,
+    sizeKnown: [1,2,3,4,5].includes(size) || (first(mon,['xxl','is_xxl','isXXL']) != null && first(mon,['xxs','is_xxs','isXXS']) != null),
     maxTraitsKnown: breadMode != null || ['dynamax','is_dynamax','isDynamax','gigantamax','gmax','is_gigantamax','isGigantamax','is_gmax'].some(k=>Object.hasOwn(mon,k)),
     dynamax: breadMode != null ? Number(breadMode === 1) : Number(bool(first(mon, ['dynamax', 'is_dynamax', 'isDynamax'], false))),
     gigantamax: breadMode != null ? Number(breadMode === 2 || breadMode === 3) : Number(bool(first(mon, ['gigantamax', 'gmax', 'is_gigantamax', 'isGigantamax', 'is_gmax'], false))),
@@ -424,8 +426,11 @@ export function matchesPokemon(row, filters = {}) {
     if (!selected.some((p) => p && p.rank > 0 && p.rank <= limit && (!filters.pvpExcludeCapped || !p.capped))) return false;
   }
   if ((filters.dynamax || filters.gigantamax || filters.eternamax) &&
-      !(filters.dynamax && row.dynamax || filters.gigantamax && row.gigantamax || filters.eternamax && row.eternamax)) return false;
-  if ((filters.xxl || filters.xxs) && !(filters.xxl && row.xxl || filters.xxs && row.xxs)) return false;
+      !(filters.dynamax && row.dynamax && !row.gigantamax || filters.gigantamax && row.gigantamax || filters.eternamax && row.eternamax)) return false;
+  if (filters.xxl || filters.xxs) {
+    const size = specimenSize(row);
+    if (!(filters.xxl && size === 'XXL' || filters.xxs && size === 'XXS')) return false;
+  }
   if (filters.locationCard && !row.locationCardId && !row.locationCardName && !row.locationCardAsset) return false;
   if (filters.locationCardId != null && String(filters.locationCardId).trim() !== '') {
     const id = Number(filters.locationCardId);

@@ -404,7 +404,7 @@ export async function captureFullAccount(credential,runId,signal) {
   try {
     const snapshot=await readWarehouse(credential,read,check,diagnostic,true);
     const a=snapshot.account, forms=await (deps.captureForms??captureForms)();
-    const row={id:String(cid),runId,complete:true,stamp:a.capturedAt,
+    const row={id:String(cid),runId,complete:true,sizeIndexed:true,stamp:a.capturedAt,
       label:[a.label,a.gameAccount,a.playerName].filter(Boolean).join(' · '),
       ...readResources(a),traits:indexPokemon(snapshot.pokemon,forms)};
     check();

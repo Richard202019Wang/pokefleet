@@ -1,3 +1,4 @@
+import {readSpeciesReport,renderSpeciesReport} from './species-account-report.js';
 import {createResourceTable} from './account-resources.js';
 import {createHealthUI} from './health-rotation.js';
 import {restorePreview,confirmRestore} from '../lib/restore_preview.js';
@@ -376,7 +377,7 @@ function pokemonCard(row, selectable=false) {
   for (const [label, pvp] of [['GL', row.pvpGreat], ['UL', row.pvpUltra]]) {
     if (pvp) { const badge = chip(pvpText(label, pvp, row), 'pvp-badge'); badge.title = `LPM IV 排名 · 目标 CP ${pvp.cp ?? '?'} · 等级 ${pvp.level ?? '?'}${pvp.capped ? ' · capped' : ''}`; stats.append(badge); }
   }
-  if (row.dynamax) stats.append(chip('Dynamax'));
+  if (row.dynamax && !row.gigantamax) stats.append(chip('Dynamax'));
   if (row.gigantamax) stats.append(chip('Gigantamax'));
   if (row.eternamax) stats.append(chip('Eternamax'));
   if (row.xxl) stats.append(chip('XXL'));
@@ -608,6 +609,9 @@ function finderFilters(prefix = 'finder') {
     excludedCredentialIds: prefix === 'finder' ? excludedCredentialIds : [],
     includedCredentialIds: prefix === 'finder' && includeEnabled ? includedCredentialIds : null,
     ...parseFinderQuery(query),
+    ...(prefix === 'finder' && $('finder-view').value === 'accounts' ? {
+      reportMode:'accounts', reportQuery:query, reportRange:$('finder-range').value
+    } : {}),
     excludedSpeciesIds: parseDexList(field('excluded-dex').value),
     legendary: field('legendary').checked,
     speciesId: exactDex ? Number(exactDex[1]) : null,
@@ -693,6 +697,37 @@ async function runFinder(page = 1, { scroll = true, filters = null } = {}) {
     await finderScopeReady;
     if (sequence !== finderSearchSequence) return;
     const searchFilters=filters??finderFilters();
+    const reportHost = $('finder-account-report');
+    const grouped = searchFilters.reportMode === 'accounts';
+    reportHost.hidden = !grouped;
+    reportHost.replaceChildren();
+    $('pokemon-list').hidden = grouped;
+    if (grouped) {
+      $('pokemon-list').replaceChildren();
+      $('finder-pager').hidden = true;
+      $('finder-snapshot-times').textContent = '';
+      if (!searchFilters.reportQuery?.trim()) {
+        $('finder-result').textContent = '输入一种精灵的名称或编号，再点「查找精灵」。';
+        return;
+      }
+      const matchRange = warehouseAccountMatcher(searchFilters.reportRange, directorySize);
+      const include = searchFilters.includedCredentialIds == null ? null : new Set(searchFilters.includedCredentialIds.map(String));
+      const excluded = new Set((searchFilters.excludedCredentialIds || []).map(String));
+      const scope = accountLookup.filter(row =>
+        (historical(row.id) ? showHistory : !activeIds || activeIds.has(row.id)) &&
+        (!include || include.has(row.id)) && !excluded.has(row.id) && (!matchRange || matchRange(row)));
+      const report = await readSpeciesReport(searchFilters.reportQuery,searchFilters,scope);
+      if (sequence !== finderSearchSequence) return;
+      const {ids,text} = renderSpeciesReport(reportHost,report,{
+        openAccount:id=>showAccount(id,1,true), openPokemon:row=>showPokemon(row,true),
+        capture:id=>prepareCapture([id]), historical, age:ageOfSnapshot
+      });
+      finderMatchedIds=ids;
+      $('finder-result').textContent=text;
+      $('finder-snapshot-times').textContent=directoryIds===null?'账号目录尚未核实，范围仅包含已知账号。':'';
+      inventoryViewState?.searched(searchFilters);
+      return;
+    }
     // Search only local stock, using the last verified full directory. Before
     // first verification the records are unclassified and remain searchable.
     const allowed=new Set(accounts.filter(a=>historical(a.credentialId)?showHistory:!activeIds||activeIds.has(String(a.credentialId))).map(a=>String(a.credentialId)));
@@ -718,6 +753,7 @@ async function runFinder(page = 1, { scroll = true, filters = null } = {}) {
     if (scroll) window.scrollTo({ top: document.querySelector('#view-finder').offsetTop - 70, behavior: 'smooth' });
   } catch (err) {
     if (sequence !== finderSearchSequence) return;
+    $('finder-account-report').replaceChildren();
     $('pokemon-list').replaceChildren(); $('finder-pager').hidden = true; $('finder-snapshot-times').textContent='';
     $('finder-result').textContent = '查找失败：' + (err?.message ?? err);
     toast(`查找失败：${err?.message ?? err}`);
@@ -862,6 +898,14 @@ $('account-query').addEventListener('input',()=>{
   accountSearchTimer=setTimeout(renderAccounts,100);
 });
 ['health-filter', 'capacity-filter'].forEach((id) => $(id).addEventListener('input', () => { accountPage=1; renderAccounts(); }));
+function syncReportFields() {
+  $('finder-range-field').hidden=$('finder-view').value!=='accounts';
+}
+$('finder-view').addEventListener('change',()=>{syncReportFields();void runFinder(1,{scroll:false});});
+document.querySelector('.finder-filters').addEventListener('filters-loaded',syncReportFields);
+$('finder-range').addEventListener('keydown',event=>{
+  if(event.key==='Enter'&&!event.isComposing)void runFinder(1,{scroll:false});
+});
 installFinderControls(document.querySelector('.finder-filters'),'finder',()=>runFinder(1));
 installSavedSearches(document.querySelector('.finder-filters'), 'finder', () => runFinder(1));
 $('finder-run').addEventListener('click', () => runFinder(1));

@@ -285,3 +285,15 @@ main > .warehouse-navigation {
 .warehouse-scope label,.warehouse-capture-pick { display:inline-flex; align-items:center; gap:6px; font-size:.9em; cursor:pointer }
 .warehouse-capture-pick input,.warehouse-scope input { width:auto; min-width:0 }
 .pokemon-copy .warehouse-capture-pick,#account-resources th .warehouse-capture-pick { display:flex; margin-top:4px }
+
+.finder-report-options { display:flex; align-items:center; flex-wrap:wrap; gap:.6rem 1rem; }
+.finder-filters > .finder-report-options { margin-bottom:.8rem; }
+.finder-report-options label { display:inline-flex; align-items:center; flex-wrap:wrap; gap:.4rem; }
+.finder-report-options [hidden], #finder-account-report[hidden] { display:none; }
+#finder-range { width:min(22rem,100%); }
+#finder-account-report > .finder-report-options { margin:.75rem 0; }
+.species-account-list { display:grid; gap:.6rem; }
+.species-account-row { min-width:0; overflow-wrap:anywhere; }
+.species-account-row p { margin:.35rem 0; }
+.species-account-row details { margin-top:.6rem; }
+.species-account-row details button { margin:.2rem; }
