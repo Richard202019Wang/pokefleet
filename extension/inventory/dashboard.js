@@ -1,4 +1,4 @@
-import {readSpeciesReport,renderSpeciesReport} from './species-account-report.js';
+import {readSpeciesReport,renderSpeciesReport,formSuggestions} from './species-account-report.js';
 import {createResourceTable} from './account-resources.js';
 import {createHealthUI} from './health-rotation.js';
 import {restorePreview,confirmRestore} from '../lib/restore_preview.js';
@@ -435,6 +435,7 @@ async function showAccount(id, page = 1, resetFilters = false) {
   const missing=document.createElement('button');missing.className='collection-account-open';missing.textContent='查看这个账号缺什么';missing.onclick=()=>{dialog.close();void collectionView?.openAccount(id);};body.prepend(missing);
   if (!accountFilterControls || newAccount) {
     accountFilterControls = document.querySelector('.finder-filters').cloneNode(true);
+    accountFilterControls.querySelectorAll('.finder-report-options, #finder-normal-field').forEach(el=>el.remove());
     accountFilterControls.classList.add('account-filters');
     accountFilterControls.querySelectorAll('[id]').forEach((el) => { el.id = el.id.replace(/^finder-/, 'account-finder-'); });
     accountFilterControls.querySelectorAll('input').forEach((el) => {
@@ -601,6 +602,13 @@ function showPokemon(row, fromFinder = false) {
   body.scrollTop = 0;
 }
 
+function reportNumber(id,label,step) {
+  const field=$(id);
+  if (field.validity.badInput || (field.value && (!field.validity.valid || !Number.isSafeInteger(Number(field.value)/step)))) {
+    throw Error(label+'请填写'+(step===1?'正整数':'至少 1 级，支持半级'));
+  }
+  return field.value ? Number(field.value) : null;
+}
 function finderFilters(prefix = 'finder') {
   const field = (name) => $(`${prefix}-${name}`);
   const query = field('query').value.trim();
@@ -610,7 +618,9 @@ function finderFilters(prefix = 'finder') {
     includedCredentialIds: prefix === 'finder' && includeEnabled ? includedCredentialIds : null,
     ...parseFinderQuery(query),
     ...(prefix === 'finder' && $('finder-view').value === 'accounts' ? {
-      reportMode:'accounts', reportQuery:query, reportRange:$('finder-range').value
+      reportMode:'accounts', reportQuery:query, reportRange:$('finder-range').value,
+      minLevel:reportNumber('finder-level-min','最低等级',0.5), reportForm:$('finder-form-key').value.trim(),
+      minCopies:reportNumber('finder-min-copies','每号至少几只',1), normalMax:$('finder-normal-max').checked
     } : {}),
     excludedSpeciesIds: parseDexList(field('excluded-dex').value),
     legendary: field('legendary').checked,
@@ -718,6 +728,10 @@ async function runFinder(page = 1, { scroll = true, filters = null } = {}) {
         (!include || include.has(row.id)) && !excluded.has(row.id) && (!matchRange || matchRange(row)));
       const report = await readSpeciesReport(searchFilters.reportQuery,searchFilters,scope);
       if (sequence !== finderSearchSequence) return;
+      if ($('finder-query').value.trim()===searchFilters.reportQuery) {
+        observedForms={query:searchFilters.reportQuery,values:report.formOptions};
+        void refreshFormOptions();
+      }
       const {ids,text} = renderSpeciesReport(reportHost,report,{
         openAccount:id=>showAccount(id,1,true), openPokemon:row=>showPokemon(row,true),
         capture:id=>prepareCapture([id]), historical, age:ageOfSnapshot
@@ -898,12 +912,25 @@ $('account-query').addEventListener('input',()=>{
   accountSearchTimer=setTimeout(renderAccounts,100);
 });
 ['health-filter', 'capacity-filter'].forEach((id) => $(id).addEventListener('input', () => { accountPage=1; renderAccounts(); }));
+let observedForms=null, formRequest=0;
+async function refreshFormOptions() {
+  const serial=++formRequest, query=$('finder-query').value.trim();
+  if ($('finder-view').value!=='accounts') return;
+  try {
+    const options=await formSuggestions(query,observedForms?.query===query?observedForms.values:[]);
+    if(serial===formRequest) $('finder-form-options').replaceChildren(...options.map(({value,label})=>new Option(label,value)));
+  } catch { if(serial===formRequest) $('finder-form-options').replaceChildren(); }
+}
 function syncReportFields() {
-  $('finder-range-field').hidden=$('finder-view').value!=='accounts';
+  const grouped=$('finder-view').value==='accounts';
+  for(const id of ['finder-range-field','finder-report-rules','finder-normal-field']) $(id).hidden=!grouped;
+  void refreshFormOptions();
 }
 $('finder-view').addEventListener('change',()=>{syncReportFields();void runFinder(1,{scroll:false});});
 document.querySelector('.finder-filters').addEventListener('filters-loaded',syncReportFields);
-$('finder-range').addEventListener('keydown',event=>{
+$('finder-form-key').addEventListener('focus',refreshFormOptions);
+$('finder-query').addEventListener('change',refreshFormOptions);
+for(const id of ['finder-range','finder-level-min','finder-form-key','finder-min-copies']) $(id).addEventListener('keydown',event=>{
   if(event.key==='Enter'&&!event.isComposing)void runFinder(1,{scroll:false});
 });
 installFinderControls(document.querySelector('.finder-filters'),'finder',()=>runFinder(1));

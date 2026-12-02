@@ -18,6 +18,7 @@ export function installFinderControls(root,prefix,run){
     };
     panel.addEventListener('toggle',sync);sync();
   }
+  const reportFields=prefix==='finder'?['level-min','min-copies','form-key','normal-max']:[];
   function active(key){
     const control=field(key);
     if(key==='pvp-rank')return !!league.value && !!rank.value.trim() && rank.value!=='100';
@@ -28,10 +29,10 @@ export function installFinderControls(root,prefix,run){
     badge.textContent=extra?String(extra):'';badge.hidden=!extra;
     badge.setAttribute('aria-label','已启用 '+extra+' 项额外筛选');
     rank.disabled=!league.value;
-    clear.disabled=!extra&&!mainFields.some(active);
+    clear.disabled=!extra&&!mainFields.some(active)&&!(field('view')?.value==='accounts'&&reportFields.some(active));
   }
   clear.onclick=()=>{
-    for(const key of [...mainFields,...extraFields]){
+    for(const key of [...mainFields,...extraFields,...reportFields]){
       const control=field(key);
       if(control.type==='checkbox')control.checked=false;
       else control.value=key==='pvp-rank'?'100':'';

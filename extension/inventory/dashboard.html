@@ -141,6 +141,12 @@
           <label>结果视图 <select id="finder-view"><option value="individual">逐只查看</option><option value="accounts">按账号汇总</option></select></label>
           <label id="finder-range-field" hidden>轮换序号或账号 <input id="finder-range" placeholder="例如 #1-50、CID:123、账号名"></label>
         </div>
+        <div id="finder-report-rules" class="finder-report-options" hidden>
+          <label>最低等级 <input id="finder-level-min" type="number" min="1" step="0.5" placeholder="不限"></label>
+          <label>精灵形态 <input id="finder-form-key" list="finder-form-options" placeholder="不限，可选形态或填编号" autocomplete="off"></label>
+          <datalist id="finder-form-options"></datalist>
+          <label>每号至少 <input id="finder-min-copies" type="number" min="1" step="1" placeholder="1"> 只</label>
+        </div>
         <div class="finder-primary">
           <label class="finder-field"><span>精灵名称、图鉴编号或账号</span><input id="finder-query" type="search" placeholder="例如 铁哑铃 或 #374"></label>
           <label class="finder-field"><span>背景卡编号</span><input id="finder-card-id" type="number" min="1" step="1" placeholder="不限"></label>
@@ -152,6 +158,7 @@
             <label class="wh-choice"><input id="finder-shiny" type="checkbox"><span>闪光</span></label>
             <label class="wh-choice"><input id="finder-legendary" type="checkbox"><span>传说</span></label>
             <label class="wh-choice"><input id="finder-card" type="checkbox"><span>有背景</span></label>
+            <label class="wh-choice" id="finder-normal-field" hidden><input id="finder-normal-max" type="checkbox"><span>普通（非极巨）</span></label>
             <label class="wh-choice"><input id="finder-dynamax" type="checkbox"><span>极巨化</span></label>
             <label class="wh-choice"><input id="finder-gmax" type="checkbox"><span>超极巨化</span></label>
             <label class="wh-choice"><input id="finder-perfect" type="checkbox"><span>满 IV</span></label>

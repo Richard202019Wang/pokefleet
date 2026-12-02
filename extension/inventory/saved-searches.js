@@ -1,6 +1,7 @@
 const KEY = 'pokefleet-inventory-saved-searches-v1';
-const fields = ['query','excluded-dex','iv','cp','legendary','shiny','shadow','costume','perfect','dynamax','gmax','emax','xxl','xxs','card','card-id','pvp','pvp-rank'];
+const commonFields = ['query','excluded-dex','iv','cp','legendary','shiny','shadow','costume','perfect','dynamax','gmax','emax','xxl','xxs','card','card-id','pvp','pvp-rank'];
 export function installSavedSearches(root, prefix, run) {
+  const fields=prefix==='finder'?[...commonFields,'view','level-min','min-copies','form-key','normal-max']:commonFields;
   const el = name => root.querySelector(`#${prefix}-${name}`);
   const status = message => { el('search-status').textContent = message; };
   const read = () => {
@@ -32,7 +33,7 @@ export function installSavedSearches(root, prefix, run) {
     if (!item) return status('请先选择常用搜索。');
     for (const key of fields) {
       if (el(key).type === 'checkbox') el(key).checked = item.values[key] === true;
-      else el(key).value = String(item.values[key] ?? '');
+      else el(key).value = String(item.values[key] ?? (key==='view'?'individual':''));
     }
     el('save-name').value = item.name; root.dispatchEvent?.(new Event('filters-loaded')); status('已载入条件。'); void run();
   }));

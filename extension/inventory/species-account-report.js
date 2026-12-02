@@ -18,7 +18,7 @@ async function speciesCatalog() {
       for (const mon of collection.species) {
         for (const name of [mon.en, mon.zh, mon.zhHant]) if (name) names.set(name.toLowerCase(), mon.id);
       }
-      return {names, forms:new Map(Object.entries(identity.forms).map(([name,id])=>[String(id),name]))};
+      return {names, species:identity.species, ids:identity.forms, forms:new Map(Object.entries(identity.forms).map(([name,id])=>[String(id),name]))};
     }).catch(error=>{catalog=null;throw error;});
   }
   return catalog;
@@ -31,16 +31,34 @@ function formLabel(row, forms) {
   return forms.get(String(id)) || (/^\d+$/.test(String(id)) ? '形态 #' + id : String(id));
 }
 
+function speciesId(query,names) {
+  const token=String(query).normalize('NFKC').trim().toLowerCase();
+  return /^#?[1-9]\d*$/.test(token) ? Number(token.replace('#','')) : names.get(token);
+}
+export async function formSuggestions(query,observed) {
+  const {names,species,ids}=await speciesCatalog();
+  const prefix=species[speciesId(query,names)];
+  if (!prefix) return [];
+  const values=new Set(['FORM_UNSET',...Object.keys(ids).filter(k=>k.startsWith(prefix+'_')),...observed]);
+  return [...values].map(value=>({value,label:value==='FORM_UNSET'?'默认形态 · #0':ids[value]!=null?'形态 #'+ids[value]:value}));
+}
+function resolveForm(value,ids,forms) {
+  const key=String(value||'').normalize('NFKC').trim().toUpperCase().replace(/^#(?=\d)/,'');
+  if (!key)return null;
+  if (['默认形态','FORM_UNSET','0'].includes(key))return ['0','FORM_UNSET'];
+  const id=/^\d+$/.test(key)?String(Number(key)):ids[key];
+  return [...new Set([key,id==null?null:String(id),forms.get(String(id))].filter(v=>v!=null))];
+}
 const addCount = (map, key) => map.set(key, (map.get(key) || 0) + 1);
 export async function readSpeciesReport(query, filters, scope) {
-  const {names, forms} = await speciesCatalog();
-  const token = String(query).normalize('NFKC').trim().toLowerCase();
-  const dex = /^#?[1-9]\d*$/.test(token) ? Number(token.replace('#','')) : names.get(token);
+  const {names,forms,ids}=await speciesCatalog();
+  const dex=speciesId(query,names);
+  const formOptions=new Set();
   if (!Number.isSafeInteger(dex) || dex < 1) throw Error('按账号汇总时，请输入一种精灵的完整名称或图鉴编号，例如 耿鬼 或 #94。');
-  const criteria = {...filters, query:'', speciesIds:[dex], speciesId:dex, includedCredentialIds:null, excludedCredentialIds:[]};
+  const criteria = {...filters, formKeys:resolveForm(filters.reportForm,ids,forms), query:'', speciesIds:[dex], speciesId:dex, includedCredentialIds:null, excludedCredentialIds:[]};
   const groups = new Map(scope.map(account => [account.id, {
     id:account.id, ordinal:account.ordinal, label:account.label || account.snapshot?.label || account.username || 'CID ' + account.id,
-    count:0, maxLevel:null, levels:new Map(), forms:new Map(), maxForms:new Map(), sizes:new Map(), stamp:null, complete:false, missingTrait:false
+    count:0, maxLevel:null, levels:new Map(), forms:new Map(), maxForms:new Map(), sizes:new Map(), stamp:null, complete:false, possible:0
   }]));
   if (groups.size) {
     const db = await openInventoryDb();
@@ -69,7 +87,7 @@ export async function readSpeciesReport(query, filters, scope) {
         const pokemon = tx.objectStore('pokemon');
         const byAccount = groups.size <= 4;
         const sizeFilter = criteria.xxl || criteria.xxs;
-        const maxFilter = criteria.dynamax || criteria.gigantamax || criteria.eternamax;
+        const maxFilter = criteria.normalMax || criteria.dynamax || criteria.gigantamax || criteria.eternamax;
         const source = pokemon.index(byAccount ? 'credentialId' : 'speciesId');
         for (const key of byAccount ? groups.keys() : [dex]) {
           const request = source.openCursor(IDBKeyRange.only(key));
@@ -78,6 +96,8 @@ export async function readSpeciesReport(query, filters, scope) {
             if (!cursor) return;
             const specimen = cursor.value, row = groups.get(String(specimen.credentialId));
             if (!row || Number(specimen.speciesId) !== dex) { cursor.continue(); return; }
+            const form=String(specimen.form??'').trim().toUpperCase();
+            if (form) formOptions.add(forms.get(form)||form);
             if (matchesPokemon(specimen, criteria)) {
               row.count++;
               const level = Number(specimen.level) > 0 ? Number(specimen.level) : null;
@@ -86,14 +106,18 @@ export async function readSpeciesReport(query, filters, scope) {
               addCount(row.forms, formLabel(specimen, forms));
               addCount(row.maxForms, maxLabels[shape(specimen)]);
               addCount(row.sizes, specimenSize(specimen));
-            } else if (!row.missingTrait && (sizeFilter || maxFilter)) {
+            } else if (sizeFilter || maxFilter || criteria.minLevel || criteria.formKeys) {
               const sizeMissing = sizeFilter && specimenSize(specimen) === '体型未知';
               const maxMissing = maxFilter && shape(specimen) === 'unknown';
-              if (sizeMissing || maxMissing) {
+              const levelMissing=criteria.minLevel && !(Number(specimen.level)>0);
+              const formMissing=criteria.formKeys && !form;
+              if (sizeMissing || maxMissing || levelMissing || formMissing) {
                 const known = {...criteria};
                 if (sizeMissing) { known.xxl=false; known.xxs=false; }
-                if (maxMissing) { known.dynamax=false; known.gigantamax=false; known.eternamax=false; }
-                row.missingTrait=matchesPokemon(specimen,known);
+                if (levelMissing) known.minLevel=null;
+                if (formMissing) known.formKeys=null;
+                if (maxMissing) { known.normalMax=false; known.dynamax=false; known.gigantamax=false; known.eternamax=false; }
+                if (matchesPokemon(specimen,known)) row.possible++;
               }
             }
             cursor.continue();
@@ -102,8 +126,7 @@ export async function readSpeciesReport(query, filters, scope) {
       });
     } finally { db.close(); }
   }
-  for (const row of groups.values()) if (row.missingTrait) row.complete=false;
-  return {rows:[...groups.values()], criteria, forms};
+  return {rows:[...groups.values()], criteria, forms, formOptions:[...formOptions]};
 }
 
 export function renderSpeciesReport(host, report, {openAccount, openPokemon, capture, historical, age}) {
@@ -120,11 +143,17 @@ export function renderSpeciesReport(host, report, {openAccount, openPokemon, cap
     for (const [value,text] of options) input.add(new Option(text,value));
     field.append(input);parent.append(field);return input;
   };
-  const hits=report.rows.filter(r=>r.count), zero=report.rows.filter(r=>!r.count && r.complete);
-  const unknown=report.rows.filter(r=>!r.count && !r.complete);
+  const minimum=report.criteria.minCopies||1;
+  const hits=[],zero=[],unknown=[];
+  for(const row of report.rows) {
+    if(row.count>=minimum) hits.push(row);
+    else if(row.complete && row.count+row.possible<minimum) zero.push(row);
+    else unknown.push(row);
+  }
+  const below=minimum===1?'确认 0 只':'不足 '+minimum+' 只';
   const panel=el('div');panel.className='finder-report-options';
-  const group=select(panel,'显示',[['hits','有匹配（'+hits.length+'）'],['zero','确认 0 只（'+zero.length+'）'],['unknown','待确认（'+unknown.length+'）']]);
-  if (!hits.length) group.value=unknown.length?'unknown':'zero';
+  const group=select(panel,'显示',[['hits','有匹配（'+hits.length+'）'],['zero',below+'（'+zero.length+'）'],['unknown','待确认（'+unknown.length+'）']]);
+  if (minimum===1 && !hits.length) group.value=unknown.length?'unknown':'zero';
   const sort=select(panel,'排序',[['count','数量从多到少'],['level','最高等级优先'],['ordinal','轮换序号']]);
   const list=el('div'); list.className='species-account-list';
   const pages=createPagination({label:'汇总账号分页',onPage:draw});
@@ -138,8 +167,9 @@ export function renderSpeciesReport(host, report, {openAccount, openPokemon, cap
     const header=el('div'); header.className='finder-report-options';
     header.append(el('strong',(row.ordinal?'#'+row.ordinal+' · ':'')+row.label),el('span','CID '+row.id));
     article.append(header);
-    const countLabel=row.count ? (row.complete?'':'至少 ')+row.count+' 只' : row.complete?'0 只':'数量待确认';
-    article.append(el('p',countLabel+' · '+(row.stamp?age(row.stamp):'尚无精灵快照')+(row.stamp&&!row.complete?' · 快照待核实':'')));
+    const exact=row.complete && !row.possible;
+    const countLabel=row.count ? (exact?'':'至少 ')+row.count+' 只' : exact?'0 只':'已确认 0 只';
+    article.append(el('p',countLabel+' · '+(row.stamp?age(row.stamp):'尚无精灵快照')+(row.stamp&&!exact?' · 数量待核实':'')));
     if(row.count) {
       breakdown(article,'等级',row.levels,n=>n==null?'未知':'Lv.'+n,([a],[b])=>(b??-1)-(a??-1));
       breakdown(article,'形态',row.forms);
@@ -183,8 +213,12 @@ export function renderSpeciesReport(host, report, {openAccount, openPokemon, cap
     pages.update({page,pages:Math.max(1,Math.ceil(ordered.length/25)),total:ordered.length});
     pages.hidden=ordered.length<=25;
     list.replaceChildren(...ordered.slice((page-1)*25,page*25).map(card));
-    if(!ordered.length)list.append(el('p','这个范围没有符合当前状态的账号。'));
+    if(!ordered.length)list.append(el('p',group.value==='hits'?'当前范围没有账号达到每号至少 '+minimum+' 只。':'这个范围没有符合当前状态的账号。'));
   }
   group.onchange=sort.onchange=reorder; reorder();
-  return {ids:hits.map(r=>r.id),text:'范围 '+report.rows.length+' 个账号 · '+hits.length+' 个号有匹配 · 已记录 '+hits.reduce((n,r)=>n+r.count,0)+' 只 · 确认 0 只 '+zero.length+' 个号 · 待确认 '+unknown.length+' 个号'};
+  const qualifiedTotal=hits.reduce((n,r)=>n+r.count,0);
+  const scopeTotal=report.rows.reduce((n,r)=>n+r.count,0);
+  const matched=minimum===1 ? hits.length+' 个号有匹配 · 已记录 '+qualifiedTotal+' 只'
+    : hits.length+' 个号达到至少 '+minimum+' 只 · 达标账号共 '+qualifiedTotal+' 只 · 范围内符合个体条件共 '+scopeTotal+' 只';
+  return {ids:hits.map(r=>r.id),text:'范围 '+report.rows.length+' 个账号 · '+matched+' · '+below+' '+zero.length+' 个号 · 待确认 '+unknown.length+' 个号'};
 }

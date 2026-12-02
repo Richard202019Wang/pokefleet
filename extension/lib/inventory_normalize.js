@@ -413,6 +413,8 @@ export function matchesPokemon(row, filters = {}) {
     row.locationCardAsset, row.account?.label, row.account?.gameAccount, row.account?.playerName,
   ]
     .some((v) => accountSearchKey(v).includes(q))) return false;
+  if (filters.minLevel && !(Number(row.level) >= filters.minLevel)) return false;
+  if (filters.formKeys && !filters.formKeys.includes(String(row.form ?? '').trim().toUpperCase())) return false;
   if (filters.shiny && !row.shiny) return false;
   if (filters.shadow && !row.shadow) return false;
   if (filters.costume && !hasCostume(row)) return false;
@@ -425,8 +427,8 @@ export function matchesPokemon(row, filters = {}) {
     const limit = Number(filters.pvpMaxRank) > 0 ? Number(filters.pvpMaxRank) : Infinity;
     if (!selected.some((p) => p && p.rank > 0 && p.rank <= limit && (!filters.pvpExcludeCapped || !p.capped))) return false;
   }
-  if ((filters.dynamax || filters.gigantamax || filters.eternamax) &&
-      !(filters.dynamax && row.dynamax && !row.gigantamax || filters.gigantamax && row.gigantamax || filters.eternamax && row.eternamax)) return false;
+  if ((filters.normalMax || filters.dynamax || filters.gigantamax || filters.eternamax) &&
+      !(filters.normalMax && row.maxTraitsKnown && !row.dynamax && !row.gigantamax && !row.eternamax || filters.dynamax && row.dynamax && !row.gigantamax || filters.gigantamax && row.gigantamax || filters.eternamax && row.eternamax)) return false;
   if (filters.xxl || filters.xxs) {
     const size = specimenSize(row);
     if (!(filters.xxl && size === 'XXL' || filters.xxs && size === 'XXS')) return false;

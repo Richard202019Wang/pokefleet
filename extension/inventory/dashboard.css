@@ -297,3 +297,8 @@ main > .warehouse-navigation {
 .species-account-row p { margin:.35rem 0; }
 .species-account-row details { margin-top:.6rem; }
 .species-account-row details button { margin:.2rem; }
+
+#finder-report-rules[hidden], #finder-normal-field[hidden] { display:none; }
+#finder-report-rules { margin-bottom:.8rem; }
+#finder-level-min, #finder-min-copies { width:6em; }
+#finder-form-key { width:min(18rem,100%); }
