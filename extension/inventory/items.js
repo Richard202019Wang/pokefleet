@@ -11,6 +11,18 @@ const catalog = {
   1201:['招式学习器·一般','Fast TM','candy'],1202:['招式学习器·特殊','Charged TM','candy'],1301:['神奇糖果','Rare Candy','candy'],1302:['神奇糖果 XL','Rare Candy XL','candy'],
   1401:['团体战入场券','Raid Pass','raids'],1402:['高级对战入场券','Premium Battle Pass','raids'],1403:['EX 团体战入场券','EX Raid Pass','raids'],
 };
+// Include known items even if no account currently owns one.
+export function searchableItems(accounts) {
+  const byId = new Map(Object.entries(catalog).map(([id,[name,english]]) => [id,{id,name,english}]));
+  for (const account of accounts) {
+    for (const id of Object.keys(account?.items ?? {})) {
+      if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) continue;
+      const name = account.itemDetails?.[id]?.name;
+      if (!byId.has(id) || (!byId.get(id).name && name)) byId.set(id,{id,name:name || '',english:''});
+    }
+  }
+  return [...byId.values()].sort((a,b) => Number(a.id)-Number(b.id));
+}
 export const itemCategories = [['all','全部'],['balls','精灵球'],['potions','药品'],['revives','复活'],['berries','树果'],['boosts','增益'],['evolution','进化'],['candy','招式与糖果'],['raids','入场券'],['other','其他']];
 export function itemRows(items = {}, details = {}, {query = '', category = 'all'} = {}) {
   const q = query.trim().toLocaleLowerCase();

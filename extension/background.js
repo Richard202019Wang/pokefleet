@@ -1820,7 +1820,7 @@ async function readRotationAccountDirectory(){
     await restoreToken();const credentials=await api.listCredentials();await keep.refreshFromCredentials(credentials);
     const saved=(await chrome.storage.local.get('pokefleet_fleet_form')).pokefleet_fleet_form||{};
     const fields=['_selectedIds','fleet-pool','fleet-pool=all','fleet-pool=range','fleet-pool=names','fleet-pool=selected','fleet-range-from','fleet-range-to','fleet-name-text','fleet-name-field','fleet-name-skip','fleet-account-order'];
-    return {credentials:credentials.map(c=>({id:c.id,label:c.label,auth_username:c.auth_username,locked:c.locked,is_locked:c.is_locked})),protectedIds:[...await keep.protectedIds()],saved:Object.fromEntries(fields.filter(k=>k in saved).map(k=>[k,saved[k]]))};
+    return {credentials:credentials.map(c=>({id:c.id,label:c.label,auth_username:c.auth_username,account_status:c.account_status,locked:c.locked,is_locked:c.is_locked})),protectedIds:[...await keep.protectedIds()],saved:Object.fromEntries(fields.filter(k=>k in saved).map(k=>[k,saved[k]]))};
 }
 async function rosterAccounts(){const snapshots=await getAccounts(),cached=(await chrome.storage.local.get('pokefleet_validation_context_v1')).pokefleet_validation_context_v1?.credentials??[],byId=new Map(snapshots.map(a=>[String(a.credentialId),a]));for(const c of cached){const id=String(c.id),old=byId.get(id)??{};byId.set(id,{...old,credentialId:id,label:c.label||old.label||'',gameAccount:c.auth_username||old.gameAccount||''});}return [...byId.values()];}
 let dailyTimer,dailyHeartbeat;

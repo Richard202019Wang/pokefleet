@@ -1,3 +1,4 @@
+import {installItemFinder} from './item-finder.js';
 import {readSpeciesReport,renderSpeciesReport,formSuggestions} from './species-account-report.js';
 import {createResourceTable} from './account-resources.js';
 import {createHealthUI} from './health-rotation.js';
@@ -835,9 +836,14 @@ async function updateDirectoryNames(refreshFinder=true){
   }
   if(refreshFinder && finderSearchSequence && !$('view-finder').hidden)await runFinder(finderPage,{scroll:false});
 }
+const itemFinder = installItemFinder({
+  rows: () => accountLookup, directorySize: () => directorySize,
+  getAccounts, send
+});
 function indexAccounts(directory){
   directorySize=directory.length;
   accountLookup=warehouseAccountIndex(snapshotRows,directory,accounts);
+  itemFinder.updated();
 }
 function refresh(){
  if(displayWork)return displayWork;
@@ -888,6 +894,7 @@ document.querySelectorAll('.nav').forEach((button) => button.addEventListener('c
   if (button.dataset.view === 'heal') void healthUI.open(); else healthUI.close();
   if (button.dataset.view === 'purchase') void shopUI.open(); else shopUI.close();
   if (button.dataset.view === 'accounts') renderAccounts();
+  if (button.dataset.view === 'item-finder') itemFinder.open();
   if (button.dataset.view === 'finder') {
     renderExclusions();
     if(finderScopeDirty && finderSearchSequence)void runFinder(1,{scroll:false});

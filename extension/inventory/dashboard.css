@@ -302,3 +302,15 @@ main > .warehouse-navigation {
 #finder-report-rules { margin-bottom:.8rem; }
 #finder-level-min, #finder-min-copies { width:6em; }
 #finder-form-key { width:min(18rem,100%); }
+
+#view-item-finder .item-find-controls { display:flex; flex-wrap:wrap; align-items:end; gap:12px; }
+#view-item-finder .item-find-controls label { display:grid; gap:5px; min-width:0; flex:1 1 10rem; }
+#item-find-form label:first-child { flex:2 1 17rem; }
+#view-item-finder :is(input,select,textarea) { width:100%; min-width:0; box-sizing:border-box; }
+#item-scope { resize:vertical; }
+.item-find-bar { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-block:10px; }
+#item-report-title { margin:0 auto 0 0; }
+#item-buckets button[aria-pressed="true"] { outline:2px solid currentColor; outline-offset:-2px; font-weight:700; }
+#item-rows article { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 14px; padding:10px 0; border-bottom:1px solid var(--desktop-line,var(--line)); }
+#item-rows small { display:block; overflow-wrap:anywhere; }
+#item-task-dialog { width:min(38rem,90vw); max-height:85vh; box-sizing:border-box; overflow:auto; }

@@ -46,6 +46,7 @@
       <button class="nav" data-view="heal">轮换回血</button>
       <button class="nav" data-view="purchase">轮换购买</button>
       <button class="nav" data-view="finder">精灵查找</button>
+      <button class="nav" data-view="item-finder">道具查找</button>
       <button class="nav" data-view="collection">图鉴与统计</button>
       <button class="nav" data-view="capacity">容量整理</button>
       <button class="nav" data-view="backup">采集与备份</button>
@@ -133,6 +134,39 @@
         <table aria-label="账号星尘与累计经验"><thead><tr><th scope="col">账号</th><th scope="col">等级</th><th scope="col">星尘</th><th scope="col">累计经验</th></tr></thead><tbody></tbody></table>
       </div>
       <div id="account-list" class="account-grid"></div>
+    </section>
+
+    <section id="view-item-finder" class="view" hidden>
+      <form id="item-find-form" class="panel item-find-controls">
+        <label>账号范围<textarea id="item-scope" rows="2" placeholder="全部当前账号，或填 #1-40、CID:123、账号名"></textarea></label>
+        <label>道具名称或 ID<input id="item-key" list="item-options" required autocomplete="off" placeholder="例如 神奇糖果 或 1301"></label>
+        <datalist id="item-options"></datalist>
+        <label>每号至少（个）<input id="item-min" type="number" min="0" step="1" value="1" required></label>
+        <button type="submit">查找道具</button>
+      </form>
+      <p id="item-message" class="muted" role="status">按最近保存的道具背包比较，每个账号只计一次。</p>
+      <section id="item-report" class="panel" hidden>
+        <div class="item-find-bar"><h3 id="item-report-title"></h3><button type="button" id="item-task">用不足账号执行任务</button></div>
+        <div id="item-buckets" class="item-find-bar" aria-label="库存结果">
+          <button type="button" data-bucket="below"></button><button type="button" data-bucket="met"></button><button type="button" data-bucket="unknown"></button>
+        </div>
+        <div id="item-pages"></div><div id="item-rows"></div>
+      </section>
+      <dialog id="item-task-dialog" aria-labelledby="item-task-title">
+        <form id="item-task-form">
+          <h2 id="item-task-title">不足账号轮换</h2>
+          <p id="item-task-summary" role="status"></p>
+          <details id="item-task-review" hidden><summary>查看本次执行名单</summary><textarea id="item-task-ids" rows="5" readonly aria-label="本次执行名单"></textarea></details>
+          <div class="item-find-controls">
+            <label>执行任务<select id="item-task-type" required></select></label>
+            <label>任务预设<select id="item-task-preset"></select></label>
+            <label>每批运行上限（分钟）<input id="item-task-minutes" type="number" min="1" max="1440" step="1" value="15" required></label>
+          </div>
+          <p class="muted">在当前工作组按可用空位分批，每号独立执行一轮。可在运行中心查看进度或停止。</p>
+          <p id="item-task-error" role="status"></p>
+          <div class="item-find-bar"><button id="item-task-start" type="submit" disabled>确认启动轮换</button><button type="button" id="item-task-cancel" class="ghost">取消</button></div>
+        </form>
+      </dialog>
     </section>
 
     <section id="view-finder" class="view" hidden>

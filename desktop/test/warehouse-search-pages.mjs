@@ -26,8 +26,13 @@ try {
     window.searchCalls=0;
     window.pfChrome={storage:{local:{get:async()=>({}),set:async()=>{},remove:async()=>{}},onChanged:on},
       runtime:{getURL:s=>new URL('/core/'+s,location.href).href,onMessage:on,
-        async sendMessage({cmd},cb){
+        async sendMessage(request,cb){
+          const {cmd}=request;
           let data=null;
+          if(cmd==='rosterAccountSelection')data={credentials:accounts,protectedIds:[7001]};
+          if(cmd==='listPresets')data=[];
+          if(cmd==='listPresetPages')data=[{id:'saved',name:'补道具',presets:[{id:'route',taskType:'routing',name:'公园路线'}]}];
+          if(cmd==='startFleet'){(window.itemStarts??=[]).push(request);data={fleetId:'test'};}
           if(cmd==='getState')data={loggedIn:true,credentials:accounts};
           if(cmd==='getSearchDirectory'){data=accounts;window.searchCalls++;}
           if(cmd==='getInventoryOverview')data={};
@@ -56,7 +61,8 @@ try {
     for(let i=0;i<180;i++){
       const id=String(7000+i);
       tx.objectStore('accounts').put({credentialId:id,label:'旧名'+(i+1),gameAccount:'old'+i,playerName:'Trainer '+(i+1),
-        capturedAt:Date.now(),pokemonCount:4,maxPokemonStorage:100,itemCount:100,maxItemStorage:100,itemCountReliable:true,pokemonIndexed:4,inventorySchema:3});
+        capturedAt:Date.now(),itemsUpdatedAt:Date.now(),items:i===0?{}:{1301:i===1?2:i===2?10:18},
+        itemWarning:i===4?'背包读取失败':'',pokemonCount:4,maxPokemonStorage:100,itemCount:100,maxItemStorage:100,itemCountReliable:true,pokemonIndexed:4,inventorySchema:3});
       tx.objectStore('pokemon').put({key:id+':4',credentialId:id,speciesId:849,name:'颤弦蝾螈'});
       for(let n=1;n<=3;n++)tx.objectStore('pokemon').put({key:id+':'+n,credentialId:id,speciesId:25,name:'皮卡丘',speciesName:'皮卡丘'});
     }
@@ -67,6 +73,48 @@ try {
   const pager=page.locator('#health-pages'), nav=page.locator('main>.warehouse-navigation');
   await page.waitForFunction(()=>document.querySelector('#account-list').children.length===60 && window.searchCalls);
   const calls=await page.evaluate(()=>window.searchCalls);
+  await nav.getByRole('button',{name:'道具查找',exact:true}).click();
+  await page.locator('#item-scope').fill('#1-5、CID:7180、#1');
+  await page.locator('#item-key').fill('Rare Candy');
+  await page.locator('#item-min').fill('10');
+  await page.getByRole('button',{name:'查找道具',exact:true}).click();
+  const buckets=page.locator('#item-buckets'),itemRows=page.locator('#item-rows');
+  assert.deepEqual(await buckets.locator('button').allTextContents(),['不足 2','已达标 2','待确认 2']);
+  assert.match(await itemRows.innerText(),/持有 0 个 · 还差 10 个/);
+  await buckets.getByRole('button',{name:'已达标 2'}).click();
+  assert.match(await itemRows.innerText(),/持有 10 个 · 已达标/);
+  await buckets.getByRole('button',{name:'待确认 2'}).click();
+  assert.match(await itemRows.innerText(),/CID 7004/);
+  assert.match(await itemRows.innerText(),/CID 7180/);
+  assert.equal(await page.evaluate(()=>searchCalls),calls);
+  await page.locator('#item-task').click();
+  await page.getByText(/本次可运行 1 个/).waitFor();
+  await page.locator('#item-task-type').selectOption('routing');
+  await page.locator('#item-task-preset').selectOption({label:'补道具 / 公园路线'});
+  assert.equal(await page.evaluate(()=>window.itemStarts?.length||0),0);
+  await page.locator('#item-task-start').click();
+  await page.getByText(/已启动 · 路线巡逻/).waitFor();
+  const dispatched=await page.evaluate(()=>window.itemStarts);
+  assert.equal(dispatched.length,1);
+  assert.deepEqual(dispatched[0].cfg.poolIds,[7000]);
+  assert.equal(dispatched[0].cfg.strictPoolIds,true);
+  assert.deepEqual(dispatched[0].cfg.taskTypes,['routing']);
+  assert.deepEqual(dispatched[0].cfg.presetIds,{routing:'route'});
+  assert.equal(dispatched[0].cfg.presetPageId,'saved');
+  await page.locator('#item-task').click();
+  await page.getByText(/本次可运行 1 个/).waitFor();
+  await page.locator('#item-task-type').selectOption('routing');
+  await page.evaluate(async()=>{
+    const {openInventoryDb}=await import('/core/lib/inventory_db.js');
+    const db=await openInventoryDb(),tx=db.transaction('accounts','readwrite'),store=tx.objectStore('accounts'),read=store.get('7000');
+    read.onsuccess=()=>store.put({...read.result,items:{1301:12}});
+    await new Promise((res,rej)=>{tx.oncomplete=res;tx.onerror=()=>rej(tx.error);});db.close();
+  });
+  await page.locator('#item-task-start').click();
+  await page.getByText('有账号已经达标或数量待确认，请取消并更新显示后重新查找。').waitFor();
+  assert.equal(await page.evaluate(()=>itemStarts.length),1);
+  await page.locator('#item-task-cancel').click();
+  await nav.getByRole('button',{name:'账号与容量',exact:true}).click();
   await query.fill('＃５４００');
   await list.getByText('尚无仓库快照').waitFor();
   assert.match(await list.innerText(),/互动5400/);
