@@ -2838,6 +2838,7 @@ const handlers = {
   async adventureStop(){return adventure.stopAll();},
   async dailyGiftPreview(args){if(await daily.busy())throw Error('每日互动正在处理，请稍候');return daily.gifts.prepare(args);},
   async dailyGiftStart(args){if(await daily.busy())throw Error('每日互动正在处理，请稍候');return daily.gifts.start(args);},
+  async dailyGiftRecheck(args){if(await daily.busy())throw Error('每日互动仍在运行，请等收尾后复核');return daily.gifts.recheck(args);},
   async dailyGiftStatus(){return daily.gifts.status();},
   async dailyNameStart(args){return daily.nameReader.start(args);},
   async dailyNameResume(args){return daily.nameReader.resume(args);},
@@ -2883,6 +2884,13 @@ const handlers = {
     const result=await groups.stop(groupId);await pause;return result;
   },
 
+  async sparringWinners(){
+    await restoreToken();
+    const [tasks,accounts]=await Promise.all([api.listTasks(),api.listCredentials()]);
+    const names=new Map(accounts.map(a=>[Number(a.id),a.label||a.auth_username]));
+    return tasks.filter(t=>(t.type??t.task_type)==='sparring'&&t.status==='running'&&t.config?.mode==='friendship'&&t.config.role==='winner')
+      .map(t=>({id:Number(t.credential_id),name:names.get(Number(t.credential_id))||String(t.credential_id)}));
+  },
   async getFleet({ groupId = 'default' } = {}) {
     await groups.ready; return groups.instance(groupId).getPublicFleet();
   },
@@ -2924,7 +2932,7 @@ const LONG_COMMANDS = new Set([
   'previewPagePresetReplacement','previewPresetDeletion','deletePresetGroups','undoPresetDeletion',
   'rosterAccountSelection','renameAccounts','renamePreview','renameStart','renameStop','renameResume','renameReconcile',
   'trainingReadAccounts', 'trainingAccounts', 'trainingQueue', 'trainingPreview','trainingRetryFailures','trainingInspectIssue','trainingReconcile','trainingRefreshMetadata','trainingCleanup',
-  'dailyGiftStart', 'dailyGiftPreview', 'adventureStop', 'dailyNameStart', 'dailyNameResume', 'dailyNameStatus', 'relaySave', 'relayControl', 'relayPause', 'dailyScan', 'dailyPreview', 'dailyStart', 'dailyStop', 'rosterAnalyze', 'rosterFollowupStart', 'startFleet', 'stopFleet', 'confirmFleetOffline', 'resumeFleet', 'controlRefill', 'controlRun', 'killAll',
+  'dailyGiftStart', 'dailyGiftRecheck', 'dailyGiftPreview', 'adventureStop', 'dailyNameStart', 'dailyNameResume', 'dailyNameStatus', 'relaySave', 'relayControl', 'relayPause', 'dailyScan', 'dailyPreview', 'dailyStart', 'dailyStop', 'rosterAnalyze', 'rosterFollowupStart', 'startFleet', 'stopFleet', 'confirmFleetOffline', 'resumeFleet', 'controlRefill', 'controlRun', 'killAll',
   'refresh', 'getState', 'diagnose', 'batchActivate', 'batchDeactivate',
   'dispatchTask', 'stopTasks', 'importAccounts', 'retryFailed',
   'inventoryDriveAuthorize', 'inventoryDrivePreview', 'inventoryDriveStart', 'inventoryDriveResume',

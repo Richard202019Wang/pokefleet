@@ -220,6 +220,12 @@ export class LpmApi {
         json = !/"(?:pokemon_id|pokemonId|pokemon_uid|pokemonUid|unique_id|uniqueId|pokemon_id_long|id)"\s*:\s*\d{16,}/.test(raw) ? JSON.parse(raw) : JSON.parse(raw, (key,value,context) =>
           ['pokemon_id','pokemonId','pokemon_uid','pokemonUid','unique_id','uniqueId','pokemon_id_long','id'].includes(key) && typeof value==='number' && !Number.isSafeInteger(value) &&
           /^\d{16,20}$/.test(context?.source ?? '') ? context.source : value);
+      } else if (path.split('?')[0] === '/api/game/friends' && res.ok && typeof res.text === 'function') {
+        json = JSON.parse(await res.text(), (key, value, context) => {
+          if (key !== 'giftbox_id' || typeof value !== 'number') return value;
+          if (Number.isSafeInteger(value)) return String(value);
+          return /^\d{1,20}$/.test(context?.source || '') ? context.source : null;
+        });
       } else json = await res.json();
     } catch (cause) {
       if (signal.aborted) throw signal.reason;
@@ -618,6 +624,12 @@ export class LpmApi {
    * @param {string} type  见 TASK_TYPES
    * @param {object|null} config  传 null 用服务端已存配置
    */
+  async startSparringLoser(credentialId,config,options={}){
+    const request={credentialId,noAuthRetry:true,beforeSend:options.beforeSend,timeoutMs:15000};
+    await this.request('/api/automation/config/sparring',{...request,method:'PUT',body:{enabled:true,auto_start:false,config}});
+    return this.request('/api/automation/tasks',{...request,method:'POST',body:{type:'sparring',credential_id:credentialId,config}});
+  }
+
   createTask(credentialId, type, config = null, options = {}) {
     const body = { type: canonicalTaskType(type), credential_id: credentialId };
     if (body.type === 'stamp_rally') return this.#createStampTask(credentialId, config, options);

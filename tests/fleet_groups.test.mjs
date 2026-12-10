@@ -279,3 +279,17 @@ await test('a running fleet switches its task payload at new batches and can ret
     assert.deepEqual(payloads,['A','B','A','B']);
   }finally{await groups.stop('default',{waitForCleanup:true});globalThis.setTimeout=timer;}
 });
+
+await test('independent sparring starts through group admission and freezes the Winner outside its owned pool',async()=>{
+  const {independentGroup,sparringConfig}=await import('../extension/lib/sparring.js');
+  for(const key of Object.keys(data))delete data[key];alarms.clear();fleet.resetFleetCacheForTests();keep.resetKeepCacheForTests();
+  const api=new Api(),groups=new FleetGroups(depsFor(api));await groups.ready;
+  await groups.save({id:'default',name:'普通',slots:2});
+  await groups.save({id:independentGroup,name:'独立',slots:1});
+  await api.activate(9);api.tasks=[{id:'W',credential_id:9,type:'sparring',config:{role:'winner',mode:'friendship',league:'master'},status:'running'}];
+  api.getFriends=async()=>({friends:[]});
+  await groups.start(independentGroup,sparringConfig(9,[9,1,2]));
+  const f=await groups.instance(independentGroup).getRawFleet();
+  assert.deepEqual(f.group.ownedIds,[1,2]);assert.deepEqual(f.cfg.taskTypes,['sparring']);assert.equal(f.cfg.refill.concurrency,1);
+  await groups.stop(independentGroup,{waitForCleanup:true});assert.ok(api.sessions.has(9));assert.equal(api.tasks[0].status,'running');
+});

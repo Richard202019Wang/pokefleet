@@ -1,3 +1,4 @@
+import {winnerProblem,sparringBaseline,pollSparring} from './sparring.js';
 import {allowedElapsed} from './windows.js';
 import {relayClosed,relayNoAdmission} from './relay_runtime.js';
 import { evaluateBattleBatch, BATTLE_TYPES } from './battle_finish.js';
@@ -5,7 +6,7 @@ import { initializeRefillAccount } from './fleet_onboard.js';
 const number = (v,lo,hi,fallback) => Number.isFinite(Number(v)) ? Math.max(lo,Math.min(hi,Number(v))) : fallback;
 export function normalizeRefill(raw={}) {
   raw=raw??{};
-  return {primaryType:String(raw.primaryType ?? ''), independent:raw.independent===true, targetBattles:Number(raw.targetBattles)||0, startPoint:String(raw.startPoint??'').trim(), pollMs:number(raw.pollMs,100,300000,15000),confirmMs:number(raw.confirmMs,100,60000,3000),enabled:raw.enabled===true, concurrency:Math.floor(number(raw.concurrency,1,Number.MAX_SAFE_INTEGER,20)),
+  return {...(raw.sparringWinner?{sparringWinner:Number(raw.sparringWinner)}:{}),primaryType:String(raw.primaryType ?? ''), independent:raw.independent===true, targetBattles:Number(raw.targetBattles)||0, startPoint:String(raw.startPoint??'').trim(), pollMs:number(raw.pollMs,100,300000,15000),confirmMs:number(raw.confirmMs,100,60000,3000),enabled:raw.enabled===true, concurrency:Math.floor(number(raw.concurrency,1,Number.MAX_SAFE_INTEGER,20)),
     maxMs:number(raw.maxMs,6000,86400000,900000), idleMs:number(raw.idleMs,6000,86400000,300000),
     onboardMs:number(raw.onboardMs,6000,600000,180000),
     protectMs:number(raw.protectMs,0,3600000,300000), protectAction:raw.protectAction==='pause'?'pause':'force',
@@ -22,14 +23,14 @@ export function refillPrimaryType(cfg) {
 export function validateRefill(cfg) {
   if(!cfg.refill?.enabled)return;
   if(cfg.refill.independent){
-    if(cfg.configSource!=='preset')throw Error('独立小号轮换：请在任务与预设中选择已保存预设');
+    if(!cfg.refill.sparringWinner&&cfg.configSource!=='preset')throw Error('独立小号轮换：请在任务与预设中选择已保存预设');
     if(!Number.isSafeInteger(cfg.refill.targetBattles)||cfg.refill.targetBattles<0)throw Error('换号场次必须是非负整数');
     if(cfg.refill.startPoint){const a=cfg.refill.startPoint.split(/[,，]/).map(x=>x.trim());const [lat,lon]=a.map(Number);if(a.length!==2||a.some(x=>!x)||!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)throw Error('起点请填写有效纬度,经度');}
   }
   if(cfg.tether||cfg.anchorIds?.length||cfg.anchorPlans?.length||cfg.soloEnabled||cfg.leaderPlanEnabled)
     throw Error('单号补位只用于独立账号，请关闭车头、主副大号互动及独立小号角色配置');
   const primary = refillPrimaryType(cfg);
-  if (!cfg.taskTypes?.includes(primary) || !(BATTLE_TYPES.has(primary) || serviceTasks.has(primary)))
+  if (!cfg.taskTypes?.includes(primary) || !(BATTLE_TYPES.has(primary) || serviceTasks.has(primary) || primary==='sparring'&&cfg.refill.sparringWinner))
     throw Error('请勾选用于换号的主任务，或更换主任务；可同时勾选多个附加任务');
   if(!serviceTasks.has(primary)&&primary!=='raider'&&cfg.refill.completion!=='task')throw Error('Max 补位使用任务完成状态，不使用 Raid 胜负场次');
   if(cfg.candy?.enabled||cfg.coordEnabled||cfg.specialResearchEnabled||cfg.inventoryOnly||cfg.capacityCandy||cfg.capacityCleanup)
@@ -44,7 +45,9 @@ export function validateRefillTarget(cfg,config,cid='') {
   error.refillConfiguration=true;throw error;
 }
 export function createRefill(cfg,now=Date.now()) {
-  return {pending:[...cfg.poolIds],retry:[],active:{},results:{},attempts:{},nextAdmission:now,startedAt:now,polledAt:0,readFailures:0,rotation:0,admissions:0};
+  const already=new Set(cfg.sparringAlready||[]);
+  const results=Object.fromEntries([...already].map(cid=>[cid,{cid,outcome:'already',at:now,reason:'开始前已互动'}]));
+  return {pending:cfg.poolIds.filter(cid=>!already.has(cid)),retry:[],active:{},results,attempts:{},nextAdmission:now,startedAt:now,polledAt:0,readFailures:0,rotation:0,admissions:0};
 }
 // Dedicated Stop also confirms cleanup. Preserve jobs whose completion was
 // already verified before Stop, even when their final polling tick never ran.
@@ -63,7 +66,7 @@ export function refillSummary(r) {
   if(!r)return null;
   const jobs=Object.values(r.active),results=Object.values(r.results);
   return {running:jobs.length,pending:r.pending.length+r.retry.length,completed:results.filter(x=>x.outcome==='done').length,
-    failed:results.filter(x=>x.outcome!=='done'&&x.outcome!=='protected').length,processed:results.length,
+    failed:results.filter(x=>!['done','protected','already','not-friends'].includes(x.outcome)).length,processed:results.length,
     paused:jobs.filter(x=>x.stage==='paused').length,slots:r.limit??0,awaitingPage:!!r.awaitingPage,
     admissionsPaused:!!r.admissionsPaused,
     queue:[...r.pending.map(cid=>({cid,kind:'pending',attempt:(r.attempts[cid]??0)+1})),...r.retry.map(cid=>({cid,kind:'retry',attempt:(r.attempts[cid]??0)+1,reason:r.results[cid]?.reason??''}))],
@@ -170,6 +173,12 @@ export async function tickRefill(fleet,io) {
   let sessions,tasks,readError='';
   try{const data=await io.read();sessions=data.sessions;tasks=data.tasks;if(!Array.isArray(sessions?.sessions)||!Array.isArray(tasks))throw Error('状态响应不完整');r.readFailures=0;}
   catch(error){io.auth(error);readError=error.message||String(error);r.readFailures++;}
+  const winner=cfg.refill.sparringWinner;
+  let gate=winner&&!readError?winnerProblem(winner,sessions.sessions,tasks,Object.values(r.active)[0]?.cid):'';
+  if(winner&&!readError&&!gate){
+    const task=tasks.find(t=>Number(t.credential_id)===winner&&(t.type??t.task_type)==='sparring'&&t.status==='running');
+    if(task?.config?.league!==cfg.bundleConfigs.sparring.league)gate='Winner 的联赛已更改，请恢复设置或重新启动轮换';
+  }
   const protectedIds=await io.protectedIds();
   const now=io.now();
   r.polledAt=now;
@@ -198,8 +207,12 @@ export async function tickRefill(fleet,io) {
     }
     if(protectedIds.has(job.cid)){r.results[job.cid]={cid:job.cid,outcome:'protected',reason:'已设为保留号，退出补位队列',at:now};delete r.active[job.cid];continue;}
     if(!readError)job.online=sessions.sessions.some(s=>Number(s.credential_id)===job.cid);
+    if(gate && !['paused','stopping'].includes(job.stage))outcome(job,'review',gate+'，已暂停派发',now);
     if(['running','protect'].includes(job.stage)){
-      observeRefillJob(job,tasks??[],cfg,now,readError);
+      if(winner){
+        const result=await pollSparring(job,winner,io,tasks||[],now,readError);
+        if(result)outcome(job,result.outcome,result.reason,now);
+      }else observeRefillJob(job,tasks??[],cfg,now,readError);
       if(!readError&&!job.online&&job.stage!=='stopping')outcome(job,'disconnected','账号离线，任务未确认完成',now);
       if(job.stage==='stopping')await io.log('info',`${io.name(job.cid)} · 开始收队 · ${job.reason}；确认下线后自动补位`);
     }
@@ -218,7 +231,7 @@ export async function tickRefill(fleet,io) {
       const kind=retryKind(result);r.retryCounts??={};const used=r.retryCounts[job.cid]??={};
       if(!relayClosed(fleet,now)&&result.outcome!=='done'&&!(r.cancelledRetries??[]).includes(job.cid)&&(used[kind]??0)<retryLimit(cfg.refill,kind)){used[kind]=(used[kind]??0)+1;r.retry.push(job.cid);}
       if(result.outcome==='done'){fleet.stats.accountsRun++;fleet.skippedIds=(fleet.skippedIds??[]).filter(cid=>cid!==job.cid);}
-      else {fleet.stats.failed++;fleet.skippedIds=[...new Set([...(fleet.skippedIds??[]),job.cid])];}
+      else if(!['already','not-friends'].includes(result.outcome)){fleet.stats.failed++;fleet.skippedIds=[...new Set([...(fleet.skippedIds??[]),job.cid])];}
       r.nextAdmission=Math.max(r.nextAdmission,now+cfg.refill.gapMs);
       await io.log(result.outcome==='done'?'info':'warn',`${io.name(job.cid)} · ${result.outcome==='done'?'已完成':'未完成'} · ${result.reason}${r.retry.includes(job.cid)?'；排到本页末尾重试':''}`);
     }
@@ -228,7 +241,7 @@ export async function tickRefill(fleet,io) {
   // allowed below; admission and dispatch still require a fresh full snapshot.
   const allowed=io.allowed();
   // Admit only available slots. Paused/uncertain connections still reserve a slot.
-  if(!isPaused()&&!relayNoAdmission(fleet,io.now())&&!readError&&allowed&&now>=r.nextAdmission&&!r.awaitingPage&&!r.configurationError){
+  if(!gate&&!isPaused()&&!relayNoAdmission(fleet,io.now())&&!readError&&allowed&&now>=r.nextAdmission&&!r.awaitingPage&&!r.configurationError){
     let free=Math.max(0,r.limit-Object.keys(r.active).length);
     let admitted=0;
     while(!relayNoAdmission(fleet,io.now())&&free>0&&(r.pending.length||r.retry.length)&&admitted<cfg.activateConcurrency){
@@ -300,12 +313,18 @@ export async function tickRefill(fleet,io) {
             return;
           }
         }
+        if(winner && !job.intent){
+          if(liveFor(tasks,job.cid).length){job.stage='paused';job.pauseKind='task';job.reason='小号已被其他任务占用，暂停派发';return;}
+          const baseline=await sparringBaseline(job,winner,io);
+          if(baseline){outcome(job,baseline.outcome,baseline.reason,now);await save();return;}
+          await io.assertActive();
+        }
         if(job.intent){
           const matches=tasks.filter(t=>Number(t.credential_id)===job.cid&&(t.type??t.task_type)===type&&(job.taskId!=null?String(t.id)===String(job.taskId):!job.intent.baseline.includes(String(t.id))));
           if(matches.length!==1){job.reason='派发结果待确认，不重复提交';return;}
           job.taskId=String(matches[0].id);job.startedAt=job.intent.at;job.deadline=job.startedAt+cfg.refill.maxMs;job.progressAt=job.startedAt;job.stage='running';
           job.monitor={type,targets:[{cid:job.cid,targetRaids:job.intent.config?.max_raids??null}],baselineIds:job.intent.baseline,startedAt:job.startedAt,ownedTaskIds:{[job.cid]:job.taskId},bindings:{},candidateSince:null};
-          fleet.stats.tasksStarted++;job.reason='任务已确认启动';await save();io.capture?.(job.cid);
+          fleet.stats.tasksStarted++;job.reason='任务已确认启动';await save();if(!winner)io.capture?.(job.cid);
         }else{
           if(relayClosed(fleet,io.now())){r.relayPending=[...new Set([...(r.relayPending??[]),job.cid])];outcome(job,'skipped','地区时段结束，未派任务，留到下一地区',io.now());await save();return;}
           if(r.configurationError)return;
@@ -322,11 +341,18 @@ export async function tickRefill(fleet,io) {
         const cleanupErrors=[];
         const attempt=async(label,fn)=>{try{await io.assertActive();await fn();}catch(error){io.auth(error);cleanupErrors.push(label+'：'+(error.message||String(error)));}};
         const snapshot=tasks??[],owned=snapshot.find(t=>String(t.id)===String(job.taskId));
-        const stopIds=new Set([...liveFor(snapshot,job.cid).map(t=>String(t.id)),...(job.taskId&&(!owned||!terminal(owned))?[String(job.taskId)]:[])]);
+        const live=liveFor(snapshot,job.cid);
+        if(winner && live.some(t=>(t.type??t.task_type)!=='sparring'||t.config?.role!=='loser'||job.taskId!=null&&String(t.id)!==String(job.taskId)||job.intent?.baseline.includes(String(t.id))||!job.intent)){
+          job.reason='当前小号出现其他任务，等待释放后继续';return;
+        }
+        const stopIds=new Set([...live.map(t=>String(t.id)),...(job.taskId&&(!owned||!terminal(owned))?[String(job.taskId)]:[])]);
         for (const task of Object.values(job.companions ?? (job.nursery ? {nursery:job.nursery} : {}))) {
           if (task.id != null && !snapshot.some(t => String(t.id) === task.id && terminal(t))) stopIds.add(task.id);
         }
         for(const tid of stopIds)await attempt('停任务',async()=>{try{await io.stopTask(tid);}catch(error){if(!alreadyStopped(error))throw error;}});
+        if(winner && (readError || live.length)){
+          job.reason='已请求停止 Loser，等待读回后下线';return;
+        }
         const session=sessions?.sessions?.find(s=>Number(s.credential_id)===job.cid);
         if(session?.tethered_to!=null)await attempt('解编队',()=>io.untether(job.cid));
         // Attempt logout even if an earlier stop/untether failed. The server
@@ -360,6 +386,7 @@ export async function tickRefill(fleet,io) {
   const summary=refillSummary(r);
   fleet.message=`独立补位 · 在线位 ${summary.running}/${summary.slots} · 已完成 ${summary.completed} · 待执行 ${summary.pending} · 暂停 ${summary.paused}`;
   if(readError)fleet.message='状态读取失败；到期账号继续收队，等待确认后才补位：'+readError;
+  if(gate)fleet.message='对战轮换暂停派发 · '+gate+'，恢复后自动继续';
   if(r.configurationError)fleet.message='补位配置需要修改，请停止本组后编辑方案：'+r.configurationError;
   if(relayNoAdmission(fleet,io.now())&&!summary.running)return {relayHeld:true,wait:0};
   const drained=!summary.running&&!summary.pending;

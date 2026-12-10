@@ -116,3 +116,33 @@ await test('refill run budget freezes at minute 24 and resumes at minute 30', as
     assert.equal(remaining(), frozen-10000);
   }
 });
+
+await test('Friendship Winner stays on; only the selected friend changing to true rotates the Loser after confirmed cleanup',async()=>{
+  const {sparringConfig,sparringResults}=await import('../extension/lib/sparring.js');
+  const h=harness({ids:[1,2],players:{1:{name:'Small1'},2:{name:'Small2'}}});
+  const cfg=sparringConfig(9,[1,2]);Object.assign(h.fleet.cfg,cfg);h.fleet.cfg.refill=normalizeRefill(cfg.refill);
+  h.sessions.set(9,{credential_id:9,status:'online'});
+  h.tasks.push({id:'W',credential_id:9,type:'sparring',status:'running',config:{role:'winner',mode:'friendship',league:'master'}});
+  let done=false;const reads=[];
+  h.io.getFriends=async cid=>{reads.push(cid);return {friends:[{codename:'Small1',player_id:'p1',interacted_today:done},{codename:'Small2',player_id:'p2',interacted_today:true}]};};
+  h.io.config=async()=>cfg.bundleConfigs.sparring;
+  h.io.create=async(cid,type,config)=>{const t={id:'L'+cid,credential_id:cid,type,status:'running',config,progress:{message:'already interacted today; waiting'}};h.calls.push(['task',cid]);h.tasks.push(t);return t;};
+  h.io.stopTask=async id=>{assert.equal(id,'L1');h.tasks[1].status='stopping';};
+  for(let i=0;i<10;i++)await h.advance(1000);
+  assert.equal(h.fleet.refill.active[1].stage,'running');assert.ok(!h.calls.some(c=>c[0]==='logout'));
+  done=true;for(let i=0;i<9;i++)await h.advance(1000);
+  assert.equal(h.tasks[1].status,'stopping');assert.ok(!h.calls.some(c=>c[0]==='logout'||c[1]===2));
+  h.tasks.splice(1);for(let i=0;i<30;i++)await h.advance(5000);
+  assert.equal(h.fleet.refill.results[1].outcome,'done');assert.equal(h.fleet.refill.results[2].outcome,'already');
+  assert.deepEqual(sparringResults(h.fleet.refill.results),{newly:1,already:1,skipped:0,reviewIds:[]});
+  assert.deepEqual(h.calls.filter(c=>c[0]==='task'),[['task',1]]);assert.ok(h.sessions.has(9));assert.ok(reads.every(id=>id===9));
+});
+await test('ambiguous or missing Winner holds the queue and timeout cannot count as interaction',async()=>{
+  const {winnerProblem,pollSparring}=await import('../extension/lib/sparring.js');
+  const sessions=[{credential_id:9,status:'online'}],w={credential_id:9,status:'running',type:'sparring',config:{role:'winner',mode:'friendship',league:'master'}};
+  assert.ok(winnerProblem(9,sessions,[w,{...w,credential_id:10}]));
+  assert.ok(winnerProblem(9,[],[w]));assert.ok(winnerProblem(9,sessions,[w,{...w,config:{role:'loser'},credential_id:2}],1));
+  const job={cid:1,friendId:'me',deadline:3000};
+  const result=await pollSparring(job,9,{getFriends:async()=>({friends:[{player_id:'other',codename:'Other',interacted_today:true}]}),auth:()=>{}},[],3001,'');
+  assert.equal(result.outcome,'timeout');
+});

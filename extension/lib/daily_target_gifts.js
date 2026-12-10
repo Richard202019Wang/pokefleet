@@ -5,6 +5,31 @@ export const targetGiftScope='small-open-from-main';
 const request={noAuthRetry:true,timeoutMs:20000,cache:'no-store'};
 const giftId=value=>typeof value==='string' && /^[1-9]\d{0,19}$/.test(value) && BigInt(value)<=18446744073709551615n;
 
+// Check the original box, even if the friend has since sent a different one.
+function originalBox(friend, box) {
+  if (!friend) return 'unknown';
+  const items = friend.gifts_to_me;
+  if (Array.isArray(items) && items.some(g => g?.giftbox_id === box)) return 'present';
+  if (friend.has_gift_to_me === false) return 'gone';
+  if (friend.has_gift_to_me === true && Array.isArray(items) && items.length &&
+      items.every(g => giftId(g?.giftbox_id))) return 'gone';
+  return 'unknown';
+}
+
+export function giftCategory(row) {
+  if (row.giftOutcome) return row.giftOutcome;
+  if (row.state === 'done') return 'accepted';
+  if (row.state === 'skipped') return 'skipped';
+  if (row.state === 'review' || row.state === 'pending-result') return 'unknown';
+  return 'pending';
+}
+export function needsGiftCheck(row){
+  return ['accepted','gone','remaining','unknown'].includes(giftCategory(row)) ||
+    (row.state==='running'&&!!row.giftId);
+}
+export const giftLabels = {opened:'确认已开', accepted:'成功回执待核实', gone:'原礼物已消失，回执未确认',
+  remaining:'原礼物仍在', empty:'没有待开礼物', skipped:'跳过', rejected:'开礼被拒绝', unknown:'待核对', pending:'待处理'};
+
 export async function targetGiftPlan(io,list,mainId,selectedIds){
   const senderId=Number(mainId);
   if(!Number.isSafeInteger(senderId) || senderId<1 || !Array.isArray(selectedIds) || !selectedIds.length)throw Error('请选择一个大号和需要开礼物的小号');
@@ -23,7 +48,7 @@ export async function targetGiftPlan(io,list,mainId,selectedIds){
   return {scope:targetGiftScope,senderId,senderLogin:sender.auth_username,rows,skipped:ids.size-rows.length};
 }
 
-export async function openSelectedGifts(job,io,{sessions,check,friends,act,change,event}){
+export async function openSelectedGifts(job,io,{sessions,check,friends,act,change,event,records=[]}){
   const accounts=new Map((await io.credentials()).map(a=>[Number(a.id),a]));
   if(accounts.get(job.senderId)?.auth_username!==job.senderLogin)throw Error('目标大号已变更，请重新选择');
   let senderName;
@@ -38,26 +63,74 @@ export async function openSelectedGifts(job,io,{sessions,check,friends,act,chang
   const status=await sessions.sessionStatus(request);
   const free=Math.max(1,Number(status.max_sessions)-status.sessions.length);
   if(!Number.isSafeInteger(free))throw Error('未读到有效的在线名额');
+  const bySmall=new Map();
+  if(job.verifyOnly){
+    for(const intent of records){
+      if(intent.kind!=='open'||intent.at<job.startedAt||intent.at>job.originalEnd)continue;
+      const key=Number(intent.mainId);
+      if(!bySmall.has(key))bySmall.set(key,[]);
+      bySmall.get(key).push(intent);
+    }
+  }
   let cursor=0;
   async function process(index){
     const row=job.rows[index],cid=row.mainId;
-    const finish=(state,open)=>change(j=>Object.assign(j.rows[index],{state,open,message:open,gameName:senderName}));
+    if(job.verifyOnly && !needsGiftCheck(row))return;
+    const finish=async(state,open,giftOutcome='unknown')=>{
+      await change(j=>Object.assign(j.rows[index],{state,open,message:open,giftOutcome,gameName:senderName}));
+      await event('gift-result',open,{...row,gameName:senderName},['opened','empty'].includes(giftOutcome)?'info':'warning');
+    };
     try{
       const a=accounts.get(cid);
       if(!a || a.auth_username!==row.mainUsername || a.locked || a.is_locked || blocked.has(cid) || busy.has(cid)){
-        await finish('skipped','账号已变更、被排除或任务占用');return;
+        await finish('skipped','账号已变更、被排除或任务占用',job.verifyOnly?'unknown':'skipped');return;
       }
       check();await sessions.ensure(cid);check();await io.lock.renewOperation?.('daily-interaction');
-      const found=(await friends(cid)).filter(f=>f.codename.toLowerCase()===senderName.toLowerCase());check();
-      if(!found.length){await finish('skipped','好友中没有目标大号');return;}
+      const found=(await friends(cid)).filter(f=>job.verifyOnly&&row.playerId?f.player_id===row.playerId:f.codename.toLowerCase()===senderName.toLowerCase());check();
+      if(!found.length){await finish('skipped','好友中没有目标大号',job.verifyOnly?'unknown':'skipped');return;}
       if(found.length!==1)throw Error('目标好友身份不唯一');
       const friend=found[0];
-      if(friend.has_gift_to_me===false){await finish('skipped','该大号没有待开礼物');return;}
+      if(job.verifyOnly){
+        const candidates=(bySmall.get(cid)||[]).filter(r=>r.playerId===friend.player_id&&(!row.giftId||r.giftId===row.giftId));
+        const intent=candidates.length===1?candidates[0]:null;
+        const box=row.giftId||intent?.giftId;
+        if(!box){await finish('review',friend.has_gift_to_me===false?'目前无待开礼物，旧记录缺少可对应的礼物编号':'旧记录缺少可对应的礼物编号');return;}
+        const observed=originalBox(friend,box);
+        if(observed==='gone'&&intent?.state==='confirmed'){await finish('done','原操作有成功回执，复核确认原礼物已消失','opened');return;}
+        if(observed==='gone'){await finish('review','原礼物已消失，原操作缺少成功回执','gone');return;}
+        if(observed==='present'){await finish('review','复核时原礼物仍在','remaining');return;}
+        await finish('review','未读到原礼物的完整状态',intent?.state==='confirmed'?'accepted':'unknown');return;
+      }
+      if(friend.has_gift_to_me===false){await finish('skipped','该大号没有待开礼物','empty');return;}
       const gift=friend.gifts_to_me?.find(g=>giftId(g?.giftbox_id));
       if(friend.has_gift_to_me!==true || !gift)throw Error('待开礼物状态或礼物 ID 未确认');
       const target={...row,playerId:friend.player_id};
-      await act(job,target,'open',gift.giftbox_id,{player_id:friend.player_id,giftbox_id:gift.giftbox_id,pin_postcard:false});
-      await finish('done','请求成功');
+      const box=gift.giftbox_id;
+      await change(j=>Object.assign(j.rows[index],{state:'running',playerId:friend.player_id,giftId:box,open:'正在开礼',gameName:senderName}));
+      let accepted=false,issue='';
+      try {
+        await act(job,target,'open',box,{player_id:friend.player_id,giftbox_id:box,pin_postcard:false});
+        accepted=true;
+      } catch(error) {
+        if(error.definite){await finish('review',error.message,'rejected');return;}
+        issue=error.message;
+      }
+      // Read only, including after a lost POST response. Allow one delayed read
+      // for eventual consistency while this account still owns its session.
+      let observed='unknown';
+      for(let attempt=0;attempt<2;attempt++){
+        if(attempt)await (io.verifyDelay || (ms=>new Promise(resolve=>setTimeout(resolve,ms))))(1200);
+        try {
+          check();
+          const exact=(await friends(cid)).find(f=>f.player_id===friend.player_id);
+          observed=originalBox(exact,box);
+        } catch(error){issue=error.message;observed='unknown';}
+        if(observed==='gone')break;
+      }
+      if(accepted && observed==='gone'){await finish('done','LPM 已确认成功，原礼物已消失','opened');return;}
+      if(observed==='gone'){await finish('review','原礼物已消失，未取得本次开礼成功回执 · '+issue,'gone');return;}
+      if(observed==='present'){await finish('review',(accepted?'收到成功回执，复核时原礼物仍在':'复核时原礼物仍在 · '+issue),'remaining');return;}
+      await finish('review',(accepted?'收到成功回执，礼物状态待核实':'开礼结果待核对')+(issue?' · '+issue:''),accepted?'accepted':'unknown');
     }catch(e){await finish('review',e.message);}
     finally{await sessions.releaseOne(cid);}
   }

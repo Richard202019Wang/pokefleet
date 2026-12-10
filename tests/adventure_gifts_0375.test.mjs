@@ -69,13 +69,27 @@ test('selected small accounts open only the named main gift, even after interact
  h.api.getFriends=async cid=>({friends:[
    {player_id:'other',codename:'TrainerTwo',has_gift_to_me:true,gifts_to_me:[{giftbox_id:'1'}]},
    {player_id:'target',codename:'TrainerOne',interacted_today:true,can_send_gift:true,has_gift_to_me:cid===3,gifts_to_me:[{giftbox_id:'18446744073709551614'}]}]});
+ h.io.verifyDelay=async()=>{};
  const args={scope:'small-open-from-main',mainId:1,selectedIds:[1,2,3,3],concurrency:5};
  for(let i=0;i<2;i++){
    const p=await h.service.prepare(args);assert.deepEqual(p.rows.map(r=>r.mainId),[2,3]);assert.equal(p.skipped,1);
    await h.service.start({token:p.token});await h.service.tick();
    const job=await h.service.read();assert.equal(job.state,'done');assert.equal(job.rows[0].state,'skipped');
-   assert.equal(job.rows[1].state,i?'review':'done');
+   assert.equal(job.rows[1].state,'review');assert.equal(job.rows[1].giftOutcome,'remaining');
  }
  assert.deepEqual(h.calls.filter(c=>c.open||c.send),[{open:3,body:{player_id:'target',giftbox_id:'18446744073709551614',pin_postcard:false}}]);
  assert.equal(h.sessions.size,0);
 });
+
+for(const reply of ['SUCCESS','timeout']){
+ test('selected gift readback and read-only recheck keep original receipt for '+reply,async()=>{
+  const h=gifts();h.io.smallExclusions=async()=>[];h.io.verifyDelay=async()=>{};
+  let box='111';h.api.getPlayer=async()=>({name:'Main'});
+  h.api.getFriends=async()=>({friends:[{player_id:'m',codename:'Main',interacted_today:true,has_gift_to_me:true,gifts_to_me:[{giftbox_id:box}]}]});
+  let posts=0;h.api.openGift=async()=>{posts++;if(reply==='timeout')throw Error('timeout');return {result:reply};};
+  const p=await h.service.prepare({scope:'small-open-from-main',mainId:1,selectedIds:[3]});await h.service.start({token:p.token});await h.service.tick();
+  const before=await h.service.read();assert.equal(before.rows[0].giftOutcome,'remaining');
+  box='222';await h.service.recheck({token:p.token});await h.service.tick();
+  const result=await h.service.read();assert.equal(result.rows[0].giftOutcome,reply==='SUCCESS'?'opened':'gone');assert.equal(posts,1);
+ });
+}

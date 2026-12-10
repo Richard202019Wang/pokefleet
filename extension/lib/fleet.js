@@ -10,6 +10,7 @@ import {bindPresetConfig} from './preset_binding.js';
 import {captureTiming,timingReport,timingHistoryRow,runtimeReason} from './run_timing.js';
 import {resolveAccountSelection,sortAccountCredentials} from './account_selection.js';
 import {captureRunInsights,runReport,accountDiagnostic,accountDiagnosticFromReport} from './run_insights.js';
+import {sparringConfig,independentGroup,prepareSparring,sparringResults} from './sparring.js';
 import { refillPrimaryType, normalizeRefill, validateRefill, validateRefillTarget, createRefill, tickRefill, refillSummary, refillKey, settleRefillAfterStop } from './fleet_refill.js';
 import { checkpointInfo, resumeStoppedSnapshot } from './fleet_checkpoint.js';
 import { raidCountPolicy } from './raid_count.js';
@@ -495,6 +496,7 @@ function publicFleet(fleet) {
     relay:fleet.relay?{name:fleet.relay.name,region:fleet.relay.region,endAt:fleet.relay.endAt,held:!!fleet.relay.held}:null,
     admissionsPaused:admissionsPaused(fleet),
     runSummary: (()=>{const r=runReport(fleet);return {counts:r.counts,pending:r.pending,truncated:r.truncated,startedAt:r.startedAt,endedAt:r.endedAt};})(),
+    sparringResult:fleet.cfg.refill?.sparringWinner?(fleet.refill?sparringResults(fleet.refill.results):fleet.sparringResult):null,
     refillRules:fleet.cfg.refill,
     group: fleet.group ? { id: fleet.group.id, name: fleet.group.name, slots: fleet.group.slots } : null,
     state: fleet.state,
@@ -882,6 +884,10 @@ function normalizeCfg(raw) {
   cfg.presetPageId = String(cfg.presetPageId ?? '').trim();
   cfg.tetherAttempts = clampInt(cfg.tetherAttempts, 1, 10, STRICT_TETHER_ATTEMPTS);
   cfg.taskAttempts = clampInt(cfg.taskAttempts, 1, 10, STRICT_TASK_ATTEMPTS);
+  if(cfg.refill.sparringWinner){
+    const plan=sparringConfig(cfg.refill.sparringWinner,cfg.poolIds,cfg.refill.maxMs/60000);
+    Object.assign(cfg,plan,{refill:normalizeRefill(plan.refill)});
+  }
   cfg.cleanupAttempts = clampInt(cfg.cleanupAttempts, 1, 10, STRICT_CLEANUP_ATTEMPTS);
   return cfg;
 }
@@ -923,7 +929,7 @@ async function prepareCfg(rawCfg, creds, protectedSet, pageName = '', configCach
     throw new Error(`${prefix}只选择了大号独立任务，但没有设置任何打团大号`);
   }
   for (const t of cfg.taskTypes) {
-    if (!TASK_TYPES.includes(t)) throw new Error(`${prefix}未知任务类型：${t}`);
+    if (!TASK_TYPES.includes(t) && !(cfg.refill.sparringWinner && t==='sparring')) throw new Error(`${prefix}未知任务类型：${t}`);
   }
   for (const t of cfg.leaderTaskTypes) {
     if (!TASK_TYPES.includes(t)) throw new Error(`${prefix}未知车头任务类型：${t}`);
@@ -1146,6 +1152,10 @@ async function beginFleet(rawCfg, epoch) {
 
   const group = await deps.prepareGroup?.({ cfg, symbiosis });
   if((symbiosis?.pages??[{cfg}]).some(p=>p.cfg.refill.independent)&&!group)throw Error('独立小号轮换需要单独分组：请先在多车头分组中分配名额，再启动本组');
+  if(cfg.refill.sparringWinner){
+    if(group?.id!==independentGroup || symbiosis)throw Error('对战互动请从独立小号启动');
+    cfg.sparringAlready=await prepareSparring(cfg,creds,deps.api);
+  }
   if (epoch !== stopEpoch) throw new Error('启动期间已收到停止请求，本次启动已取消');
 
   const scheduleName = String(rawCfg?._scheduleName ?? '') || null;
@@ -2050,6 +2060,7 @@ async function phaseRefill(fleet) {
     writes=next.catch(()=>{});return next;
   };
   const config=async(cid,type)=>{
+    if(type==='sparring'&&cfg.refill.sparringWinner)return cfg.bundleConfigs.sparring;
     const opts=refillConfigOptions(cfg,type);
     const rows=await resolveWithPage(cfg,[cid],type,opts);
     if(rows.length!==1)throw Error('无法解析此账号的战斗预设');return rows[0].config??null;
@@ -2064,11 +2075,12 @@ async function phaseRefill(fleet) {
       const result=await runHealth({api:deps.api,storage:chrome.storage.local,cid:job.cid,token:[fleet.id,fleet.refill.key,job.admittedAt,job.cid].join('/'),write:true,check:abortIfStopping});
       await deps.log(result.state==='success'?'info':'warn',formatAccount(fleet,job.cid)+'：'+result.reason);
     },
-    getPlayer:cid=>deps.api.getPlayer(cid,{timeoutMs:10000}),
+    getFriends:cid=>deps.api.getFriends(cid,{cache:'no-store',noAuthRetry:true,timeoutMs:10000}),
+    getPlayer:cid=>deps.api.getPlayer(cid,{timeoutMs:10000,cache:'no-store'}),
     onboard:mutate((cid,team,nickname)=>deps.api.onboard(cid,team,nickname,{timeoutMs:10000})),
     read:async()=>{await deps.checkGroupCapacity?.(fleet);const [sessions,tasks]=await Promise.all([deps.api.sessionStatus({timeoutMs:10000}),deps.api.listTasks({timeoutMs:10000})]);return {sessions,tasks};},
     protectedIds:()=>keep.protectedIds(),allowed:()=>timewin.checkWindow(cfg).allowed,config,
-    teleport:mutate((cid,lat,lon)=>deps.api.teleport(cid,lat,lon,false)),activate:mutate(cid=>deps.api.activate(cid)),create:mutate((cid,type,config)=>deps.api.createTask(cid,type,config,type==='stamp_rally'?stampSendOptions(fleet):undefined)),
+    teleport:mutate((cid,lat,lon)=>deps.api.teleport(cid,lat,lon,false)),activate:mutate(cid=>deps.api.activate(cid)),create:mutate((cid,type,config)=>type==='sparring'?deps.api.startSparringLoser(cid,config,stampSendOptions(fleet)):deps.api.createTask(cid,type,config,type==='stamp_rally'?stampSendOptions(fleet):undefined)),
     stopTask:mutate(tid=>deps.api.stopTask(tid,{timeoutMs:10000})),untether:mutate(cid=>deps.api.untether(cid,{timeoutMs:10000})),deactivate:mutate(cid=>deps.api.deactivate(cid,{timeoutMs:10000})),
     auth:error=>{if(error instanceof StopRequested||error instanceof AuthHalt)throw error;if(deps.classifyFailure(error).kind==='auth')throw new AuthHalt(error);},
     uncertain:error=>{const info=deps.classifyFailure(error);return !!(info.infra||info.temporary||error.transport);},
@@ -5550,6 +5562,7 @@ async function phaseTeardown(fleet) {
 /** gap：轮次/游标推进 + 批间等待。 */
 async function phaseGap(fleet) {
   if(await handleRelayBoundary(fleet))return;
+  if(fleet.cfg.refill?.sparringWinner && fleet.refill)fleet.sparringResult=sparringResults(fleet.refill.results);
   fleet={...fleet,refill:null};
   let cfg = fleet.cfg;
   let { loop, cursor } = fleet;

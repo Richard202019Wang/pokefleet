@@ -30,6 +30,15 @@ export function installIndependent(){
   if(heading){heading.querySelector('h1').textContent='独立小号轮换';heading.querySelector('p').textContent='本页单独保存、单独启动；普通轮换和固定大号继续运行。';}
   const management=document.createElement('section');management.className='workbench-card independent-management';management.innerHTML='<div class="independent-managed-head"><h3>本组名额</h3><strong data-capacity>正在读取…</strong></div><details><summary>管理与释放名额</summary><p>关闭后本组自动收队。下线确认后归还名额，下次启动普通组时生效。选号与预设会保留。</p><button type="button" class="btn danger">关闭独立轮换并释放名额</button><p role="status"></p></details>';
   heading?.after(management);
+  const sparring=document.createElement('details');sparring.className='workbench-card';
+  const title=document.createElement('summary');title.textContent='对战互动 · 固定 Winner，逐个轮换小号';sparring.append(title);
+  management.after(sparring);
+  let mounted=false;
+  sparring.addEventListener('toggle',async()=>{
+    if(!sparring.open||mounted)return;mounted=true;
+    try{const {mountSparring}=await import('./sparring-panel.js');await mountSparring(sparring,call,INDEPENDENT_GROUP);}
+    catch(e){sparring.append(document.createTextNode(e.message));}
+  });
   const button=management.querySelector('button'),status=management.querySelector('[role=status]');
   call('listFleetGroups').then(data=>{const group=data.groups.find(g=>g.id===INDEPENDENT_GROUP);management.querySelector('[data-capacity]').textContent=`当前预留 ${group?.slots??0} 个名额`;}).catch(e=>{management.querySelector('[data-capacity]').textContent='名额读取失败';management.querySelector('details').open=true;status.textContent=e.message;});
   button.onclick=async()=>{
