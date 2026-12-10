@@ -1,3 +1,4 @@
+import { independentGroup } from './sparring.js';
 import * as singleFleet from './fleet.js';
 import { createNotifier } from './notify.js';
 
@@ -13,6 +14,7 @@ export function refreshDefaultBudget(catalog,max,reserved){
   normal.autoRemaining=true;normal.slots=Math.max(0,max-reserved-other);
 }
 const unique = ids => [...new Set(ids.map(Number))];
+const claimedIds = claim => [...(claim?.ownedIds ?? []), ...(claim?.winnerClaim ? [claim.winnerClaim] : [])];
 const serial = () => { let tail = Promise.resolve(); return fn => { const next = tail.then(fn); tail = next.catch(() => {}); return next; }; };
 
 /** One coordinator per LPM login. Slots are reservations, never a shared work queue. */
@@ -49,8 +51,9 @@ export class FleetGroups {
         for (const row of await this.raw()) {
           if (row.id !== id && needsCleanup(row.fleet)) claims.push(row.fleet.group);
         }
-        return new Set(claims.flatMap(claim => claim?.ownedIds ?? []).map(Number));
+        return new Set(claims.flatMap(claimedIds).map(Number));
       },
+      returnSparringSlots: fleetId => this.returnSparringSlots(id, fleetId),
       prepareGroup: data => this.prepare(id, data),
       checkGroupCapacity: async f => {if(!f.group)return;const result=await this.checkCapacity();const current=this.catalog.find(g=>g.id===id);if(current?.autoRemaining)f.group.slots=current.slots;return result;},
       acquireOperation: async args => {
@@ -97,12 +100,26 @@ export class FleetGroups {
       if (!group) throw new Error('分组不存在');
       const current = await this.instance(id).getRawFleet();
       if (needsCleanup(current)) throw new Error('本组尚未收干净，请先停止并等待收队完成');
-      await this.checkCapacity();
+      // Restore a returned reservation only for a new, validated start.
+      const next=this.catalog.map(row=>({...row}));
+      const reservation=next.find(row=>row.id===id);
+      if(reservation.returnedSlots){
+        const normal=next.find(row=>row.id==='default');
+        const capacity=await this.checkCapacity(next);
+        const needed=Math.max(0,reservation.returnedSlots-capacity.available);
+        if(needed>normal.slots || needed&&!normal.autoRemaining&&needsCleanup(await this.instance('default').getRawFleet()))
+          throw Error('普通组正在使用归还的名额，请先调整本组名额');
+        normal.slots-=needed;
+        reservation.slots+=reservation.returnedSlots;
+        delete reservation.returnedSlots;
+        delete reservation.returnedFor;
+      }
+      await this.checkCapacity(next);
       const retained = await this.deps.keep.protectedIds();
       const pages = symbiosis?.pages ?? [{ cfg }];
       for (const page of pages) {
         const c = page.cfg;
-        const room = group.slots - c.anchorIds.filter(cid => !retained.has(cid)).length - c.reserve;
+        const room = reservation.slots - c.anchorIds.filter(cid => !retained.has(cid)).length - c.reserve;
         if (room < 1) throw new Error(`「${page.name || group.name}」的大号和预留占满了本组 ${group.slots} 个名额`);
         if (!c.refill?.enabled && !c.autoBatchSize && c.batchSize > room) throw new Error(`「${page.name || group.name}」每批 ${c.batchSize} 超过本组可用 ${room}；请调小批量或启用智能批量`);
       }
@@ -114,14 +131,38 @@ export class FleetGroups {
         .map(row => ({ id: row.id, ...row.fleet.group, capacityExclusive: !!(row.fleet.cfg.inventoryStream || row.fleet.cfg.capacityCleanup || row.fleet.cfg.capacityCandy) })), ...pendingClaims];
       const capacityExclusive = !!(cfg.inventoryStream || cfg.capacityCleanup || cfg.capacityCandy);
       if ((capacityExclusive && claims.length) || claims.some(claim => claim.capacityExclusive)) throw new Error('仓库采集或容量整理为独立任务，请等待其他组完成收队后再启动');
+      const winnerClaim=cfg.refill?.releasePair ? cfg.refill.sparringWinner : null;
+      const candidate={ownedIds,winnerClaim};
       for (const other of claims) {
         if (!other.ownedIds) throw new Error('旧单组轮换尚未完成收队，请先停止旧轮换再启用分组');
-        const theirs = new Set(other.ownedIds);
-        const overlap = ownedIds.filter(cid => theirs.has(cid));
+        const theirs = new Set(claimedIds(other));
+        const overlap = claimedIds(candidate).filter(cid => theirs.has(cid));
         if (overlap.length) throw new Error(`账号池或大号与「${other.name || other.id}」重叠（CID ${overlap.slice(0, 8).join('、')}）；各组必须使用不同账号`);
       }
-      const claim = { id, name: group.name, slots: group.slots, ownedIds, capacityExclusive };
+      if(group.returnedSlots){
+        await chrome.storage.local.set({[GROUPS_KEY]:next});
+        this.catalog=next;
+      }
+      const claim = { id, name: group.name, slots: reservation.slots, ownedIds, winnerClaim, capacityExclusive };
       this.admissions.set(id, claim); return claim;
+    });
+  }
+  async returnSparringSlots(id,fleetId){
+    if(id!==independentGroup)throw Error('只有独立对战组可以归还对战名额');
+    return this.change(async()=>{
+      const current=await this.instance(id).getRawFleet();
+      if(current?.id!==fleetId||current.phase!=='refill'||!current.cfg.refill.releasePair||needsCleanup(current)===false||current.state==='stopped')
+        throw Error('轮换状态已变化，未调整分组名额');
+      const next=this.catalog.map(row=>({...row}));
+      const group=next.find(row=>row.id===id);
+      if(group.returnedFor===fleetId)return group.slots;
+      group.returnedSlots=Math.min(group.slots,2);
+      group.returnedFor=fleetId;
+      group.slots-=group.returnedSlots;
+      next.find(row=>row.id==='default').slots+=group.returnedSlots;
+      await chrome.storage.local.set({[GROUPS_KEY]:next});
+      this.catalog=next;
+      return group.slots;
     });
   }
   async save({ id, name, slots, autoRemaining = false, manualBudget = false }) {

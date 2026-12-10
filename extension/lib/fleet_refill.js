@@ -1,4 +1,4 @@
-import {winnerProblem,sparringBaseline,pollSparring} from './sparring.js';
+import {winnerProblem,releaseSparringWinner,sparringBaseline,pollSparring} from './sparring.js';
 import {allowedElapsed} from './windows.js';
 import {relayClosed,relayNoAdmission} from './relay_runtime.js';
 import { evaluateBattleBatch, BATTLE_TYPES } from './battle_finish.js';
@@ -6,7 +6,7 @@ import { initializeRefillAccount } from './fleet_onboard.js';
 const number = (v,lo,hi,fallback) => Number.isFinite(Number(v)) ? Math.max(lo,Math.min(hi,Number(v))) : fallback;
 export function normalizeRefill(raw={}) {
   raw=raw??{};
-  return {...(raw.sparringWinner?{sparringWinner:Number(raw.sparringWinner)}:{}),primaryType:String(raw.primaryType ?? ''), independent:raw.independent===true, targetBattles:Number(raw.targetBattles)||0, startPoint:String(raw.startPoint??'').trim(), pollMs:number(raw.pollMs,100,300000,15000),confirmMs:number(raw.confirmMs,100,60000,3000),enabled:raw.enabled===true, concurrency:Math.floor(number(raw.concurrency,1,Number.MAX_SAFE_INTEGER,20)),
+  return {...(raw.sparringWinner?{sparringWinner:Number(raw.sparringWinner),releasePair:raw.releasePair===true}:{}),primaryType:String(raw.primaryType ?? ''), independent:raw.independent===true, targetBattles:Number(raw.targetBattles)||0, startPoint:String(raw.startPoint??'').trim(), pollMs:number(raw.pollMs,100,300000,15000),confirmMs:number(raw.confirmMs,100,60000,3000),enabled:raw.enabled===true, concurrency:Math.floor(number(raw.concurrency,1,Number.MAX_SAFE_INTEGER,20)),
     maxMs:number(raw.maxMs,6000,86400000,900000), idleMs:number(raw.idleMs,6000,86400000,300000),
     onboardMs:number(raw.onboardMs,6000,600000,180000),
     protectMs:number(raw.protectMs,0,3600000,300000), protectAction:raw.protectAction==='pause'?'pause':'force',
@@ -391,6 +391,7 @@ export async function tickRefill(fleet,io) {
   if(relayNoAdmission(fleet,io.now())&&!summary.running)return {relayHeld:true,wait:0};
   const drained=!summary.running&&!summary.pending;
   if(drained&&summary.failed&&cfg.onBatchFailure==='halt'&&!r.pageAccepted){r.awaitingPage=true;fleet.message='本页有未完成账号，已暂停切页；可确认结果后继续下一页';return {wait:5000};}
+  if(drained&&winner&&cfg.refill.releasePair)return releaseSparringWinner(fleet,io,sessions?.sessions,tasks,protectedIds,readError);
   if(drained)return {done:true,wait:0};
   const jobsNow=Object.values(r.active);
   const urgent=jobsNow.some(j=>['connecting','initializing','dispatch','stopping'].includes(j.stage)&&j.nextAt<=now&&!(isPaused()&&j.stage==='connecting'&&!j.loginSent));

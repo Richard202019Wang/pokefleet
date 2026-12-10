@@ -6,7 +6,7 @@ const norm=value=>String(value||'').trim().toLowerCase();
 export const independentGroup='g_00000000000000000000000000000094';
 export const loserConfig=Object.freeze({role:'loser',mode:'friendship',league:'master',battle_count:0});
 
-export function sparringConfig(winner,poolIds,maxMinutes=3){
+export function sparringConfig(winner,poolIds,maxMinutes=3,releasePair=false){
   winner=Number(winner);
   if(!Number.isSafeInteger(winner)||winner<1)throw Error('请选择正在运行 Friendship Winner 的大号');
   if(!Array.isArray(poolIds)||!poolIds.length)throw Error('请选择对战小号');
@@ -16,7 +16,7 @@ export function sparringConfig(winner,poolIds,maxMinutes=3){
   return {poolIds:ids,strictPoolIds:true,loops:1,batchSize:1,tether:false,onboardEnabled:false,
     configSource:'bundle',taskTypes:['sparring'],bundleConfigs:{sparring:{...loserConfig}},reserve:0,
     releaseUnusedOnline:false,onBatchFailure:'skip',battleFinish:{mode:'timer'},
-    refill:{enabled:true,independent:true,sparringWinner:winner,primaryType:'sparring',concurrency:1,
+    refill:{enabled:true,independent:true,sparringWinner:winner,releasePair:releasePair===true,primaryType:'sparring',concurrency:1,
       maxMs:maxMinutes*60000,pollMs:5000,retries:0,retryStartup:0,retryTimeout:0}};
 }
 
@@ -38,7 +38,14 @@ export async function prepareSparring(cfg,creds,api){
   if(!Array.isArray(status?.sessions)||!Array.isArray(tasks))throw Error('无法确认大号运行状态');
   const issue=winnerProblem(winner,status.sessions,tasks);
   if(issue)throw Error(issue);
-  const league=tasks.find(t=>Number(t.credential_id)===winner&&t.config?.role==='winner'&&t.status==='running'&&(t.type??t.task_type)==='sparring').config.league;
+  const task=tasks.find(t=>Number(t.credential_id)===winner&&t.config?.role==='winner'&&t.status==='running'&&(t.type??t.task_type)==='sparring');
+  const league=task.config.league;
+  if(cfg.refill.releasePair){
+    if(task.id==null || String(task.id)==='')throw Error('无法识别本轮 Winner 任务编号');
+    cfg.winnerTaskId=String(task.id);
+    const session=status.sessions.find(s=>Number(s.credential_id)===winner);
+    cfg.winnerSessionKey=session?.session_id??session?.connected_at??null;
+  }
   if(!['great','ultra','master'].includes(league))throw Error('未读到 Winner 的联赛，请刷新对战任务');
   cfg.bundleConfigs.sparring={...loserConfig,league};
   const rows=dailyFriends(await api.getFriends(winner,{cache:'no-store',noAuthRetry:true,timeoutMs:10000}));
@@ -46,6 +53,39 @@ export async function prepareSparring(cfg,creds,api){
   // Only authoritative credential game names can skip a login. Labels and logins are not game identities.
   const pool=new Set(cfg.poolIds);
   return creds.filter(c=>pool.has(Number(c.id))&&done.has(norm(c.codename||c.player_name||c.playerName||c.game_name))).map(c=>Number(c.id));
+}
+
+// Called only after the entire Loser queue has drained. Each mutation gets
+// its own fresh session/task snapshot on a subsequent scheduler tick.
+export async function releaseSparringWinner(fleet,io,sessions,tasks,protectedIds,readError){
+  const wait=message=>{fleet.message=message;return {wait:5000};};
+  const winner=fleet.cfg.refill.sparringWinner;
+  if(readError)return wait('释放位置前等待读取状态：'+readError);
+  const live=tasks.filter(t=>Number(t.credential_id)===winner&&!TASK_TERMINAL_STATUSES.has(norm(t.status)));
+  const session=sessions.find(s=>Number(s.credential_id)===winner);
+  const retainedLoser=Object.values(fleet.refill.results).find(row=>row.outcome==='protected'&&fleet.refill.attempts[row.cid]&&sessions.some(s=>Number(s.credential_id)===row.cid));
+  if(retainedLoser)return wait('本轮小号已设为保留号，等待确认小号下线');
+  if(!session&&!live.length)return {done:true,wait:0};
+  if(session && fleet.cfg.winnerSessionKey!=null && (session.session_id??session.connected_at)!==fleet.cfg.winnerSessionKey)
+    return wait('大号会话已更换，等待手动确认下线');
+  if(protectedIds.has(winner))return wait('大号已设为保留号；等待手动处理或停止本轮');
+  if(session?.tethered_to!=null||session?.leader_credential_id!=null||sessions.some(s=>Number(s.tethered_to??s.leader_credential_id)===winner))
+    return wait('大号正在编队；等待解除编队后释放');
+  const original=t=>String(t.id)===fleet.cfg.winnerTaskId&&(t.type??t.task_type)==='sparring'&&t.config?.role==='winner'&&t.config.mode==='friendship';
+  if(live.some(t=>!original(t)))fleet.winnerReassigned=true;
+  if(fleet.winnerReassigned)return wait('大号已更换任务，等待手动下线或停止本轮');
+  // A manually stopped/replaced Winner grants no ownership of an idle login.
+  if(!live.length&&!fleet.winnerStopRequested)return wait('本轮 Winner 已被外部停止；等待大号手动下线');
+  try{
+    if(live.length){
+      fleet.winnerStopRequested=true;
+      await io.save(fleet);
+      await io.stopTask(fleet.cfg.winnerTaskId);
+      return wait('已请求停止本轮 Winner，正在确认任务结束');
+    }
+    await io.deactivate(winner);
+    return wait('已请求大号下线，正在确认位置释放');
+  }catch(error){io.auth(error);return wait('释放位置待重试：'+error.message);}
 }
 
 export async function sparringBaseline(job,winner,io){

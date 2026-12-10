@@ -885,7 +885,7 @@ function normalizeCfg(raw) {
   cfg.tetherAttempts = clampInt(cfg.tetherAttempts, 1, 10, STRICT_TETHER_ATTEMPTS);
   cfg.taskAttempts = clampInt(cfg.taskAttempts, 1, 10, STRICT_TASK_ATTEMPTS);
   if(cfg.refill.sparringWinner){
-    const plan=sparringConfig(cfg.refill.sparringWinner,cfg.poolIds,cfg.refill.maxMs/60000);
+    const plan=sparringConfig(cfg.refill.sparringWinner,cfg.poolIds,cfg.refill.maxMs/60000,cfg.refill.releasePair);
     Object.assign(cfg,plan,{refill:normalizeRefill(plan.refill)});
   }
   cfg.cleanupAttempts = clampInt(cfg.cleanupAttempts, 1, 10, STRICT_CLEANUP_ATTEMPTS);
@@ -1150,11 +1150,14 @@ async function beginFleet(rawCfg, epoch) {
     cfg = await prepareCfg(rawCfg, creds, protectedSet);
   }
 
+  if(cfg.refill.sparringWinner){
+    if(cfg.refill.releasePair&&protectedSet.has(cfg.refill.sparringWinner))throw Error('大号已设为保留号，请关闭自动释放或先移出保留名单');
+    cfg.sparringAlready=await prepareSparring(cfg,creds,deps.api);
+  }
   const group = await deps.prepareGroup?.({ cfg, symbiosis });
   if((symbiosis?.pages??[{cfg}]).some(p=>p.cfg.refill.independent)&&!group)throw Error('独立小号轮换需要单独分组：请先在多车头分组中分配名额，再启动本组');
   if(cfg.refill.sparringWinner){
     if(group?.id!==independentGroup || symbiosis)throw Error('对战互动请从独立小号启动');
-    cfg.sparringAlready=await prepareSparring(cfg,creds,deps.api);
   }
   if (epoch !== stopEpoch) throw new Error('启动期间已收到停止请求，本次启动已取消');
 
@@ -2090,6 +2093,11 @@ async function phaseRefill(fleet) {
   await writes;
   if(result.relayHeld)return finishRelayHold({...fleet,teardownDone:true});
   if(result.done){
+    if(cfg.refill.releasePair&&cfg.refill.sparringWinner){
+      await assertActive();
+      fleet.group.slots=await deps.returnSparringSlots(fleet.id);
+      fleet.pairReleased=true;
+    }
     const summary=refillSummary(fleet.refill);
     await deps.log(summary.failed?'warn':'info',`本页独立补位结束：完成 ${summary.completed}，未完成 ${summary.failed}；全部位置已确认下线`);
     fleet.batch={...emptyBatch(),accounted:true,completionVerified:!summary.failed,cleanupSnapshot:{ids:[],at:Date.now()}};
@@ -5701,6 +5709,7 @@ async function phaseGap(fleet) {
           state: 'done', phase: 'gap',
           message: `轮换完成：${stats.batches} 批 / ${stats.accountsRun} 个号 / ${stats.tasksStarted} 个任务，失败 ${stats.failed}，耗时 ${formatElapsed(totalElapsed)}`,
         };
+        if(fleet.pairReleased)done.message+=' · 大小号位置已释放';
         await deps.log('info', done.message);
 
         // 结构化字段，不再是一坨换行文本 —— Discord 会把 inline 字段三个一行排好

@@ -146,3 +146,23 @@ await test('ambiguous or missing Winner holds the queue and timeout cannot count
   const result=await pollSparring(job,9,{getFriends:async()=>({friends:[{player_id:'other',codename:'Other',interacted_today:true}]}),auth:()=>{}},[],3001,'');
   assert.equal(result.outcome,'timeout');
 });
+
+await test('uncertain reads, protected accounts and a replacement Winner cannot authorize logout',async()=>{
+  const {releaseSparringWinner}=await import('../extension/lib/sparring.js');
+  const fleet={cfg:{refill:{sparringWinner:9},winnerTaskId:'W',winnerSessionKey:'first'},refill:{attempts:{},results:{}}};
+  const calls=[];
+  const io={save:async()=>{},auth:()=>{},stopTask:async id=>calls.push(['stop',id]),deactivate:async cid=>calls.push(['logout',cid])};
+  const sessions=[{credential_id:9,status:'online',session_id:'first'}];
+  const task={credential_id:9,id:'W',type:'sparring',status:'running',config:{mode:'friendship',role:'winner'}};
+  const tick=(rows,tasks,protectedIds=new Set(),error='')=>releaseSparringWinner(fleet,io,rows,tasks,protectedIds,error);
+  assert.ok((await tick(undefined,undefined,new Set(),'offline')).wait);
+  await tick(sessions,[task],new Set([9]));
+  await tick(sessions,[]);
+  await tick([{...sessions[0],session_id:'new'}],[task]);
+  assert.deepEqual(calls,[]);
+  await tick(sessions,[task]);
+  await tick(sessions,[{...task,id:'replacement'}]);
+  await tick(sessions,[]);
+  assert.deepEqual(calls,[['stop','W']]);
+  assert.equal((await tick([],[])).done,true);
+});

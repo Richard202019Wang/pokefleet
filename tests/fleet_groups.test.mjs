@@ -293,3 +293,33 @@ await test('independent sparring starts through group admission and freezes the 
   assert.deepEqual(f.group.ownedIds,[1,2]);assert.deepEqual(f.cfg.taskTypes,['sparring']);assert.equal(f.cfg.refill.concurrency,1);
   await groups.stop(independentGroup,{waitForCleanup:true});assert.ok(api.sessions.has(9));assert.equal(api.tasks[0].status,'running');
 });
+
+await test('automatic sparring release confirms the original Winner offline, returns the budget and reopens the independent group',async()=>{
+  const {independentGroup,sparringConfig}=await import('../extension/lib/sparring.js');
+  for(const key of Object.keys(data))delete data[key];
+  alarms.clear();fleet.resetFleetCacheForTests();keep.resetKeepCacheForTests();
+  const api=new Api(),groups=new FleetGroups(depsFor(api));await groups.ready;
+  await groups.save({id:'default',name:'普通轮换',slots:2,autoRemaining:true});
+  await groups.save({id:independentGroup,name:'独立',slots:2});
+  const credentials=await api.listCredentials();
+  credentials[0].codename='Small1';api.listCredentials=async()=>credentials;
+  api.getFriends=async()=>({friends:[{codename:'Small1',player_id:'p1',interacted_today:true}]});
+  await api.activate(9);await api.activate(7);
+  const winner={id:'W',credential_id:9,type:'sparring',config:{role:'winner',mode:'friendship',league:'master'},status:'running'};
+  api.tasks=[winner];
+  const config=sparringConfig(9,[1],3,true);
+  await groups.start(independentGroup,config);
+  await assert.rejects(groups.start('default',cfg([9])),/重叠/);
+  const engine=groups.instance(independentGroup);
+  for(let i=0;i<12&&(await engine.getRawFleet()).state!=='done';i++)await engine.advanceFleet();
+  const result=await engine.getPublicFleet();
+  assert.equal(result.state,'done',result.message);assert.match(result.message,/位置已释放/);
+  assert.equal(result.sparringResult.already,1);
+  assert.deepEqual([...api.sessions.keys()],[7]);
+  assert.deepEqual(api.calls.filter(c=>['stop','deactivate'].includes(c[0])),[['stop','W'],['deactivate',9]]);
+  assert.deepEqual((await groups.list()).groups.map(g=>g.slots),[4,0]);
+  await api.activate(9);api.tasks=[{...winner,id:'W2',status:'running'}];
+  await groups.start(independentGroup,config);
+  assert.deepEqual((await groups.list()).groups.map(g=>g.slots),[2,2]);
+  await groups.stop(independentGroup,{waitForCleanup:true});assert.ok(api.sessions.has(9));
+});
