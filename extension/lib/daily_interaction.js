@@ -88,7 +88,7 @@ export function createDailyInteraction({api,storage,lock,protectedIds,readPreset
    });return get(id);
  });}
  async function rematch({id}){return exclusive(async()=>{await get(id);await rematchAll(id);return get(id);});}
- const gifts=createDailyGifts({api,storage,lock,protectedIds,sessionIO,allow,assertStart:()=>{if(stopping||clearing)throw Error('正在停止或清理记录，请稍候');},wake,interruptCapture,get,credentials,parse:dailyFriends,refreshList:scanList});
+ const gifts=createDailyGifts({api,smallExclusions,storage,lock,protectedIds,sessionIO,allow,assertStart:()=>{if(stopping||clearing)throw Error('正在停止或清理记录，请稍候');},wake,interruptCapture,get,credentials,parse:dailyFriends,refreshList:scanList});
  const nameReader=createDailyNameReader({storage,api,lock,sessions:nameSessions,owner:OWNER,credentials,protectedIds,lists,rematchAll,interruptCapture,wake,check,now,exclusive});
  async function scan({id,mainNames,name:label}){return exclusive(async()=>{
   const c=await credentials();let l;

@@ -156,6 +156,36 @@ export function openDailyDialog({groupId='default',onSelect=null,landing=null}={
  runConfig.append(runActions.firstElementChild);
  smallPage.append(runConfig,exports,reviewBox);
 
+ const targetPanel=disclosure('开指定大号的礼物');
+ const senderSearch=input('','search'),sender=select([]),parallel=input(5,'number');
+ parallel.min=1;parallel.step=1;
+ const targetPicker=createRotationAccountPicker({title:'选择开礼物的小号',load:()=>call('rosterAccountSelection')});
+ targetPicker.set({mode:'selected',selectedIds:[]});
+ let pickerLoaded=false;
+ function listSenders(){
+   const q=senderSearch.value.trim().toLowerCase(),old=sender.value;
+   const matches=accounts.filter(a=>[a.label,a.auth_username,a.playerName,String(a.id)].some(v=>String(v||'').toLowerCase().includes(q)));
+   sender.replaceChildren(new Option('选择送出礼物的大号',''),...matches.slice(0,80).map(a=>new Option((named(a.id)||'')+' · CID '+a.id,String(a.id))));
+   if([...sender.options].some(o=>o.value===old))sender.value=old;
+ }
+ senderSearch.oninput=listSenders;
+ targetPanel.ontoggle=async()=>{if(!targetPanel.open)return;listSenders();if(!pickerLoaded){try{await targetPicker.refresh();pickerLoaded=true;}catch(e){say(e.message);}}};
+ targetPanel.append(field('搜索大号名称或 CID',senderSearch),field('送出礼物的大号',sender),targetPicker.host,field('并发小号数',parallel),
+   node('p','每个小号只开这个大号的一份待收礼物。今天已互动也可以开。','muted'),
+   button('预览指定大号开礼名单',async()=>{
+     if(!sender.value)throw Error('请先选择送出礼物的大号');
+     const p=await call('dailyGiftPreview',{scope:'small-open-from-main',id,mainId:Number(sender.value),selectedIds:targetPicker.read().accountIds,concurrency:Number(parallel.value)});
+     if(!dialog.isConnected)return;
+     const d=node('dialog',null,'roster-dialog'),box=node('div',null,'roster-center'),msg=node('p');
+     box.append(node('h2','确认开指定大号的礼物'),node('p','送出礼物的大号：'+p.senderLogin+' · CID '+p.senderId),
+       node('p','执行小号 '+p.rows.length+' 个 · 跳过 '+p.skipped+' 个 · 并发 '+p.concurrency+' 个'),
+       node('p','启动后核对大号当前游戏名，再逐号检查礼物。无礼物或非好友将跳过。'),
+       node('p',p.rows.slice(0,60).map(r=>r.mainName+'（'+r.mainUsername+'）').join('、')+(p.rows.length>60?' 等':'') ),
+       button('确认只开这个大号的礼物',async()=>{try{await call('dailyGiftStart',{token:p.token});d.close();await refresh();say('已启动指定大号开礼物。');}catch(e){msg.textContent=e.message;}}),
+       button('返回',()=>d.close()),msg);
+     d.append(box);document.body.append(d);d.onclose=()=>d.remove();d.showModal();
+   },{primary:true}));
+ smallPage.prepend(targetPanel);
  const giftPanel=node('section'),giftMains=bigSelection,giftConcurrency=input(3,'number'),giftPin=input('','checkbox'),giftState=node('p'),giftRows=node('div');giftPanel.id='daily-main-gifts';giftConcurrency.min=1;
  const giftOptions=disclosure('大号补礼设置');
  giftOptions.append(field('大号并发数量（正整数）',giftConcurrency),field('开礼物时收藏明信片',giftPin));
@@ -173,7 +203,10 @@ export function openDailyDialog({groupId='default',onSelect=null,landing=null}={
  const clearSelection=button('取消勾选',()=>{if(mode==='main')giftMainSelection.clear();else picked.clear();render();});
  footerActions.append(clearSelection,previewSmall,previewMain);
 const giftDetails=node('details');giftDetails.id='daily-gift-results';giftDetails.append(node('summary','展开逐个好友结果'),giftState,giftRows,giftPager);giftMonitor.host.append(giftDetails);giftDetails.ontoggle=()=>renderGifts();
- function renderGifts(){giftMonitor.update(giftJob);
+ function renderGifts(){
+  const monitorHost=giftJob?.scope==='small-open-from-main'?smallPage:bigPage;
+  if(giftMonitor.host.parentNode!==monitorHost)monitorHost.prepend(giftMonitor.host);
+  giftMonitor.update(giftJob);
   if(giftListId!==id){giftListId=id;giftMainSelection=new Set();}
   const mainIds=new Set((current?.mains||[]).map(m=>m.cid));giftMainSelection=new Set([...giftMainSelection].filter(id=>mainIds.has(id)));
   giftMains.replaceChildren();for(const m of current?.mains||[]){const cb=input('','checkbox');cb.checked=giftMainSelection.has(m.cid);cb.onchange=()=>{cb.checked?giftMainSelection.add(m.cid):giftMainSelection.delete(m.cid);updateFooter();saveDraft();};const line=node('div',null,'daily-main-row');line.append(field((m.playerName||m.label)+(m.username?'（'+m.username+'）':''),cb),node('small',m.status==='ready'?'未互动好友 '+m.rows.filter(r=>r.interaction==='pending'&&!r.absent).length+' 位':(m.error||'尚未成功读取')));giftMains.append(line);}
@@ -224,7 +257,7 @@ const giftDetails=node('details');giftDetails.id='daily-gift-results';giftDetail
  }
  function render(){
   if(!dialog.isConnected)return;
-  renderLevelFilters();if(mode==='main'||giftListId!==id)renderGifts();
+  renderLevelFilters();renderGifts();
   const valid=new Set(),inFilter=new Set(),matching=[],counts={pending:0,done:0,unmatched:0};
   const mains=current?.mains||[];
   reviewBox.replaceChildren(node('summary','检查时间与各大号状态'));
@@ -322,13 +355,13 @@ const giftDetails=node('details');giftDetails.id='daily-gift-results';giftDetail
   lastLists=listStamp;lastName=nameStamp;lastGift=giftStamp;
   all=lists;nameJob=names;giftJob=gifts;
   if(namesChanged)renderNameJob();
-  modeMain.textContent='大号补开／送礼'+(['running','verifying'].includes(giftJob?.state)?' · 运行中':'');
+  modeMain.textContent='大号补开／送礼'+(giftJob?.scope!=='small-open-from-main'&&['running','verifying'].includes(giftJob?.state)?' · 运行中':'');
   if(listsChanged){
    saved.replaceChildren(new Option('新建每日互动名单',''),...all.map(l=>new Option(l.name+' · '+time(l.updatedAt),l.id)));
    saved.value=id;current=all.find(l=>l.id===id)||null;
    if(!current&&id){id='';picked.clear();}
    render();
-  }else if(giftsChanged&&mode==='main')renderGifts();
+  }else if(giftsChanged)renderGifts();
  }
  function schedulePoll(){
   if(!dialog.isConnected)return;

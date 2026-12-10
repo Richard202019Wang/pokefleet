@@ -61,3 +61,21 @@ test('live progress survives reads; paused in-flight gift cannot be cleared; com
 test('gift errors appear in persisted log and legacy records remain readable',async()=>{
  const h=gifts();h.api.openGift=async()=>{throw Error('request timeout');};const p=await h.service.prepare({...options,mainIds:[1]});await h.service.start({token:p.token});await h.service.tick();const j=await h.service.status();assert.ok(j.logs.some(l=>l.level==='warning'&&l.message.includes('request timeout')));assert.equal(createDailyGifts(h.io).inFlight(),false);assert.deepEqual((await createDailyGifts(h.io).status()).logs,j.logs);
 });
+
+test('selected small accounts open only the named main gift, even after interaction, never send or replay',async()=>{
+ const h=gifts();
+ h.io.smallExclusions=async()=>[];
+ h.api.getPlayer=async cid=>{assert.equal(cid,1);return {name:'TrainerOne'};};
+ h.api.getFriends=async cid=>({friends:[
+   {player_id:'other',codename:'TrainerTwo',has_gift_to_me:true,gifts_to_me:[{giftbox_id:'1'}]},
+   {player_id:'target',codename:'TrainerOne',interacted_today:true,can_send_gift:true,has_gift_to_me:cid===3,gifts_to_me:[{giftbox_id:'18446744073709551614'}]}]});
+ const args={scope:'small-open-from-main',mainId:1,selectedIds:[1,2,3,3],concurrency:5};
+ for(let i=0;i<2;i++){
+   const p=await h.service.prepare(args);assert.deepEqual(p.rows.map(r=>r.mainId),[2,3]);assert.equal(p.skipped,1);
+   await h.service.start({token:p.token});await h.service.tick();
+   const job=await h.service.read();assert.equal(job.state,'done');assert.equal(job.rows[0].state,'skipped');
+   assert.equal(job.rows[1].state,i?'review':'done');
+ }
+ assert.deepEqual(h.calls.filter(c=>c.open||c.send),[{open:3,body:{player_id:'target',giftbox_id:'18446744073709551614',pin_postcard:false}}]);
+ assert.equal(h.sessions.size,0);
+});
