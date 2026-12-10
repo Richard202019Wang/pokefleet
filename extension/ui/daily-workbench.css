@@ -97,3 +97,13 @@ dialog.daily-workbench {
 }
 .daily-workbench .daily-state-tabs select {width:auto;min-height:32px;padding:5px 8px;border:1px solid var(--daily-rule);border-radius:8px;background:var(--daily-paper);color:var(--daily-muted);font-size:13px}
 .daily-workbench .daily-toolbar .roster-field:first-child {flex:1.8 1 160px}
+
+.daily-workbench [hidden]{display:none!important}
+.daily-workbench .gift-config{display:grid;grid-template-columns:1fr 1.4fr minmax(85px,.5fr);gap:12px;align-items:end}
+.daily-workbench .gift-config select,.daily-workbench .gift-config input{width:100%;min-width:0;box-sizing:border-box}
+.daily-workbench .main-gift-page .daily-state-tabs{display:flex;flex-wrap:wrap;gap:6px;padding:10px 0}
+.daily-workbench .gift-result-line{display:grid;grid-template-columns:minmax(85px,1fr) minmax(90px,1fr) minmax(120px,2fr);gap:12px;padding:9px 4px;border-bottom:1px solid var(--daily-rule);align-items:baseline;overflow-wrap:anywhere}
+.daily-workbench .gift-result-line span{color:var(--daily-muted)}
+@media(max-width:600px){.daily-workbench .gift-config{grid-template-columns:1fr}.daily-workbench .daily-mode-tabs{gap:8px}.daily-workbench .gift-result-line{grid-template-columns:1fr 1fr}.daily-workbench .gift-result-line span:last-child{grid-column:1/-1}}
+
+.daily-workbench .daily-state-tabs + section ~ details.daily-fold > summary{display:none}

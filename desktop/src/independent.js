@@ -39,6 +39,16 @@ export function installIndependent(){
     try{const {mountSparring}=await import('./sparring-panel.js');await mountSparring(sparring,call,INDEPENDENT_GROUP);}
     catch(e){sparring.append(document.createTextNode(e.message));}
   });
+  const revealGiftSelection=async()=>{
+    const key='pokefleet_gift_battle_selection',storage=globalThis.chrome?.storage?.local;
+    if(!storage)return;
+    const selection=(await storage.get(key))[key];
+    if(selection?.ids?.length&&Date.now()-selection.at<600000){
+      sparring.open=true;sparring.dispatchEvent(new Event('gift-selection'));sparring.scrollIntoView?.({block:'start'});
+    }
+  };
+  document.addEventListener('pokefleet:gift-battle',()=>void revealGiftSelection().catch(()=>{}));
+  void revealGiftSelection().catch(()=>{});
   const button=management.querySelector('button'),status=management.querySelector('[role=status]');
   call('listFleetGroups').then(data=>{const group=data.groups.find(g=>g.id===INDEPENDENT_GROUP);management.querySelector('[data-capacity]').textContent=`当前预留 ${group?.slots??0} 个名额`;}).catch(e=>{management.querySelector('[data-capacity]').textContent='名额读取失败';management.querySelector('details').open=true;status.textContent=e.message;});
   button.onclick=async()=>{

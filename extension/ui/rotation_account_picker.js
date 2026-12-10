@@ -5,7 +5,7 @@ const field=(label,c)=>{c.setAttribute('aria-label',label);const n=node('label')
 const input=(value='',type='text')=>{const n=node('input');n.type=type;n.value=value;return n;};
 const select=options=>{const n=node('select');options.forEach(([v,t])=>n.append(new Option(t,v)));return n;};
 // Uses the same sorting, exact-name matching and protected-account rules as rotation.
-export function createRotationAccountPicker({load,onChange=()=>{},title='选择检查账号',allLabel='全部非保留账号',protectionNote='保留账号自动跳过。'}){
+export function createRotationAccountPicker({load,onChange=()=>{},compact=false,title='选择检查账号',allLabel='全部非保留账号',protectionNote='保留账号自动跳过。'}){
  const host=node('section');host.className='roster-card';let data=null,selected=new Set(),page=1;
  const mode=select([['all',allLabel],['selected','勾选账号'],['range','序号范围'],['names','按名称名单']]),from=input(1,'number'),to=input(20,'number'),names=node('textarea'),nameField=select([['auto','账号名或 LPM 标签'],['auth_username','仅游戏登录账号'],['label','仅 LPM 标签']]),skip=input('','checkbox'),search=input('','search');
  for(const n of [from,to]){n.min=1;n.step=1;}names.rows=3;names.placeholder='每行一个账号或 LPM 名称';search.placeholder='账号 / LPM 名称 / #序号';
@@ -26,7 +26,7 @@ export function createRotationAccountPicker({load,onChange=()=>{},title='选择�
   choices.append(node('p',`找到 ${found.length} 个账号 · 第 ${page}/${total} 页`));
   for(const c of found.slice((page-1)*20,page*20)){const line=node('div');line.className='roster-actions';const check=input('','checkbox');check.checked=selected.has(Number(c.id));check.disabled=blocked.has(Number(c.id))||c.locked||c.is_locked;check.onchange=()=>{check.checked?selected.add(Number(c.id)):selected.delete(Number(c.id));mode.value='selected';changed();};
    line.append(field(`#${c.ordinal} · ${c.label||c.auth_username} · 账号 ${c.auth_username||'未记录'}${check.disabled?' · 保留账号':''}`,check));
-   for(const [label,n]of [['设为起始',from],['设为结束',to]])line.append(button(label,()=>{mode.value='range';n.value=c.ordinal;changed();}));choices.append(line);}
+   if(!compact||mode.value==='range')for(const [label,n]of [['设为起始',from],['设为结束',to]])line.append(button(label,()=>{mode.value='range';n.value=c.ordinal;changed();}));choices.append(line);}
   const nav=node('div');nav.className='roster-actions';if(page>1)nav.append(button('上一页',()=>{page--;render();}));if(page<total)nav.append(button('下一页',()=>{page++;render();}));if(nav.childElementCount)choices.firstElementChild.after(nav);
  }
  async function refresh(){data=null;render();try{data=await load();render();}catch(e){summary.textContent='读取账号失败：'+e.message;throw e;}}

@@ -93,3 +93,89 @@ for(const reply of ['SUCCESS','timeout']){
   const result=await h.service.read();assert.equal(result.rows[0].giftOutcome,reply==='SUCCESS'?'opened':'gone');assert.equal(posts,1);
  });
 }
+
+function mainSideGifts(){
+ const h=gifts(),ids=[1,2,3,4,5],done=new Set([2]),empty=new Set([3]),posts=[],reads=[];
+ h.io.credentials=async()=>ids.map(id=>({id,auth_username:'account'+id,playerName:'Trainer'+id}));
+ h.io.smallExclusions=async()=>[];h.io.verifyDelay=ms=>new Promise(r=>setTimeout(r,ms===120?6:1));
+ h.api.getPlayer=async id=>({name:'Trainer'+id});
+ h.api.getFriends=async id=>{
+  reads.push(id);
+  const friends=id===1?ids.slice(1).map(i=>({player_id:'p'+i,codename:'Trainer'+i,interacted_today:done.has(i),has_gift_from_me:!empty.has(i)})):
+    [{player_id:'p1',codename:'Trainer1',has_gift_to_me:true,interacted_today:false,gifts_to_me:[{giftbox_id:String(100+id)}]}];
+  return {friends};
+ };
+ h.api.openGift=async id=>{posts.push(id);done.add(id);empty.add(id);return {result:'SUCCESS'};};
+ const args={scope:'small-open-from-main',interactionFirst:true,mainId:1,selectedIds:ids.slice(1),concurrency:2};
+ return {...h,done,empty,posts,reads,args};
+}
+test('main prefilter skips offline accounts and verifies concurrent recipients in one fresh read',async()=>{
+ const h=mainSideGifts(),p=await h.service.prepare(h.args);
+ assert.deepEqual(p.rows.map(r=>r.giftOutcome),['interacted','empty','pending','pending']);
+ assert.deepEqual(h.reads,[1]);let unlock;
+ const both=new Promise(r=>unlock=r);
+ h.api.openGift=async id=>{h.posts.push(id);if(h.posts.length===2)unlock();await both;
+  h.done.add(id);h.empty.add(id);return {result:'SUCCESS'};};
+ await h.service.start({token:p.token});await h.service.tick();
+ const j=await h.service.read();assert.equal(j.state,'done');assert.deepEqual(h.posts.sort(),[4,5]);
+ assert.deepEqual(j.rows.map(r=>r.giftOutcome),['interacted','empty','interacted','interacted']);
+ assert.equal(j.rows.filter(r=>r.confirmedOpen).length,2);
+ assert.deepEqual(h.reads.filter(i=>i!==1).sort(),[4,5]);assert.equal(h.reads.filter(i=>i===1).length,3);
+ assert.equal(h.sessions.size,0);
+});
+test('stop and resume keeps uncertain writes read-only and continues untouched accounts',async()=>{
+ const h=mainSideGifts();let entered,release;const sent=new Promise(r=>entered=r);
+ h.api.openGift=async id=>{h.posts.push(id);if(id===4){entered();await new Promise(r=>release=r);h.done.add(id);throw Error('timeout');}
+  h.done.add(id);h.empty.add(id);return {result:'SUCCESS'};};
+ const p=await h.service.prepare({...h.args,concurrency:1});await h.service.start({token:p.token});
+ const run=h.service.tick();await sent;await h.service.stop();release();await run;
+ assert.equal((await h.service.read()).state,'paused');assert.deepEqual(h.posts,[4]);assert.equal(h.sessions.size,0);
+ await h.service.recheck({token:p.token,resume:true});await h.service.tick();
+ const rows=(await h.service.read()).rows;assert.deepEqual(h.posts,[4,5]);assert.equal(rows[2].dayDone,true);assert.equal(rows[2].confirmedOpen,false);
+ assert.equal(rows[3].confirmedOpen,true);
+});
+test('missing main flags stay unknown and only a read-only confirmation follows a delayed reply',async()=>{
+ const h=mainSideGifts();const base=h.api.getFriends;
+ h.api.getFriends=async id=>{const x=await base(id);if(id===1)delete x.friends[3].interacted_today;return x;};
+ h.api.openGift=async id=>{h.posts.push(id);return {result:'SUCCESS'};};
+ const p=await h.service.prepare(h.args);await h.service.start({token:p.token});await h.service.tick();
+ let rows=(await h.service.read()).rows;assert.equal(rows[2].giftOutcome,'unknown');assert.equal(rows[2].confirmedOpen,false);assert.equal(rows[3].giftOutcome,'unknown');
+ h.done.add(4);h.empty.add(4);await h.service.recheck({token:p.token});await h.service.tick();
+ rows=(await h.service.read()).rows;assert.equal(rows[2].confirmedOpen,true);assert.deepEqual(h.posts,[4]);assert.ok(!h.reads.includes(5));
+});
+test('a missing gift on the small side is confirmed on the main before battle handoff',async()=>{
+ const h=mainSideGifts(),base=h.api.getFriends;
+ h.api.getFriends=async id=>{const x=await base(id);if(id===4){x.friends[0].has_gift_to_me=false;h.empty.add(4);}return x;};
+ const p=await h.service.prepare({...h.args,selectedIds:[4]});await h.service.start({token:p.token});await h.service.tick();
+ const [row]=(await h.service.read()).rows;assert.equal(row.giftOutcome,'empty');assert.deepEqual(h.posts,[]);assert.equal(h.reads.filter(i=>i===1).length,3);
+});
+test('at full capacity online recipients finish and offline recipients remain resumable',async()=>{
+ const h=mainSideGifts();h.sessions.set(1,{credential_id:1,status:'online'});h.sessions.set(4,{credential_id:4,status:'online'});
+ const base=h.api.sessionStatus;h.api.sessionStatus=async()=>({...await base(),max_sessions:2});
+ const p=await h.service.prepare({...h.args,selectedIds:[4,5]});await h.service.start({token:p.token});await h.service.tick();
+ const j=await h.service.read();assert.equal(j.state,'review');assert.deepEqual(h.posts,[4]);assert.deepEqual(j.rows.map(r=>r.giftOutcome),['interacted','pending']);
+ h.sessions.delete(4);await h.service.recheck({token:p.token,resume:true});await h.service.tick();assert.deepEqual(h.posts,[4,5]);assert.deepEqual([...h.sessions.keys()],[1]);
+});
+test('140 recipients keep eight concurrent open slots while a slow main read is in flight',async()=>{
+ const h=gifts(),smalls=Array.from({length:140},(_,i)=>i+2),posts=new Set(),done=new Set(smalls.slice(0,40)),empty=new Set(smalls.slice(40,80));
+ const active=[],reads=[];let inFlight=0,mainReads=0,releaseRead,waiting=false,continued=false;
+ const later=ms=>new Promise(r=>setTimeout(r,ms));
+ h.io.credentials=async()=>[1,...smalls].map(id=>({id,auth_username:'a'+id,playerName:'Trainer'+id}));
+ h.io.smallExclusions=async()=>[];h.io.verifyDelay=()=>later(1);
+ h.api.getPlayer=async()=>({name:'Main'});h.api.getFriends=async id=>{
+  if(id!==1){reads.push(id);return {friends:[{player_id:'m',codename:'Main',interacted_today:false,has_gift_to_me:true,gifts_to_me:[{giftbox_id:String(10000+id)}]}]};}
+  const rows=smalls.map(i=>({player_id:'p'+i,codename:'Trainer'+i,interacted_today:done.has(i),has_gift_from_me:!empty.has(i)}));
+  if(++mainReads===3){waiting=true;await new Promise(r=>releaseRead=r);waiting=false;}
+  return {friends:rows};
+ };
+ h.api.openGift=async id=>{
+  active.push(++inFlight);await later(2);inFlight--;assert.ok(!posts.has(id));posts.add(id);done.add(id);empty.add(id);
+  if(waiting){continued=true;releaseRead();}return {result:'SUCCESS'};
+ };
+ const p=await h.service.prepare({scope:'small-open-from-main',interactionFirst:true,mainId:1,selectedIds:smalls,concurrency:8});
+ await h.service.start({token:p.token});await h.service.tick();
+ const j=await h.service.read();assert.equal(j.state,'done');assert.equal(j.rows.length,140);
+ assert.equal(Math.max(...active),8);assert.equal(continued,true);assert.equal(posts.size,60);
+ assert.equal(new Set(reads).size,60);assert.equal(reads.length,60);assert.ok(mainReads<60);
+ assert.equal(j.rows.filter(r=>r.dayDone).length,100);assert.equal(j.rows.filter(r=>r.confirmedOpen).length,60);assert.equal(h.sessions.size,0);
+});

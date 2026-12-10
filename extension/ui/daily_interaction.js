@@ -1,3 +1,4 @@
+import {mainGiftPage} from './main_gift_page.js';
 import {giftCategory,giftLabels} from '../lib/daily_target_gifts.js';
 import {accountSearchKey} from '../lib/account_search.js';
 import {friendshipGroup,compareFriendship} from '../lib/friendship_levels.js';
@@ -41,15 +42,16 @@ export function openDailyDialog({groupId='default',onSelect=null,landing=null}={
  const close=node('button','关闭','btn ghost');close.type='button';close.onclick=()=>dialog.close();
  header.append(mark,heading,close);
  const modes=node('nav',null,'daily-mode-tabs');modes.setAttribute('aria-label','每日互动操作');
- const modeSmall=node('button','小号开礼物'),modeMain=node('button','大号补开／送礼');
- modes.append(modeSmall,modeMain);
+ const modeSmall=node('button','预设轮换开礼'),modeMain=node('button','大号补开／送礼');
+ const modeTarget=node('button','指定大号开礼'),modeTools=node('button','名单工具');
+ modes.append(modeTarget,modeSmall,modeMain,modeTools);
  const scroll=node('div',null,'daily-scroll'),scope=node('section',null,'daily-scope');
  const editor=disclosure('选择或编辑大号'),smallPage=node('section'),bigPage=node('section'),footer=node('footer',null,'daily-footer');
  const smallSummary=node('strong'),mainSummary=node('strong'),footerCopy=node('div'),footerActions=node('div',null,'daily-footer-actions'),footerHint=node('small');
  footerCopy.append(smallSummary,mainSummary,footerHint);
  footer.append(footerCopy,footerActions);
  const maintenance=disclosure('名单管理与账号维护'),exports=disclosure('复制与导出'),runConfig=disclosure('轮换设置');
- let mode='small',accountById=new Map(),lastDraft='',luckyOnly=false;
+ let mode='target',accountById=new Map(),lastDraft='',luckyOnly=false;
  host.inert=true;host.append(header,modes,scroll,footer);dialog.append(host);document.body.append(dialog);
  const draftKey='pokefleet_daily_form_v1:'+groupId;let hydrated=false,draftWrites=Promise.resolve();
  let busy=false,all=[],accounts=[],id='',current=null,picked=new Set(),pages=new Map(),presets=[],timer,giftJob=null;
@@ -60,7 +62,7 @@ export function openDailyDialog({groupId='default',onSelect=null,landing=null}={
  const setAccounts=rows=>{accounts=rows;accountById=new Map(rows.map(a=>[Number(a.id),a]));};
  const saved=select([['','新建每日互动名单']]),title=input('每日互动'),mains=node('textarea');mains.rows=3;mains.placeholder='填写要检查的大号账号或 LPM 名称，每行一个';
  const search=input('','search');search.placeholder='搜索账号后点选添加大号';const choices=node('div',null,'roster-source-scroll');
- const searchBox=node('details');searchBox.append(node('summary','从账号列表选择大号'),field('搜索大号',search),choices);
+ const searchBox=node('div');searchBox.append(field('搜索大号',search),choices);
  const renderChoices=()=>{choices.replaceChildren();if(!search.value.trim()){choices.append(node('p','输入账号或 LPM 名称筛选。','muted'));return;}for(const a of accounts.filter(a=>accountSearchKey(`${a.label} ${a.auth_username} ${a.playerName||''}`).includes(accountSearchKey(search.value))).slice(0,30))choices.append(button(named(a.id),()=>{mains.value=[...new Set([...mains.value.split('\n').filter(Boolean),a.auth_username||a.label])].join('\n');mains.dispatchEvent(new Event('input'));say('已添加大号。');}));};search.oninput=renderChoices;
  const scopeLine=node('div',null,'daily-scope-line'),lastCheck=node('small');
  scopeLine.append(field('检查名单',saved),lastCheck);
@@ -148,47 +150,42 @@ export function openDailyDialog({groupId='default',onSelect=null,landing=null}={
  config.append(field('运行工作组',group),field('小号开礼物预设',preset),field('每批并发账号数',batch),field('每批时间上限（分钟）',minutes),field('启用车头编队（每批自动选车头）',tether));
  runConfig.append(node('p','每批账号同时保持在线执行，完成后轮换下一批。关闭车头时各号独立执行；开启时车头和跟随号使用同一份预设。同一个小号去重运行；按所选预设执行，目标好友和开礼物条件由你的预设决定。','muted'),config);
  const runActions=node('div',null,'roster-actions');runActions.append(button('刷新预设库',loadPresets),button('预览并启动互动轮换',async()=>{
-  if(!id||!picked.size)throw Error('请先检查并勾选未互动小号');if(!preset.value){runConfig.open=true;preset.focus();throw Error('请先在轮换设置中选择开礼物预设。');}const options={groupId:group.value,preset:presets[Number(preset.value)-1],batchSize:Number(batch.value),minutes:Number(minutes.value),tether:tether.checked};
+  if(!id||!picked.size)throw Error('请先检查并勾选未互动小号');if(!preset.value){smallView(1);preset.focus();throw Error('请先在轮换设置中选择开礼物预设。');}const options={groupId:group.value,preset:presets[Number(preset.value)-1],batchSize:Number(batch.value),minutes:Number(minutes.value),tether:tether.checked};
   say('正在重新检查互动状态并生成预览…');const preview=await checkOperation(()=>call('dailyPreview',{id,selectedIds:[...picked],options}));await refresh();if(!dialog.isConnected)return;
   const d=node('dialog',null,'roster-dialog'),body=node('div',null,'roster-center'),message=node('p');body.append(node('h2','确认每日互动轮换'),node('p',`未互动小号 ${preview.count} 个 · 每批并发 ${preview.batchSize} 个 · 上限 ${preview.minutes} 分钟 · ${preview.tether?'启用车头编队':'独立并发'}`),node('p','小号预设：'+preview.preset.name),node('p','车头预设：'+(preview.leader?.name||'沿用小号预设')),node('p',preview.accounts.map(a=>a.label+(a.username?'（'+a.username+'）':'')).join('、')));
   const detail=node('details');detail.append(node('summary','查看本次预设内容'),node('pre',JSON.stringify({small:preview.preset.config,leader:preview.leader?.config},null,2)));body.append(detail,node('p','开始前会再次核对，已互动的小号不会按旧名单启动。轮换结束后重新读取大号好友状态，确认互动才移出待办。','muted'));
   const start=button('确认开始轮换',async()=>{try{await call('dailyStart',{token:preview.token});d.close();await refresh();say('互动轮换已启动，可在运行中心查看或停止。');}catch(e){message.textContent=e.message;}}),back=button('返回',()=>d.close());body.append(start,back,message);d.append(body);document.body.append(d);d.onclose=()=>d.remove();d.showModal();
  },{primary:true}));const previewSmall=runActions.lastElementChild;
  runConfig.append(runActions.firstElementChild);
- smallPage.append(runConfig,exports,reviewBox);
-
- const targetPanel=disclosure('开指定大号的礼物');
- const senderSearch=input('','search'),sender=select([]),parallel=input(5,'number');
- parallel.min=1;parallel.step=1;
- const targetPicker=createRotationAccountPicker({title:'选择开礼物的小号',load:()=>call('rosterAccountSelection')});
- targetPicker.set({mode:'selected',selectedIds:[]});
- let pickerLoaded=false;
- function listSenders(){
-   const q=senderSearch.value.trim().toLowerCase(),old=sender.value;
-   const matches=accounts.filter(a=>[a.label,a.auth_username,a.playerName,String(a.id)].some(v=>String(v||'').toLowerCase().includes(q)));
-   sender.replaceChildren(new Option('选择送出礼物的大号',''),...matches.slice(0,80).map(a=>new Option((named(a.id)||'')+' · CID '+a.id,String(a.id))));
-   if([...sender.options].some(o=>o.value===old))sender.value=old;
+ const friendList=node('section'),smallNav=node('nav',null,'daily-state-tabs');
+ friendList.append(resultHead,filters,results);smallPage.append(smallNav,friendList,runConfig,exports,reviewBox);
+ detailExports.replaceWith(detailBody);
+ const smallViews=[['好友名单',friendList],['轮换设置',runConfig],['复制与导出',exports],['检查结果',reviewBox]];
+ function smallView(index){
+  smallViews.forEach(([,section],i)=>{section.hidden=i!==index;if(section.tagName==='DETAILS')section.open=i===index;smallNav.children[i]?.setAttribute('aria-pressed',String(i===index));});
  }
- senderSearch.oninput=listSenders;
- targetPanel.ontoggle=async()=>{if(!targetPanel.open)return;listSenders();if(!pickerLoaded){try{await targetPicker.refresh();pickerLoaded=true;}catch(e){say(e.message);}}};
- targetPanel.append(field('搜索大号名称或 CID',senderSearch),field('送出礼物的大号',sender),targetPicker.host,field('并发小号数',parallel),
-   node('p','每个小号只开这个大号的一份待收礼物。今天已互动也可以开。','muted'),
-   button('预览指定大号开礼名单',async()=>{
-     if(!sender.value)throw Error('请先选择送出礼物的大号');
-     const p=await call('dailyGiftPreview',{scope:'small-open-from-main',id,mainId:Number(sender.value),selectedIds:targetPicker.read().accountIds,concurrency:Number(parallel.value)});
-     if(!dialog.isConnected)return;
-     const d=node('dialog',null,'roster-dialog'),box=node('div',null,'roster-center'),msg=node('p');
-     box.append(node('h2','确认开指定大号的礼物'),node('p','送出礼物的大号：'+p.senderLogin+' · CID '+p.senderId),
-       node('p','执行小号 '+p.rows.length+' 个 · 跳过 '+p.skipped+' 个 · 并发 '+p.concurrency+' 个'),
-       node('p','启动后核对大号当前游戏名，再逐号检查礼物。无礼物或非好友将跳过。'),
-       node('p',p.rows.slice(0,60).map(r=>r.mainName+'（'+r.mainUsername+'）').join('、')+(p.rows.length>60?' 等':'') ),
-       button('确认只开这个大号的礼物',async()=>{try{await call('dailyGiftStart',{token:p.token});d.close();await refresh();say('已启动指定大号开礼物。');}catch(e){msg.textContent=e.message;}}),
-       button('返回',()=>d.close()),msg);
-     d.append(box);document.body.append(d);d.onclose=()=>d.remove();d.showModal();
-   },{primary:true}));
- smallPage.prepend(targetPanel);
+ for(const [i,[label]] of smallViews.entries()){const tab=node('button',label);tab.onclick=()=>smallView(i);smallNav.append(tab);}
+ smallView(0);
+
+ const targetView=mainGiftPage({call,getListId:()=>id,accounts:()=>accounts,refresh,say,handoff:window.pfDesktop?async(senderId,ids)=>{
+   await chrome.storage.local.set({pokefleet_gift_battle_selection:{senderId,ids,at:Date.now()}});
+   dialog.close();const {openIndependent}=await import('/independent.js');await openIndependent();
+   document.dispatchEvent(new Event('pokefleet:gift-battle'));
+ }:null});
+ const targetPage=node('section');targetPage.append(targetView.host);scroll.append(targetPage);footer.append(targetView.bar);
+ const toolNav=node('nav');toolNav.className='daily-state-tabs';
+ const toolSections=[['名单维护',actions],['开礼排除名单',exclusionsPanel],['补全游戏名字',namePanel]];
+ maintenance.querySelector(':scope > summary')?.setAttribute('hidden','');maintenance.children[0].after(toolNav);
+ for(const box of [namePanel,exclusionsPanel])box.querySelector('summary')?.setAttribute('hidden','');
+ function selectTool(index){
+   for(const [i,[,section]] of toolSections.entries()){
+     section.hidden=i!==index;if(section.tagName==='DETAILS')section.open=i===index;
+     toolNav.children[i]?.setAttribute('aria-pressed',String(i===index));
+   }
+ }
+ toolSections.forEach(([name],i)=>{const b=node('button',name);b.onclick=()=>selectTool(i);toolNav.append(b);});selectTool(0);
  const giftPanel=node('section'),giftMains=bigSelection,giftConcurrency=input(3,'number'),giftPin=input('','checkbox'),giftState=node('p'),giftRows=node('div');giftPanel.id='daily-main-gifts';giftConcurrency.min=1;
- const giftOptions=disclosure('大号补礼设置');
+ const giftOptions=node('div',null,'roster-grid');
  giftOptions.append(field('大号并发数量（正整数）',giftConcurrency),field('开礼物时收藏明信片',giftPin));
  giftPanel.append(node('h3','由哪些大号补礼？'),node('p','每个大号处理自己的全部未互动好友，有礼物就开，能送就送。包括未匹配到 LPM 小号和已排除小号开礼物的好友。','muted'),giftMains,giftOptions);
 
@@ -207,9 +204,11 @@ const giftFilter=select([['all','全部结果'],...Object.entries(giftLabels)]);
 giftFilter.setAttribute('aria-label','按开礼结果筛选');giftFilter.onchange=()=>{giftPage=1;renderGifts();};
 const giftDetails=node('details');giftDetails.id='daily-gift-results';giftDetails.append(node('summary','展开逐个好友结果'),giftState,giftFilter,giftRows,giftPager);giftMonitor.host.append(giftDetails);giftDetails.ontoggle=()=>renderGifts();
  function renderGifts(){
-  const monitorHost=giftJob?.scope==='small-open-from-main'?smallPage:bigPage;
+  targetView.update(giftJob);
+  const monitorHost=giftJob?.scope==='small-open-from-main'?targetPage:bigPage;
   if(giftMonitor.host.parentNode!==monitorHost)monitorHost.prepend(giftMonitor.host);
-  giftMonitor.update(giftJob);
+  giftMonitor.update(giftJob?.interactionFirst?null:giftJob);
+  if(mode==='target'&&(!giftJob||giftJob.interactionFirst))return;
   if(giftListId!==id){giftListId=id;giftMainSelection=new Set();}
   const mainIds=new Set((current?.mains||[]).map(m=>m.cid));giftMainSelection=new Set([...giftMainSelection].filter(id=>mainIds.has(id)));
   giftMains.replaceChildren();for(const m of current?.mains||[]){const cb=input('','checkbox');cb.checked=giftMainSelection.has(m.cid);cb.onchange=()=>{cb.checked?giftMainSelection.add(m.cid):giftMainSelection.delete(m.cid);updateFooter();saveDraft();};const line=node('div',null,'daily-main-row');line.append(field((m.playerName||m.label)+(m.username?'（'+m.username+'）':''),cb),node('small',m.status==='ready'?'未互动好友 '+m.rows.filter(r=>r.interaction==='pending'&&!r.absent).length+' 位':(m.error||'尚未成功读取')));giftMains.append(line);}
@@ -238,10 +237,16 @@ const giftDetails=node('details');giftDetails.id='daily-gift-results';giftDetail
   previewSmall.disabled=busy||!picked.size;previewMain.disabled=busy||!giftMainSelection.size;clearSelection.disabled=busy||!count;
  }
  function setMode(next){
-  mode=next;smallPage.hidden=mode!=='small';bigPage.hidden=mode!=='main';
+  const previous=mode;mode=next;targetPage.hidden=mode!=='target';targetView.bar.hidden=mode!=='target';
+  footerCopy.hidden=footerActions.hidden=scope.hidden=!['small','main'].includes(mode);if(mode==='tools')scope.hidden=false;footer.hidden=mode==='tools';
+  maintenance.hidden=mode!=='tools';maintenance.open=mode==='tools';modeTools.setAttribute('aria-pressed',String(mode==='tools'));modeTarget.setAttribute('aria-pressed',String(mode==='target'));
+  if(mode==='target'&&accounts.length)void targetView.open().catch(e=>say(e.message));
+  smallPage.hidden=mode!=='small';bigPage.hidden=mode!=='main';
   modeSmall.setAttribute('aria-pressed',String(mode==='small'));modeMain.setAttribute('aria-pressed',String(mode==='main'));
-  scroll.scrollTop=0;if(next==='main')renderGifts();updateFooter();saveDraft();
+  scroll.scrollTop=0;if(next==='main')renderGifts();if(next==='small'&&hydrated)render();updateFooter();saveDraft();
+  if(previous==='target'&&next!=='target'&&hydrated)void refresh().catch(e=>say(e.message));
  }
+ modeTarget.onclick=()=>setMode('target');modeTools.onclick=()=>setMode('tools');
  modeSmall.onclick=()=>setMode('small');modeMain.onclick=()=>setMode('main');
  function renderLevelFilters(){
   const chosenMain=mainFilter.value,chosenLevel=friendship.value;
@@ -264,7 +269,7 @@ const giftDetails=node('details');giftDetails.id='daily-gift-results';giftDetail
  }
  function render(){
   if(!dialog.isConnected)return;
-  renderLevelFilters();renderGifts();
+  renderGifts();if(mode==='target'){updateFooter();return;}renderLevelFilters();
   const valid=new Set(),inFilter=new Set(),matching=[],counts={pending:0,done:0,unmatched:0};
   const mains=current?.mains||[];
   reviewBox.replaceChildren(node('summary','检查时间与各大号状态'));
@@ -348,6 +353,13 @@ const giftDetails=node('details');giftDetails.id='daily-gift-results';giftDetail
  let pollInFlight=false,refreshSerial=0,lastLists='',lastName='',lastGift='';
  async function refresh({background=false}={}){
   const serial=++refreshSerial;
+  if(background&&mode==='target'){
+   const next=await call('dailyGiftStatus');
+   if(!dialog.isConnected||serial!==refreshSerial||mode!=='target')return;
+   const stamp=JSON.stringify(next);
+   if(stamp!==lastGift){lastGift=stamp;giftJob=next;renderGifts();}
+   return;
+  }
   const result=await Promise.all([call('dailyLists'),call('dailyNameStatus'),call('dailyGiftStatus')]);
   if(!dialog.isConnected||serial!==refreshSerial)return;
   const [lists,names,gifts]=result;
@@ -390,20 +402,20 @@ const giftDetails=node('details');giftDetails.id='daily-gift-results';giftDetail
  query.addEventListener('compositionstart',()=>{composing=true;});
  query.addEventListener('compositionend',()=>{composing=false;pages.clear();render();});
  query.oninput=e=>{if(!composing&&!e.isComposing){pages.clear();render();}};
- function saveDraft(){if(!hydrated)return;const value={mode,luckyOnly,editorOpen:editor.open,maintenanceOpen:maintenance.open,runConfigOpen:runConfig.open,friendship:friendship.value,mainFilter:mainFilter.value,giftConcurrency:giftConcurrency.value,giftPin:giftPin.checked,giftMains:[...giftMainSelection],giftPanelOpen:mode==='main',nameBatch:nameBatch.value,exportField:exportField.value,exportScope:exportScope.value,namePicker:namePicker.settings(),nameMode:nameMode.value,namePanelOpen:namePanel.open,id,title:title.value,mains:mains.value,picked:[...picked],view:view.value,query:query.value,search:search.value,group:group.value,preset:presets[Number(preset.value)-1]||null,batch:batch.value,minutes:minutes.value,tether:tether.checked,pages:[...pages]};const key=JSON.stringify(value);if(key===lastDraft)return;lastDraft=key;draftWrites=draftWrites.catch(()=>{}).then(()=>chrome.storage.local.set({[draftKey]:value}));draftWrites.catch(e=>{if(key===lastDraft)lastDraft='';if(dialog.isConnected){status.textContent='设置保存失败：'+e.message;status.dataset.error='true';}});}
+ function saveDraft(){if(!hydrated)return;const value={mode,giftPageMode:mode,luckyOnly,editorOpen:editor.open,maintenanceOpen:maintenance.open,runConfigOpen:runConfig.open,friendship:friendship.value,mainFilter:mainFilter.value,giftConcurrency:giftConcurrency.value,giftPin:giftPin.checked,giftMains:[...giftMainSelection],giftPanelOpen:mode==='main',nameBatch:nameBatch.value,exportField:exportField.value,exportScope:exportScope.value,namePicker:namePicker.settings(),nameMode:nameMode.value,namePanelOpen:namePanel.open,id,title:title.value,mains:mains.value,picked:[...picked],view:view.value,query:query.value,search:search.value,group:group.value,preset:presets[Number(preset.value)-1]||null,batch:batch.value,minutes:minutes.value,tether:tether.checked,pages:[...pages]};const key=JSON.stringify(value);if(key===lastDraft)return;lastDraft=key;draftWrites=draftWrites.catch(()=>{}).then(()=>chrome.storage.local.set({[draftKey]:value}));draftWrites.catch(e=>{if(key===lastDraft)lastDraft='';if(dialog.isConnected){status.textContent='设置保存失败：'+e.message;status.dataset.error='true';}});}
  dialog.addEventListener('input',saveDraft);dialog.addEventListener('change',saveDraft);
- dialog.onclose=()=>{saveDraft();clearTimeout(timer);dialog.remove();};setMode('small');dialog.showModal();
+ dialog.onclose=()=>{saveDraft();clearTimeout(timer);dialog.remove();};setMode('target');dialog.showModal();
  void(async()=>{const draft=(await chrome.storage.local.get(draftKey))[draftKey];const a=await call('dailyAccounts');setAccounts(a.credentials);const excluded=await call('dailySmallExclusions');exclusionsPicker.set({mode:'selected',selectedIds:excluded});showExclusions(excluded);renderChoices();const g=await call('listFleetGroups');for(const row of Array.isArray(g)?g:g.groups??[])if(row.id!=='default')group.append(new Option(row.name,row.id));group.value=groupId;await loadPresets();id=draft?.id||'';await refresh();if(!dialog.isConnected)return;
- if(draft){for(const [control,value]of [[friendship,draft.friendship],[mainFilter,draft.mainFilter]])if(value){if(![...control.options].some(o=>o.value===value))control.append(new Option('上次选择',value));control.value=value;}giftConcurrency.value=draft.giftConcurrency??3;giftPin.checked=draft.giftPin===true;mode=draft.mode==='main'||(!draft.mode&&draft.giftPanelOpen===true)?'main':'small';luckyOnly=draft.luckyOnly===true;giftMainSelection=new Set(draft.giftMains??[]);giftListId=id;nameBatch.value=draft.nameBatch??'20';exportField.value=draft.exportField==='codename'?'codename':'username';exportScope.value=draft.exportScope==='selected'?'selected':'filtered';if(draft.namePicker)namePicker.set(draft.namePicker);nameMode.value=draft.nameMode||'missing';namePanel.open=draft.namePanelOpen===true;title.value=draft.title??'每日互动';mains.value=draft.mains??'';picked=new Set(draft.picked??[]);view.value=draft.view||'pending';query.value=draft.query||'';search.value=draft.search||'';group.value=draft.group||groupId;batch.value=draft.batch??'20';minutes.value=draft.minutes??'5';tether.checked=draft.tether===true;pages=new Map(draft.pages||[]);preset.value=String(presets.findIndex(p=>p.presetId===draft.preset?.presetId&&p.pageId===draft.preset?.pageId)+1);}
+ if(draft){for(const [control,value]of [[friendship,draft.friendship],[mainFilter,draft.mainFilter]])if(value){if(![...control.options].some(o=>o.value===value))control.append(new Option('上次选择',value));control.value=value;}giftConcurrency.value=draft.giftConcurrency??3;giftPin.checked=draft.giftPin===true;mode=['tools','small','main','target'].includes(draft.giftPageMode)?draft.giftPageMode:'target';luckyOnly=draft.luckyOnly===true;giftMainSelection=new Set(draft.giftMains??[]);giftListId=id;nameBatch.value=draft.nameBatch??'20';exportField.value=draft.exportField==='codename'?'codename':'username';exportScope.value=draft.exportScope==='selected'?'selected':'filtered';if(draft.namePicker)namePicker.set(draft.namePicker);nameMode.value=draft.nameMode||'missing';title.value=draft.title??'每日互动';mains.value=draft.mains??'';picked=new Set(draft.picked??[]);view.value=draft.view||'pending';query.value=draft.query||'';search.value=draft.search||'';group.value=draft.group||groupId;batch.value=draft.batch??'20';minutes.value=draft.minutes??'5';tether.checked=draft.tether===true;pages=new Map(draft.pages||[]);preset.value=String(presets.findIndex(p=>p.presetId===draft.preset?.presetId&&p.pageId===draft.preset?.pageId)+1);}
  else if(all.length){id=all[0].id;saved.value=id;current=all[0];title.value=current.name;mains.value=current.mains.map(m=>accounts.find(a=>Number(a.id)===m.cid)?.auth_username||m.label).join('\n');}
- editor.open=draft?.editorOpen??!current;maintenance.open=draft?.maintenanceOpen??(draft?.namePanelOpen===true);runConfig.open=draft?.runConfigOpen===true;if(landing){
+ editor.open=draft?.editorOpen??!current;maintenance.open=draft?.maintenanceOpen??(draft?.namePanelOpen===true);if(landing){
    if(landing.listId&&all.some(l=>l.id===landing.listId)){saved.value=landing.listId;saved.onchange();}
-   mode=landing.kind==='dailyGifts'?'main':'small';
-   if(landing.kind==='dailyNames'){maintenance.open=true;namePanel.open=true;}
+   mode=landing.kind==='dailyGifts'?(giftJob?.scope==='small-open-from-main'?'target':'main'):landing.kind==='dailyNames'?'tools':'small';
+   if(landing.kind==='dailyNames'){maintenance.open=true;selectTool(2);namePanel.open=true;}
  }
  renderChoices();setMode(mode);render();host.inert=false;hydrated=true;saveDraft();say('');schedulePoll();
  if(landing?.kind==='dailyNames')namePanel.scrollIntoView?.({block:'center'});
- if(landing?.kind==='dailyGifts')giftMonitor.host.scrollIntoView?.({block:'center'});})().catch(e=>{host.inert=false;status.textContent=e.message;});
+ if(landing?.kind==='dailyGifts'&&!giftJob?.interactionFirst)giftMonitor.host.scrollIntoView?.({block:'center'});})().catch(e=>{host.inert=false;status.textContent=e.message;});
  return dialog;
 }
 

@@ -27,7 +27,7 @@ export function needsGiftCheck(row){
   return ['accepted','gone','remaining','unknown'].includes(giftCategory(row)) ||
     (row.state==='running'&&!!row.giftId);
 }
-export const giftLabels = {opened:'确认已开', accepted:'成功回执待核实', gone:'原礼物已消失，回执未确认',
+export const giftLabels = {interacted:'已互动', identify:'待认号', opened:'确认已开', accepted:'成功回执待核实', gone:'原礼物已消失，回执未确认',
   remaining:'原礼物仍在', empty:'没有待开礼物', skipped:'跳过', rejected:'开礼被拒绝', unknown:'待核对', pending:'待处理'};
 
 export async function targetGiftPlan(io,list,mainId,selectedIds){
@@ -37,12 +37,14 @@ export async function targetGiftPlan(io,list,mainId,selectedIds){
   const byId=new Map(accounts.map(a=>[Number(a.id),a])),sender=byId.get(senderId);
   if(!sender?.auth_username)throw Error('目标大号已移除或缺少登录名');
   const blocked=new Set([senderId,...list.mains.map(m=>m.cid),...protectedIds,...excluded].map(Number)),rows=[];
+  const names=new Map();
+  for(const a of accounts){const n=String(a.playerName||'').trim().toLowerCase();if(n)names.set(n,(names.get(n)||0)+1);}
   const ids=new Set(selectedIds.map(Number));
   for(const id of ids){
     const a=byId.get(id);
     if(!a?.auth_username || a.locked || a.is_locked || blocked.has(id))continue;
     rows.push({mainId:id,mainName:a.label||a.auth_username,mainUsername:a.auth_username,
-      gameName:sender.label||sender.auth_username,state:'pending',open:'待处理',send:'不开启送礼'});
+      smallGameName:names.get(String(a.playerName||'').trim().toLowerCase())===1?a.playerName:'',gameName:sender.label||sender.auth_username,state:'pending',open:'待处理',send:'不开启送礼'});
   }
   if(!rows.length)throw Error('所选账号均不可执行，请检查大号、保留号和开礼物排除名单');
   return {scope:targetGiftScope,senderId,senderLogin:sender.auth_username,rows,skipped:ids.size-rows.length};
