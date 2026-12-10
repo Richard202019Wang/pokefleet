@@ -28,29 +28,25 @@ export function installIndependent(){
   document.body.classList.add('independent-workspace');
   const heading=document.querySelector('#tab-fleet .desktop-page-heading');
   if(heading){heading.querySelector('h1').textContent='独立小号轮换';heading.querySelector('p').textContent='本页单独保存、单独启动；普通轮换和固定大号继续运行。';}
-  const management=document.createElement('section');management.className='workbench-card independent-management';management.innerHTML='<div class="independent-managed-head"><h3>本组名额</h3><strong data-capacity>正在读取…</strong></div><details><summary>管理与释放名额</summary><p>关闭后本组自动收队。下线确认后归还名额，下次启动普通组时生效。选号与预设会保留。</p><button type="button" class="btn danger">关闭独立轮换并释放名额</button><p role="status"></p></details>';
-  heading?.after(management);
-  const sparring=document.createElement('details');sparring.className='workbench-card';
-  const title=document.createElement('summary');title.textContent='对战互动 · 固定 Winner，逐个轮换小号';sparring.append(title);
-  management.after(sparring);
-  let mounted=false;
-  sparring.addEventListener('toggle',async()=>{
-    if(!sparring.open||mounted)return;mounted=true;
-    try{const {mountSparring}=await import('./sparring-panel.js');await mountSparring(sparring,call,INDEPENDENT_GROUP);}
-    catch(e){sparring.append(document.createTextNode(e.message));}
-  });
-  const revealGiftSelection=async()=>{
-    const key='pokefleet_gift_battle_selection',storage=globalThis.chrome?.storage?.local;
-    if(!storage)return;
-    const selection=(await storage.get(key))[key];
-    if(selection?.ids?.length&&Date.now()-selection.at<600000){
-      sparring.open=true;sparring.dispatchEvent(new Event('gift-selection'));sparring.scrollIntoView?.({block:'start'});
-    }
-  };
-  document.addEventListener('pokefleet:gift-battle',()=>void revealGiftSelection().catch(()=>{}));
-  void revealGiftSelection().catch(()=>{});
+  const host=document.getElementById('tab-fleet');
+  const modes=document.createElement('nav');modes.className='independent-tool independent-modes';
+  modes.setAttribute('aria-label','独立小号轮换方式');
+  modes.innerHTML='<button type="button" data-view="battle">对战互动</button><button type="button" data-view="preset">预设轮换</button>';
+  const management=document.createElement('section');management.className='independent-tool independent-management';
+  management.innerHTML='<span>本组名额</span><strong data-capacity>读取中…</strong><button type="button" class="btn ghost">关闭本组并释放</button><p role="status"></p>';
+  const sparring=document.createElement('section');sparring.className='independent-tool battle-panel';
+  if(heading)heading.after(modes,management,sparring);else host.prepend(modes,management,sparring);
+  function show(view){
+    host.dataset.independentView=view;sparring.hidden=view!=='battle';
+    for(const button of modes.children)button.setAttribute('aria-pressed',String(button.dataset.view===view));
+    host.scrollTop=0;
+  }
+  for(const button of modes.children)button.onclick=()=>show(button.dataset.view);
+  show('battle');
+  const mounted=import('./sparring-panel.js').then(({mountSparring})=>mountSparring(sparring,call,INDEPENDENT_GROUP)).catch(e=>{sparring.textContent=e.message;});
+  document.addEventListener('pokefleet:gift-battle',async()=>{show('battle');await mounted;sparring.dispatchEvent(new Event('gift-selection'));});
   const button=management.querySelector('button'),status=management.querySelector('[role=status]');
-  call('listFleetGroups').then(data=>{const group=data.groups.find(g=>g.id===INDEPENDENT_GROUP);management.querySelector('[data-capacity]').textContent=`当前预留 ${group?.slots??0} 个名额`;}).catch(e=>{management.querySelector('[data-capacity]').textContent='名额读取失败';management.querySelector('details').open=true;status.textContent=e.message;});
+  call('listFleetGroups').then(data=>{const group=data.groups.find(g=>g.id===INDEPENDENT_GROUP);management.querySelector('[data-capacity]').textContent=`当前预留 ${group?.slots??0} 个名额`;}).catch(e=>{management.querySelector('[data-capacity]').textContent='名额读取失败';status.textContent=e.message;});
   button.onclick=async()=>{
     button.disabled=true;status.textContent='正在停止独立小号，等待确认下线；其他组继续运行…';
     try{

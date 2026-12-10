@@ -184,3 +184,42 @@ html.desktop-root:not([data-theme=dark]){
   color:var(--desktop-accent);background:var(--desktop-tint);font-weight:650
 }
 .desktop-inventory main>nav.warehouse-page-nav button.nav:hover:not(.active){background:var(--desktop-soft);color:var(--desktop-text)}
+
+/* The battle controls sit above the plan form. Give this workspace one scroll
+   owner so the full column remains reachable beside the native LPM view. */
+.desktop-console.independent-workspace #tab-fleet:not([hidden]){
+  display:block;min-height:0;min-width:0;overflow-y:auto;overflow-x:hidden;
+  scrollbar-gutter:stable;overscroll-behavior-y:contain;padding-bottom:24px;
+}
+.independent-workspace .desktop-sidebar{min-height:0;overflow-y:auto;overscroll-behavior-y:contain}
+.independent-workspace #tab-fleet #fleet-form,.independent-workspace #tab-fleet .plan-scroll{overflow:visible;flex:none}
+.independent-workspace #tab-fleet[data-independent-view=battle]>:not(.independent-tool):not(.desktop-page-heading){display:none!important}
+.desktop-console.independent-workspace #tab-fleet>.desktop-page-heading{display:flex;min-height:0;margin:4px 0 12px}
+.independent-workspace .independent-modes{display:flex;gap:6px;border-bottom:1px solid var(--desktop-line);margin-bottom:12px}
+.independent-modes button{font:inherit;font-weight:600;padding:8px 12px;color:var(--desktop-muted);background:none;border:0;border-bottom:2px solid transparent;cursor:pointer}
+.independent-modes button[aria-pressed=true]{color:var(--desktop-accent);border-color:currentColor}
+.independent-workspace .independent-management{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin:0 0 12px;font-size:12px;color:var(--desktop-muted)}
+.independent-management strong{color:var(--desktop-text)}.independent-management button{margin-inline-start:auto}
+.independent-management [role=status]:not(:empty){flex-basis:100%}
+.independent-management p:empty,.battle-panel p:empty,.battle-panel ul:empty{display:none}
+.battle-panel{container-type:inline-size;min-width:0;background:var(--desktop-panel);border:1px solid var(--desktop-line);border-radius:12px;color:var(--desktop-text)}
+.battle-panel header,.battle-panel .battle-body{padding:16px 18px}
+.battle-panel header{border-bottom:1px solid var(--desktop-line)}
+.battle-panel h2{font-size:18px;margin:0;line-height:1.4}
+.battle-panel header p,.battle-panel [data-caption],.battle-panel [data-progress]{color:var(--desktop-muted);font-size:12px;line-height:1.6;margin:5px 0 0}
+.battle-panel .battle-sources,.battle-panel .battle-options,.battle-panel .battle-actions,.battle-panel .battle-paging,.battle-panel .battle-selection{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.battle-panel .battle-sources .btn[aria-pressed=true]{background:var(--desktop-tint);color:var(--desktop-accent);border-color:var(--desktop-accent)}
+.battle-panel .battle-selection{justify-content:space-between;margin:16px 0 8px;font-size:13px}
+.battle-panel [data-rows]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:0;margin:0;list-style:none;gap:0 14px}
+.battle-panel [data-rows] li{min-width:0;padding:7px 0;border-top:1px solid var(--desktop-line);font-size:12px;overflow-wrap:anywhere}
+.battle-panel [data-rows] span{display:block;font-size:11px;color:var(--desktop-muted)}
+.battle-panel .battle-options{border-top:1px solid var(--desktop-line);margin:14px 0;padding-top:14px;gap:10px 20px}
+.battle-panel .battle-options label{display:flex;align-items:center;gap:6px;font-size:13px}
+.battle-panel .battle-options input[type=number]{width:4em}
+.battle-panel .battle-options input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:var(--desktop-accent)}
+.battle-panel .battle-actions .btn.primary{padding-inline:20px}
+.battle-panel [role=status]{color:var(--desktop-text);margin:10px 0 0;font-size:13px}
+.battle-panel .battle-paging{justify-content:flex-end;font-size:11px}
+.battle-panel .battle-body button{max-width:100%;white-space:normal}
+.battle-panel [data-pool]{min-width:0}.battle-panel [data-pool] :is(input,textarea,select){max-width:100%}
+@container(max-width:380px){.battle-panel header,.battle-panel .battle-body{padding:12px}.battle-panel .battle-options{align-items:flex-start;flex-direction:column}}

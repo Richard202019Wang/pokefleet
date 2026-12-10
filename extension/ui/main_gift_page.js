@@ -36,10 +36,15 @@ export function mainGiftPage({call,accounts,getListId,refresh,say,handoff}){
   const resume=act('继续本批',async()=>{await call('dailyGiftRecheck',{token:job.token,resume:true});await refresh();});
   const verify=act('只复核状态',async()=>{await call('dailyGiftRecheck',{token:job.token});await refresh();});
   const battle=act('无礼物账号转对战',async()=>{const source=preview||job;await handoff(source.senderId,source.rows.filter(r=>category(r)==='empty').map(r=>r.mainId));});
+  const pendingRows=source=>source.rows.filter(r=>!['skipped','interacted','identify'].includes(category(r))&&(r.mainInteracted===false||['empty','pending'].includes(category(r))));
+  const pendingBattle=act('本批未互动转对战',async()=>{
+    const source=preview||job,rows=pendingRows(source);
+    await handoff(source.senderId,rows.map(r=>r.mainId),'pending',rows.map(r=>({cid:r.mainId,name:r.smallGameName,label:r.mainName})));
+  });
   inspect.className=start.className='btn primary';
   const buttons=Object.fromEntries(Object.entries(categories).map(([k,label])=>{const b=node('button',label);b.onclick=()=>{filter=k;page=1;render();};tools.append(b);return [k,b];}));
   const pager=createPagination({label:'开礼账号结果分页',onPage:p=>{page=p;render();}});results.append(pager);
-  bar.append(inspect,start,stop,resume,verify,battle,edit,back);host.append(form,results);
+  bar.append(inspect,start,stop,resume,verify,pendingBattle,battle,edit,back);host.append(form,results);
   function senders(){
     const old=sender.value,q=query.value.trim().toLowerCase();const hits=accounts().filter(a=>[a.id,a.label,a.auth_username,a.playerName].some(v=>String(v??'').toLowerCase().includes(q)));
     sender.replaceChildren(new Option('选择大号',''),...hits.slice(0,80).map(a=>new Option((a.label||a.auth_username)+' · '+a.id,a.id)));
@@ -58,6 +63,7 @@ export function mainGiftPage({call,accounts,getListId,refresh,say,handoff}){
     inspect.hidden=show;start.hidden=!show||!preview;stop.hidden=!active;resume.hidden=!show||!!preview||active||!job||
       !(job.state==='paused'||job.state==='review'||rows.some(r=>['pending','identify'].includes(category(r))||category(r)==='unknown'&&!r.giftId));
     verify.hidden=!show||!!preview||active||!rows.some(r=>category(r)==='unknown');battle.hidden=!show||active||!empty.length||!handoff;
+    pendingBattle.hidden=!show||active||!handoff||!pendingRows(data).length;
     edit.hidden=!show||active;back.hidden=show||!job;
     for(const b of bar.children)b.disabled=busy;inspect.disabled=busy||active;start.disabled=busy||active;
     if(!show)return;

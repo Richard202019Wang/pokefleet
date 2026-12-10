@@ -167,11 +167,25 @@ export function openDailyDialog({groupId='default',onSelect=null,landing=null}={
  for(const [i,[label]] of smallViews.entries()){const tab=node('button',label);tab.onclick=()=>smallView(i);smallNav.append(tab);}
  smallView(0);
 
- const targetView=mainGiftPage({call,getListId:()=>id,accounts:()=>accounts,refresh,say,handoff:window.pfDesktop?async(senderId,ids)=>{
-   await chrome.storage.local.set({pokefleet_gift_battle_selection:{senderId,ids,at:Date.now()}});
+ async function handoff(senderId,ids,source='empty',rows=[]){
+   await chrome.storage.local.set({pokefleet_gift_battle_selection:{senderId,ids,source,rows,at:Date.now()}});
    dialog.close();const {openIndependent}=await import('/independent.js');await openIndependent();
    document.dispatchEvent(new Event('pokefleet:gift-battle'));
- }:null});
+ }
+ if(window.pfDesktop)filters.append(button('当前未互动转对战',async()=>{
+   let mains=(current?.mains||[]).filter(m=>m.status==='ready'&&(mainFilter.value==='all'||String(m.cid)===mainFilter.value));
+   if(mains.length>1){
+     const winners=await call('sparringWinners');
+     if(winners.length!==1)throw Error('请先在 LPM 开启本轮的大号 Winner。');
+     mains=mains.filter(m=>m.cid===winners[0].id);
+   }
+   if(mains.length!==1)throw Error('请先检查这位大号的今日互动。');
+   const rows=mains[0].rows.filter(r=>eligible(r)&&visible(r)&&(!luckyOnly||r.isLucky===true))
+     .map(r=>({cid:r.cid,name:r.codename,label:r.label}));
+   if(!rows.length)throw Error('当前筛选下没有可对战的未互动小号。');
+   await handoff(mains[0].cid,rows.map(r=>r.cid),'pending',rows);
+ }));
+ const targetView=mainGiftPage({call,getListId:()=>id,accounts:()=>accounts,refresh,say,handoff:window.pfDesktop?handoff:null});
  const targetPage=node('section');targetPage.append(targetView.host);scroll.append(targetPage);footer.append(targetView.bar);
  const toolNav=node('nav');toolNav.className='daily-state-tabs';
  const toolSections=[['名单维护',actions],['开礼排除名单',exclusionsPanel],['补全游戏名字',namePanel]];

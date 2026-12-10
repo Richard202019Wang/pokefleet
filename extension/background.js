@@ -2884,6 +2884,12 @@ const handlers = {
     const result=await groups.stop(groupId);await pause;return result;
   },
 
+  async sparringPending({scope}){
+    if(!['batch','all'].includes(scope))throw Error('请选择名单来源');
+    const winners=await handlers.sparringWinners();
+    if(winners.length!==1)throw Error(winners.length?'当前有多个 Winner，请只保留本轮的大号。':'请先在 LPM 开启一个 Friendship Winner，再载入名单。');
+    return daily.battlePending(winners[0].id,scope);
+  },
   async sparringWinners(){
     await restoreToken();
     const [tasks,accounts]=await Promise.all([api.listTasks(),api.listCredentials()]);
@@ -2930,7 +2936,7 @@ function keepAlive() {
 const LONG_COMMANDS = new Set([
   'shopAccounts', 'shopPreview', 'shopStart', 'healthPreview','healthStart',
   'previewPagePresetReplacement','previewPresetDeletion','deletePresetGroups','undoPresetDeletion',
-  'rosterAccountSelection','renameAccounts','renamePreview','renameStart','renameStop','renameResume','renameReconcile',
+  'sparringPending','rosterAccountSelection','renameAccounts','renamePreview','renameStart','renameStop','renameResume','renameReconcile',
   'trainingReadAccounts', 'trainingAccounts', 'trainingQueue', 'trainingPreview','trainingRetryFailures','trainingInspectIssue','trainingReconcile','trainingRefreshMetadata','trainingCleanup',
   'dailyGiftStart', 'dailyGiftRecheck', 'dailyGiftPreview', 'adventureStop', 'dailyNameStart', 'dailyNameResume', 'dailyNameStatus', 'relaySave', 'relayControl', 'relayPause', 'dailyScan', 'dailyPreview', 'dailyStart', 'dailyStop', 'rosterAnalyze', 'rosterFollowupStart', 'startFleet', 'stopFleet', 'confirmFleetOffline', 'resumeFleet', 'controlRefill', 'controlRun', 'killAll',
   'refresh', 'getState', 'diagnose', 'batchActivate', 'batchDeactivate',

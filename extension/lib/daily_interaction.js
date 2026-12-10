@@ -26,6 +26,33 @@ export function matchDailyFriends(friends,credentials,{protectedIds=[],mainIds=[
   const manual=matches.length>1&&binding?.codename===f.codename?matches.find(c=>Number(c.id)===binding.cid&&c.auth_username===binding.username):null;
   const c=matches.length===1?matches[0]:manual;return {...f,...dailyMatchDiagnosis(f.codename,allowed,c?[c]:matches),cid:c?Number(c.id):null,label:c?name(c):f.codename,username:c?.auth_username||'',nameSource:manual?'人工核对':c?.nameSource||'账号名称',manualBinding:!!manual,match:c?'matched':matches.length?'ambiguous':'unmatched',excluded:c?blocked.has(Number(c.id)):false};});
 }
+// The batch stores the small account as mainId and the sending Winner as senderId.
+export function pendingBattleAccounts(friends,directory,winner,blocked,batch=null){
+ const unavailable=new Set([...blocked.map(Number),Number(winner)]);
+ const accounts=new Map(directory.map(c=>[Number(c.id),c]));
+ const rows=matchDailyFriends(friends,directory,{protectedIds:blocked,mainIds:[winner]});
+ const candidates=[];
+ let unresolved=0;
+ if(batch){
+  const byFriend=new Map(rows.map(r=>[r.playerId,r]));
+  const byAccount=new Map(rows.filter(r=>r.cid!=null).map(r=>[r.cid,r]));
+  for(const item of batch.rows){
+   const c=accounts.get(Number(item.mainId));
+   if(!c||c.auth_username!==item.mainUsername||unavailable.has(Number(c.id))||c.locked||c.is_locked)continue;
+   const row=item.smallPlayerId?byFriend.get(item.smallPlayerId):byAccount.get(Number(c.id));
+   if(!row||row.interaction==='unknown'||row.cid!=null&&row.cid!==Number(c.id)){unresolved++;continue;}
+   if(row.interaction==='pending')candidates.push({cid:Number(c.id),name:row.codename,label:c.label||c.auth_username});
+  }
+ }else{
+  for(const row of rows){
+   if(row.interaction==='done'||row.excluded)continue;
+   const c=accounts.get(row.cid);
+   if(!c||row.interaction==='unknown'){unresolved++;continue;}
+   if(!c.locked&&!c.is_locked)candidates.push({cid:row.cid,name:row.codename,label:c.label||c.auth_username});
+  }
+ }
+ return {rows:[...new Map(candidates.map(r=>[r.cid,r])).values()],unresolved};
+}
 // Lucky is the current friendship flag, never the cumulative lucky trade count.
 export function dailyLuckyRows(list,query=''){
  const q=accountSearchKey(query);
@@ -69,6 +96,17 @@ export function createDailyInteraction({api,storage,lock,protectedIds,readPreset
   if(error)throw error;return get(id);
  }
  async function credentials(){const c=await api.listCredentials({timeoutMs:20000});if(!Array.isArray(c))throw Error('账号列表读取失败');const raw=await storage.get(['pokefleet_profile_rows','pokefleet_trainer_rename_history_v1',DAILY_NAME_CACHE]);return dailyCredentials(c,{nameCache:raw[DAILY_NAME_CACHE],profiles:raw.pokefleet_profile_rows,history:raw.pokefleet_trainer_rename_history_v1,accounts:await getAccountNames()});}
+ async function battlePending(winner,scope){
+  await allow();
+  const batch=scope==='batch'?await gifts.read():null;
+  if(scope==='batch'&&(!batch?.interactionFirst||Number(batch.senderId)!==winner))
+    throw Error('没有这位大号的上批开礼记录，可点「全部未互动好友」。');
+  const [directory,blocked,response]=await Promise.all([credentials(),protectedIds(),
+    api.getFriends(winner,{noAuthRetry:true,cache:'no-store',timeoutMs:20000})]);
+  const main=directory.find(c=>Number(c.id)===winner);
+  if(!main||batch&&main.auth_username!==batch.senderLogin)throw Error('大号账号已变化，请重新核对。');
+  return {...pendingBattleAccounts(dailyFriends(response),directory,winner,blocked,batch),winner,winnerName:main.label||main.auth_username};
+ }
  async function rematchAll(onlyId=null){const c=await credentials(),blocked=await protectedIds();await updateDaily(storage,ls=>{for(const l of ls){if(onlyId&&l.id!==onlyId)continue;if(['starting','running','verify'].includes(l.activeRun?.state)){if(onlyId)throw Error('名单正在运行，请结束后刷新对应关系');continue;}const mains=l.mains.map(m=>m.cid);for(const m of l.mains){const a=c.find(a=>Number(a.id)===m.cid);m.playerName=a?.playerName||m.playerName||'';m.username=a?.auth_username||m.username||'';m.rows=matchDailyFriends(m.rows,c,{protectedIds:blocked,mainIds:mains,bindings:l.friendBindings});}l.message='账号对应关系已刷新；互动与 Lucky 状态仍以原读取时间为准';}});}
  async function bindFriend({id,playerId,codename,cid}){return exclusive(async()=>{
    const directory=await credentials(),protectedSet=new Set((await protectedIds()).map(Number));
@@ -182,5 +220,5 @@ export function createDailyInteraction({api,storage,lock,protectedIds,readPreset
    return {removed,retained,giftsCleared};
   }finally{clearing=false;}
  }
- return {clearFinished,smallExclusions,setSmallExclusions,lists,get,scan,rematch,bindFriend,nameReader,gifts,accounts:async()=>{await allow();return {credentials:(await credentials()).map(({id,label,auth_username,playerName,nameSource,nameReadAt})=>({id,label,auth_username,playerName,nameSource,nameReadAt}))};},preview,start,tick,stop,recover,busy:async()=>!!stopping||clearing||working||await gifts.busy()||await nameReader.running()||!!await sessions.status(),inFlight:()=>!!stopping||working||gifts.inFlight(),remove:async({id})=>{if(stopping||clearing||working||await gifts.busy()||await nameReader.running())throw Error('正在读取，请停止或完成后删除名单');await updateDaily(storage,ls=>{const i=ls.findIndex(l=>l.id===id);if(i<0)return;if(['starting','running','verify'].includes(ls[i].activeRun?.state))throw Error('请先完成轮换和复核');ls.splice(i,1);});}};
+ return {battlePending,clearFinished,smallExclusions,setSmallExclusions,lists,get,scan,rematch,bindFriend,nameReader,gifts,accounts:async()=>{await allow();return {credentials:(await credentials()).map(({id,label,auth_username,playerName,nameSource,nameReadAt})=>({id,label,auth_username,playerName,nameSource,nameReadAt}))};},preview,start,tick,stop,recover,busy:async()=>!!stopping||clearing||working||await gifts.busy()||await nameReader.running()||!!await sessions.status(),inFlight:()=>!!stopping||working||gifts.inFlight(),remove:async({id})=>{if(stopping||clearing||working||await gifts.busy()||await nameReader.running())throw Error('正在读取，请停止或完成后删除名单');await updateDaily(storage,ls=>{const i=ls.findIndex(l=>l.id===id);if(i<0)return;if(['starting','running','verify'].includes(ls[i].activeRun?.state))throw Error('请先完成轮换和复核');ls.splice(i,1);});}};
 }

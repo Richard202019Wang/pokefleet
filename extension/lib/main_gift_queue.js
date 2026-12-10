@@ -30,7 +30,7 @@ export async function inspectMainGiftPlan(plan,friends){
   const snapshot=indexFriends(await friends(plan.senderId));
   for(const row of plan.rows){
     const f=lookup(row,snapshot);
-    Object.assign(row,result(f?classify(f):'identify'));
+    Object.assign(row,result(f?classify(f):'identify'),{mainInteracted:f?.interacted_today??null});
     if(f)row.smallPlayerId=f.player_id;
   }
 }
@@ -59,6 +59,7 @@ export async function runMainGiftQueue(job,io,{sessions,check,friends,act,change
   }
   function reconcile(i,f){
     const row=rows[i],done=f?.interacted_today===true;
+    put(i,{mainInteracted:f?.interacted_today??null});
     if(!row.receipt&&!row.giftId){
       const state=classify(f);
       if(state==='interacted'||state==='empty'){
@@ -90,7 +91,7 @@ export async function runMainGiftQueue(job,io,{sessions,check,friends,act,change
       // No journal entry means the durable write intent was never created.
     }
     const outcome=f?classify(f):'identify';
-    put(i,{...result(outcome),dayDone:outcome==='interacted',gameName:senderName});
+    put(i,{...result(outcome),dayDone:outcome==='interacted',mainInteracted:f?.interacted_today??null,gameName:senderName});
     if(!job.verifyOnly&&(outcome==='pending'||outcome==='identify'))todo.push(i);
   }
   await flush();check();
@@ -105,7 +106,7 @@ export async function runMainGiftQueue(job,io,{sessions,check,friends,act,change
       try{
         check();snapshot=indexFriends(await friends(main));
         for(const i of batch)reconcile(i,lookup(rows[i],snapshot));
-      }catch(e){for(const i of batch){put(i,result('unknown','等待大号复核 · '+e.message));unsettled.add(i);}}
+      }catch(e){for(const i of batch){put(i,{...result('unknown','等待大号复核 · '+e.message),mainInteracted:null});unsettled.add(i);}}
       await flush();
     }
   }
@@ -116,7 +117,7 @@ export async function runMainGiftQueue(job,io,{sessions,check,friends,act,change
   async function process(i){
     check();const row=rows[i],cid=row.mainId;
     let f=lookup(row,snapshot);
-    if(f&&['interacted','empty'].includes(classify(f))){put(i,{...result(classify(f)),dayDone:f.interacted_today});return;}
+    if(f&&['interacted','empty'].includes(classify(f))){put(i,{...result(classify(f)),dayDone:f.interacted_today,mainInteracted:f.interacted_today});return;}
     if(busy.has(cid)){put(i,result('skipped','小号已有任务运行'));return;}
     if(free<=0&&!online.has(cid)){throw Error('大号已在线，当前没有小号空位。释放名额后可继续');}
     try{
@@ -126,15 +127,15 @@ export async function runMainGiftQueue(job,io,{sessions,check,friends,act,change
         f=snapshot.byName.get(key(name));
       }
       if(!f){put(i,result('skipped','大号好友中没有匹配的小号'));return;}
-      put(i,{smallPlayerId:f.player_id,smallGameName:f.codename});
+      put(i,{smallPlayerId:f.player_id,smallGameName:f.codename,mainInteracted:f.interacted_today??null});
       if(classify(f)!=='pending'){put(i,{...result(classify(f)),dayDone:f.interacted_today===true});return;}
       const matches=(await friends(cid)).filter(r=>key(r.codename)===key(senderName));check();
       if(matches.length!==1){put(i,result('unknown','小号侧无法唯一确认大号好友'));return;}
       const target=matches[0];
       if(target.interacted_today===true){schedule(i);return;}
       if(target.has_gift_to_me===false){schedule(i);return;}
-      const latest=classify(lookup(row,snapshot));
-      if(latest!=='pending'){put(i,{...result(latest),dayDone:latest==='interacted'});return;}
+      const latestFriend=lookup(row,snapshot),latest=classify(latestFriend);
+      if(latest!=='pending'){put(i,{...result(latest),dayDone:latest==='interacted',mainInteracted:latestFriend?.interacted_today??null});return;}
       const box=target.gifts_to_me?.find(g=>typeof g?.giftbox_id==='string'&&/^[1-9]\d{0,19}$/.test(g.giftbox_id)&&BigInt(g.giftbox_id)<=18446744073709551615n)?.giftbox_id;
       if(!box||target.has_gift_to_me!==true){put(i,result('unknown','小号侧未读到完整礼物编号'));return;}
       put(i,{playerId:target.player_id,giftId:box,state:'running',open:'正在开礼'});await flush();check();
