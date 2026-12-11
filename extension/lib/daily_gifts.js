@@ -1,4 +1,4 @@
-import {inspectMainGiftPlan,runMainGiftQueue} from './main_gift_queue.js';
+import {canRetryMissed,inspectMainGiftPlan,runMainGiftQueue} from './main_gift_queue.js';
 import {openSelectedGifts,targetGiftPlan,targetGiftScope,needsGiftCheck} from './daily_target_gifts.js';
 import {createDailyNameSessions} from './daily_name_sessions.js';
 import {TASK_TERMINAL_STATUSES} from './api.js';
@@ -88,34 +88,42 @@ export function createDailyGifts(io){
   if(ticket!==generation)throw Error('启动已取消');
   await replaceJob({...preview,state:'running',startedAt:Date.now(),updatedAt:Date.now(),logs:[],mainProgress:{},message:'已保存名单，准备重新核对大号好友'});await event('queued','任务已启动，等待处理');preview=null;if(ticket!==generation){await change(j=>{j.state='paused';j.message='启动已取消';});await io.lock.releaseOperation('daily-interaction');return read();}cancel=false;await io.wake(100);return read();}finally{if(ticket!==generation)await io.lock.releaseOperation('daily-interaction');starting=false;}
  }
- async function recheck({token,resume=false}){
+ async function recheck({token,resume=false,retryMissed=false}){
+  retryMissed=retryMissed===true;
+  if(retryMissed)resume=true;
   io.assertStart?.();
   if(starting||running||clearing)throw Error('请等待当前任务收尾');
   starting=true;const ticket=++generation;let locked=false,queued=false;
   try{
     await io.allow();const job=await read();
-    if(!token||job?.token!==token||job.scope!==targetGiftScope||['running','verifying'].includes(job.state)||(resume?(!job.interactionFirst||!['paused','review','done'].includes(job.state)):!job.rows.some(needsGiftCheck)))
+    if(!token||job?.token!==token||job.scope!==targetGiftScope||(retryMissed&&!job.rows.some(canRetryMissed))||['running','verifying'].includes(job.state)||(resume?(!job.interactionFirst||!['paused','review','done'].includes(job.state)):!job.rows.some(needsGiftCheck)))
       throw Error('记录已变化或没有待核对账号，请刷新');
     await io.lock.acquireOperation({owner:'daily-interaction',kind:'daily',label:'复核指定大号礼物'});locked=true;
     if(ticket!==generation)throw Error('复核已取消');
-    await change(j=>{j.originalEnd??=j.finishedAt||j.updatedAt;j.verifyOnly=!resume;j.state='running';j.message=resume?'正在刷新大号状态，继续本批':'正在只读复核未确认账号';});
+    await change(j=>{j.originalEnd??=j.finishedAt||j.updatedAt;j.verifyOnly=!resume;j.retryMissed=retryMissed;j.state='running';j.message=resume?'正在刷新大号状态，继续本批':'正在只读复核未确认账号';});
     queued=true;cancel=false;await io.wake(100);
   }finally{starting=false;if(locked&&!queued)await io.lock.releaseOperation('daily-interaction');}
  }
  let journalWrites=Promise.resolve();
  const journal=fn=>{const p=journalWrites.catch(()=>{}).then(async()=>{const rows=(await io.storage.get(GIFT_JOURNAL))[GIFT_JOURNAL]||{};const result=fn(rows);await io.storage.set({[GIFT_JOURNAL]:rows});return result;});journalWrites=p;return p;};
- async function act(job,row,kind,giftId,body){
+ async function act(job,row,kind,giftId,body,{pace,previous}={}){
   const key=[row.mainId,row.playerId,kind,giftId].join('|');
   try{check();await io.allow();check();}catch(e){throw Object.assign(e,{requestNotSent:true});}
+  let replaced;
   const old=await journal(rows=>{
-    // Only a fresh, two-sided check in the specified-sender queue may retry
-    // a definite rejection. Claim the new attempt inside the serialized write.
-    const retry=job.interactionFirst===true&&!job.verifyOnly&&kind==='open'&&rows[key]?.state==='rejected';
-    if(rows[key]&&!retry)return rows[key];
+    const current=rows[key];
+    // Only an explicit manual retry may reclaim an uncertain receipt.
+    // Match the snapshot so a concurrent or newer claim can never be stolen.
+    const manual=job.retryMissed&&previous&&current&&previous.state===current.state&&
+      previous.at===current.at&&['unknown','pending','confirmed'].includes(current.state)&&!row.confirmedOpen;
+    const retry=job.interactionFirst===true&&!job.verifyOnly&&kind==='open'&&(current?.state==='rejected'||manual);
+    if(current&&!retry)return current;
+    replaced=current;
     rows[key]={state:'pending',at:Date.now(),mainId:row.mainId,playerId:row.playerId,kind,giftId};
   });
-  if(old)throw Object.assign(Error('同一礼物已有操作记录（'+old.state+'），请重新核对，不重复提交'),{priorReceipt:old.state});
-  try{check();}catch(e){await journal(rows=>{delete rows[key];});throw Object.assign(e,{requestNotSent:true});}
+  if(old)throw Object.assign(Error(job.interactionFirst?'上次开礼结果待确认，可复核后补开':'同一礼物已有操作记录（'+old.state+'），请重新核对，不重复提交'),{priorReceipt:old.state});
+  const restore=()=>journal(rows=>{if(replaced)rows[key]=replaced;else delete rows[key];});
+  try{check();await pace?.();check();}catch(e){await restore();throw Object.assign(e,{requestNotSent:true});}
   try{const result=kind==='open'?await io.api.openGift(row.mainId,body,{beforeSend:()=>{try{check();}catch(e){throw Object.assign(e,{requestNotSent:true});}}}):await io.api.sendGift(row.mainId,body);
    if(result?.result!=='SUCCESS'){
     const code=result?.result;
@@ -123,7 +131,7 @@ export function createDailyGifts(io){
     throw Object.assign(Error('LPM 返回：'+(code||'结果未确认')),{definite,giftResult:code});
    }
    await journal(rows=>{rows[key].state='confirmed';});return '请求成功';}
-  catch(e){if(e.requestNotSent){await journal(rows=>{delete rows[key];});throw e;}
+  catch(e){if(e.requestNotSent){await restore();throw e;}
    if(job.interactionFirst&&e.status===429){
     e.definite=true;e.message='LPM 限流（HTTP 429） '+e.message;
    }

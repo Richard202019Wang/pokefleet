@@ -109,21 +109,21 @@ function mainSideGifts(){
  const args={scope:'small-open-from-main',interactionFirst:true,mainId:1,selectedIds:ids.slice(1),concurrency:2};
  return {...h,done,empty,posts,reads,args};
 }
-test('prefilter skips ineligible accounts and spaces writes after the previous reply',async()=>{
+test('prefilter skips ineligible accounts and spaces concurrent starts',async()=>{
  const h=mainSideGifts(),p=await h.service.prepare(h.args);
  assert.deepEqual(p.rows.map(r=>r.giftOutcome),['interacted','empty','pending','pending']);
  assert.deepEqual(h.reads,[1]);
  const pauses=[];h.io.giftDelay=async ms=>pauses.push(ms);
- let writing=false;
- h.api.openGift=async id=>{assert.equal(writing,false);writing=true;h.posts.push(id);
-  await new Promise(resolve=>setImmediate(resolve));writing=false;
+
+ h.api.openGift=async id=>{h.posts.push(id);
+  await new Promise(resolve=>setImmediate(resolve));
   h.done.add(id);h.empty.add(id);return {result:'SUCCESS'};};
  await h.service.start({token:p.token});await h.service.tick();
  const j=await h.service.read();assert.equal(j.state,'done');assert.deepEqual(h.posts.sort(),[4,5]);
  assert.deepEqual(j.rows.map(r=>r.giftOutcome),['interacted','empty','interacted','interacted']);
  assert.equal(j.rows.filter(r=>r.confirmedOpen).length,2);
  assert.deepEqual(h.reads.filter(i=>i!==1).sort(),[4,5]);assert.ok(h.reads.filter(i=>i===1).length>=3);
- assert.deepEqual(pauses.slice(0,2),[1000,1000]);assert.ok(pauses[2]>600&&pauses[2]<=800);
+ assert.deepEqual(pauses.slice(0,2),[1000,1000]);assert.ok(pauses[2]>0&&pauses[2]<=200);
  assert.equal(h.sessions.size,0);
 });
 test('stop and resume keeps uncertain writes read-only and continues untouched accounts',async()=>{
@@ -159,7 +159,7 @@ test('at full capacity online recipients finish and offline recipients remain re
  const j=await h.service.read();assert.equal(j.state,'review');assert.deepEqual(h.posts,[4]);assert.deepEqual(j.rows.map(r=>r.giftOutcome),['interacted','pending']);
  h.sessions.delete(4);await h.service.recheck({token:p.token,resume:true});await h.service.tick();assert.deepEqual(h.posts,[4,5]);assert.deepEqual([...h.sessions.keys()],[1]);
 });
-test('140 recipients retain parallel preparation and a single write lane while main verification is slow',async()=>{
+test('140 recipients retain eight concurrent open slots while main verification is slow',async()=>{
  const h=gifts(),smalls=Array.from({length:140},(_,i)=>i+2),posts=new Set(),done=new Set(smalls.slice(0,40)),empty=new Set(smalls.slice(40,80));
  const active=[],reads=[];let preparing=0,peak=0,inFlight=0,mainReads=0,releaseRead,waiting=false,continued=false;
  const later=ms=>new Promise(r=>setTimeout(r,ms));
@@ -178,7 +178,7 @@ test('140 recipients retain parallel preparation and a single write lane while m
  const p=await h.service.prepare({scope:'small-open-from-main',interactionFirst:true,mainId:1,selectedIds:smalls,concurrency:8});
  await h.service.start({token:p.token});await h.service.tick();
  const j=await h.service.read();assert.equal(j.state,'done');assert.equal(j.rows.length,140);
- assert.equal(Math.max(...active),1);assert.equal(peak,8);assert.equal(continued,true);assert.equal(posts.size,60);
+ assert.ok(Math.max(...active)>1&&Math.max(...active)<=8);assert.equal(peak,8);assert.equal(continued,true);assert.equal(posts.size,60);
  assert.equal(new Set(reads).size,60);assert.equal(reads.length,60);assert.ok(mainReads>=3);
  assert.equal(j.rows.filter(r=>r.dayDone).length,100);assert.equal(j.rows.filter(r=>r.confirmedOpen).length,60);assert.equal(h.sessions.size,0);
 });
@@ -285,22 +285,83 @@ test('stopping during the gap cancels queued opens and releases owned accounts',
  assert.equal(h.posts.length,1);assert.equal((await h.service.read()).state,'paused');assert.equal(h.sessions.size,0);
 });
 
-test('real clock: one reply precedes the next open by at least 800ms',async t=>{
+test('real clock: starts are staggered but do not wait for earlier replies',async t=>{
  const h=mainSideGifts(),open=h.api.openGift;
  delete h.io.giftDelay;
- let replied,elapsed;
+ let first,elapsed,active=0,peak=0;
  h.api.openGift=async id=>{
-  if(replied)elapsed=performance.now()-replied;
-  await new Promise(resolve=>setTimeout(resolve,45));
-  const result=await open(id);replied=performance.now();return result;
+  if(first)elapsed=performance.now()-first;else first=performance.now();peak=Math.max(peak,++active);
+  await new Promise(resolve=>setTimeout(resolve,480));
+  const result=await open(id);active--;return result;
  };
  await h.service.start(await h.service.prepare(h.args));await h.service.tick();
- assert.equal(h.posts.length,2);assert.ok(elapsed>=800);t.diagnostic('gap after reply (ms): '+elapsed);
+ assert.equal(h.posts.length,2);assert.ok(elapsed>=199);assert.equal(peak,2);t.diagnostic('gap between starts (ms): '+elapsed);
 });
-test('ambiguous server result is not automatically or manually resubmitted',async()=>{
+test('ambiguous server result is not resubmitted during an ordinary resume',async()=>{
  const h=mainSideGifts(),p=await h.service.prepare({...h.args,selectedIds:[4]});
  h.api.openGift=async id=>{h.posts.push(id);return {result:'UNKNOWN'};};
  await h.service.start(p);await h.service.tick();
  await h.service.recheck({token:p.token,resume:true});await h.service.tick();
  assert.deepEqual(h.posts,[4]);assert.equal((await h.service.read()).rows[0].giftOutcome,'unknown');
+});
+
+for(const mode of ['rejected','timeout','interacted','missing','changed','still-present','unclear','newer-claim']){
+ test('manual batch retry only opens verified misses: '+mode,async()=>{
+  const h=mainSideGifts(),open=h.api.openGift,read=h.api.getFriends;
+  h.api.openGift=async id=>{
+   if(id===5)return open(id);
+   h.posts.push(id);
+   if(mode==='rejected')return {result:'INVENTORY_FULL'};
+   if(mode==='still-present')return {result:'SUCCESS'};
+   throw Error('request timeout');
+  };
+  const p=await h.service.prepare(h.args);
+  await h.service.start(p);await h.service.tick();
+  const old=(await h.service.read()).rows;
+  assert.ok(!old[2].confirmedOpen);assert.equal(old[3].confirmedOpen,true);
+  if(mode==='interacted')h.done.add(4);
+  if(mode==='missing')h.empty.add(4);
+  h.api.openGift=open;
+  h.api.getFriends=async id=>{
+   const result=await read(id);
+   if(id===4){
+    if(mode==='changed')result.friends[0].gifts_to_me[0].giftbox_id='999';
+    if(mode==='unclear')delete result.friends[0].interacted_today;
+    if(mode==='newer-claim')h.s.db[GIFT_JOURNAL]['4|p1|open|104'].at+=1;
+   }
+   return result;
+  };
+  await h.service.recheck({token:p.token,retryMissed:true});await h.service.tick();
+  const j=await h.service.read(),retry=['rejected','timeout','still-present'].includes(mode);
+  assert.equal(j.state,'done');assert.equal(h.sessions.size,0);
+  assert.equal(h.posts.filter(id=>id===5).length,1);assert.equal(h.posts.filter(id=>id===4).length,retry?2:1);
+  assert.equal(j.rows[2].confirmedOpen===true,retry);
+  if(mode==='interacted'||retry)assert.equal(j.rows[2].giftOutcome,'interacted');
+  if(mode==='missing')assert.equal(j.rows[2].giftOutcome,'empty');
+ });
+}
+
+test('140-account batch: retry the 76 rejected rows, excluding two opened manually',async()=>{
+ const h=gifts(),ids=Array.from({length:140},(_,i)=>i+2),done=new Set(ids.slice(0,59)),empty=new Set(ids.slice(59,64));
+ const posts=[];
+ h.io.credentials=async()=>[1,...ids].map(id=>({id,auth_username:'a'+id,playerName:'T'+id}));
+ h.io.smallExclusions=async()=>[];h.io.giftDelay=h.io.verifyDelay=async()=>{};
+ h.api.getPlayer=async()=>({name:'Main'});
+ h.api.getFriends=async id=>({friends:id===1?ids.map(i=>({player_id:'p'+i,codename:'T'+i,interacted_today:done.has(i),has_gift_from_me:!empty.has(i)})):
+  [{player_id:'main',codename:'Main',interacted_today:false,has_gift_to_me:true,gifts_to_me:[{giftbox_id:String(10000+id)}]}]});
+ h.api.openGift=async()=>({result:'REJECTED'});
+ const p=await h.service.prepare({scope:'small-open-from-main',interactionFirst:true,mainId:1,selectedIds:ids,concurrency:5});
+ await h.service.start(p);await h.service.tick();
+ const j=await h.service.read();assert.equal(j.rows.filter(r=>r.giftOutcome==='rejected').length,76);
+ for(const row of j.rows)if(row.receipt==='rejected')row.giftOutcome='skipped';
+ await h.s.set({pokefleet_daily_gifts_v1:j});
+ done.add(ids[64]);done.add(ids[65]);
+ h.api.openGift=async id=>{posts.push(id);done.add(id);empty.add(id);return {result:'SUCCESS'};};
+ await h.service.recheck({token:p.token,retryMissed:true});await h.service.tick();
+ assert.deepEqual(posts.sort((a,b)=>a-b),ids.slice(66));
+ const rows=(await h.service.read()).rows;
+ assert.equal(rows.filter(r=>r.confirmedOpen).length,74);
+ assert.equal(rows.filter(r=>r.dayDone).length,135);
+ assert.equal(rows.filter(r=>r.giftOutcome==='empty').length,5);
+ assert.equal(h.sessions.size,0);
 });

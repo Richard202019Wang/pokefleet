@@ -3,9 +3,14 @@ import {TASK_TERMINAL_STATUSES} from './api.js';
 
 const readOptions={cache:'no-store',noAuthRetry:true,timeoutMs:20000};
 const key=name=>String(name||'').trim().toLowerCase();
-const openGap=800,loginGrace=1000;
+const openGap=200,loginGrace=1000;
 const transientResults=new Set(['FAILED','BUSY','SERVER_BUSY','TRY_AGAIN','RATE_LIMITED','TOO_MANY_REQUESTS']);
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+export function canRetryMissed(row){
+  if(row.confirmedOpen||row.dayDone||row.mainInteracted===true||['interacted','empty'].includes(row.giftOutcome))return false;
+  return row.giftOutcome==='rejected'||row.giftOutcome==='unknown'||
+    ['rejected','pending','unknown'].includes(row.receipt);
+}
 function indexFriends(rows){
   const byId=new Map(),byName=new Map();
   for(const f of rows){
@@ -79,6 +84,7 @@ export async function runMainGiftQueue(job,io,{sessions,check,friends,act,change
     if(done||outcome==='rejected')unsettled.delete(i);else unsettled.add(i);
   }
   for(const [i,row] of rows.entries()){
+    if(job.retryMissed&&!canRetryMissed(row))continue;
     const a=accounts.get(row.mainId);
     if(!row.giftId&&a&&row.smallGameName&&a.playerName&&key(row.smallGameName)!==key(a.playerName)){
       row.smallGameName='';delete row.smallPlayerId;
@@ -90,6 +96,14 @@ export async function runMainGiftQueue(job,io,{sessions,check,friends,act,change
     if(row.giftId){
       const write=journal.get([row.mainId,row.playerId,row.giftId].join('|'));
       const receipt=write?.state||row.receipt;
+      if(job.retryMissed&&receipt&&!row.confirmedOpen){
+        // A manual retry keeps the previous identity until both sides agree.
+        row.receipt=receipt;
+        if(classify(f)==='pending')todo.push(i);
+        else if(classify(f)==='empty')put(i,{...result('empty'),dayDone:false,mainInteracted:false});
+        else reconcile(i,f);
+        continue;
+      }
       if(receipt==='rejected'&&!row.confirmedOpen){
         // Re-enter the normal preflight. It checks today's interaction and
         // reads the recipient's current gift ID before submitting anything.
@@ -104,7 +118,7 @@ export async function runMainGiftQueue(job,io,{sessions,check,friends,act,change
     if(!job.verifyOnly&&(outcome==='pending'||outcome==='identify'))todo.push(i);
   }
   await flush();check();
-  await change(j=>{j.message=job.verifyOnly?'正在读取大号互动状态':'并发查号，逐个开礼并复核大号互动状态';});
+  await change(j=>{j.message=job.verifyOnly?'正在读取大号互动状态':job.retryMissed?'正在复核并补开未成功的礼物':'正在并发开礼并复核大号互动状态';});
   // Keep workers dispatching while a single reader verifies completed writes.
   // Writes arriving during a read are queued for the NEXT fresh snapshot.
   let pump=null,pumpError=null;
@@ -123,9 +137,23 @@ export async function runMainGiftQueue(job,io,{sessions,check,friends,act,change
     queue.add(i);
     if(!pump)pump=drain().catch(e=>{pumpError=e;}).finally(()=>{pump=null;});
   }
-  // Login and read lanes stay parallel. Hold the sender's single write lane
-  // until the response arrives, including any backoff and fresh preflight.
-  let lane=Promise.resolve(),readyAt=0;
+  // Only space dispatches. Each worker releases the gate before waiting
+  // for its reply, so network latency can overlap up to job.concurrency.
+  let gate=Promise.resolve(),readyAt=0;
+  function pace(){
+    const turn=gate.then(async()=>{
+      check();
+      let deadline;
+      do{
+        deadline=readyAt;
+        const remaining=deadline-performance.now();
+        if(remaining>0)await pause(remaining);
+      }while(deadline<readyAt);
+      check();readyAt=performance.now()+openGap;
+    });
+    gate=turn.catch(()=>{});
+    return turn;
+  }
   async function pause(ms){
     check();
     if(io.giftDelay)await io.giftDelay(ms);
@@ -137,10 +165,16 @@ export async function runMainGiftQueue(job,io,{sessions,check,friends,act,change
   }
   async function submit(i,target,box){
     const row=rows[i],cid=row.mainId;
+    const previous=job.retryMissed&&row.playerId===target.player_id&&row.giftId===box?
+      journal.get([cid,target.player_id,box].join('|')):null;
+    async function waitToSend(){
+      await pace();
+      // Other workers may have refreshed this friend while we were queued.
+      const f=lookup(row,snapshot);
+      if(classify(f)!=='pending')throw Object.assign(Error('排队时大号状态已变化'),{friendChanged:true});
+    }
     for(let attempt=0;attempt<2;attempt++){
       check();
-      const remaining=readyAt-performance.now();
-      if(remaining>0)await pause(remaining);
       if(attempt){
         const fresh=lookup(row,indexFriends(await friends(main)));check();
         if(classify(fresh)!=='pending'){
@@ -161,18 +195,22 @@ export async function runMainGiftQueue(job,io,{sessions,check,friends,act,change
       await flush();check();
       await io.lock.renewOperation?.('daily-interaction');
       try{
-        await act(job,row,'open',box,{player_id:target.player_id,giftbox_id:box,pin_postcard:false});
-        readyAt=performance.now()+openGap;
+        await act(job,row,'open',box,{player_id:target.player_id,giftbox_id:box,pin_postcard:false},{pace:waitToSend,previous:attempt?null:previous});
         put(i,{receipt:'confirmed',writeIssue:null});
       }catch(e){
+        if(e.friendChanged){
+          const f=lookup(row,snapshot),outcome=classify(f);
+          put(i,{...result(outcome),dayDone:outcome==='interacted',mainInteracted:f?.interacted_today??null});return;
+        }
         if(e.requestNotSent){put(i,result('pending','尚未派发，继续本批时重新检查'));return;}
         const transient=e.definite&&(e.status===429||transientResults.has(e.giftResult));
-        const gap=transient?Math.max(3000,Number(e.retryAfterMs)||0):openGap;
-        readyAt=performance.now()+gap;
+        const gap=Math.max(3000,Number(e.retryAfterMs)||0);
+        if(e.status===429||['RATE_LIMITED','TOO_MANY_REQUESTS'].includes(e.giftResult))
+          readyAt=Math.max(readyAt,performance.now()+gap);
         put(i,{receipt:e.priorReceipt||(e.definite?'rejected':'unknown'),writeIssue:e.message});
         if(transient&&!attempt){
           put(i,{firstIssue:e.message,open:e.message+' · 等待复核后重试一次'});
-          await flush();continue;
+          await flush();await pause(gap);continue;
         }
         if(attempt)put(i,{writeIssue:row.firstIssue+' · 重试结果 '+e.message});
       }
@@ -204,9 +242,10 @@ export async function runMainGiftQueue(job,io,{sessions,check,friends,act,change
       const box=target.gifts_to_me?.find(g=>typeof g?.giftbox_id==='string'&&/^[1-9]\d{0,19}$/.test(g.giftbox_id)&&BigInt(g.giftbox_id)<=18446744073709551615n)?.giftbox_id;
       if(!box||target.has_gift_to_me!==true){put(i,result('unknown','小号侧未读到完整礼物编号'));return;}
       put(i,{state:'running',open:'已查到礼物，排队开礼',firstIssue:null});
-      const turn=lane.then(()=>submit(i,target,box));
-      lane=turn.catch(()=>{});
-      await turn;
+      if(job.retryMissed&&row.giftId&&(row.playerId!==target.player_id||row.giftId!==box)){
+        put(i,result('unknown','大号或礼物编号已变化，未补开，请重新预览'));return;
+      }
+      await submit(i,target,box);
     }catch(e){put(i,result('unknown',e.message));}
     finally{await sessions.releaseOne(cid);}
   }

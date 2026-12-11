@@ -26,3 +26,22 @@ test('restores the gift sender, range, concurrency and names when reopening',asy
  assert.equal(field('账号范围（账号 / LPM 名称）').value,'account1\naccount2');
  dom.window.close();
 });
+
+test('gift results provide a direct retry for failed and uncertain rows only',async()=>{
+ const {mainGiftPage}=await import('../../extension/ui/main_gift_page.js');
+ const dom=new JSDOM('<body></body>'),calls=[];
+ global.document=dom.window.document;global.Option=dom.window.Option;
+ const view=mainGiftPage({accounts:()=>[],call:async(...args)=>calls.push(args),refresh:async()=>{},say:assert.fail});
+ const job={token:'batch',state:'done',interactionFirst:true,rows:[
+  {giftOutcome:'skipped',receipt:'rejected',mainName:'互动56'},
+  {giftOutcome:'unknown',receipt:'unknown',mainName:'互动555'},
+  {giftOutcome:'interacted',dayDone:true},{giftOutcome:'empty'},{giftOutcome:'unknown',confirmedOpen:true}
+ ]};
+ view.update(job);
+ const retry=[...view.bar.children].find(b=>b.textContent.includes('复核并补开未成功'));
+ assert.equal(retry.hidden,false);assert.match(retry.textContent,/（2）/);
+ await retry.onclick();assert.deepEqual(calls,[['dailyGiftRecheck',{token:'batch',retryMissed:true}]]);
+ view.update({...job,inFlight:true});assert.equal(retry.hidden,true);
+ view.update({...job,rows:job.rows.slice(2)});assert.equal(retry.hidden,true);
+ dom.window.close();
+});

@@ -1,3 +1,4 @@
+import {canRetryMissed} from '../lib/main_gift_queue.js';
 import {createRotationAccountPicker} from './rotation_account_picker.js';
 import {createPagination} from './pagination.js';
 const node=(tag,text)=>{const e=document.createElement(tag);if(text)e.textContent=text;return e;};
@@ -17,7 +18,7 @@ export function mainGiftPage({call,accounts,getListId,refresh,say,handoff}){
   let restored=false,hasDraft=false;
   const picker=createRotationAccountPicker({onChange:saveSettings,title:'小号范围',compact:true,load:()=>call('rosterAccountSelection')});
   picker.set({mode:'selected',selectedIds:[]});
-  config.append(field('查找大号',query),field('送礼大号',sender),field('小号并发',parallel));form.append(config,node('p','小号并发上线查礼物。每次只开一份，收到结果后至少等 0.8 秒再开下一份。'),picker.host);
+  config.append(field('查找大号',query),field('送礼大号',sender),field('小号并发',parallel));form.append(config,node('p','小号并发查号和开礼，每笔请求错开 0.2 秒。失败后可直接复核并补开。'),picker.host);
   results.append(title,summary,tools,table);
   let preview=null,job=null,editing=false,busy=false,ready=false,loading=null,filter='all',page=1;
   const act=(text,fn)=>{const b=node('button',text);b.type='button';b.className='btn ghost';b.onclick=async()=>{
@@ -38,6 +39,8 @@ export function mainGiftPage({call,accounts,getListId,refresh,say,handoff}){
   const back=act('查看运行结果',async()=>{editing=false;});
   const stop=act('停止',async()=>{await call('dailyStop');await refresh();});
   const resume=act('继续本批',async()=>{await call('dailyGiftRecheck',{token:job.token,resume:true});await refresh();});
+  const retry=act('复核并补开未成功',async()=>{await call('dailyGiftRecheck',{token:job.token,retryMissed:true});await refresh();});
+  retry.className='btn primary';
   const verify=act('只复核状态',async()=>{await call('dailyGiftRecheck',{token:job.token});await refresh();});
   const battle=act('无礼物账号转对战',async()=>{const source=preview||job;await handoff(source.senderId,source.rows.filter(r=>category(r)==='empty').map(r=>r.mainId));});
   const pendingRows=source=>source.rows.filter(r=>!['skipped','interacted','identify'].includes(category(r))&&(r.mainInteracted===false||['empty','pending'].includes(category(r))));
@@ -48,7 +51,7 @@ export function mainGiftPage({call,accounts,getListId,refresh,say,handoff}){
   inspect.className=start.className='btn primary';
   const buttons=Object.fromEntries(Object.entries(categories).map(([k,label])=>{const b=node('button',label);b.onclick=()=>{filter=k;page=1;render();};tools.append(b);return [k,b];}));
   const pager=createPagination({label:'开礼账号结果分页',onPage:p=>{page=p;render();}});results.append(pager);
-  bar.append(inspect,start,stop,resume,verify,pendingBattle,battle,edit,back);host.append(form,results);
+  bar.append(inspect,start,stop,retry,resume,verify,pendingBattle,battle,edit,back);host.append(form,results);
   function senders(old=sender.value){
     const q=query.value.trim().toLowerCase();
     const hits=accounts().filter(a=>[a.id,a.label,a.auth_username,a.playerName].some(v=>String(v??'').toLowerCase().includes(q)));
@@ -134,21 +137,22 @@ export function mainGiftPage({call,accounts,getListId,refresh,say,handoff}){
     form.hidden=show;results.hidden=!show;
     const rows=data?.rows||[],empty=rows.filter(r=>category(r)==='empty');
     inspect.hidden=show;start.hidden=!show||!preview;stop.hidden=!active;resume.hidden=!show||!!preview||active||!job||
-      !(job.state==='paused'||job.state==='review'||rows.some(r=>['pending','identify','rejected'].includes(category(r))||category(r)==='unknown'&&!r.giftId));
+      !(job.state==='paused'||job.state==='review'||rows.some(r=>['pending','identify'].includes(category(r))));
     verify.hidden=!show||!!preview||active||!rows.some(r=>category(r)==='unknown');battle.hidden=!show||active||!empty.length||!handoff;
     pendingBattle.hidden=!show||active||!handoff||!pendingRows(data).length;
-    const rejected=rows.filter(r=>category(r)==='rejected').length;
-    resume.textContent=rejected?'继续本批并重试被拒礼物（'+rejected+'）':'继续本批';
+    const missed=rows.filter(canRetryMissed).length;
+    retry.hidden=!show||!!preview||active||!missed;
+    retry.textContent='复核并补开未成功（'+missed+'）';
     edit.hidden=!show||active;back.hidden=show||!job;
     for(const b of bar.children)b.disabled=busy;inspect.disabled=busy||active||!ready;start.disabled=busy||active;
     if(!show)return;
     const counts={all:rows.length};for(const r of rows){const c=category(r);counts[c]=(counts[c]||0)+1;}
     title.textContent=(preview?'开礼预览':'开礼结果')+' · '+data.senderLogin;
-    summary.textContent=(preview?'已检查大号好友 · 查号并发 '+data.concurrency+' · 逐个开礼 · 已排除 '+data.skipped+' 个账号':(data.message||'')+' · 确认已开 '+rows.filter(r=>r.confirmedOpen).length+' 份');
+    summary.textContent=(preview?'已检查大号好友 · 开礼并发 '+data.concurrency+' · 间隔 0.2 秒 · 已排除 '+data.skipped+' 个账号':(data.message||'')+' · 确认已开 '+rows.filter(r=>r.confirmedOpen).length+' 份');
     for(const [k,b] of Object.entries(buttons)){b.hidden=['identify','rejected'].includes(k)&&!counts[k]&&filter!==k;b.textContent=categories[k]+' '+(counts[k]||0);b.setAttribute('aria-pressed',String(filter===k));}
     const list=filter==='all'?rows:rows.filter(r=>category(r)===filter),pages=Math.max(1,Math.ceil(list.length/20));page=Math.min(page,pages);
     pager.hidden=pages<=1;pager.update({page,pages,total:list.length});table.replaceChildren();
-    for(const r of list.slice((page-1)*20,page*20)){const line=node('div');line.className='gift-result-line';line.append(node('strong',r.mainName),node('span',r.mainUsername),node('span',category(r)==='rejected'&&r.message?.includes('同一礼物已有操作记录')?'上次开礼被拒，可继续本批重新核对':r.confirmedOpen&&r.dayDone&&!r.firstIssue?'确认已开，今日已互动':r.state==='running'?r.open:r.message||r.open));table.append(line);}
+    for(const r of list.slice((page-1)*20,page*20)){const line=node('div');line.className='gift-result-line';line.append(node('strong',r.mainName),node('span',r.mainUsername),node('span',category(r)==='rejected'&&r.message?.includes('同一礼物已有操作记录')?'上次开礼被拒，可复核并补开':r.confirmedOpen&&r.dayDone&&!r.firstIssue?'确认已开，今日已互动':r.state==='running'?r.open:r.message||r.open));table.append(line);}
     if(!list.length)table.append(node('p','没有此状态的账号。'));
   }
   render();
