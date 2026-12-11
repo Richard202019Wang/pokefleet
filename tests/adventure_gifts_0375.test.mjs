@@ -83,7 +83,7 @@ test('selected small accounts open only the named main gift, even after interact
 
 for(const reply of ['SUCCESS','timeout']){
  test('selected gift readback and read-only recheck keep original receipt for '+reply,async()=>{
-  const h=gifts();h.io.smallExclusions=async()=>[];h.io.verifyDelay=async()=>{};
+  const h=gifts();h.io.smallExclusions=async()=>[];h.io.giftDelay=async()=>{};h.io.verifyDelay=async()=>{};
   let box='111';h.api.getPlayer=async()=>({name:'Main'});
   h.api.getFriends=async()=>({friends:[{player_id:'m',codename:'Main',interacted_today:true,has_gift_to_me:true,gifts_to_me:[{giftbox_id:box}]}]});
   let posts=0;h.api.openGift=async()=>{posts++;if(reply==='timeout')throw Error('timeout');return {result:reply};};
@@ -97,7 +97,7 @@ for(const reply of ['SUCCESS','timeout']){
 function mainSideGifts(){
  const h=gifts(),ids=[1,2,3,4,5],done=new Set([2]),empty=new Set([3]),posts=[],reads=[];
  h.io.credentials=async()=>ids.map(id=>({id,auth_username:'account'+id,playerName:'Trainer'+id}));
- h.io.smallExclusions=async()=>[];h.io.verifyDelay=ms=>new Promise(r=>setTimeout(r,ms===120?6:1));
+ h.io.smallExclusions=async()=>[];h.io.giftDelay=async()=>{};h.io.verifyDelay=ms=>new Promise(r=>setTimeout(r,ms===120?6:1));
  h.api.getPlayer=async id=>({name:'Trainer'+id});
  h.api.getFriends=async id=>{
   reads.push(id);
@@ -109,18 +109,21 @@ function mainSideGifts(){
  const args={scope:'small-open-from-main',interactionFirst:true,mainId:1,selectedIds:ids.slice(1),concurrency:2};
  return {...h,done,empty,posts,reads,args};
 }
-test('main prefilter skips offline accounts and verifies concurrent recipients in one fresh read',async()=>{
+test('prefilter skips ineligible accounts and spaces writes after the previous reply',async()=>{
  const h=mainSideGifts(),p=await h.service.prepare(h.args);
  assert.deepEqual(p.rows.map(r=>r.giftOutcome),['interacted','empty','pending','pending']);
- assert.deepEqual(h.reads,[1]);let unlock;
- const both=new Promise(r=>unlock=r);
- h.api.openGift=async id=>{h.posts.push(id);if(h.posts.length===2)unlock();await both;
+ assert.deepEqual(h.reads,[1]);
+ const pauses=[];h.io.giftDelay=async ms=>pauses.push(ms);
+ let writing=false;
+ h.api.openGift=async id=>{assert.equal(writing,false);writing=true;h.posts.push(id);
+  await new Promise(resolve=>setImmediate(resolve));writing=false;
   h.done.add(id);h.empty.add(id);return {result:'SUCCESS'};};
  await h.service.start({token:p.token});await h.service.tick();
  const j=await h.service.read();assert.equal(j.state,'done');assert.deepEqual(h.posts.sort(),[4,5]);
  assert.deepEqual(j.rows.map(r=>r.giftOutcome),['interacted','empty','interacted','interacted']);
  assert.equal(j.rows.filter(r=>r.confirmedOpen).length,2);
- assert.deepEqual(h.reads.filter(i=>i!==1).sort(),[4,5]);assert.equal(h.reads.filter(i=>i===1).length,3);
+ assert.deepEqual(h.reads.filter(i=>i!==1).sort(),[4,5]);assert.ok(h.reads.filter(i=>i===1).length>=3);
+ assert.deepEqual(pauses.slice(0,2),[1000,1000]);assert.ok(pauses[2]>600&&pauses[2]<=800);
  assert.equal(h.sessions.size,0);
 });
 test('stop and resume keeps uncertain writes read-only and continues untouched accounts',async()=>{
@@ -156,14 +159,14 @@ test('at full capacity online recipients finish and offline recipients remain re
  const j=await h.service.read();assert.equal(j.state,'review');assert.deepEqual(h.posts,[4]);assert.deepEqual(j.rows.map(r=>r.giftOutcome),['interacted','pending']);
  h.sessions.delete(4);await h.service.recheck({token:p.token,resume:true});await h.service.tick();assert.deepEqual(h.posts,[4,5]);assert.deepEqual([...h.sessions.keys()],[1]);
 });
-test('140 recipients keep eight concurrent open slots while a slow main read is in flight',async()=>{
+test('140 recipients retain parallel preparation and a single write lane while main verification is slow',async()=>{
  const h=gifts(),smalls=Array.from({length:140},(_,i)=>i+2),posts=new Set(),done=new Set(smalls.slice(0,40)),empty=new Set(smalls.slice(40,80));
- const active=[],reads=[];let inFlight=0,mainReads=0,releaseRead,waiting=false,continued=false;
+ const active=[],reads=[];let preparing=0,peak=0,inFlight=0,mainReads=0,releaseRead,waiting=false,continued=false;
  const later=ms=>new Promise(r=>setTimeout(r,ms));
  h.io.credentials=async()=>[1,...smalls].map(id=>({id,auth_username:'a'+id,playerName:'Trainer'+id}));
- h.io.smallExclusions=async()=>[];h.io.verifyDelay=()=>later(1);
+ h.io.smallExclusions=async()=>[];h.io.giftDelay=async()=>{};h.io.verifyDelay=()=>later(1);
  h.api.getPlayer=async()=>({name:'Main'});h.api.getFriends=async id=>{
-  if(id!==1){reads.push(id);return {friends:[{player_id:'m',codename:'Main',interacted_today:false,has_gift_to_me:true,gifts_to_me:[{giftbox_id:String(10000+id)}]}]};}
+  if(id!==1){reads.push(id);peak=Math.max(peak,++preparing);await later(4);preparing--;return {friends:[{player_id:'m',codename:'Main',interacted_today:false,has_gift_to_me:true,gifts_to_me:[{giftbox_id:String(10000+id)}]}]};}
   const rows=smalls.map(i=>({player_id:'p'+i,codename:'Trainer'+i,interacted_today:done.has(i),has_gift_from_me:!empty.has(i)}));
   if(++mainReads===3){waiting=true;await new Promise(r=>releaseRead=r);waiting=false;}
   return {friends:rows};
@@ -175,8 +178,8 @@ test('140 recipients keep eight concurrent open slots while a slow main read is 
  const p=await h.service.prepare({scope:'small-open-from-main',interactionFirst:true,mainId:1,selectedIds:smalls,concurrency:8});
  await h.service.start({token:p.token});await h.service.tick();
  const j=await h.service.read();assert.equal(j.state,'done');assert.equal(j.rows.length,140);
- assert.equal(Math.max(...active),8);assert.equal(continued,true);assert.equal(posts.size,60);
- assert.equal(new Set(reads).size,60);assert.equal(reads.length,60);assert.ok(mainReads<60);
+ assert.equal(Math.max(...active),1);assert.equal(peak,8);assert.equal(continued,true);assert.equal(posts.size,60);
+ assert.equal(new Set(reads).size,60);assert.equal(reads.length,60);assert.ok(mainReads>=3);
  assert.equal(j.rows.filter(r=>r.dayDone).length,100);assert.equal(j.rows.filter(r=>r.confirmedOpen).length,60);assert.equal(h.sessions.size,0);
 });
 
@@ -205,7 +208,7 @@ for(const mode of ['resume','new','already','timeout']){
   h.api.openGift=async id=>{
    h.posts.push(id);
    if(mode==='timeout')throw Error('timeout');
-   return {result:'FAILED'};
+   return {result:'DAILY_LIMIT_REACHED'};
   };
   const preview=await h.service.prepare(args);
   await h.service.start(preview);await h.service.tick();
@@ -227,3 +230,77 @@ for(const mode of ['resume','new','already','timeout']){
   assert.equal(row.confirmedOpen===true,['new','resume'].includes(mode));
  });
 }
+
+for(const mode of ['recover','429','already','changed','repeat','stop']){
+ test('temporary rejection rechecks both accounts before a single retry: '+mode,async()=>{
+  const h=mainSideGifts(),open=h.api.openGift,read=h.api.getFriends,pauses=[];
+  h.io.giftDelay=async ms=>{
+   pauses.push(ms);
+   if(ms>2000&&mode==='stop')await h.service.stop();
+  };
+  h.api.getFriends=async id=>{
+   const value=await read(id);
+   if(id===4&&mode==='changed'&&h.posts.length)value.friends[0].gifts_to_me[0].giftbox_id='888';
+   return value;
+  };
+  h.api.openGift=async (id,body)=>{
+   assert.deepEqual(body,{player_id:'p1',giftbox_id:'104',pin_postcard:false});
+   if(h.posts.length&&mode!=='repeat')return open(id);
+   h.posts.push(id);
+   if(mode==='already')h.done.add(id);
+   if(mode==='429')throw Object.assign(Error('slow down'),{status:429,retryAfterMs:6000});
+   return {result:'FAILED'};
+  };
+  const p=await h.service.prepare({...h.args,selectedIds:[4]});
+  await h.service.start(p);await h.service.tick();
+  const j=await h.service.read(),row=j.rows[0];
+  assert.equal(h.sessions.size,0);
+  assert.ok(pauses[1]>(mode==='429'?5800:2800));
+  assert.equal(h.posts.length,['stop','already','changed'].includes(mode)?1:2);
+  if(mode==='stop'){assert.equal(j.state,'paused');return;}
+  assert.equal(h.reads.filter(id=>id===4).length,mode==='already'?1:2);
+  assert.equal(row.giftOutcome,['repeat','changed'].includes(mode)?'rejected':'interacted');
+  assert.equal(row.confirmedOpen,['recover','429'].includes(mode));
+  if(mode==='repeat')assert.match(row.message,/FAILED.*重试结果.*FAILED/);
+ });
+}
+
+test('legacy rejection displays the original server result and resume skips a manual interaction',async()=>{
+ const h=mainSideGifts(),p=await h.service.prepare({...h.args,selectedIds:[4]});
+ h.api.openGift=async id=>{h.posts.push(id);return {result:'INVENTORY_FULL'};};
+ await h.service.start(p);await h.service.tick();
+ const old=await h.service.read();
+ Object.assign(old.rows[0],{giftOutcome:'skipped',message:'同一礼物已有操作记录（rejected）'});
+ await h.s.set({pokefleet_daily_gifts_v1:old});
+ assert.match((await h.service.status()).rows[0].message,/INVENTORY_FULL/);
+ assert.match((await h.service.history())[0].rows[0].message,/INVENTORY_FULL/);
+ h.done.add(4);await h.service.recheck({token:p.token,resume:true});await h.service.tick();
+ assert.deepEqual(h.posts,[4]);assert.equal((await h.service.read()).rows[0].giftOutcome,'interacted');
+});
+
+test('stopping during the gap cancels queued opens and releases owned accounts',async()=>{
+ const h=mainSideGifts();
+ h.io.giftDelay=async ms=>{if(ms<1000)await h.service.stop();};
+ await h.service.start(await h.service.prepare(h.args));await h.service.tick();
+ assert.equal(h.posts.length,1);assert.equal((await h.service.read()).state,'paused');assert.equal(h.sessions.size,0);
+});
+
+test('real clock: one reply precedes the next open by at least 800ms',async t=>{
+ const h=mainSideGifts(),open=h.api.openGift;
+ delete h.io.giftDelay;
+ let replied,elapsed;
+ h.api.openGift=async id=>{
+  if(replied)elapsed=performance.now()-replied;
+  await new Promise(resolve=>setTimeout(resolve,45));
+  const result=await open(id);replied=performance.now();return result;
+ };
+ await h.service.start(await h.service.prepare(h.args));await h.service.tick();
+ assert.equal(h.posts.length,2);assert.ok(elapsed>=800);t.diagnostic('gap after reply (ms): '+elapsed);
+});
+test('ambiguous server result is not automatically or manually resubmitted',async()=>{
+ const h=mainSideGifts(),p=await h.service.prepare({...h.args,selectedIds:[4]});
+ h.api.openGift=async id=>{h.posts.push(id);return {result:'UNKNOWN'};};
+ await h.service.start(p);await h.service.tick();
+ await h.service.recheck({token:p.token,resume:true});await h.service.tick();
+ assert.deepEqual(h.posts,[4]);assert.equal((await h.service.read()).rows[0].giftOutcome,'unknown');
+});

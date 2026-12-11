@@ -21,7 +21,7 @@ export function createDailyGifts(io){
  const save=value=>io.storage.set({[DAILY_GIFTS]:value});
  // Archive only when replacing a job. Rechecks and retries update the live record.
  async function history(){
-  const current=await read();
+  const current=await withRejectionReasons(await read());
   const older=(await io.storage.get(giftArchive))[giftArchive]||[];
   if(!current?.interactionFirst)return older;
   return [giftRecord(current),...older.filter(r=>r.token!==current.token)].slice(0,10);
@@ -38,7 +38,18 @@ export function createDailyGifts(io){
  });
  const busy=async()=>clearing||starting||running||['running','verifying'].includes((await read())?.state)||!!await sessions.status();
  async function clearRecord(){if(clearing||starting||running)return false;clearing=true;try{await writes;if(['running','verifying'].includes((await read())?.state)||await sessions.status())return false;preview=null;const old=await read();await replaceJob(null);return !!old;}finally{clearing=false;}}
- async function status(){const j=await read();return j?{...j,inFlight:running||starting,cleanupPending:!!await sessions.status()}:null;}
+ async function withRejectionReasons(j){
+  if(!j?.interactionFirst)return j;
+  const masked=j.rows.filter(r=>r.receipt==='rejected'&&r.message?.includes('同一礼物已有操作记录'));
+  if(!masked.length)return j;
+  const records=(await io.storage.get(GIFT_JOURNAL))[GIFT_JOURNAL]||{};
+  for(const row of masked){
+   const entry=records[[row.mainId,row.playerId,'open',row.giftId].join('|')];
+   if(entry?.state==='rejected'&&entry.message)row.message=row.open=row.writeIssue=entry.message;
+  }
+  return j;
+ }
+ async function status(){const j=await withRejectionReasons(await read());return j?{...j,inFlight:running||starting,cleanupPending:!!await sessions.status()}:null;}
  const check=()=>{if(cancel)throw Error('大号补开送礼物已暂停');};
  const sessions=createDailyNameSessions({api:io.api,storage:io.storage,legacy:{status:async()=>null,release:async()=>{}},isProtected:async cid=>(await io.protectedIds()).map(Number).includes(Number(cid)),check,sessionIO:io.sessionIO,sessionKey:'pokefleet_daily_gift_sessions_v1',activityLabel:'大号补开送礼物'});
  async function friends(cid){const raw=await io.api.getFriends(cid,{noAuthRetry:true,timeoutMs:20000,cache:'no-store'});io.parse(raw);return raw?.data?.friends??raw.friends;}
@@ -105,8 +116,18 @@ export function createDailyGifts(io){
   });
   if(old)throw Object.assign(Error('同一礼物已有操作记录（'+old.state+'），请重新核对，不重复提交'),{priorReceipt:old.state});
   try{check();}catch(e){await journal(rows=>{delete rows[key];});throw Object.assign(e,{requestNotSent:true});}
-  try{const result=kind==='open'?await io.api.openGift(row.mainId,body,{beforeSend:()=>{try{check();}catch(e){throw Object.assign(e,{requestNotSent:true});}}}):await io.api.sendGift(row.mainId,body);if(result?.result!=='SUCCESS')throw Object.assign(Error('LPM 返回：'+(result?.result||'结果未确认')),{definite:!!result?.result});await journal(rows=>{rows[key].state='confirmed';});return '请求成功';}
-  catch(e){if(e.requestNotSent){await journal(rows=>{delete rows[key];});throw e;}await journal(rows=>{rows[key].state=e.definite?'rejected':'unknown';rows[key].message=e.message;});throw e;}
+  try{const result=kind==='open'?await io.api.openGift(row.mainId,body,{beforeSend:()=>{try{check();}catch(e){throw Object.assign(e,{requestNotSent:true});}}}):await io.api.sendGift(row.mainId,body);
+   if(result?.result!=='SUCCESS'){
+    const code=result?.result;
+    const definite=!!code&&(!job.interactionFirst||typeof code==='string'&&!/UNKNOWN|TIMEOUT|PENDING|IN_PROGRESS/i.test(code));
+    throw Object.assign(Error('LPM 返回：'+(code||'结果未确认')),{definite,giftResult:code});
+   }
+   await journal(rows=>{rows[key].state='confirmed';});return '请求成功';}
+  catch(e){if(e.requestNotSent){await journal(rows=>{delete rows[key];});throw e;}
+   if(job.interactionFirst&&e.status===429){
+    e.definite=true;e.message='LPM 限流（HTTP 429） '+e.message;
+   }
+   await journal(rows=>{rows[key].state=e.definite?'rejected':'unknown';rows[key].message=e.message;});throw e;}
  }
  async function tick(){const ticket=generation,job=await read();if(ticket!==generation||running||job?.state!=='running')return;running=true;cancel=false;
   try{await io.allow();await io.lock.acquireOperation({owner:'daily-interaction',kind:'daily',label:'大号补开送礼物'});await io.interruptCapture();await sessions.release();check();

@@ -3,6 +3,8 @@ import {TASK_TERMINAL_STATUSES} from './api.js';
 
 const readOptions={cache:'no-store',noAuthRetry:true,timeoutMs:20000};
 const key=name=>String(name||'').trim().toLowerCase();
+const openGap=800,loginGrace=1000;
+const transientResults=new Set(['FAILED','BUSY','SERVER_BUSY','TRY_AGAIN','RATE_LIMITED','TOO_MANY_REQUESTS']);
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function indexFriends(rows){
   const byId=new Map(),byName=new Map();
@@ -70,7 +72,7 @@ export async function runMainGiftQueue(job,io,{sessions,check,friends,act,change
       return;
     }
     const opened=row.confirmedOpen===true||row.receipt==='confirmed'&&f?.has_gift_from_me===false;
-    const message=done?'大号已确认今日互动':opened?'已确认开礼，今日互动待更新':
+    const message=done?(opened&&row.firstIssue?'重试后已开，今日已互动 · 首次 '+row.firstIssue:'大号已确认今日互动'):opened?'已确认开礼，今日互动待更新':
       row.receipt==='rejected'?row.writeIssue||'开礼被拒绝':row.writeIssue||'已提交，等待大号确认';
     const outcome=done?'interacted':row.receipt==='rejected'?'rejected':'unknown';
     put(i,{...result(outcome,message),confirmedOpen:opened,dayDone:done});
@@ -102,7 +104,7 @@ export async function runMainGiftQueue(job,io,{sessions,check,friends,act,change
     if(!job.verifyOnly&&(outcome==='pending'||outcome==='identify'))todo.push(i);
   }
   await flush();check();
-  await change(j=>{j.message=job.verifyOnly?'正在读取大号互动状态':'正在并发开礼并核对大号互动状态';});
+  await change(j=>{j.message=job.verifyOnly?'正在读取大号互动状态':'并发查号，逐个开礼并复核大号互动状态';});
   // Keep workers dispatching while a single reader verifies completed writes.
   // Writes arriving during a read are queued for the NEXT fresh snapshot.
   let pump=null,pumpError=null;
@@ -121,6 +123,62 @@ export async function runMainGiftQueue(job,io,{sessions,check,friends,act,change
     queue.add(i);
     if(!pump)pump=drain().catch(e=>{pumpError=e;}).finally(()=>{pump=null;});
   }
+  // Login and read lanes stay parallel. Hold the sender's single write lane
+  // until the response arrives, including any backoff and fresh preflight.
+  let lane=Promise.resolve(),readyAt=0;
+  async function pause(ms){
+    check();
+    if(io.giftDelay)await io.giftDelay(ms);
+    else {
+      const end=performance.now()+ms;
+      while(performance.now()<end){check();await wait(Math.min(200,Math.ceil(end-performance.now())));}
+    }
+    check();
+  }
+  async function submit(i,target,box){
+    const row=rows[i],cid=row.mainId;
+    for(let attempt=0;attempt<2;attempt++){
+      check();
+      const remaining=readyAt-performance.now();
+      if(remaining>0)await pause(remaining);
+      if(attempt){
+        const fresh=lookup(row,indexFriends(await friends(main)));check();
+        if(classify(fresh)!=='pending'){
+          if(classify(fresh)==='empty')put(i,{...result('empty'),dayDone:false,mainInteracted:false});
+          else reconcile(i,fresh);
+          return;
+        }
+        const matches=(await friends(cid)).filter(r=>key(r.codename)===key(senderName));check();
+        const current=matches[0];
+        if(matches.length!==1||current.player_id!==target.player_id||current.interacted_today!==false||
+          current.has_gift_to_me!==true||!current.gifts_to_me?.some(g=>g?.giftbox_id===box)){
+          put(i,{writeIssue:row.firstIssue+' · 两侧状态已变化，未重试'});schedule(i);return;
+        }
+      }
+      const latestFriend=lookup(row,snapshot),latest=classify(latestFriend);
+      if(latest!=='pending'){put(i,{...result(latest),dayDone:latest==='interacted',mainInteracted:latestFriend?.interacted_today??null});return;}
+      put(i,{playerId:target.player_id,giftId:box,state:'running',open:attempt?'复核通过，重试开礼':'正在开礼'});
+      await flush();check();
+      await io.lock.renewOperation?.('daily-interaction');
+      try{
+        await act(job,row,'open',box,{player_id:target.player_id,giftbox_id:box,pin_postcard:false});
+        readyAt=performance.now()+openGap;
+        put(i,{receipt:'confirmed',writeIssue:null});
+      }catch(e){
+        if(e.requestNotSent){put(i,result('pending','尚未派发，继续本批时重新检查'));return;}
+        const transient=e.definite&&(e.status===429||transientResults.has(e.giftResult));
+        const gap=transient?Math.max(3000,Number(e.retryAfterMs)||0):openGap;
+        readyAt=performance.now()+gap;
+        put(i,{receipt:e.priorReceipt||(e.definite?'rejected':'unknown'),writeIssue:e.message});
+        if(transient&&!attempt){
+          put(i,{firstIssue:e.message,open:e.message+' · 等待复核后重试一次'});
+          await flush();continue;
+        }
+        if(attempt)put(i,{writeIssue:row.firstIssue+' · 重试结果 '+e.message});
+      }
+      schedule(i);return;
+    }
+  }
   async function process(i){
     check();const row=rows[i],cid=row.mainId;
     let f=lookup(row,snapshot);
@@ -136,25 +194,19 @@ export async function runMainGiftQueue(job,io,{sessions,check,friends,act,change
       if(!f){put(i,result('skipped','大号好友中没有匹配的小号'));return;}
       put(i,{smallPlayerId:f.player_id,smallGameName:f.codename,mainInteracted:f.interacted_today??null});
       if(classify(f)!=='pending'){put(i,{...result(classify(f)),dayDone:f.interacted_today===true});return;}
+      if(!online.has(cid))await pause(loginGrace);
       const matches=(await friends(cid)).filter(r=>key(r.codename)===key(senderName));check();
       if(matches.length!==1){put(i,result('unknown','小号侧无法唯一确认大号好友'));return;}
       const target=matches[0];
       if(target.interacted_today===true){schedule(i);return;}
       if(target.has_gift_to_me===false){schedule(i);return;}
-      const latestFriend=lookup(row,snapshot),latest=classify(latestFriend);
-      if(latest!=='pending'){put(i,{...result(latest),dayDone:latest==='interacted',mainInteracted:latestFriend?.interacted_today??null});return;}
+      if(target.interacted_today!==false){put(i,result('unknown','小号侧今日互动状态不明确，未开礼'));return;}
       const box=target.gifts_to_me?.find(g=>typeof g?.giftbox_id==='string'&&/^[1-9]\d{0,19}$/.test(g.giftbox_id)&&BigInt(g.giftbox_id)<=18446744073709551615n)?.giftbox_id;
       if(!box||target.has_gift_to_me!==true){put(i,result('unknown','小号侧未读到完整礼物编号'));return;}
-      put(i,{playerId:target.player_id,giftId:box,state:'running',open:'正在开礼'});await flush();check();
-      await io.lock.renewOperation?.('daily-interaction');
-      try{
-        await act(job,row,'open',box,{player_id:target.player_id,giftbox_id:box,pin_postcard:false});
-        put(i,{receipt:'confirmed'});
-      }catch(e){
-        if(e.requestNotSent){put(i,result('pending','尚未派发，继续本批时重新检查'));return;}
-        put(i,{receipt:e.priorReceipt||(e.definite?'rejected':'unknown'),writeIssue:e.message});
-      }
-      schedule(i);
+      put(i,{state:'running',open:'已查到礼物，排队开礼',firstIssue:null});
+      const turn=lane.then(()=>submit(i,target,box));
+      lane=turn.catch(()=>{});
+      await turn;
     }catch(e){put(i,result('unknown',e.message));}
     finally{await sessions.releaseOne(cid);}
   }
