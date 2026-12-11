@@ -5,13 +5,16 @@ const categories={all:'全部',pending:'待开礼物',identify:'待认号',inter
 const category=r=>r.giftOutcome==='interacted'?'interacted':
   r.giftOutcome==='empty'?'empty':r.giftOutcome==='skipped'?'skipped':
   r.giftOutcome==='identify'?'identify':r.giftOutcome==='pending'?'pending':'unknown';
+let settingsWrites=Promise.resolve();
 export function mainGiftPage({call,accounts,getListId,refresh,say,handoff}){
   const host=node('section'),bar=node('div');host.className='main-gift-page';bar.className='daily-footer-actions';
   const form=node('div'),config=node('div'),results=node('section'),tools=node('nav'),table=node('div'),summary=node('p'),title=node('h3');
   tools.className='daily-state-tabs';config.className='gift-config';
   const sender=node('select'),query=node('input'),parallel=node('input');query.type='search';query.placeholder='搜索名称或 CID';parallel.type='number';parallel.min=1;parallel.value=5;
   const field=(name,control)=>{control.setAttribute('aria-label',name);const e=node('label',name);e.className='roster-field';e.append(control);return e;};
-  const picker=createRotationAccountPicker({title:'小号范围',compact:true,load:()=>call('rosterAccountSelection')});
+  const draftKey='pokefleet_main_gift_settings_v1';
+  let restored=false,hasDraft=false;
+  const picker=createRotationAccountPicker({onChange:saveSettings,title:'小号范围',compact:true,load:()=>call('rosterAccountSelection')});
   picker.set({mode:'selected',selectedIds:[]});
   config.append(field('查找大号',query),field('送礼大号',sender),field('小号并发',parallel));form.append(config,picker.host);
   results.append(title,summary,tools,table);
@@ -25,11 +28,11 @@ export function mainGiftPage({call,accounts,getListId,refresh,say,handoff}){
       selectedIds:picker.read().accountIds,concurrency:Number(parallel.value)});
     editing=false;page=1;filter='all';say('');
   });
-  const start=act('开始开礼',async()=>{await call('dailyGiftStart',{token:preview.token});preview=null;editing=false;await refresh();});
+  const start=act('开始开礼',async()=>{await call('dailyGiftStart',{token:preview.token});history.hidden=true;recent.textContent='最近 10 次';preview=null;editing=false;await refresh();});
   const edit=act('调整名单',async()=>{
     const data=preview||job;preview=null;editing=true;await load();
-    if(data){query.value=String(data.senderId);senders();sender.value=String(data.senderId);parallel.value=data.concurrency;
-      picker.set({mode:'selected',selectedIds:data.rows.map(r=>r.mainId)});}
+    if(data&&!hasDraft){query.value=String(data.senderId);senders();sender.value=String(data.senderId);parallel.value=data.concurrency;
+      picker.set({mode:'selected',selectedIds:data.rows.map(r=>r.mainId)});saveSettings();}
   });
   const back=act('查看运行结果',async()=>{editing=false;});
   const stop=act('停止',async()=>{await call('dailyStop');await refresh();});
@@ -45,16 +48,85 @@ export function mainGiftPage({call,accounts,getListId,refresh,say,handoff}){
   const buttons=Object.fromEntries(Object.entries(categories).map(([k,label])=>{const b=node('button',label);b.onclick=()=>{filter=k;page=1;render();};tools.append(b);return [k,b];}));
   const pager=createPagination({label:'开礼账号结果分页',onPage:p=>{page=p;render();}});results.append(pager);
   bar.append(inspect,start,stop,resume,verify,pendingBattle,battle,edit,back);host.append(form,results);
-  function senders(){
-    const old=sender.value,q=query.value.trim().toLowerCase();const hits=accounts().filter(a=>[a.id,a.label,a.auth_username,a.playerName].some(v=>String(v??'').toLowerCase().includes(q)));
-    sender.replaceChildren(new Option('选择大号',''),...hits.slice(0,80).map(a=>new Option((a.label||a.auth_username)+' · '+a.id,a.id)));
-    if([...sender.options].some(o=>o.value===old))sender.value=old;else if(hits.length===1)sender.selectedIndex=1;
+  function senders(old=sender.value){
+    const q=query.value.trim().toLowerCase();
+    const hits=accounts().filter(a=>[a.id,a.label,a.auth_username,a.playerName].some(v=>String(v??'').toLowerCase().includes(q)));
+    const visible=hits.slice(0,80);
+    const selected=hits.find(a=>String(a.id)===old);
+    if(selected&&!visible.includes(selected))visible.unshift(selected);
+    sender.replaceChildren(new Option('选择大号',''),...visible.map(a=>new Option((a.label||a.auth_username)+' · '+a.id,a.id)));
+    if(selected)sender.value=old;
+    else if(hits.length===1)sender.selectedIndex=1;
   }
-  query.oninput=senders;
+  function saveSettings(){
+    if(!restored)return;
+    const main=accounts().find(a=>String(a.id)===sender.value);
+    const value={senderId:sender.value,login:main?.auth_username||'',query:query.value,parallel:parallel.value,picker:picker.settings()};
+    hasDraft=true;
+    settingsWrites=settingsWrites.then(()=>chrome.storage.local.set({[draftKey]:value})).catch(e=>say('开礼设置保存失败，'+e.message));
+  }
+  function applySettings(value){
+    query.value=value.query||'';
+    parallel.value=value.parallel??5;
+    const id=String(value.senderId||'');
+    senders(id);
+    const main=accounts().find(a=>String(a.id)===id);
+    if(!id||!main||sender.value!==id||value.login&&main.auth_username!==value.login){
+      sender.value='';
+      if(id)say('保存的大号已变化，请重新选择。');
+    }
+    picker.set(value.picker||{mode:'selected'});
+  }
+  query.oninput=()=>{senders();saveSettings();};
+  sender.onchange=parallel.oninput=saveSettings;
   async function load(){
-    senders();if(ready)return;
-    if(!loading)loading=picker.refresh().then(()=>{ready=true;}).finally(()=>{loading=null;});await loading;
+    if(ready)return;
+    if(!loading)loading=(async()=>{
+      form.inert=true;
+      try{
+        if(!restored){
+          await settingsWrites;
+          const saved=(await chrome.storage.local.get(draftKey))[draftKey];
+          if(saved){applySettings(saved);hasDraft=true;}else senders();
+          restored=true;
+        }
+        await picker.refresh();ready=true;render();
+      }finally{form.inert=false;loading=null;}
+    })();
+    await loading;
   }
+  const history=node('section'),historyBar=node('div');
+  history.className='main-gift-history';history.hidden=true;
+  const recent=act('最近 10 次',async()=>{
+    if(!history.hidden){history.hidden=true;recent.textContent='最近 10 次';return;}
+    const records=await call('dailyGiftHistory');
+    history.replaceChildren();
+    for(const record of records){
+      const card=node('article'),head=node('div'),list=node('div');
+      const rows=record.rows;
+      const state=({running:'运行中',paused:'暂停',done:'完成',review:'待复核'})[record.state]||record.state;
+      head.append(node('strong',record.senderLogin),node('span',new Date(record.startedAt).toLocaleString()+' · '+state));
+      const counts=node('p','小号 '+rows.length+' · 并发 '+record.concurrency+' · 已开 '+rows.filter(r=>r.confirmedOpen).length+' · 已互动 '+rows.filter(r=>r.dayDone||category(r)==='interacted').length+' · 无礼物 '+rows.filter(r=>category(r)==='empty').length);
+      const details=node('button','查看明细');details.type='button';details.className='btn ghost';
+      list.hidden=true;
+      function showPage(index){
+        list.replaceChildren();
+        for(const row of rows.slice(index*20,index*20+20)){
+          const line=node('div');line.className='gift-result-line';
+          line.append(node('strong',row.mainName),node('span',row.mainUsername),node('span',row.message||categories[category(row)]));list.append(line);
+        }
+        if(rows.length>20){
+          const nav=createPagination({label:'历史开礼明细',onPage:n=>showPage(n-1)});
+          nav.update({page:index+1,pages:Math.ceil(rows.length/20),total:rows.length});list.prepend(nav);
+        }
+      }
+      details.onclick=()=>{list.hidden=!list.hidden;details.textContent=list.hidden?'查看明细':'收起明细';if(!list.hidden)showPage(0);};
+      card.append(head,counts,details,list);history.append(card);
+    }
+    if(!records.length)history.append(node('p','还没有启动过指定大号开礼。'));
+    history.hidden=false;recent.textContent='关闭记录';
+  });
+  historyBar.className='gift-history-bar';historyBar.append(recent);host.prepend(historyBar,history);
   function render(){
     const data=preview||job,show=!!data&&!editing;
     const active=!!job&&(job.inFlight||job.cleanupPending||['running','verifying'].includes(job.state));
@@ -65,7 +137,7 @@ export function mainGiftPage({call,accounts,getListId,refresh,say,handoff}){
     verify.hidden=!show||!!preview||active||!rows.some(r=>category(r)==='unknown');battle.hidden=!show||active||!empty.length||!handoff;
     pendingBattle.hidden=!show||active||!handoff||!pendingRows(data).length;
     edit.hidden=!show||active;back.hidden=show||!job;
-    for(const b of bar.children)b.disabled=busy;inspect.disabled=busy||active;start.disabled=busy||active;
+    for(const b of bar.children)b.disabled=busy;inspect.disabled=busy||active||!ready;start.disabled=busy||active;
     if(!show)return;
     const counts={all:rows.length};for(const r of rows){const c=category(r);counts[c]=(counts[c]||0)+1;}
     title.textContent=(preview?'开礼预览':'开礼结果')+' · '+data.senderLogin;

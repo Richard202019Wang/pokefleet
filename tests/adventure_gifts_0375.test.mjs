@@ -179,3 +179,21 @@ test('140 recipients keep eight concurrent open slots while a slow main read is 
  assert.equal(new Set(reads).size,60);assert.equal(reads.length,60);assert.ok(mainReads<60);
  assert.equal(j.rows.filter(r=>r.dayDone).length,100);assert.equal(j.rows.filter(r=>r.confirmedOpen).length,60);assert.equal(h.sessions.size,0);
 });
+
+test('specified sender history keeps ten started batches across reload and result cleanup',async()=>{
+ const h=mainSideGifts(),tokens=[];
+ for(let i=0;i<12;i++){
+  const preview=await h.service.prepare(h.args);
+  assert.equal((await h.service.history()).length,Math.min(i,10));
+  tokens.unshift(preview.token);
+  await h.service.start({token:preview.token});
+  await h.service.tick();
+ }
+ const service=createDailyGifts(h.io);
+ assert.deepEqual((await service.history()).map(r=>r.token),tokens.slice(0,10));
+ await service.clearRecord();
+ const records=await service.history();
+ assert.equal(records.length,10);
+ assert.equal(records[0].rows.length,4);
+ assert.equal(records[0].senderLogin,'account1');
+});

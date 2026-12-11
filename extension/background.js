@@ -2839,6 +2839,7 @@ const handlers = {
   async dailyGiftPreview(args){if(await daily.busy())throw Error('每日互动正在处理，请稍候');return daily.gifts.prepare(args);},
   async dailyGiftStart(args){if(await daily.busy())throw Error('每日互动正在处理，请稍候');return daily.gifts.start(args);},
   async dailyGiftRecheck(args){if(await daily.busy())throw Error('每日互动仍在运行，请等收尾后复核');return daily.gifts.recheck(args);},
+  async dailyGiftHistory(){return daily.gifts.history();},
   async dailyGiftStatus(){return daily.gifts.status();},
   async dailyNameStart(args){return daily.nameReader.start(args);},
   async dailyNameResume(args){return daily.nameReader.resume(args);},

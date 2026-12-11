@@ -107,3 +107,11 @@ dialog.daily-workbench {
 @media(max-width:600px){.daily-workbench .gift-config{grid-template-columns:1fr}.daily-workbench .daily-mode-tabs{gap:8px}.daily-workbench .gift-result-line{grid-template-columns:1fr 1fr}.daily-workbench .gift-result-line span:last-child{grid-column:1/-1}}
 
 .daily-workbench .daily-state-tabs + section ~ details.daily-fold > summary{display:none}
+
+.main-gift-page .gift-history-bar{display:flex;justify-content:flex-end;margin-bottom:8px}
+.main-gift-history{margin:0 0 16px;border:1px solid var(--desktop-line,#d5dce8);border-radius:12px}
+.main-gift-history article{padding:14px 16px;overflow-wrap:anywhere}
+.main-gift-history article+article{border-top:1px solid var(--desktop-line,#d5dce8)}
+.main-gift-history article>div:first-child{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.main-gift-history p{font-size:13px;margin:8px 0}
+.main-gift-history>p{padding:8px 16px}

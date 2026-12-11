@@ -6,10 +6,30 @@ export const DAILY_GIFTS='pokefleet_daily_gifts_v1',GIFT_JOURNAL='pokefleet_dail
 const uint64=s=>typeof s==='string'&&/^[1-9]\d{0,19}$/.test(s)&&BigInt(s)<=18446744073709551615n;
 // Only IDs explicitly labelled giftbox_id in a fresh own inventory are usable.
 export function outgoingGifts(raw){const ids=new Set();function walk(x,depth=0){if(!x||typeof x!=='object'||depth>12)return;if(uint64(x.giftbox_id))ids.add(x.giftbox_id);for(const v of Object.values(x))if(v&&typeof v==='object')walk(v,depth+1);}walk(raw);return [...ids];}
+const giftArchive='pokefleet_main_gift_archive_v1';
+function giftRecord(job){
+ return {
+  token:job.token,startedAt:job.startedAt,state:job.state,senderId:job.senderId,
+  senderLogin:job.senderLogin,concurrency:job.concurrency,skipped:job.skipped,
+  rows:job.rows.map(({mainId,mainName,mainUsername,giftOutcome,dayDone,confirmedOpen,message,open})=>
+    ({mainId,mainName,mainUsername,giftOutcome,dayDone,confirmedOpen,message:message||open}))
+ };
+}
 export function createDailyGifts(io){
  let clearing=false,running=false,starting=false,cancel=false,generation=0,writes=Promise.resolve(),preview=null;
  const read=async()=>(await io.storage.get(DAILY_GIFTS))[DAILY_GIFTS]||null;
  const save=value=>io.storage.set({[DAILY_GIFTS]:value});
+ // Archive only when replacing a job. Rechecks and retries update the live record.
+ async function history(){
+  const current=await read();
+  const older=(await io.storage.get(giftArchive))[giftArchive]||[];
+  if(!current?.interactionFirst)return older;
+  return [giftRecord(current),...older.filter(r=>r.token!==current.token)].slice(0,10);
+ }
+ async function replaceJob(next){
+  const records=await history();
+  await io.storage.set({[DAILY_GIFTS]:next,[giftArchive]:records.slice(0,next?.interactionFirst?9:10)});
+ }
  const change=fn=>{const task=writes.catch(()=>{}).then(async()=>{const j=await read();if(!j)return;fn(j);j.updatedAt=Date.now();await save(j);return j;});writes=task;return task;};
  const event=async(stage,message,row=null,level='info')=>change(j=>{
   const at=Date.now(),entry={at,stage,message,level,mainName:row?.mainName||'',mainUsername:row?.mainUsername||'',friendName:row?.gameName||''};
@@ -17,7 +37,7 @@ export function createDailyGifts(io){
   if(row){j.mainProgress??={};j.mainProgress[row.mainId]={...entry};}
  });
  const busy=async()=>clearing||starting||running||['running','verifying'].includes((await read())?.state)||!!await sessions.status();
- async function clearRecord(){if(clearing||starting||running)return false;clearing=true;try{await writes;if(['running','verifying'].includes((await read())?.state)||await sessions.status())return false;preview=null;const old=await read();await save(null);return !!old;}finally{clearing=false;}}
+ async function clearRecord(){if(clearing||starting||running)return false;clearing=true;try{await writes;if(['running','verifying'].includes((await read())?.state)||await sessions.status())return false;preview=null;const old=await read();await replaceJob(null);return !!old;}finally{clearing=false;}}
  async function status(){const j=await read();return j?{...j,inFlight:running||starting,cleanupPending:!!await sessions.status()}:null;}
  const check=()=>{if(cancel)throw Error('大号补开送礼物已暂停');};
  const sessions=createDailyNameSessions({api:io.api,storage:io.storage,legacy:{status:async()=>null,release:async()=>{}},isProtected:async cid=>(await io.protectedIds()).map(Number).includes(Number(cid)),check,sessionIO:io.sessionIO,sessionKey:'pokefleet_daily_gift_sessions_v1',activityLabel:'大号补开送礼物'});
@@ -55,7 +75,7 @@ export function createDailyGifts(io){
   // Persist the reviewed scope before any account or game mutation.
   await io.lock.acquireOperation({owner:'daily-interaction',kind:'daily',label:'大号补开送礼物'});
   if(ticket!==generation)throw Error('启动已取消');
-  await save({...preview,state:'running',startedAt:Date.now(),updatedAt:Date.now(),logs:[],mainProgress:{},message:'已保存名单，准备重新核对大号好友'});await event('queued','任务已启动，等待处理');preview=null;if(ticket!==generation){await change(j=>{j.state='paused';j.message='启动已取消';});await io.lock.releaseOperation('daily-interaction');return read();}cancel=false;await io.wake(100);return read();}finally{if(ticket!==generation)await io.lock.releaseOperation('daily-interaction');starting=false;}
+  await replaceJob({...preview,state:'running',startedAt:Date.now(),updatedAt:Date.now(),logs:[],mainProgress:{},message:'已保存名单，准备重新核对大号好友'});await event('queued','任务已启动，等待处理');preview=null;if(ticket!==generation){await change(j=>{j.state='paused';j.message='启动已取消';});await io.lock.releaseOperation('daily-interaction');return read();}cancel=false;await io.wake(100);return read();}finally{if(ticket!==generation)await io.lock.releaseOperation('daily-interaction');starting=false;}
  }
  async function recheck({token,resume=false}){
   io.assertStart?.();
@@ -125,7 +145,7 @@ export function createDailyGifts(io){
   }catch(e){await event('error',e.message,null,'error');await change(j=>{j.state=cancel?'paused':'review';j.message=e.message;});}
   finally{try{await sessions.release();await change(j=>{delete j.cleanupError;if(j.state==='verifying'){j.state='done';j.message='大号补开送礼物完成；结果以重新读取的互动状态为准';}});}catch(e){await change(j=>{j.state='review';j.cleanupError=e.message;});await event('error','临时会话清理失败：'+e.message,null,'error');}await change(j=>{j.finishedAt=Date.now();});await event('finished',(await read())?.message||'任务结束');running=false;if(!await sessions.status())await io.lock.releaseOperation('daily-interaction');}
  }
- return {read,status,clearRecord,prepare,start,recheck,tick,inFlight:()=>running,busy,
+ return {read,status,history,clearRecord,prepare,start,recheck,tick,inFlight:()=>running,busy,
   stop:async()=>{generation++;cancel=true;preview=null;await change(j=>{if(['running','verifying'].includes(j.state)){j.state='paused';j.message='已请求暂停；等待在途操作结束后清理临时会话';}});await event('stopping','已请求停止，等待在途操作结束并清理会话');if(!running){await sessions.release();}},
   recover:async()=>{await change(j=>{if(['running','verifying'].includes(j.state)){j.state='review';j.message='上次补礼物被中断，请先清理读取会话并重新核对；不会自动重发礼物';for(const r of j.rows)if(r.state==='running')r.state='review';}});}};
 }
