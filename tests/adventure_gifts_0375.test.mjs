@@ -197,3 +197,33 @@ test('specified sender history keeps ten started batches across reload and resul
  assert.equal(records[0].rows.length,4);
  assert.equal(records[0].senderLogin,'account1');
 });
+
+for(const mode of ['resume','new','already','timeout']){
+ test('specified sender revalidates old gift receipts before '+mode,async()=>{
+  const h=mainSideGifts(),args={...h.args,selectedIds:[4]};
+  const open=h.api.openGift;
+  h.api.openGift=async id=>{
+   h.posts.push(id);
+   if(mode==='timeout')throw Error('timeout');
+   return {result:'FAILED'};
+  };
+  const preview=await h.service.prepare(args);
+  await h.service.start(preview);await h.service.tick();
+  const first=await h.service.read();
+  assert.equal(first.rows[0].giftOutcome,mode==='timeout'?'unknown':'rejected');
+  // Old desktop versions tagged definite rejections as skipped.
+  if(mode==='resume'){
+   first.rows[0].giftOutcome='skipped';
+   await h.s.set({pokefleet_daily_gifts_v1:first});
+  }
+  h.api.openGift=open;
+  if(mode==='already')h.done.add(4);
+  if(mode==='new')await h.service.start(await h.service.prepare(args));
+  else await h.service.recheck({token:preview.token,resume:true});
+  await h.service.tick();
+  const row=(await h.service.read()).rows[0];
+  assert.deepEqual(h.posts,['already','timeout'].includes(mode)?[4]:[4,4]);
+  assert.equal(row.giftOutcome,mode==='timeout'?'unknown':'interacted');
+  assert.equal(row.confirmedOpen===true,['new','resume'].includes(mode));
+ });
+}

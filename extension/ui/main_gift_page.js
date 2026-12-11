@@ -1,8 +1,9 @@
 import {createRotationAccountPicker} from './rotation_account_picker.js';
 import {createPagination} from './pagination.js';
 const node=(tag,text)=>{const e=document.createElement(tag);if(text)e.textContent=text;return e;};
-const categories={all:'全部',pending:'待开礼物',identify:'待认号',interacted:'已互动',empty:'无礼物',unknown:'待确认',skipped:'跳过'};
+const categories={all:'全部',pending:'待开礼物',identify:'待认号',interacted:'已互动',empty:'无礼物',unknown:'待确认',rejected:'开礼被拒',skipped:'跳过'};
 const category=r=>r.giftOutcome==='interacted'?'interacted':
+  r.giftOutcome==='rejected'||r.receipt==='rejected'&&r.giftOutcome==='skipped'?'rejected':
   r.giftOutcome==='empty'?'empty':r.giftOutcome==='skipped'?'skipped':
   r.giftOutcome==='identify'?'identify':r.giftOutcome==='pending'?'pending':'unknown';
 let settingsWrites=Promise.resolve();
@@ -133,19 +134,21 @@ export function mainGiftPage({call,accounts,getListId,refresh,say,handoff}){
     form.hidden=show;results.hidden=!show;
     const rows=data?.rows||[],empty=rows.filter(r=>category(r)==='empty');
     inspect.hidden=show;start.hidden=!show||!preview;stop.hidden=!active;resume.hidden=!show||!!preview||active||!job||
-      !(job.state==='paused'||job.state==='review'||rows.some(r=>['pending','identify'].includes(category(r))||category(r)==='unknown'&&!r.giftId));
+      !(job.state==='paused'||job.state==='review'||rows.some(r=>['pending','identify','rejected'].includes(category(r))||category(r)==='unknown'&&!r.giftId));
     verify.hidden=!show||!!preview||active||!rows.some(r=>category(r)==='unknown');battle.hidden=!show||active||!empty.length||!handoff;
     pendingBattle.hidden=!show||active||!handoff||!pendingRows(data).length;
+    const rejected=rows.filter(r=>category(r)==='rejected').length;
+    resume.textContent=rejected?'继续本批并重试被拒礼物（'+rejected+'）':'继续本批';
     edit.hidden=!show||active;back.hidden=show||!job;
     for(const b of bar.children)b.disabled=busy;inspect.disabled=busy||active||!ready;start.disabled=busy||active;
     if(!show)return;
     const counts={all:rows.length};for(const r of rows){const c=category(r);counts[c]=(counts[c]||0)+1;}
     title.textContent=(preview?'开礼预览':'开礼结果')+' · '+data.senderLogin;
     summary.textContent=(preview?'已检查大号好友 · 并发 '+data.concurrency+' · 已排除 '+data.skipped+' 个账号':(data.message||'')+' · 确认已开 '+rows.filter(r=>r.confirmedOpen).length+' 份');
-    for(const [k,b] of Object.entries(buttons)){b.hidden=k==='identify'&&!counts[k]&&filter!==k;b.textContent=categories[k]+' '+(counts[k]||0);b.setAttribute('aria-pressed',String(filter===k));}
+    for(const [k,b] of Object.entries(buttons)){b.hidden=['identify','rejected'].includes(k)&&!counts[k]&&filter!==k;b.textContent=categories[k]+' '+(counts[k]||0);b.setAttribute('aria-pressed',String(filter===k));}
     const list=filter==='all'?rows:rows.filter(r=>category(r)===filter),pages=Math.max(1,Math.ceil(list.length/20));page=Math.min(page,pages);
     pager.hidden=pages<=1;pager.update({page,pages,total:list.length});table.replaceChildren();
-    for(const r of list.slice((page-1)*20,page*20)){const line=node('div');line.className='gift-result-line';line.append(node('strong',r.mainName),node('span',r.mainUsername),node('span',r.confirmedOpen&&r.dayDone?'确认已开，今日已互动':r.state==='running'?r.open:r.message||r.open));table.append(line);}
+    for(const r of list.slice((page-1)*20,page*20)){const line=node('div');line.className='gift-result-line';line.append(node('strong',r.mainName),node('span',r.mainUsername),node('span',category(r)==='rejected'&&r.message?.includes('同一礼物已有操作记录')?'上次开礼被拒，可继续本批重新核对':r.confirmedOpen&&r.dayDone?'确认已开，今日已互动':r.state==='running'?r.open:r.message||r.open));table.append(line);}
     if(!list.length)table.append(node('p','没有此状态的账号。'));
   }
   render();

@@ -72,9 +72,9 @@ export async function runMainGiftQueue(job,io,{sessions,check,friends,act,change
     const opened=row.confirmedOpen===true||row.receipt==='confirmed'&&f?.has_gift_from_me===false;
     const message=done?'大号已确认今日互动':opened?'已确认开礼，今日互动待更新':
       row.receipt==='rejected'?row.writeIssue||'开礼被拒绝':row.writeIssue||'已提交，等待大号确认';
-    const outcome=done?'interacted':row.receipt==='rejected'?'skipped':'unknown';
+    const outcome=done?'interacted':row.receipt==='rejected'?'rejected':'unknown';
     put(i,{...result(outcome,message),confirmedOpen:opened,dayDone:done});
-    if(done||outcome==='skipped')unsettled.delete(i);else unsettled.add(i);
+    if(done||outcome==='rejected')unsettled.delete(i);else unsettled.add(i);
   }
   for(const [i,row] of rows.entries()){
     const a=accounts.get(row.mainId);
@@ -87,7 +87,14 @@ export async function runMainGiftQueue(job,io,{sessions,check,friends,act,change
     const f=lookup(row,snapshot);
     if(row.giftId){
       const write=journal.get([row.mainId,row.playerId,row.giftId].join('|'));
-      if(write||row.receipt){row.receipt=write?.state||row.receipt;reconcile(i,f);continue;}
+      const receipt=write?.state||row.receipt;
+      if(receipt==='rejected'&&!row.confirmedOpen){
+        // Re-enter the normal preflight. It checks today's interaction and
+        // reads the recipient's current gift ID before submitting anything.
+        put(i,{receipt:null,giftId:null,playerId:null,writeIssue:null});
+      }else if(receipt){
+        row.receipt=receipt;reconcile(i,f);continue;
+      }
       // No journal entry means the durable write intent was never created.
     }
     const outcome=f?classify(f):'identify';

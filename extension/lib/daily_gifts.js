@@ -97,7 +97,10 @@ export function createDailyGifts(io){
   const key=[row.mainId,row.playerId,kind,giftId].join('|');
   try{check();await io.allow();check();}catch(e){throw Object.assign(e,{requestNotSent:true});}
   const old=await journal(rows=>{
-    if(rows[key])return rows[key];
+    // Only a fresh, two-sided check in the specified-sender queue may retry
+    // a definite rejection. Claim the new attempt inside the serialized write.
+    const retry=job.interactionFirst===true&&!job.verifyOnly&&kind==='open'&&rows[key]?.state==='rejected';
+    if(rows[key]&&!retry)return rows[key];
     rows[key]={state:'pending',at:Date.now(),mainId:row.mainId,playerId:row.playerId,kind,giftId};
   });
   if(old)throw Object.assign(Error('同一礼物已有操作记录（'+old.state+'），请重新核对，不重复提交'),{priorReceipt:old.state});
