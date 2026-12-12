@@ -110,6 +110,23 @@ const labels = {
 };
 export function installPokedex(sidebar, page) {
   addMascot(sidebar);
+  // The main navigation must remain usable if one auxiliary panel fails.
+  const mount = (module, method) =>
+    module
+      .then((m) => m[method](sidebar, page))
+      .catch((error) => {
+        console.error(method, error);
+        const notice = document.createElement('small');
+        notice.setAttribute('role', 'alert');
+        notice.textContent =
+          { installQuickDex: '图鉴速查', installTaskHub: '任务状态', installAccountActions: '账号菜单' }[
+            method
+          ] + '加载失败，请重新打开窗口';
+        sidebar.append(notice);
+      });
+  mount(import('./quickdex.js'), 'installQuickDex');
+  mount(import('./task-hub.js'), 'installTaskHub');
+  mount(import('./account-actions.js'), 'installAccountActions');
   const nav = sidebar.querySelector('.desktop-navigation');
   nav.tabIndex = 0;
   // macOS hides native scrollbars until the wheel moves. The empty space
@@ -117,7 +134,8 @@ export function installPokedex(sidebar, page) {
   sidebar.addEventListener(
     'wheel',
     (e) => {
-      if (e.ctrlKey || !e.deltaY || nav.contains(e.target) || e.target.closest('select,input,textarea')) return;
+      if (e.ctrlKey || !e.deltaY || nav.contains(e.target) || e.target.closest('select,input,textarea'))
+        return;
       if (nav.scrollHeight <= nav.clientHeight) return;
       const was = nav.scrollTop;
       nav.scrollTop += e.deltaY * (e.deltaMode === 1 ? 18 : e.deltaMode === 2 ? nav.clientHeight : 1);
@@ -176,7 +194,8 @@ export function installPokedex(sidebar, page) {
       'click',
       (e) => {
         const b = e.target.closest('button');
-        const target = b?.dataset.warehouse || (b?.dataset.open === 'inventory' ? 'accounts' : b?.dataset.open);
+        const target =
+          b?.dataset.warehouse || (b?.dataset.open === 'inventory' ? 'accounts' : b?.dataset.open);
         if (mapping.has(target)) main.scrollTop = 0;
       },
       true,

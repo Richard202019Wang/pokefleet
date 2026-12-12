@@ -32,6 +32,12 @@ export function installIndependent(){
   const modes=document.createElement('nav');modes.className='independent-tool independent-modes';
   modes.setAttribute('aria-label','独立小号轮换方式');
   modes.innerHTML='<button type="button" data-view="battle">对战互动</button><button type="button" data-view="preset">预设轮换</button>';
+  // Keep the independent workspace on a single level. The preset library
+  // remains available right next to the preset editor, without switching group.
+  const library=document.createElement('button');
+  library.type='button';library.textContent='打开预设库';library.className='independent-library btn ghost';
+  library.onclick=()=>document.querySelector('#tabs [data-tab=presets]')?.click();
+  heading?.append(library);
   const management=document.createElement('section');management.className='independent-tool independent-management';
   management.innerHTML='<span>本组名额</span><strong data-capacity>读取中…</strong><button type="button" class="btn ghost">关闭本组并释放</button><p role="status"></p>';
   const sparring=document.createElement('section');sparring.className='independent-tool battle-panel';
@@ -43,7 +49,7 @@ export function installIndependent(){
       chosen=true;
       globalThis.chrome?.storage?.local?.set({[modeKey]:view}).catch(()=>{});
     }
-    host.dataset.independentView=view;sparring.hidden=view!=='battle';
+    host.dataset.independentView=view;sparring.hidden=view!=='battle';library.hidden=view!=='preset';
     for(const button of modes.children)button.setAttribute('aria-pressed',String(button.dataset.view===view));
     host.scrollTop=0;
   }
@@ -82,8 +88,16 @@ export function installIndependent(){
   const options=document.getElementById('fleet-refill-options');options.hidden=true;
   const settings=document.getElementById('fleet-independent-settings');settings.hidden=false;
   const style=document.createElement('style');style.textContent='.independent-workspace #fleet-refill-options,.independent-workspace #plan-roles,.independent-workspace #plan-anchors,.independent-workspace #plan-solo,.independent-workspace #plan-leader,.independent-workspace #plan-batch{display:none!important}.independent-workspace #fleet-independent-settings{margin-bottom:20px;background:var(--desktop-panel);border-color:var(--desktop-line)!important}.independent-workspace #fleet-independent-settings input{font:inherit}.independent-workspace #fleet-independent-settings .dp-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.independent-workspace #fleet-independent-settings label{display:flex;flex-direction:column;gap:8px}.independent-workspace #fleet-independent-settings input{width:100%;box-sizing:border-box}.independent-workspace #fleet-independent-settings h3{margin-top:0}';document.head.append(style);
-  const highlight=()=>{for(const b of document.querySelectorAll('.desktop-navigation [data-open]'))b.removeAttribute('aria-current');document.querySelector('[data-open=independent]')?.setAttribute('aria-current','page');};
-  document.getElementById('tabs')?.addEventListener('click',()=>queueMicrotask(highlight));highlight();
+  const highlight=()=>{
+    const key=document.body.dataset.consoleView;
+    if(['import','accounts','inventory'].includes(key)){
+      document.querySelector('[data-open=independent]')?.removeAttribute('aria-current');
+      return;
+    }
+    for(const b of document.querySelectorAll('.desktop-navigation [data-open]'))b.removeAttribute('aria-current');
+    document.querySelector('[data-open=independent]')?.setAttribute('aria-current','page');
+  };
+  document.addEventListener('pokefleet:tab',highlight);highlight();
   const start=document.getElementById('btn-fleet-start');if(start)start.textContent='启动独立小号';
   const stop=document.getElementById('run-stop');if(stop)stop.textContent='停止独立小号';
 }

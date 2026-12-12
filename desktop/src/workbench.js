@@ -22,7 +22,7 @@ export function installWorkbench() {
     subnav.replaceChildren(...entries.map(([key,label])=>{const b=el('button',null,label);b.type='button';b.dataset.workbenchTab=key;b.setAttribute('aria-current',key===name?'page':'false');b.onclick=()=>go(key);return b;}));
     for(const button of document.querySelectorAll('.desktop-navigation [data-console]'))button.toggleAttribute('aria-current',tabs[button.dataset.console]===tabs[name]);
     for(const button of document.querySelectorAll('.desktop-navigation [aria-current]'))button.setAttribute('aria-current','page');
-    const title=document.querySelector('.desktop-console-title');if(title)title.textContent=tabs[name]||'运行';
+    const title=document.querySelector('.desktop-console-title');if(title)title.textContent=name==='fleet' && document.body.classList.contains('independent-workspace')?'独立小号':tabs[name]||'运行';
   };
   document.addEventListener('pokefleet:tab',event=>updateTabs(event.detail));
   const sections={}, stepbar=el('nav','plan-steps');stepbar.setAttribute('aria-label','方案设置步骤');
@@ -183,7 +183,7 @@ export function organizeSettings(){
 
 export function organizeWarehouse(){
   const main=document.querySelector('main');
-  const heading=el('div','desktop-page-heading');heading.innerHTML='<div><span class="eyebrow">WORKSPACE / INVENTORY</span><h1>仓库中心</h1><p>查库存、看容量，按需要整理道具和备份。</p></div>';
+  const heading=el('div','desktop-page-heading');heading.innerHTML='<div><span class="eyebrow">WORKSPACE / INVENTORY</span><h1>账号与容量</h1><p>查库存、看容量，按需要整理道具和备份。</p></div>';
   main.prepend(heading);
   installWarehouseConsole();
   for(const [view,label]of [['accounts','账号与容量'],['finder','精灵查找'],['capacity','道具整理'],['backup','采集与备份']])document.querySelector(`[data-view="${view}"]`).textContent=label;

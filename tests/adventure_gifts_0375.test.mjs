@@ -457,3 +457,87 @@ test('old rejected timeout remains a barrier, old explicit denial becomes retrya
  assert.deepEqual(h.calls.filter(c=>c.open).map(c=>c.open),[2]);
  const j=await h.service.read();assert.deepEqual(j.rows.map(r=>r.openReceipt),['unknown','confirmed']);
 });
+
+async function rejectedRecipients(){
+ const h=mainSideGifts(),open=h.api.openGift,p=await h.service.prepare(h.args);
+ h.api.openGift=async()=>({result:'REJECTED'});
+ await h.service.start(p);await h.service.tick();
+ h.api.openGift=open;h.reads.length=0;
+ return {...h,token:p.token,original:(await h.service.read()).rows};
+}
+
+test('recipient subset survives worker restart, refuses invalid targets and clears scope on whole-batch retry',async()=>{
+ const h=await rejectedRecipients(),token=h.token;
+ for(const targetKeys of [null,[],['4','4'],['4','45'],[4],['2']])
+  await assert.rejects(h.service.recheck({token,retryMissed:true,targetKeys}));
+ await assert.rejects(h.service.recheck({token:'old',targetKeys:['4']}));
+ await h.service.recheck({token,retryMissed:true,targetKeys:['4']});
+ const restart=createDailyGifts(h.io);await restart.tick();
+ const rows=(await restart.read()).rows;
+ assert.deepEqual(h.posts,[4]);assert.ok(rows[2].confirmedOpen);
+ assert.deepEqual(h.reads.filter(id=>id!==1),[4]);
+ for(const i of [0,1,3])assert.deepEqual(rows[i],h.original[i]);
+ await assert.rejects(restart.recheck({token,retryMissed:true,targetKeys:['4']}));
+ await restart.recheck({token,retryMissed:true});await restart.tick();
+ assert.deepEqual(h.posts,[4,5]);assert.equal(h.sessions.size,0);
+ assert.equal((await restart.history()).length,1);
+});
+
+test('scoped read-only check retains the rejected gift identity and cannot retry a changed or manually opened gift',async()=>{
+ const h=await rejectedRecipients(),request={token:h.token,targetKeys:['4','5']};
+ await h.service.recheck(request);await h.service.tick();
+ const rows=(await h.service.read()).rows;
+ assert.equal(rows[2].giftId,'104');assert.equal(rows[2].receipt,'rejected');
+ assert.deepEqual(h.posts,[]);h.done.add(5);
+ const read=h.api.getFriends;
+ h.api.getFriends=async id=>{
+  const response=await read(id);
+  if(id===4)response.friends[0].gifts_to_me[0].giftbox_id='999';
+  return response;
+ };
+ await h.service.recheck({...request,retryMissed:true});await h.service.tick();
+ const result=(await h.service.read()).rows;
+ assert.deepEqual(h.posts,[]);assert.equal(result[3].giftOutcome,'interacted');
+ assert.deepEqual(result.slice(0,2),h.original.slice(0,2));assert.equal(h.sessions.size,0);
+});
+
+test('main retry scopes a friendship, not every friend of that main or the same friend of another main',async()=>{
+ const h=gifts(),list=await h.io.get(),writes=[],updates=[];
+ for(const main of list.mains)main.rows.push({...main.rows[0],cid:4,playerId:'p4',codename:'Small4'});
+ const done=new Set();
+ h.api.getFriends=async id=>({friends:[3,4].map(n=>({
+  player_id:'p'+n,codename:'Small'+n,interacted_today:done.has(id+'p'+n),
+  has_gift_to_me:true,gifts_to_me:[{giftbox_id:String(100+n)}],can_send_gift:false
+ }))});
+ h.api.openGift=async()=>({result:'REJECTED'});
+ const p=await h.service.prepare(options);await h.service.start(p);await h.service.tick();
+ const original=(await h.service.read()).rows;assert.equal(original.length,4);
+ h.calls.length=0;
+ h.io.updateGiftTargets=async(id,rows)=>updates.push([id,rows.map(r=>[r.mainId,r.playerId])]);
+ h.api.openGift=async(id,body)=>{writes.push([id,body.player_id]);done.add(id+body.player_id);return {result:'SUCCESS'};};
+ await assert.rejects(h.service.recheck({token:p.token,retryMissed:true,targetKeys:['1']}));
+ await h.service.recheck({token:p.token,retryMissed:true,targetKeys:[JSON.stringify([1,'p4'])]});await h.service.tick();
+ assert.deepEqual(writes,[[1,'p4']]);assert.deepEqual(updates,[['list',[[1,'p4']]]]);
+ assert.deepEqual(h.calls.filter(c=>c.activate||c.refresh),[{activate:1}]);
+ const rows=(await h.service.read()).rows;
+ for(const [i,row] of rows.entries()){
+  if(row.mainId===1&&row.playerId==='p4')assert.equal(row.state,'done');
+  else assert.deepEqual(row,original[i]);
+ }
+ assert.equal(h.sessions.size,0);
+});
+
+test('scoped resume cannot open a replacement gift or replay an older confirmed receipt',async()=>{
+ const h=await rejectedRecipients(),job=await h.service.read(),read=h.api.getFriends;
+ Object.assign(job.rows[3],{confirmedOpen:true,giftId:null,receipt:null});
+ await h.s.set({pokefleet_daily_gifts_v1:job});
+ h.api.getFriends=async id=>{
+  const response=await read(id);
+  if(id===4)response.friends[0].gifts_to_me[0].giftbox_id='888';
+  return response;
+ };
+ await h.service.recheck({token:h.token,resume:true,targetKeys:['4','5']});await h.service.tick();
+ const rows=(await h.service.read()).rows;
+ assert.deepEqual(h.posts,[]);assert.equal(rows[3].confirmedOpen,true);
+ assert.match(rows[2].message,/礼物编号已变化/);assert.equal(h.sessions.size,0);
+});

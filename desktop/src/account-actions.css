@@ -1,0 +1,152 @@
+body.desktop-page dialog.pf-account-action {
+  background: var(--dex-paper);
+  color: var(--dex-ink);
+  border: 1px solid var(--dex-border);
+  border-radius: 14px;
+  box-shadow: 0 12px 38px #11182726;
+  padding: 0;
+  overflow: auto;
+  font-size: 14px;
+  max-height: calc(100dvh - 16px);
+  max-width: calc(100vw - 16px);
+}
+body.desktop-page dialog.pf-account-action::backdrop {
+  background: #15223145;
+}
+body.desktop-page dialog.pf-account-action button {
+  border-radius: 8px;
+  cursor: pointer;
+}
+body.desktop-page dialog.aa-sheet :is(.aa-top, .aa-add) button,
+body.desktop-page dialog.aa-sheet :is(.aa-filter, .aa-add) :is(input, select) {
+  border: 1px solid var(--dex-border);
+  padding: 6px 10px;
+  color: var(--dex-ink);
+  background: var(--dex-paper);
+  font-size: 13px;
+  min-height: 34px;
+}
+body.desktop-page dialog.aa-sheet .aa-top button:hover,
+body.desktop-page dialog.aa-sheet .aa-tabs button:hover {
+  background: var(--dex-hover);
+}
+body.desktop-page dialog.aa-sheet .aa-add button {
+  background: var(--dex-red);
+  border-color: transparent;
+  color: #fff;
+  font-weight: 600;
+}
+body.desktop-page dialog.aa-sheet .aa-add button:not(:disabled):hover {
+  filter: brightness(0.93);
+}
+body.desktop-page dialog.aa-sheet .aa-add button:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+body.desktop-page dialog.aa-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 6px;
+  width: 218px;
+  border-radius: 12px;
+}
+body.desktop-page dialog.aa-menu::backdrop {
+  background: transparent;
+  backdrop-filter: none;
+}
+body.desktop-page dialog.aa-menu .aa-info {
+  font-size: 12px;
+  color: var(--dex-muted);
+  padding: 5px 9px 8px;
+  border-bottom: 1px solid var(--dex-line);
+  margin-bottom: 4px;
+  overflow-wrap: anywhere;
+}
+body.desktop-page dialog.aa-menu button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  border: 0;
+  padding: 7px 10px;
+  height: 36px;
+  font-weight: 500;
+  color: var(--dex-ink);
+  background: transparent;
+  box-shadow: none;
+  font-size: 13px;
+}
+body.desktop-page dialog.aa-menu button .pf-icon {
+  width: 17px;
+  height: 17px;
+  color: var(--dex-muted);
+}
+body.desktop-page dialog.aa-menu button:is(:hover, :focus-visible),
+body.desktop-page dialog.aa-sheet .aa-tabs button[aria-pressed='true'] {
+  background: var(--dex-tint);
+  color: var(--dex-accent);
+}
+body.desktop-page dialog.aa-sheet {
+  width: 650px;
+  padding: 18px;
+}
+.aa-sheet :is(.aa-top, .aa-tabs, .aa-row, .aa-filter, .aa-add) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.aa-sheet .aa-filter input,
+.aa-sheet .aa-add :is(input, select) {
+  flex: 1;
+  min-width: 140px;
+  max-width: 100%;
+}
+.aa-sheet .aa-top {
+  justify-content: space-between;
+  margin-bottom: 14px;
+  font-size: 16px;
+}
+.aa-sheet .aa-tabs {
+  border-bottom: 1px solid var(--dex-line);
+  padding-bottom: 12px;
+}
+body.desktop-page dialog.aa-sheet .aa-tabs button {
+  font-size: 13px;
+  color: var(--dex-link);
+  background: var(--dex-soft);
+  border: none;
+  padding: 6px 10px;
+}
+.aa-sheet .aa-page :is(p, small),
+.aa-sheet .aa-content > p,
+.aa-sheet .aa-filter span {
+  font-size: 13px;
+  color: var(--dex-muted);
+  overflow-wrap: anywhere;
+}
+.aa-sheet .aa-list {
+  overflow-y: auto;
+  max-height: 44vh;
+  overscroll-behavior: contain;
+  margin-top: 8px;
+}
+.aa-sheet .aa-row {
+  justify-content: space-between;
+  gap: 3px;
+  border-bottom: 1px solid var(--dex-line);
+  padding: 10px 4px;
+  overflow-wrap: anywhere;
+}
+.aa-sheet .aa-row small {
+  flex-basis: 100%;
+}
+.aa-sheet .aa-row span {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.aa-sheet .aa-page .aa-warning {
+  color: var(--dex-accent);
+}

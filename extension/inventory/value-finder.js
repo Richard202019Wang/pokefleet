@@ -288,6 +288,7 @@ function render(){
   const fmt=n=>n==null?'未读取':n.toLocaleString('zh-CN');
   for(const r of slice){
     const c=identity(r.id),row=el('div'),who=el('label'),name=el('span'),evidence=el('div'),bag=el('div'),details=el('details'),summary=el('summary','明细');
+    row.dataset.pfCid=r.id;
     row.className='vf-result';who.className='vf-identity';name.append(el('strong',c.label||c.username),el('small','#'+c.ordinal+' · '+c.username+' · CID '+r.id));
     who.append(actions.checkbox(r),name);
     const badge=source==='rank'?'第 '+ranks.get(r.id)+' 名':!r.satisfied?'仓库未读取':r.zero?'零命中':r.requiredMissing.length?'缺必选':r.requiredUnknown.length?'必选项待核对':!r.complete?'快照不完整':'已读取';

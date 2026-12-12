@@ -18,7 +18,7 @@ function groupRows(rows){
 async function call(cmd,args={}){
  const res=await chrome.runtime.sendMessage({cmd,...args});if(!res?.ok)throw Error(res?.error||'后台无响应');return res.data;
 }
-export function createFollowupWorkspace(host,{groupId='default',runId=null,onSelect=null}={}){
+export function createFollowupWorkspace(host,{groupId='default',runId=null,focus=null,onSelect=null}={}){
  host.classList.add('followup-workspace');
  const dialog=host.closest('dialog');dialog?.classList.add('followup-dialog');
  const status=element('p','正在读取运行记录…','roster-status');status.setAttribute('role','status');
@@ -43,6 +43,12 @@ export function createFollowupWorkspace(host,{groupId='default',runId=null,onSel
  for(const [key,label] of Object.entries(FOLLOWUP_CATEGORIES)){const input=element('input');input.type='checkbox';input.checked=key!=='skipped';checks.set(key,input);const chip=field(label,input);chip.classList.add('workflow-check');filters.append(chip);}
  const reason=select([['','全部停止原因'],...Object.entries(outcomeLabels).filter(([k])=>!['done','ended','protected','active'].includes(k))]);
  const reasonField=field('按停止原因筛选',reason);reasonField.classList.add('workflow-reason');filters.append(reasonField);
+ // A task-hub shortcut is scoped to one failed account and one report.
+ // Never substitute the newest run if the requested one has been pruned.
+ if(focus){
+  groups.disabled=runs.disabled=reason.disabled=true;reason.value=focus.outcome;
+  checks.forEach((input,key)=>{input.checked=key==='unfinished';input.disabled=true;});
+ }
  const sourceTitle=element('h3','可提取账号'),sourceChoices=element('div',null,'workflow-list'),sourceMeta=element('small'),sourceSummary=element('strong'),sourceNote=element('span',null,'muted');
  const sourceSelect=button('全选匹配账号',()=>{chosen=new Set(source.keys());drawSource();}),sourceClear=button('取消勾选',()=>{chosen.clear();drawSource();});
  const sourceBar=element('div',null,'workflow-selection');sourceBar.append(sourceMeta,sourceSelect,sourceClear);
@@ -60,7 +66,9 @@ export function createFollowupWorkspace(host,{groupId='default',runId=null,onSel
  }
  function buildSource(){
   const report=reports.find(r=>r.runId===runs.value),cats=categories();
-  source=groupRows((report?.rows||[]).filter(r=>cats.includes(followupCategory(r))&&(!reason.value||r.outcome===reason.value)));
+  const eligible=r=>!focus||(runs.value===runId&&groups.value===groupId&&r.cid===focus.cid&&
+   r.outcome===focus.outcome&&!r.retryQueued&&r.offlineConfirmed===true);
+  source=groupRows((report?.rows||[]).filter(r=>eligible(r)&&cats.includes(followupCategory(r))&&(!reason.value||r.outcome===reason.value)));
   sourceEntries=[...source];chosen=new Set(source.keys());sourcePage=1;drawSource();
  }
  function drawSource(){
@@ -68,6 +76,7 @@ export function createFollowupWorkspace(host,{groupId='default',runId=null,onSel
   const report=reports.find(r=>r.runId===runs.value);
   for(const [cid,rows] of sourceEntries.slice((sourcePage-1)*pageSize,sourcePage*pageSize)){
    const r=rows[0],label=element('label',null,'workflow-record'),cb=element('input'),content=element('span');
+   label.dataset.pfCid=cid;
    cb.type='checkbox';cb.checked=chosen.has(cid);cb.onchange=()=>{if(cb.checked)chosen.add(cid);else chosen.delete(cid);syncActions();};
    const reasons=[...new Set(rows.map(r=>r.reason).filter(Boolean))];
    content.append(element('strong',(r.ordinal?'#'+r.ordinal+' · ':'')+labelFor(cid,r.label)),element('small',reasons.join('；')||'停止原因未记录'));
@@ -84,7 +93,12 @@ export function createFollowupWorkspace(host,{groupId='default',runId=null,onSel
   reports=[v.current,...(v.history||[]).filter(r=>r.runId!==v.current?.runId)].filter(Boolean);
   options(runs,reports.length?reports.map(r=>[r.runId,stamp(r.startedAt)+' · '+(states[r.state]||r.state)]):[['','暂无记录']]);
   const target=[prev,runId].find(id=>reports.some(r=>r.runId===id));if(target)runs.value=target;
-  buildSource();say(reports.length?'已读取 '+reports.length+' 条运行记录。':'尚无运行记录。已有的补跑名单可在另一页签查看。');
+  if(focus&&!target)options(runs,[['','原运行记录已失效']]);
+  buildSource();
+  if(focus){
+   say(source.size?'已定位原运行记录，请核对账号和停止原因后保存补跑名单。':'原记录已失效或状态有变化，请重新核对。',!source.size);return;
+  }
+  say(reports.length?'已读取 '+reports.length+' 条运行记录。':'尚无运行记录。已有的补跑名单可在另一页签查看。');
  }
  groups.onchange=()=>loadReports().catch(e=>say(e.message,true));runs.onchange=reason.onchange=buildSource;checks.forEach(cb=>cb.onchange=buildSource);
 
@@ -100,6 +114,7 @@ export function createFollowupWorkspace(host,{groupId='default',runId=null,onSel
   const grouped=filter.value==='all'?allItems:filter.value==='pending'?pending:groupRows((current?.items||[]).filter(i=>i.status==='done')),count=grouped.size,pages=Math.max(1,Math.ceil(count/pageSize));listPage=Math.min(listPage,pages);
   for(const [cid,rows] of [...grouped].slice((listPage-1)*pageSize,listPage*pageSize)){
    const first=rows[0],card=element('article',null,'workflow-item'),head=element('label',null,'workflow-record'),cb=element('input');cb.type='checkbox';cb.checked=selected.has(cid);cb.disabled=!pending.has(cid);
+   card.dataset.pfCid=cid;
    cb.onchange=()=>{if(cb.checked)selected.add(cid);else selected.delete(cid);syncActions();};
    const text=element('span');text.append(element('strong',(first.ordinal?'#'+first.ordinal+' · ':'')+labelFor(cid,first.label)),element('small',[first.reason||'停止原因未记录',stages[first.lastActivity]||stages[first.lastStage]].filter(Boolean).join(' · ')));
    head.append(cb,text,element('span',rows.length+' 项','workflow-outcome'));card.append(head);

@@ -2,6 +2,9 @@ import {safeText} from './run_insights.js';
 const done=f=>f?.state==='done'||f?.state==='stopped'&&f.teardownDone===true||f?.state==='error'&&f.teardownDone===true;
 const phases={connect:'上线',await_window:'等待执行时段',onboard:'初始化',candy:'使用糖果',tether:'编队',dispatch:'派发任务',soak:'执行任务',teardown:'收队',gap:'批次间隔',refill:'独立补位'};
 const paused=f=>!!(f.state==='error'||f.admissionsPaused||f.authHalt||f.maintenanceHalt||f.refill?.awaitingPage||Object.values(f.refill?.active??{}).some(r=>r.stage==='paused'));
+const waitingForRelease=f=>f.state==='waiting' && f.avoidance?.waiting>0 && !f.windowPaused &&
+  (f.phase==='connect' && !f.batch?.ids?.length && f.cursor>=f.cfg?.poolIds?.length ||
+   f.phase==='refill' && !Object.keys(f.refill?.active??{}).length && f.avoidance.waiting===(f.refill?.pending?.length??0)+(f.refill?.retry?.length??0));
 function stable(v){if(Array.isArray(v))return v.map(stable);if(v&&typeof v==='object')return Object.fromEntries(Object.keys(v).sort().filter(k=>!['poolIds','accountSelection','_reservationId','_scheduleName','anchorIds','soloIds','accountRefs'].includes(k)).map(k=>[k,stable(v[k])]));return v;}
 // Compact non-secret signature. Task presets, timer rules and concurrency changes separate samples.
 export function timingKey(f){const pages=f.symbiosis?.enabled?f.symbiosis.pages:[{cfg:f.cfg??{}}];const text=JSON.stringify(pages.map(p=>stable(p.cfg)));let h=2166136261;for(let i=0;i<text.length;i++)h=Math.imul(h^text.charCodeAt(i),16777619);return (h>>>0).toString(16);}
@@ -25,6 +28,7 @@ export function timingReport(f,history=[],now=Date.now()){
  if(f.state==='stopped'){report.reason='已请求停止，正在等待收队确认';return report;}
  if(!t){report.reason='旧运行未记录耗时；从新一轮开始累计';return report;}
  if(paused(f)||f.phase==='await_window'){report.reason=f.phase==='await_window'?'等待执行时段，暂不估算结束时间':'已暂停或等待处理，恢复后重新估算';return report;}
+ if(waitingForRelease(f)){report.reason='等待其他任务释放账号，补跑后重新估算';return report;}
  if(f.insights?.resultsTruncated||total>20000){report.reason='账号明细超过统计范围，暂不提供完整结束估算';return report;}
  if(now-t.lastAt>300000){report.reason='运行状态较久未更新，等待新的进度再估算';return report;}
  const key=timingKey(f),current=t.key===key?t.samples:[],past=history.filter(r=>r.key===key&&r.runId!==f.id&&now-r.endedAt<30*86400000).slice(0,10).flatMap(r=>r.samples??[]);
@@ -48,6 +52,7 @@ export function runtimeReason(f,now=Date.now()){
  else if(f.state==='stopped'||f.phase==='teardown'){kind='cleanup';title='正在收队';reason=safeText(f.message||'等待任务停止、解除编队和下线确认');}
  else if(active.some(r=>r.stage==='paused')||f.refill?.awaitingPage){kind='blocked';title='等待手动处理';reason=safeText(active.find(r=>r.stage==='paused')?.reason||f.message);}
  else if(f.admissionsPaused){kind='paused';title='已暂停上新号';reason='已上线账号仍继续运行与收队；恢复后才会派发新账号。';}
+ else if(waitingForRelease(f)){kind='waiting';title='等待释放账号';}
  else if(b.stampLiveRound?.backoffUntil>now){kind='waiting';title='接口限速，等待重查';}
  else if(monitor.failures>0){kind='waiting';title='状态读取失败，等待重查';}
  else if(monitor.tail||summary.waitingForBattle){kind='waiting';title=monitor.tail?'等待战斗／捕捉收尾':'已达门槛，等待战斗结束';}

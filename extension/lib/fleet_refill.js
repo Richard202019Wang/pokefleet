@@ -3,6 +3,7 @@ import {allowedElapsed} from './windows.js';
 import {relayClosed,relayNoAdmission} from './relay_runtime.js';
 import { evaluateBattleBatch, BATTLE_TYPES } from './battle_finish.js';
 import { initializeRefillAccount } from './fleet_onboard.js';
+import { admissionLeases, avoidanceMessage, liveWinnerIds, updateAvoidance } from './fleet_avoidance.js';
 const number = (v,lo,hi,fallback) => Number.isFinite(Number(v)) ? Math.max(lo,Math.min(hi,Number(v))) : fallback;
 export function normalizeRefill(raw={}) {
   raw=raw??{};
@@ -170,10 +171,15 @@ export async function tickRefill(fleet,io) {
       [job.taskId, job.nursery?.id, ...Object.values(job.companions ?? {}).map(t => t.id)].filter(id => id != null).map(id => [String(id), job.cid])));
     fleet.batch.taskIds = Object.keys(fleet.batch.taskOwners);
     fleet.cursor=cfg.poolIds.length-r.pending.length;await io.save(fleet);};
+  // Capture the sibling checkpoint before a possibly slow network read.
+  // Its cleanup can finish during read(), but a stale online observation
+  // must never turn a shared account into a permanent "already online" skip.
+  const {occupied, winners} = await admissionLeases(io.otherLeases);
   let sessions,tasks,readError='';
   try{const data=await io.read();sessions=data.sessions;tasks=data.tasks;if(!Array.isArray(sessions?.sessions)||!Array.isArray(tasks))throw Error('状态响应不完整');r.readFailures=0;}
   catch(error){io.auth(error);readError=error.message||String(error);r.readFailures++;}
   const winner=cfg.refill.sparringWinner;
+  if(!readError)for(const cid of liveWinnerIds(tasks)){occupied.add(cid);winners.add(cid);}
   let gate=winner&&!readError?winnerProblem(winner,sessions.sessions,tasks,Object.values(r.active)[0]?.cid):'';
   if(winner&&!readError&&!gate){
     const task=tasks.find(t=>Number(t.credential_id)===winner&&(t.type??t.task_type)==='sparring'&&t.status==='running');
@@ -243,17 +249,30 @@ export async function tickRefill(fleet,io) {
   // Admit only available slots. Paused/uncertain connections still reserve a slot.
   if(!gate&&!isPaused()&&!relayNoAdmission(fleet,io.now())&&!readError&&allowed&&now>=r.nextAdmission&&!r.awaitingPage&&!r.configurationError){
     let free=Math.max(0,r.limit-Object.keys(r.active).length);
-    let admitted=0;
-    while(!relayNoAdmission(fleet,io.now())&&free>0&&(r.pending.length||r.retry.length)&&admitted<cfg.activateConcurrency){
-      const cid=r.pending.length?r.pending.shift():r.retry.shift();
-      if(protectedIds.has(cid))continue;
-      if(cfg.refill.independent&&sessions.sessions.some(s=>Number(s.credential_id)===cid)){
-        r.results[cid]={cid,outcome:'skipped',reason:'账号已在线，避免干扰现有任务',at:now};continue;
+    const admitted=[],blocked=[];
+    const online=new Set(sessions.sessions.map(s=>Number(s.credential_id)));
+    // Scan each queue at most once. Leave blocked accounts at the front
+    // of their original queue, without counting attempts or group gaps.
+    for(const queue of [r.pending,r.retry]){
+      const delayed=[];
+      let scanned=0,atGap=false;
+      while(scanned<queue.length && free>0 && admitted.length<cfg.activateConcurrency && !relayNoAdmission(fleet,io.now())){
+        const cid=queue[scanned++];
+        if(protectedIds.has(cid)||r.active[cid])continue;
+        if(occupied.has(cid)){delayed.push(cid);blocked.push(cid);continue;}
+        if(cfg.refill.independent&&online.has(cid)){
+          r.results[cid]={cid,outcome:'skipped',reason:'账号已在线，避免干扰现有任务',at:now};continue;
+        }
+        const attempt=(r.attempts[cid]??0)+1;r.attempts[cid]=attempt;delete r.results[cid];
+        r.active[cid]={cid,attempt,stage:'connecting',admittedAt:now,nextAt:now,online:false,reason:'等待上号'};
+        admitted.push(cid);free--;r.admissions++;
+        if(cfg.dispatchGroupSize>0&&r.admissions%cfg.dispatchGroupSize===0){r.nextAdmission=now+cfg.dispatchGapMs;atGap=true;break;}
       }
-      const attempt=(r.attempts[cid]??0)+1;r.attempts[cid]=attempt;delete r.results[cid];
-      r.active[cid]={cid,attempt,stage:'connecting',admittedAt:now,nextAt:now,online:false,reason:'等待上号'};admitted++;free--;r.admissions++;
-      if(cfg.dispatchGroupSize>0&&r.admissions%cfg.dispatchGroupSize===0){r.nextAdmission=now+cfg.dispatchGapMs;break;}
+      if(scanned)queue.splice(0,scanned,...delayed);
+      if(atGap)break;
     }
+    if(!r.limit&&occupied.size)for(const id of [...r.pending,...r.retry])if(occupied.has(id))blocked.push(id);
+    if(blocked.length||fleet.avoidance?.waiting)fleet.avoidance=updateAvoidance(fleet,blocked,admitted,[...r.pending,...r.retry]);
   }
   await save();
   // Rotate the starting index so a failing low-numbered account cannot starve later slots.
@@ -385,6 +404,10 @@ export async function tickRefill(fleet,io) {
   const rejected=actionResults.find(result=>result.status==='rejected');if(rejected)throw rejected.reason;
   const summary=refillSummary(r);
   fleet.message=`独立补位 · 在线位 ${summary.running}/${summary.slots} · 已完成 ${summary.completed} · 待执行 ${summary.pending} · 暂停 ${summary.paused}`;
+  if(fleet.avoidance?.waiting){
+    if (!summary.running && summary.pending===fleet.avoidance.waiting) fleet.message=avoidanceMessage(fleet.avoidance.ids,winners);
+    else fleet.message+=' · 动态避让 '+fleet.avoidance.waiting+' 个，释放后补跑';
+  }
   if(readError)fleet.message='状态读取失败；到期账号继续收队，等待确认后才补位：'+readError;
   if(gate)fleet.message='对战轮换暂停派发 · '+gate+'，恢复后自动继续';
   if(r.configurationError)fleet.message='补位配置需要修改，请停止本组后编辑方案：'+r.configurationError;
@@ -400,5 +423,6 @@ export async function tickRefill(fleet,io) {
     ['connecting','dispatch'].includes(j.stage)&&(!isPaused()||j.loginSent||j.intent)?(j.stage==='dispatch'?j.dispatchAt??j.admittedAt:j.admittedAt)+180000:null,
     j.stage==='running'?(j.idleSuspect!=null?j.idleSuspect+cfg.refill.confirmMs:(j.progressAt??j.startedAt)+cfg.refill.idleMs):null,
     j.monitor?.candidateSince!=null?j.monitor.candidateSince+cfg.refill.confirmMs:null]).filter(t=>t>now);
-  return {wait:urgent?100:Math.max(100,Math.min(cfg.refill.pollMs,...deadlines.map(t=>t-io.now())))};
+  const poll=fleet.avoidance?.waiting && (!summary.running || summary.running<r.limit) ? 5000 : Infinity;
+  return {wait:urgent?100:Math.max(100,Math.min(cfg.refill.pollMs,poll,...deadlines.map(t=>t-io.now())))};
 }

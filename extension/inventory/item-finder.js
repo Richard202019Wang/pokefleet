@@ -74,6 +74,7 @@ return b+'<circle cx="22" cy="22" r="19.2" fill="white"/><path d="M2.7 22a19.3 1
 
 function resultRow(row,min,openBag) {
   const tr = node('tr');
+  tr.dataset.pfCid = row.id;
   const owner = node('td'), identity = node('div','item-owner');
   const login = row.username || row.snapshot?.gameAccount;
   const display = row.label || row.snapshot?.label || login || 'CID '+row.id;

@@ -13,7 +13,7 @@ export function downloadJSON(name,data){const url=URL.createObjectURL(new Blob([
 export async function exportAccountDiagnostic(f,cid){const d=await command(f,'getAccountDiagnostic',{id:f.id,cid});downloadJSON(`PokeFleet-account-${cid}-${Date.now()}.json`,d);}
 export function installRunTools(){
  const tab=document.getElementById('tab-run'),heading=tab.querySelector('.desktop-page-heading');
- const bar=el('section',null,'run-controlbar');bar.setAttribute('aria-label','运行操作');const pause=el('button','暂停上新号','btn'),stop=el('button','停止并收队','btn danger'),resume=el('button','断点继续','btn'),summary=el('button','运行结果总结','btn');
+ const bar=el('section',null,'run-controlbar');bar.setAttribute('aria-label','运行操作');const pause=el('button','暂停上新号','btn'),stop=el('button','本组停止并收队','btn danger'),resume=el('button','断点继续','btn'),summary=el('button','运行结果总结','btn');
  const presetButton=el('button','下批预设','btn');
  const heal=el('button','本批回血','btn');heal.title='本批账号自动用药，任务中的账号在正常解队后处理';
  const offline=el('button','已在 LPM 全部下线，解除卡住状态','btn');offline.id='run-confirm-offline';
@@ -48,6 +48,15 @@ export function installRunTools(){
  offline.onclick=act(async f=>{if(!confirm('仅在你已通过 LPM 确认本组相关账号全部下线、任务全部停止后使用。此操作结束本地轮换并保留记录，不发送下线指令，也不表示系统已复核离线。确认已经处理完成？'))return;await command(f,'confirmFleetOffline',{id:f.id,confirmed:true});});
  resume.onclick=()=>{if(current?.canResume)document.getElementById('btn-fleet-start').click();else document.getElementById('fleet-checkpoint-next').click();};
  function render(){const f=current,ended=!f||['done','stopped','error'].includes(f.state);presetButton.disabled=busy||ended;heal.disabled=busy||ended||!f?.batch?.activatedAt||!['tether','dispatch','onboard','candy','soak','prelogin'].includes(f.phase);pause.disabled=busy||ended;pause.textContent=f?.admissionsPaused?'继续上新号':'暂停上新号';pause.title='已启动任务继续计时与收队；暂停只阻止派发新的登录请求';stop.disabled=!f||f.state==='done'||f.state==='stopped'&&f.stopCleanup?.done;resume.disabled=busy||!(f?.canResume||f?.checkpoint?.ready);resume.textContent=f?.checkpoint?.individual?'继续未完成账号':'断点继续';summary.disabled=busy||!f;offline.hidden=!f||!(f.state==='error'||f.state==='stopped'&&!f.stopCleanup?.done);offline.disabled=busy;
+ // Keep the emergency action available even when this group is idle.
+ for(const button of [pause,presetButton])button.hidden=ended;
+ stop.hidden=stop.disabled;
+ resume.hidden=!(f?.canResume||f?.checkpoint?.ready);
+ heal.hidden=ended||!f?.batch?.activatedAt;
+ summary.hidden=!f;
+ bar.dataset.idle=String(!f);
+ if(!f)status.textContent='当前组空闲';
+ else if(status.textContent==='当前组空闲')status.textContent='';
  const sig=JSON.stringify([f?.id,f?.state,f?.runSummary?.counts,f?.runSummary?.pending]);if(sig!==reportSignature){reportSignature=sig;reportCard.hidden=!f||!ended;if(f?.runSummary)counts.textContent=Object.entries(f.runSummary.counts).map(([k,v])=>`${outcomeLabels[k]??k} ${v}`).join(' · ')+` · 待执行 ${f.runSummary.pending}`;}
  }
  async function showReport(){
@@ -85,7 +94,7 @@ export function installRunTools(){
        info.append(el('strong',x.label),el('span',outcomeLabels[x.outcome]??x.outcome,'report-outcome'));
        info.append(el('small','共生第 '+(x.outerLoop??1)+' 轮 · 第 '+x.page+' 页'+(x.pageName?'（'+x.pageName+'）':'')+' · 页内第 '+x.loop+' 轮'));
        if(x.reason)info.append(el('p',x.reason));
-       line.append(info,diagnosticButton({...fleet,id:run.runId},x.cid));return line;
+       line.dataset.pfCid=String(x.cid);line.append(info,diagnosticButton({...fleet,id:run.runId},x.cid));return line;
      }));
      if(!rows.length)list.append(el('p','当前筛选没有账号记录。','report-note'));
      pager.update({page:page+1,pages,total:rows.length});copy.disabled=!rows.length;
@@ -115,5 +124,5 @@ export function queueView(host,f,send){
  if(queueStates.size>12)queueStates.delete(queueStates.keys().next().value);
  const queue=f.refill?.queue??f.executionQueue??[];const pending=queue.reduce((n,r)=>n+(r.kind==='pending'?1:0),0);const fold=el('details');fold.open=saved.open;fold.ontoggle=()=>{saved.open=fold.open;};fold.append(el('summary','待执行 '+pending+' · 待重试 '+(queue.length-pending)));
  const filter=el('select');filter.setAttribute('aria-label','队列筛选');for(const [v,t]of [['','全部'],['pending','首次待执行'],['retry','待重试']]){const o=el('option',t);o.value=v;filter.append(o);}const search=el('input');search.type='search';search.placeholder='搜索账号 / CID';const list=el('div',null,'runtime-queue-list');let page=saved.page;filter.value=saved.filter;search.value=saved.search;const pager=createPagination({label:'待执行队列分页',buttonClass:'btn',onPage:next=>{page=next-1;draw();}});fold.append(filter,search,list,pager);host.append(fold);
- const draw=()=>{const keyword=accountSearchKey(search.value);const rows=queue.filter(r=>(!filter.value||r.kind===filter.value||filter.value==='retry'&&r.kind==='batchRetry')&&(!keyword||accountSearchKey(`${r.display} ${r.cid}`).includes(keyword)));page=Math.max(0,Math.min(page,Math.ceil(rows.length/20)-1));list.replaceChildren(...rows.slice(page*20,page*20+20).map(r=>{const line=el('div',null,'refill-action-row');line.append(el('span',`${r.display||r.cid} · ${r.kind==='batchRetry'?'整批重试':r.kind==='retry'?'待重试':'待执行'} · 第 ${r.attempt} 次${r.reason?' · '+r.reason:''}`));if(r.kind!=='pending')line.append(diagnosticButton(f,r.cid));if(r.kind==='retry'){const b=el('button','取消这次重试','btn');b.disabled=['done','stopped','error'].includes(f.state);b.onclick=()=>send(f,'cancelRetry',r.cid,b);line.append(b);}return line;}));pager.update({page:page+1,pages:Math.max(1,Math.ceil(rows.length/20)),total:rows.length});saved.page=page;saved.filter=filter.value;saved.search=search.value;};filter.onchange=search.oninput=()=>{page=0;draw();};const priorPage=page;draw();list.scrollTop=saved.scroll??0;if(saved.pageFocused&&page===priorPage){const pageInput=pager.querySelector('.pf-page-input');pageInput.value=saved.pageDraft??String(page+1);pageInput.focus({preventScroll:true});pageInput.setSelectionRange(saved.pageStart??pageInput.value.length,saved.pageEnd??pageInput.value.length);saved.pageFocused=false;}if(saved.focused){search.focus({preventScroll:true});search.setSelectionRange(saved.start??search.value.length,saved.end??search.value.length);saved.focused=false;}
+ const draw=()=>{const keyword=accountSearchKey(search.value);const rows=queue.filter(r=>(!filter.value||r.kind===filter.value||filter.value==='retry'&&r.kind==='batchRetry')&&(!keyword||accountSearchKey(`${r.display} ${r.cid}`).includes(keyword)));page=Math.max(0,Math.min(page,Math.ceil(rows.length/20)-1));list.replaceChildren(...rows.slice(page*20,page*20+20).map(r=>{const line=el('div',null,'refill-action-row');line.dataset.pfCid=String(r.cid);line.append(el('span',`${r.display||r.cid} · ${r.kind==='batchRetry'?'整批重试':r.kind==='retry'?'待重试':'待执行'} · 第 ${r.attempt} 次${r.reason?' · '+r.reason:''}`));if(r.kind!=='pending')line.append(diagnosticButton(f,r.cid));if(r.kind==='retry'){const b=el('button','取消这次重试','btn');b.disabled=['done','stopped','error'].includes(f.state);b.onclick=()=>send(f,'cancelRetry',r.cid,b);line.append(b);}return line;}));pager.update({page:page+1,pages:Math.max(1,Math.ceil(rows.length/20)),total:rows.length});saved.page=page;saved.filter=filter.value;saved.search=search.value;};filter.onchange=search.oninput=()=>{page=0;draw();};const priorPage=page;draw();list.scrollTop=saved.scroll??0;if(saved.pageFocused&&page===priorPage){const pageInput=pager.querySelector('.pf-page-input');pageInput.value=saved.pageDraft??String(page+1);pageInput.focus({preventScroll:true});pageInput.setSelectionRange(saved.pageStart??pageInput.value.length,saved.pageEnd??pageInput.value.length);saved.pageFocused=false;}if(saved.focused){search.focus({preventScroll:true});search.setSelectionRange(saved.start??search.value.length,saved.end??search.value.length);saved.focused=false;}
 }

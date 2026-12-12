@@ -49,6 +49,7 @@ export function createHealthUI({send,container}) {
     pick('progress').textContent=(job.treatment?'轮换回血':'仅检查')+' · 已处理 '+done+'/'+job.total+' 个账号'+(active?' · 处理中 '+job.active:' · 已结束')+(job.scheduleError?' · '+job.scheduleError:'');
     pick('rows').replaceChildren(...job.rows.map(row=>{
       const line=el('div',null,'hp-row'),name=row.label||row.username||String(row.cid);
+      line.dataset.pfCid=row.cid;
       line.append(el('strong',name),el('span',(states[row.state]||row.state)+(row.reason?' · '+row.reason:'')));
       if(row.cleanup)line.append(el('span',row.cleanup));
       if(!['opening','queued'].includes(row.state))line.append(btn('查看精灵',()=>showBag(row.cid,name)));

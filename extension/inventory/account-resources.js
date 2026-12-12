@@ -49,6 +49,7 @@ export function createResourceTable({body,loadRecords,accountAction}){
       const fragment=document.createDocumentFragment();
       for(const row of sorted.slice(start,start+count)){
         const tr=document.createElement('tr'), a=row.snapshot, name=document.createElement('th');
+        tr.dataset.pfCid=row.id;
         name.scope='row';name.textContent=row.label||a?.label||row.username||a?.gameAccount||'账号';
         const sub=document.createElement('small');sub.textContent='CID '+row.id+(row.ordinal?' · #'+row.ordinal:'');name.append(sub);if(accountAction)name.append(accountAction(row.id));tr.append(name);
         const level=document.createElement('td');level.textContent=a?.level??a?.collection?.stats?.level?.value??'—';tr.append(level);

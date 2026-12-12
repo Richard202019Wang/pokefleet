@@ -11,6 +11,7 @@ import {captureTiming,timingReport,timingHistoryRow,runtimeReason} from './run_t
 import {resolveAccountSelection,sortAccountCredentials} from './account_selection.js';
 import {captureRunInsights,runReport,accountDiagnostic,accountDiagnosticFromReport} from './run_insights.js';
 import {sparringConfig,independentGroup,prepareSparring,sparringResults} from './sparring.js';
+import { admissionLeases, avoidanceMessage, liveWinnerIds, releasedBatch, updateAvoidance } from './fleet_avoidance.js';
 import { refillPrimaryType, normalizeRefill, validateRefill, validateRefillTarget, createRefill, tickRefill, refillSummary, refillKey, settleRefillAfterStop } from './fleet_refill.js';
 import { checkpointInfo, resumeStoppedSnapshot } from './fleet_checkpoint.js';
 import { raidCountPolicy } from './raid_count.js';
@@ -478,6 +479,9 @@ function publicFleet(fleet) {
   if (!fleet) return null;
   const capture=fleet.cfg?.inventoryStream ? (inventoryLive?.id===fleet.id?inventoryLive:fleet.inventoryProgress) : null;
   const batchIds = fleet.batch?.ids ?? [];
+  const avoidance = fleet.avoidance ?? {ids: [], waiting: 0, resumed: 0};
+  const waiting = new Set(avoidance.ids);
+  const queueDetails = row => waiting.has(row.cid) ? {...row, reason:'其他任务占用，释放后优先补跑'} : row;
   const refill = refillSummary(fleet.refill);
   if(refill && (fleet.state==='stopped' || fleet.phase==='teardown')) {
     const cleared=fleet.teardownDone===true;
@@ -499,6 +503,7 @@ function publicFleet(fleet) {
     sparringResult:fleet.cfg.refill?.sparringWinner?(fleet.refill?sparringResults(fleet.refill.results):fleet.sparringResult):null,
     refillRules:fleet.cfg.refill,
     group: fleet.group ? { id: fleet.group.id, name: fleet.group.name, slots: fleet.group.slots } : null,
+    avoidance: {...avoidance, ids:[...waiting]},
     state: fleet.state,
     phase: fleet.phase,
     message: capture&&fleet.phase==='inventory'&&!fleet.maintenanceHalt&&!fleet.authHalt&&['running','waiting'].includes(fleet.state)?inventoryMessage(capture):fleet.message,
@@ -513,8 +518,8 @@ function publicFleet(fleet) {
     accountRange: formatAccountRange(fleet, batchIds),
     taskSummary: taskSummary(fleet.cfg),
     accountProgress: refill ? {rows:refill.rows,onlineCount:refill.rows.filter(row=>row.online).length} : projectFleetAccounts(fleet),
-    refill:refill?{...refill,key:refillKey(fleet),queue:refill.queue.map(r=>({...r,display:formatAccount(fleet,r.cid)}))} : null,
-    executionQueue:refill||capture?null:[...new Set([...(fleet.forcedBatchIds??[]),...(fleet.deferred??[]),...fleet.cfg.poolIds.slice(fleet.cursor)])].map(cid=>({cid,display:formatAccount(fleet,cid),kind:(fleet.forcedBatchIds??[]).includes(cid)?'batchRetry':'pending',attempt:(fleet.forcedBatchIds??[]).includes(cid)?fleet.batchAttempt:1,reason:(fleet.forcedBatchIds??[]).includes(cid)?'重试原批账号，按实时空位分批':''})),
+    refill:refill?{...refill,key:refillKey(fleet),queue:refill.queue.map(r=>queueDetails({...r,display:formatAccount(fleet,r.cid)}))} : null,
+    executionQueue:refill||capture?null:[...new Set([...(fleet.forcedBatchIds??[]),...(fleet.deferred??[]),...fleet.cfg.poolIds.slice(fleet.cursor)])].map(cid=>queueDetails({cid,display:formatAccount(fleet,cid),kind:(fleet.forcedBatchIds??[]).includes(cid)?'batchRetry':'pending',attempt:(fleet.forcedBatchIds??[]).includes(cid)?fleet.batchAttempt:1,reason:(fleet.forcedBatchIds??[]).includes(cid)?'重试原批账号，按实时空位分批':''})),
     batch: {
       size: fleet.batch.ids.length,
       leaderId: fleet.batch.leaderId,
@@ -2071,6 +2076,7 @@ async function phaseRefill(fleet) {
   const assertActive=async()=>{abortIfStopping();const cur=await loadFleet();if(cur?.id!==fleet.id||TERMINAL.has(cur.state)||cur.phase!=='refill')throw new StopRequested();};
   const mutate=fn=>async(...args)=>{await assertActive();return fn(...args);};
   const tick=()=>tickRefill(fleet,{now:Date.now,save:persist,assertActive,
+    otherLeases:fleet.group ? deps.otherLeases : undefined,
     admissionsPaused:()=>admissionsPaused(fleet)||relayNoAdmission(fleet),reference:cid=>accountRef(fleet,cid),
     heal:async(job,session,tasks)=>{
       const problem=healthSessionProblem(session,tasks,job.cid);
@@ -2120,6 +2126,7 @@ async function controlRefill({key,action,cid}={}) {
   }else if(action==='cancelRetry'){
     const id=Number(cid);if(!fleet.refill.retry.includes(id))throw Error('此号已不在待重试队列，请刷新');
     fleet.refill.retry=fleet.refill.retry.filter(n=>n!==id);fleet.refill.cancelledRetries=[...new Set([...(fleet.refill.cancelledRetries??[]),id])];
+    fleet.avoidance=updateAvoidance(fleet,[],[],[...fleet.refill.pending,...fleet.refill.retry]);
     await deps.log('info',`${formatAccount(fleet,id)}：已取消本页待重试`);
   }else throw Error('不支持的补位操作');
   await transition(fleet.id,{...fleet,state:'waiting'},Date.now()+1000);return {ok:true};
@@ -2392,6 +2399,9 @@ async function phaseConnect(fleet) {
 
 
   await deps.checkGroupCapacity?.(fleet);
+  // Snapshot leases before the network read. A sibling finishing cleanup
+  // during sessionStatus can delay us a tick, never authorize a stale login.
+  const {occupied, winners} = await admissionLeases(fleet.group ? deps.otherLeases : undefined);
   let status = await deps.api.sessionStatus();
   const owned = fleet.group ? new Set(fleet.group.ownedIds.map(Number)) : null;
   const owns = id => cfg.capacityCandy || cfg.capacityCleanup || !owned || owned.has(Number(id));
@@ -2409,17 +2419,25 @@ async function phaseConnect(fleet) {
     : maxSessions;
 
   const exclusive = !!(cfg.capacityCandy || cfg.capacityCleanup);
+  // A manually launched Winner can already be live before the duel is
+  // started, or stay online after it finishes. Do not treat it as an orphan.
+  let existingTasks;
+  if (!exclusive && (fleet.group || cfg.releaseUnusedOnline) &&
+      status.sessions.some(s => !occupied.has(Number(s.credential_id)) && !offLimits.has(Number(s.credential_id)))) {
+    existingTasks = await deps.api.listTasks();
+    for (const cid of liveWinnerIds(existingTasks)) { occupied.add(cid); winners.add(cid); }
+  }
   if (exclusive || cfg.releaseUnusedOnline === true) {
     const heldLogins = new Set((fleet.loginResume?.ids ?? []).map(Number));
     const others = fleet.group && !exclusive ? await deps.otherSessionClaims?.() : null;
     const onlineNow = new Map(status.sessions.map(session => [Number(session.credential_id), session]));
     if (!exclusive) {
       // Preserve this batch's actual candidates, including hand-logged participants.
-      const otherOnline = [...onlineNow.keys()].filter(id => others?.has(id) && !offLimits.has(id)).length;
+      const otherOnline = [...onlineNow.keys()].filter(id => occupied.has(id) && !offLimits.has(id)).length;
       const limit = Math.min(cfg.autoBatchSize ? maxSessions : cfg.batchSize,
         groupBatchCap, maxSessions - offLimits.size - cfg.reserve - otherOnline);
       const hold = id => {
-        if (offLimits.has(id) || (fleet.quarantine[id] ?? 0) >= cfg.quarantineAfter) return;
+        if (occupied.has(id) || offLimits.has(id) || (fleet.quarantine[id] ?? 0) >= cfg.quarantineAfter) return;
         if (cfg.skipCooldownMs > 0 && cooldownRemaining(onlineNow.get(id)) > cfg.skipCooldownMs) return;
         heldLogins.add(id);
       };
@@ -2430,12 +2448,12 @@ async function phaseConnect(fleet) {
         for (let i = fleet.cursor; i < cfg.poolIds.length && heldLogins.size < limit; i++) hold(cfg.poolIds[i]);
       }
     }
-    const releasable = id => !offLimits.has(id) && !others?.has(id) && !heldLogins.has(id)
+    const releasable = id => !occupied.has(id) && !offLimits.has(id) && !others?.has(id) && !heldLogins.has(id)
       && (owns(id) || fleet.group?.id === 'default');
     const orphans = [...onlineNow.keys()].filter(releasable);
     if (orphans.length) {
       await deps.log('warn', `连接前严格清场（清理上一批残留）：${orphans.length} 个未保留账号仍在线，正在下线：${formatAccounts(fleet, orphans)}`);
-      const tasks = (await deps.api.listTasks()) ?? [];
+      const tasks = existingTasks ?? (await deps.api.listTasks()) ?? [];
       await mapConcurrent(orphans, 6, async (id) => {
         abortIfStopping();
         try {
@@ -2542,12 +2560,14 @@ async function phaseConnect(fleet) {
   const upperBound = Math.max(1, Math.min(maxSessions, groupBatchCap));
   const size0 = cfg.autoBatchSize ? upperBound : Math.min(cfg.batchSize, upperBound);
 
-  const retryingBatch = Array.isArray(fleet.forcedBatchIds) && fleet.forcedBatchIds.length > 0;
+  const beforeSelection = fleet;
+  let retryingBatch = Array.isArray(fleet.forcedBatchIds) && fleet.forcedBatchIds.length > 0;
   // 冻结 ID 不能原样用。旧版直接 slice()，跳过了 offLimits / quarantine 两道过滤，
   // 结果是：你在某批跑到一半时往 🔒 里加了个号 → 重试时它被拉回批次 → activate 放行
   // （保留号本来就该在线）→ 但 dispatch 被守卫拦下 → 判"批次不完整" → 再重试 → 再拉进来。
   // 三次烧完，轮换 error 永久停摆。这是个真实的死锁，触发条件很日常。
   let picked = [];
+  const blocked = new Set();
   if (retryingBatch) {
     const raw = fleet.forcedBatchIds.slice();
     picked = raw.filter((id) => !offLimits.has(id)
@@ -2567,15 +2587,26 @@ async function phaseConnect(fleet) {
       });
       return;
     }
+    // Other accounts may have acquired a prior batch during its retry gap.
+    // Only postpone the occupied IDs, exactly like a capacity spill.
+    for (const cid of picked) if (occupied.has(cid)) blocked.add(cid);
+    if (blocked.size) {
+      picked = picked.filter(cid => !blocked.has(cid));
+      if (!picked.length) {
+        retryingBatch = false;
+        fleet = {...fleet, forcedBatchIds:[], batchAttempt:1, batchFailure:null};
+      }
+    }
   }
   let deferred = [];
   const quarantine = { ...fleet.quarantine };
-  const backlog = retryingBatch ? [] : [...fleet.deferred];
+  const backlog = retryingBatch ? [] : fleet.deferred.filter(id => !blocked.has(id));
   let cursor = fleet.cursor;
   while (!retryingBatch && picked.length < size0 && (backlog.length || cursor < cfg.poolIds.length)) {
     const id = backlog.length ? backlog.shift() : cfg.poolIds[cursor++];
     if (offLimits.has(id)) continue;
     if ((quarantine[id] ?? 0) >= cfg.quarantineAfter) continue;
+    if (occupied.has(id)) { blocked.add(id); continue; }
     if (cfg.skipCooldownMs > 0 && cooldownRemaining(sessions.get(id)) > cfg.skipCooldownMs) {
       deferred.push(id); // 冷却太久：顺延到下一批，不算消耗
       continue;
@@ -2596,8 +2627,9 @@ async function phaseConnect(fleet) {
       `离线常驻待占位 ${offlineResidentCount}，手动预留 ${cfg.reserve}），等 60s 重试`;
     await deps.log('warn', `轮换：${msg}`);
     await transition(fleet.id, {
-      ...fleet,
       // No admission took place. Retain the original cursor, queue and retry checkpoint.
+      ...beforeSelection,
+      avoidance:updateAvoidance(beforeSelection,blocked,[],[...blocked,...(beforeSelection.avoidance?.ids ?? [])]),
       phase: 'connect', state: 'waiting',
       message: msg,
     }, Date.now() + 60_000);
@@ -2621,9 +2653,21 @@ async function phaseConnect(fleet) {
   // and any older deferrals; old checkpoints can contain overlapping entries.
   const admitted = new Set(candidates);
   const waiting = retryingBatch ? fleet.deferred : backlog;
-  deferred = [...new Set([...spill, ...deferred, ...waiting])].filter(id => !admitted.has(id));
+  deferred = [...new Set([...blocked, ...spill, ...deferred, ...waiting])].filter(id => !admitted.has(id));
+  const avoidance = updateAvoidance(fleet,blocked,admitted,deferred);
+  fleet = {...fleet, avoidance};
 
   if (!candidates.length) {
+    if (blocked.size) {
+      // Keep the deferred queue live. A gap with zero admissions would
+      // otherwise interpret the entire queue as a cooldown-only pass.
+      await transition(fleet.id, {
+        ...fleet, cursor, deferred, quarantine, batch:{...emptyBatch(),gapAdvanced:true},
+        loginResume:null, forcedBatchIds:[], state:'waiting', phase:'connect',
+        message:avoidanceMessage([...blocked],winners),
+      }, Date.now()+5000);
+      return;
+    }
     // 只可能发生在池已扫完：进 gap 收轮，不空转
     const next = {
       ...fleet, cursor, deferred, quarantine,
@@ -2654,6 +2698,7 @@ async function phaseConnect(fleet) {
     state: 'running',
     message: `第 ${retryingBatch ? fleet.batchNo : fleet.batchNo + 1} 批${retryingBatch ? `整体重试 ${fleet.batchAttempt}/${cfg.batchAttempts}` : ''}：上号中（${candidates.length} 个，并发 ${activateConcurrency}）`,
   };
+  if (blocked.size) await deps.log('info', `动态避让：本批顺延 ${blocked.size} 个账号，释放后优先补跑`);
   await deps.log('info', `第 ${pre.batchNo} 批固定账号（整体尝试 ${fleet.batchAttempt ?? 1}/${cfg.batchAttempts}，${formatAccountRange(fleet, candidates)}，共 ${candidates.length} 个）：${formatAccounts(fleet, candidates)}`);
   if (spill.length) await deps.log('info', `第 ${pre.batchNo} 批：本批运行 ${candidates.length} 个，${spill.length} 个顺延下一批；实时在线 ${sessions.size}/${maxSessions}`);
   if (!(await commitIfActive(fleet.id, pre))) return;
@@ -2763,16 +2808,17 @@ async function phaseConnect(fleet) {
   }
 
   if (!activated.length) {
-    // 全军覆没（非网络原因）：记日志跳到 gap。cursor 已推进，不会死循环重撞同一批
+    // Failed login receipts do not prove the server never activated a CID.
+    // Grouped runs verify the sessions before another group can take them.
     await deps.log('warn', `第 ${pre.batchNo} 批全部上号失败，跳过`);
     await transition(fleet.id, {
       ...base,
       stats: {
         ...stats,
-        batches: stats.batches + 1,       // 跳过的批也要计数，否则统计会瞒报故障规模
+        batches: stats.batches + (fleet.group ? 0 : 1), // phaseTeardown counts grouped batches
         skippedBatches: (stats.skippedBatches ?? 0) + 1,
       },
-      phase: 'gap',
+      phase: fleet.group ? 'teardown' : 'gap',
       message: `第 ${pre.batchNo} 批全部上号失败，跳过`,
     });
     return;
@@ -5165,6 +5211,9 @@ async function readCleanupSessions() {
   return status;
 }
 async function runTeardown(fleet, { dedicatedStop = false } = {}) {
+  // Historical IDs stay in the checkpoint for reports and "retry this
+  // batch". After verified release a sibling may already own them.
+  if (fleet.group && releasedBatch(fleet)) return {verified:true,leaked:0,leakedIds:[]};
   const protectedSet = await keep.protectedIds();
   const anchorIds = fleet.cfg?.anchorIds ?? [];
   const anchorSet = new Set(anchorIds.map(Number));
@@ -5272,7 +5321,7 @@ async function runTeardown(fleet, { dedicatedStop = false } = {}) {
     // 保留号可能因为手动操作或上一轮残留挂在本批车头下面。反查 tethered_to 时
     // 会把它们一起捞进来，旧版没过滤，收队时就把保留号 untether 掉了。
     const list = [...followers].filter((id) => !protectedSet.has(id) && !anchorSet.has(Number(id))
-      && (!fleet.group || fleet.group.ownedIds.includes(Number(id))));
+      && (!fleet.group || batchCreds.has(id)));
     if (!list.length) return;
     const results = await mapConcurrent(list, list.length, (fid) => deps.api.untether(fid));
     throwIfAuth(results);
@@ -5411,7 +5460,7 @@ async function phaseTeardown(fleet) {
   }
 
   // 严格清场：只要还有未保护账号在线，就绝不能进入下一批。
-  if ((fleet.cfg.strictBatch || fleet.relay) && leaked) {
+  if ((fleet.cfg.strictBatch || fleet.relay || fleet.group) && leaked) {
     const cleanupAttempt = (fleet.cleanupAttempt || 0) + 1;
     if (cleanupAttempt < fleet.cfg.cleanupAttempts) {
       await deps.log('warn', `↻ 严格清场 ${cleanupAttempt}/${fleet.cfg.cleanupAttempts} 后仍残留 ${leaked} 个账号；30s 后继续清理，不连接新账号`);
@@ -5583,7 +5632,7 @@ async function phaseGap(fleet) {
   if (cursor >= cfg.poolIds.length) {
     // 上一批真跑了活（batch.ids 非空）且还有顺延号 → 同一轮内再补一批；
     // 上一批空转（挑不出人）说明顺延号仍在冷却 → 丢弃收轮，避免 gap↔connect 空转死循环
-    const retryDeferred = deferred.length && fleet.batch.ids.length > 0;
+    const retryDeferred = deferred.length && (fleet.batch.ids.length > 0 || fleet.avoidance?.waiting > 0);
     if (!retryDeferred) {
       if (deferred.length) {
         await deps.log('warn', `本轮结束：${deferred.length} 个号整轮处于冷却被跳过：${formatAccounts(fleet, deferred)}`);

@@ -48,6 +48,7 @@ export async function mountSparring(panel,call,groupId){
     const list=el('[data-rows]');list.replaceChildren();
     if(!manual)for(const row of selected.slice(page*pageSize,(page+1)*pageSize)){
       const li=document.createElement('li'),name=document.createElement('strong'),label=document.createElement('span');
+      li.dataset.pfCid=String(row.cid);
       name.textContent=row.name||row.label||('CID '+row.cid);
       label.textContent=row.label&&row.label!==name.textContent?row.label:'CID '+row.cid;
       li.append(name,label);list.append(li);
@@ -76,7 +77,9 @@ export async function mountSparring(panel,call,groupId){
         const capacity=panel.previousElementSibling?.querySelector('[data-capacity]');
         if(capacity)capacity.textContent='预留 '+last.group.slots+' 个';
         const s=last.sparringResult;
-        el('[data-progress]').textContent=[last.message,last.refill?.rows?.[0]?.reason,s&&('新完成 '+s.newly+' · 之前已互动 '+s.already+' · 跳过 '+s.skipped+' · 待重试 '+s.reviewIds.length)].filter(Boolean).join('　');
+        const avoid=last.avoidance;
+        const waiting=avoid&&(avoid.waiting||avoid.resumed)?'待补跑 '+avoid.waiting+' · 已补位 '+avoid.resumed:'';
+        el('[data-progress]').textContent=[last.message,waiting,last.refill?.rows?.[0]?.reason,s&&('新完成 '+s.newly+' · 之前已互动 '+s.already+' · 跳过 '+s.skipped+' · 待重试 '+s.reviewIds.length)].filter(Boolean).join('　');
       }else el('[data-progress]').textContent='';
       render();
     }catch(e){msg.textContent=e.message;}finally{

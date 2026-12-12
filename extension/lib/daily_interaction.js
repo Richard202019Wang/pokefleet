@@ -126,7 +126,26 @@ export function createDailyInteraction({api,storage,lock,protectedIds,readPreset
    });return get(id);
  });}
  async function rematch({id}){return exclusive(async()=>{await get(id);await rematchAll(id);return get(id);});}
- const gifts=createDailyGifts({api,smallExclusions,storage,lock,protectedIds,sessionIO,allow,assertStart:()=>{if(stopping||clearing)throw Error('正在停止或清理记录，请稍候');},wake,interruptCapture,get,credentials,parse:dailyFriends,refreshList:scanList});
+ // A row-level recovery must not start sessions for other main accounts.
+ const updateGiftTargets=(id,targets)=>change(id,list=>{
+  const byMain=new Map();
+  for(const r of targets){
+   if(!byMain.has(r.mainId))byMain.set(r.mainId,new Map());
+   byMain.get(r.mainId).set(r.playerId,r);
+  }
+  for(const m of list.mains){
+   const checked=byMain.get(m.cid);
+   if(!checked)continue;
+   for(const friend of m.rows){
+    const current=checked.get(friend.playerId);
+    if(current&&!friend.absent&&typeof current.interactedToday==='boolean'){
+     friend.interaction=current.interactedToday?'done':'pending';
+     friend.verifiedAt=current.verifiedAt;
+    }
+   }
+  }
+ });
+ const gifts=createDailyGifts({api,updateGiftTargets,smallExclusions,storage,lock,protectedIds,sessionIO,allow,assertStart:()=>{if(stopping||clearing)throw Error('正在停止或清理记录，请稍候');},wake,interruptCapture,get,credentials,parse:dailyFriends,refreshList:scanList});
  const nameReader=createDailyNameReader({storage,api,lock,sessions:nameSessions,owner:OWNER,credentials,protectedIds,lists,rematchAll,interruptCapture,wake,check,now,exclusive});
  async function scan({id,mainNames,name:label}){return exclusive(async()=>{
   const c=await credentials();let l;

@@ -20,6 +20,7 @@ const clone=structuredClone;
 export function createTrainingUI({send,container,getAccounts,getSnapshot}){
   let state=migrateDraft(),catalog,accounts,picker,smart,job=null,view='settings',ready,visible=false,submitting=false;
   let pollBusy=false,saveTimer,loading=false,stamp=0,write=Promise.resolve();
+  let savedTargets;
   const clearedJobs=new Set();
   const call=async(cmd,args={})=>{const r=await send({cmd,...args});if(!r.ok)throw Error(r.error);return r.data;};
   for(const file of ['./training.css','./training-validation.css']){const css=node('link');css.rel='stylesheet';css.href=new URL(file,import.meta.url).href;document.head.append(css);}
@@ -44,7 +45,7 @@ export function createTrainingUI({send,container,getAccounts,getSnapshot}){
   const strip=node('div','sheet-strip');strip.append(field('培养方式',mode),field('作用账号',countBtn),field('账号并发上限',parallel));
   const content=node('div'),footer=node('div','sheet-bottom'),batchSummary=node('span','sheet-batch-summary');
   const policy=disclosure('仓库读取策略',node('p','muted','预览在本地生成。账号上线后同时读取精灵和道具，按清单连续培养。回执足够就更新本次余额和个体；缺少技能或形态结果时补读。'));
-  const runBtn=button('预览本批 →',preview,'primary');footer.append(batchSummary,button('培养方案',presets,'sheet-link'),runBtn);controls.append(settingsNotice,strip,summary,content,policy,footer);
+  const runBtn=button('预览本批 →',preview,'primary');footer.append(batchSummary,button('培养方案',presets,'sheet-link'),runBtn);controls.append(settingsNotice,strip,summary,content,footer,policy);
   const recordView=createTrainingRecords({host:records,getAccounts,getCatalog:()=>catalog,onSettings:()=>page('settings'),onAction:async(cmd,args)=>{
     const id=job?.id;notice('',false,'records');
     try{const next=await call(cmd,args);if(job?.id===id||next?.id===job?.id)receive(next);}
@@ -117,7 +118,52 @@ export function createTrainingUI({send,container,getAccounts,getSnapshot}){
         else if(e.message!==settingsIssue.message){settingsIssue=e;showSettingsIssue(e);}
       }
     }
-    clearTimeout(saveTimer);saveTimer=setTimeout(()=>{const snapshot=clone(value());write=write.catch(()=>{}).then(()=>chrome.storage.local.set({[DRAFT]:snapshot})).catch(e=>notice('培养设置保存失败 · '+e.message,true));},160);
+    clearTimeout(saveTimer);saveTimer=setTimeout(saveDraft,160);
+  }
+  function saveDraft(){
+    const snapshot=clone(value());
+    write=write.catch(()=>{}).then(async()=>{
+      await chrome.storage.local.set({[DRAFT]:snapshot});
+      savedTargets=JSON.stringify(snapshot.targets);
+    }).catch(e=>notice('培养设置保存失败 · '+e.message,true));
+    return write;
+  }
+  // Add one unconfigured row through the same quota checks as a paste. Never
+  // enable a resource-spending action or submit a job from the lookup dialog.
+  async function addFromDex({id,form,shiny}){
+    await open();
+    if(!visible||!catalog||loading||submitting||modal.open||container.hidden)
+      throw Error('培养页面暂时无法添加，请完成当前编辑后重试。');
+    const species=catalog.pokemon[id];
+    if(!species||form!=null&&!species.forms?.[form])throw Error('培养资料暂未收录这个编号或形态，未修改清单。');
+    page('settings');
+    const modeChange=!['manual','candy'].includes(state.mode);
+    async function append(){
+      await write;
+      const current=(await chrome.storage.local.get(DRAFT))[DRAFT];
+      const saved=JSON.stringify(current?.targets);
+      if(saved!==savedTargets&&saved!==JSON.stringify(state.targets))
+        throw Error('另一个窗口已修改培养清单，请重新打开培养页面后再添加。');
+      if(shiny&&state.rules.shiny==='normal')throw Error('培养规则只允许非闪光，请先调整规则。');
+      const index=state.targets.findIndex(r=>Number(r.id)===id&&(r.form??null)===form&&!!r.selection?.shinyOnly===shiny);
+      if(index>=0){
+        if(!modeChange)content.querySelector('[data-training-target-row="'+(index+1)+'"]')?.scrollIntoView?.({block:'center'});
+        throw Error('清单中已有相同目标（第 '+(index+1)+' 行），保留原配置。');
+      }
+      const nextMode=modeChange?'manual':state.mode;
+      const [target]=parseTargets(id+',1',catalog,{...state,mode:nextMode});
+      target.form=form;
+      if(shiny)target.selection={shinyOnly:true};
+      if(modeChange)modal.close();
+      state.mode=nextMode;state.targets.push(target);
+      settingsIssue=null;render();
+      notice('已将 #'+id+' 添加到培养草稿，请设置本行培养动作。');
+      content.querySelector('[data-training-target-row="'+state.targets.length+'"]')?.scrollIntoView?.({block:'center'});
+      clearTimeout(saveTimer);await saveDraft();
+    }
+    if(modeChange){
+      show('切换培养方式',node('p','','当前使用「'+modes[state.mode]+'」。切换至指定培养后会保留原清单并追加 #'+id+'，不会启动培养。'),'切换并添加',append);
+    }else await append();
   }
   function syncAccount(){
     const n=accounts?.accountIds.length||0;
@@ -344,11 +390,12 @@ export function createTrainingUI({send,container,getAccounts,getSnapshot}){
     smartHost.addEventListener('change',()=>{save();if(state.mode==='smart'&&!modal.open){
       const d=advancedSmart.closest('details'),opened=d?.open;render();if(opened)advancedSmart.closest('details').open=true;
     }});
+    savedTargets=JSON.stringify(storage[DRAFT]?.targets);
     await restore(storage[DRAFT]||storage[OLD]);const handoff=storage.pokefleet_roster_handoff;if(handoff?.powerId){await picker.useDynamic(handoff.powerId);await chrome.storage.local.remove('pokefleet_roster_handoff');}
     visible=true;receive(await call('trainingStatus'));page(new URLSearchParams(globalThis.location?.search).get('overview')==='records'||job&&['running','queued','waiting','review'].includes(job.state)?'records':'settings');
     setInterval(()=>{if(view==='records'||job&&['running','queued','waiting'].includes(job.state))void poll();},2500);
   }
   chrome.runtime.onMessage.addListener(m=>{if(m?.evt==='trainingProgress'&&visible)receive(m.job);});
   async function open(){if(!ready){ready=init().catch(e=>{ready=null;visible=false;pickerHost.replaceChildren();advancedSmart.replaceChildren();smartHost.replaceChildren();notice(e.message,true);});}await ready;if(visible)await poll();}
-  page('settings');return {open,refresh:()=>picker?.refresh(),useDynamic:async id=>{await open();await picker.useDynamic(id);save();}};
+  page('settings');return {open,addFromDex,refresh:()=>picker?.refresh(),useDynamic:async id=>{await open();await picker.useDynamic(id);save();}};
 }

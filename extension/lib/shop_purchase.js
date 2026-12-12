@@ -555,6 +555,20 @@ export function createShopPurchase({ api, storage, lock, directory, isProtected,
       pending, sessions, reason: scheduleError || (halted && job.state === 'stopping' ? '已停止派发，正在收队' : '') });
     lastOverviewKey = key; return lastOverview;
   }
+  // The on-demand exception viewer must not request every 30-row result page
+  // or receive the stored purchase intent.
+  async function issueRows() {
+    await load();
+    if (!job) return null;
+    const summary = [];
+    for (const {cid,label,username} of accounts) {
+      const row = rows.get(cid), visible = shown(row);
+      const state = health && visible === 'skipped' && /药品不足|失败|未派发用药/.test(row.reason) ? 'partial' : visible;
+      if (row.cleanup || ['failed','unknown','insufficient','partial'].includes(state))
+        summary.push({cid,label:label||username,state,reason:row.reason,cleanup:row.cleanup});
+    }
+    return {state:job.state,rows:summary};
+  }
   async function shortageAccounts({ id }) {
     await load();
     if (job?.id !== id) throw Error('购买批次已变化');
@@ -575,6 +589,6 @@ export function createShopPurchase({ api, storage, lock, directory, isProtected,
     if (!busyStates.includes(job?.state)) return;
     await setAlarm(true); wake(0);
   }
-  return { prepare, start, stop, tick, status, overview, shortageAccounts, acknowledge, recover,
+  return { prepare, start, stop, tick, status, overview, issueRows, shortageAccounts, acknowledge, recover,
     inFlight: () => starting || active.size > 0, busy: async () => { await load(); return starting || busyStates.includes(job?.state); } };
 }

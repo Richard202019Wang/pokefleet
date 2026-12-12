@@ -163,3 +163,97 @@ dialog.daily-workbench {
  .daily-workbench .main-receipts{grid-template-columns:minmax(0,1fr);gap:4px}
  .daily-workbench .daily-gift-monitor .daily-state-tabs button{padding:5px 7px;font-size:12px}
 }
+
+/* Keep both the sender and the account pool visible without hiding options. */
+.daily-workbench .main-gift-page .gift-history-bar {
+ align-items:center;gap:8px;margin:0 0 8px;
+}
+.daily-workbench .main-gift-page .gift-history-bar .btn {flex-shrink:0}
+.daily-workbench .gift-picker-note {font-size:13px;color:var(--daily-muted);margin:0 auto 0 0}
+.daily-workbench .gift-config .roster-field,
+.daily-workbench .gift-account-picker .roster-field {gap:4px;margin:0;min-width:0}
+.daily-workbench .gift-account-picker {
+ display:grid;grid-template-columns:minmax(175px,1fr) minmax(180px,1.25fr);
+ background:var(--daily-paper);border:0;border-top:1px solid var(--daily-rule);
+ border-radius:0;padding:12px 0 0;gap:8px 14px;margin:14px 0 0;
+}
+.daily-workbench .gift-account-picker > * {grid-column:1/-1;min-width:0}
+.daily-workbench .gift-account-picker > h3 {margin:0;font-size:15px}
+.daily-workbench .gift-account-picker > .roster-field:first-of-type {grid-column:1;grid-row:2}
+.daily-workbench .gift-account-picker > .roster-field:last-of-type {grid-column:2;grid-row:2}
+.daily-workbench .gift-account-picker > .roster-actions,
+.daily-workbench .gift-scope-controls,.daily-workbench .gift-row-actions {
+ display:flex;flex-wrap:wrap;gap:6px;margin:0;align-items:center;
+}
+.daily-workbench .gift-account-picker > .roster-actions button,
+.daily-workbench .gift-scope-controls button,
+.daily-workbench .gift-row-actions button,
+.daily-workbench .main-gift-page .pf-pagination button {font-size:12px;padding:5px 9px;white-space:nowrap}
+.daily-workbench .gift-account-picker > p {font-size:12px;margin:0;color:var(--daily-muted);overflow-wrap:anywhere}
+.daily-workbench .rotation-account-names {
+ display:grid;gap:8px 14px;grid-template-columns:1fr 1.25fr;
+}
+.daily-workbench .rotation-account-names > :first-child {grid-row:1/3}
+.daily-workbench .rotation-account-names textarea {resize:vertical}
+.daily-workbench .rotation-account-choices {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px}
+.daily-workbench .rotation-account-choices > :is(nav,p,.roster-actions:not([data-pf-cid])) {grid-column:1/-1}
+.daily-workbench .rotation-account-choices > .roster-actions[data-pf-cid] {
+ margin:0;gap:5px;min-width:0;overflow-wrap:anywhere;padding:5px 4px;border-top:1px solid var(--daily-rule)
+}
+.daily-workbench .rotation-account-choices > [data-pf-cid] .roster-field {
+ display:flex;flex-direction:row-reverse;flex:1 1 160px;align-items:center;justify-content:flex-end;
+ font-size:13px;gap:7px;min-height:27px;margin:0;cursor:pointer;min-width:0;
+}
+.daily-workbench .rotation-account-choices > [data-pf-cid]:hover {background:var(--daily-soft)}
+.daily-workbench .rotation-account-choices input[type=checkbox],.daily-workbench .gift-scoped-row input[type=checkbox] {
+ width:16px;height:16px;margin:0;accent-color:var(--daily-accent);cursor:pointer;
+}
+.daily-workbench .gift-scoped-row:has(input:checked),.daily-workbench .rotation-account-choices > [data-pf-cid]:has(input:checked) {background:var(--daily-tint)}
+.daily-workbench .main-gift-page .pf-pagination {margin:0;gap:6px;padding:5px 0}
+.daily-workbench .main-gift-page .pf-pagination .pf-page-input {width:60px!important;min-height:28px;padding:4px}
+.daily-workbench .gift-recovery-actions {margin:8px 0 0}
+.daily-workbench .gift-recovery-actions:not(:has(button:not([hidden]))) {display:none}
+.daily-workbench .main-gift-page .gift-history-bar:has(.gift-picker-note[hidden]):has(+ [hidden]) {float:right;margin:0 0 5px 8px}
+
+.daily-workbench .gift-result-search {gap:6px 10px;margin:6px 0}
+.daily-workbench .gift-scope-caption {color:var(--daily-muted);font-size:12px;flex:1 1 160px;overflow-wrap:anywhere}
+.daily-workbench .gift-result-line.gift-scoped-row {
+ grid-template-columns:18px minmax(120px,1fr) minmax(160px,1.6fr) auto;
+ align-items:center;gap:8px;padding:8px 6px;
+}
+.daily-workbench .main-receipts.gift-scoped-row {
+ grid-template-columns:18px minmax(98px,1fr) minmax(150px,1.4fr) minmax(90px,1fr) auto;
+}
+.daily-workbench .gift-scoped-row > * {min-width:0;overflow-wrap:anywhere}
+.daily-workbench .gift-result-name {display:flex;align-items:baseline;flex-wrap:wrap;gap:0 8px}
+.daily-workbench .gift-result-name small {font-size:12px;color:var(--daily-muted)}
+.daily-workbench .gift-result-name strong {flex-basis:100%}
+.daily-workbench .gift-row-actions {justify-content:flex-end}
+.daily-workbench .gift-scoped-row .gift-row-actions:empty {display:none}
+.daily-workbench .gift-row-actions button:nth-child(2) {color:var(--daily-accent)}
+.daily-workbench .gift-scope-controls button[aria-pressed=true] {border-color:var(--daily-accent)}
+.daily-workbench .main-gift-page .daily-state-tabs {padding:4px 0;clear:both}
+.daily-workbench .main-gift-page .daily-state-tabs button {font-size:13px;padding:5px 8px}
+.daily-workbench .main-gift-page h3 {margin-top:0;overflow-wrap:anywhere}
+.daily-workbench .main-gift-page h3+p {font-size:13px;color:var(--daily-muted);margin:6px 0}
+@media(max-width:850px) {
+ .daily-workbench .main-receipts.gift-scoped-row {grid-template-columns:18px minmax(80px,1fr) minmax(110px,1.5fr) minmax(70px,1fr)}
+ .daily-workbench .main-receipts.gift-scoped-row > .gift-row-actions {grid-column:2/-1}
+ .daily-workbench .gift-result-search input {flex-basis:180px}
+ .daily-workbench .gift-scope-caption {flex-basis:100%}
+ .daily-workbench .rotation-account-choices {grid-template-columns:1fr}
+}
+@media(max-width:620px) {
+ .daily-workbench .main-gift-page .pf-pagination {font-size:12px}
+ .daily-workbench .main-gift-page .pf-page-buttons {gap:4px}
+ .daily-workbench .main-gift-page .pf-pagination button {padding:4px 7px;min-height:30px}
+ .daily-workbench .main-gift-page .pf-page-info {order:0;flex-basis:auto}
+ .daily-workbench .gift-account-picker {display:flex;flex-direction:column;margin-top:8px;padding-top:8px}
+ .daily-workbench .gift-config {grid-template-columns:minmax(0,1fr) minmax(80px,.4fr);gap:6px}
+ .daily-workbench .gift-config > :first-child {grid-column:1/-1}
+ .daily-workbench .rotation-account-names {grid-template-columns:minmax(0,1fr)}
+ .daily-workbench .gift-account-picker > .roster-actions button {flex:0 0 auto}
+ .daily-workbench .gift-result-line.gift-scoped-row {grid-template-columns:18px minmax(95px,.9fr) minmax(120px,1.4fr)}
+ .daily-workbench .gift-result-line.gift-scoped-row .gift-result-reason {grid-column:3}
+ .daily-workbench .gift-scoped-row .gift-row-actions,.daily-workbench .main-receipts.gift-scoped-row > p:last-of-type {grid-column:2/-1}
+}

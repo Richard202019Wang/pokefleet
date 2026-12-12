@@ -733,6 +733,7 @@ function bindRow(r, cred, idx) {
   r.root.classList.toggle('selected', S.selected.has(cred.id));
   r.root.title = [
     `${cred.auth_username}`,
+    globalThis.pfDesktop ? '右键打开账号操作' : '',
     session ? `会话状态: ${session.status}` : '离线',
     cred.account_status ? `账号状态: ${cred.account_status}` : '',
     (cred.last_lat != null && cred.last_lon != null) ? `位置: ${cred.last_lat}, ${cred.last_lon}` : '',

@@ -83,7 +83,7 @@ export function installWorkspaces(sidebar, page) {
 
 function installGroups() {
   const section = node('section', null, 'desktop-groups'); section.id = 'desktop-groups';
-  section.innerHTML = '<div class="desktop-group-heading"><div><h3>车头分组</h3><p id="desktop-group-budget">正在读取分组…</p></div><button id="desktop-group-stop-all" type="button">停止此 LPM 全部组</button></div><div id="desktop-group-list" class="desktop-group-list"></div><section id="desktop-group-editor"><h4>固定名额</h4><p>名额包含本组大号及预留位。各组独立上下号、挂机和收队；空余名额不借给其他组。</p><div class="desktop-inline-form"><label>分组名称<input id="desktop-group-name" maxlength="40"></label><label>固定名额<input id="desktop-group-slots" type="number" min="1" step="1"></label><button id="desktop-group-save" type="button">保存本组</button><button id="desktop-group-add" type="button">新增分组</button><button id="desktop-group-remove" type="button">删除本组</button></div></section><p id="desktop-group-message" role="status" aria-live="polite"></p>';
+  section.innerHTML = '<div class="desktop-group-heading"><div><h3>车头分组</h3><p id="desktop-group-budget">正在读取分组…</p></div><button id="desktop-group-stop-all" type="button" hidden>停止此 LPM 全部组</button></div><div id="desktop-group-list" class="desktop-group-list"></div><section id="desktop-group-editor"><h4>固定名额</h4><p>名额包含本组大号及预留位。各组独立上下号、挂机和收队；空余名额不借给其他组。</p><div class="desktop-inline-form"><label>分组名称<input id="desktop-group-name" maxlength="40"></label><label>固定名额<input id="desktop-group-slots" type="number" min="1" step="1"></label><button id="desktop-group-save" type="button">保存本组</button><button id="desktop-group-add" type="button">新增分组</button><button id="desktop-group-remove" type="button">删除本组</button></div></section><p id="desktop-group-message" role="status" aria-live="polite"></p>';
   document.querySelector('#tab-fleet .desktop-page-heading').after(section);
   let editing, current = new URL(location.href).searchParams.get('group') || 'default', catalog, initial = true, refreshing = false;
   const message = text => { document.querySelector('#desktop-group-message').textContent = text; };
@@ -94,11 +94,15 @@ function installGroups() {
       document.dispatchEvent(new CustomEvent('pokefleet:groups',{detail:{current,groups:catalog.groups,capacity:catalog.capacity}}));
       const c = catalog.capacity;
       document.querySelector('#desktop-group-budget').textContent = c.error || (catalog.enabled ? `此 LPM：已分配 ${c.allocated} / ${c.max} · 保留号 ${c.reserved} · 未分配 ${c.available}` : '当前为单组模式。设置默认组的固定名额后，即可添加更多车头。');
+      const allStop=document.getElementById('desktop-group-stop-all');
+      allStop.hidden=!catalog.enabled||!catalog.groups.some(g=>busy(g.fleet));
       const list = document.querySelector('#desktop-group-list');
       list.replaceChildren(...catalog.groups.map(group => {
         const row = node('div', null, 'desktop-group-card'); row.dataset.active = String(current === group.id);
         const choose = node('button'); choose.type = 'button'; choose.append(node('strong', group.name), node('span', `${group.slots == null ? '动态名额' : group.slots + ' 个名额'} · ${stateText(group.fleet)}`), node('small', group.fleet?.batch?.leaderDisplay ? '车头 ' + group.fleet.batch.leaderDisplay : current === group.id ? '正在编辑此组配置' : '点击切换此组'));
         choose.addEventListener('click', () => { if (current !== group.id) pfDesktop.call('groups.select', { id: group.id }).catch(error => message(error.message)); });
+        const {waiting=0,resumed=0}=group.fleet?.avoidance??{};
+        if(waiting || resumed)choose.append(node('small','待补跑 '+waiting+' · 已补位 '+resumed,'avoidance-count'));
         row.append(choose);
         if (busy(group.fleet)) {
           const stop = node('button', '停止本组'); stop.type = 'button'; stop.addEventListener('click', async () => { stop.disabled = true; try { await call('stopFleetGroup', { id: group.id }); await refresh(); } catch (error) { message(error.message); } }); row.append(stop);
@@ -143,7 +147,11 @@ function installGroups() {
     const prompt=current==='default'?'恢复单组模式并取消固定名额？':'确认删除分组「'+group.name+'」并释放名额？';
     if(!confirm(prompt)){message('未更改分组');return;}
     await call('removeFleetGroup', { id: current }); await pfDesktop.call('groups.select', { id: 'default' }); initial = true; message('已移除分组设置'); });
-  action('#desktop-group-stop-all', async () => { await call('stopAllFleets'); message('此 LPM 的所有组正在分别收队；其他 LPM 继续运行'); });
+  action('#desktop-group-stop-all', async () => {
+    if(!confirm('停止当前 LPM 的全部轮换组并收队？本空间内的普通轮换、独立小号和其他分组都会停止，其他 LPM 空间继续运行。')){
+      message('已取消，所有组继续运行');return;
+    }
+    await call('stopAllFleets'); message('此 LPM 的所有组正在分别收队；其他 LPM 继续运行'); });
   document.querySelector('#fleet-auto-size')?.addEventListener('change',()=>{if(!refreshing)void refresh().catch(error=>message(error.message));});
   document.addEventListener('pokefleet:keep-saved',()=>void refresh().catch(error=>message(error.message)));
   void refresh().catch(error => message(error.message)); setInterval(() => refresh().catch(error => message(error.message)), 10000);

@@ -60,6 +60,7 @@ function syncCaptureSelection(){
 function captureChoice(id){
   const label=document.createElement('label'),input=document.createElement('input');
   id=String(id);label.className='warehouse-capture-pick';input.type='checkbox';input.dataset.captureCid=id;input.checked=selectedCapture.has(id);
+  input.setAttribute('aria-label','选择补采 · CID '+id);
   label.append(input,' 选择补采');label.onclick=e=>e.stopPropagation();label.onkeydown=e=>e.stopPropagation();
   input.onchange=()=>{if(input.checked)selectedCapture.add(id);else selectedCapture.delete(id);syncCaptureSelection();};
   return label;
@@ -204,8 +205,14 @@ function pvpText(label, pvp, row) {
   return `${label} #${pvp.rank}${target}`;
 }
 
+function knownBagCount({itemCountReliable, itemCount}) {
+  return itemCountReliable === true && itemCount != null && itemCount !== ''
+    && Number.isFinite(Number(itemCount)) && Number(itemCount) >= 0;
+}
+
 function accountCard(account, ordinal) {
   const card = node('article', 'account-card');
+  card.dataset.pfCid=account.credentialId;
   const avatar = node('div', `avatar team-${account.team || 0}`);
   const emblem = node('span', 'fleet-emblem');
   // Static decorative crest; no account text is inserted as HTML.
@@ -214,7 +221,7 @@ function accountCard(account, ordinal) {
   if(globalThis.pfDesktopArtwork)avatar.append(globalThis.pfDesktopArtwork.avatar(account.credentialId,'warehouse-avatar'));
   else avatar.append(emblem, node('span', 'avatar-code', tag));
   avatar.title = `${teamLabel(account.team)} · CID ${account.credentialId}`;
-  const body = node('div');
+  const body = node('div','warehouse-card-body');
   const head = node('div', 'card-head');
   head.append(node('h3', '', account.label || account.gameAccount || `账号 ${account.credentialId}`), node('span', 'cid', [ordinal && '#'+ordinal,'CID '+account.credentialId].filter(Boolean).join(' · ')));
   body.append(head);
@@ -226,9 +233,9 @@ function accountCard(account, ordinal) {
   const meta = node('div', 'meta');
   meta.append(chip(teamLabel(account.team)), chip(`彩糖 ${account.itemWarning ? "待确认" : account.rareCandy ?? "待采集"}`), chip(`XL ${account.itemWarning ? "待确认" : account.rareCandyXl ?? "待采集"}`));
   body.append(meta);
-  const pokePct = capacityHealth(account).pokemonPercent;
-  const itemKnown = account.itemCountReliable === true && Number.isFinite(Number(account.itemCount));
-  const itemPct = capacityHealth(account).itemPercent;
+  const cap = capacityHealth(account);
+  const {pokemonPercent:pokePct,itemPercent:itemPct} = cap;
+  const itemKnown = knownBagCount(account);
   const storage = node('div', 'storage');
   const poke = node('strong', pokePct != null && pokePct >= thresholds.pokemon ? 'full' : '', `精灵 ${account.pokemonCount ?? '?'} / ${account.maxPokemonStorage ?? '?'}`);
   const item = node('strong', itemPct != null && itemPct >= thresholds.item ? 'full' : '',
@@ -251,17 +258,67 @@ function accountCard(account, ordinal) {
   }
   if(account.stockWarning)storage.append(node('div','muted',account.stockWarning+' · '+(account.capturedAt?'保留上次精灵快照':'尚无完整精灵快照')));
   if(account.itemWarning)storage.append(node('div','muted','道具待确认：'+account.itemWarning));
-  body.append(storage,historical(account.credentialId)?chip('仅历史快照'):captureChoice(account.credentialId));
-  const inspect=node('button','inspect-account-bag','查看背包');
-  inspect.type='button';
-  inspect.setAttribute('aria-label','查看背包 · '+(account.label||account.gameAccount||account.credentialId));
-  body.append(inspect);
-  const missing=document.createElement('button');missing.className='collection-account-open';missing.textContent='查看缺口';missing.setAttribute('aria-label','查看这个账号缺什么');missing.type='button';missing.addEventListener('click',event=>{event.stopPropagation();void collectionView?.openAccount(account.credentialId);});body.append(missing);
-  const cap = capacityHealth(account);
+  body.append(storage);
   if (cap.pokemonFull || cap.itemFull) body.append(node('div', 'capacity-account-warning', [cap.pokemonFull ? '精灵仓库已满' : '', cap.itemFull ? '道具背包已满' : ''].filter(Boolean).join(' · ')));
-  card.append(avatar, body);
+  card.append(avatar,body,accountActions(account.credentialId,account));
   card.addEventListener('click', () => showAccount(account.credentialId, 1));
   return card;
+}
+
+// Cards and rows use the same capture selection, account dialog and historical guard.
+function accountActions(id, account) {
+  const bar=node('div','warehouse-card-actions');
+  bar.append(historical(id)?chip('仅历史快照'):captureChoice(id));
+  if (!account) return bar;
+  const inspect=node('button','inspect-account-bag','查看背包');
+  inspect.type='button';
+  inspect.setAttribute('aria-label','查看背包 · '+(account.label||account.gameAccount||id));
+  inspect.onclick=event=>{event.stopPropagation();void showAccount(id,1);};
+  const missing=node('button','collection-account-open','查看缺口');
+  missing.type='button';
+  missing.setAttribute('aria-label','查看这个账号缺什么');
+  missing.onclick=event=>{event.stopPropagation();void collectionView?.openAccount(id);};
+  bar.append(inspect,missing);
+  return bar;
+}
+
+function accountTableRow({id, ordinal, label, username, snapshot:a}) {
+  const tr=node('tr'), who=node('th'), state=node('td'), capacity=node('td'), actions=node('td');
+  tr.dataset.pfCid=id;
+  who.scope='row';
+  who.append(node('strong','',label||a?.label||username||a?.gameAccount||'账号 '+id),
+    node('small','muted',[username||a?.gameAccount,ordinal&&'#'+ordinal,'CID '+id].filter(Boolean).join(' · ')));
+  actions.append(accountActions(id,a));
+  if(a){
+    const health=effectiveAccountHealth(a,thresholds),cap=capacityHealth(a);
+    state.append(node('strong','health '+health,healthLabel(health)),node('small','muted',
+      a.itemWarning?'彩糖待确认':('彩糖 '+(a.rareCandy??'—')+' · XL '+(a.rareCandyXl??'—'))));
+    const meter=(name,used,max,pct,limit,warning,time)=>{
+      const row=node('div',pct!=null&&pct>=limit?'capacity-high':'',name+' '+(used??'—')+' / '+(max??'—'));
+      row.title=name+' · '+timeLabel(time)+(warning?' · '+warning:'');
+      if(warning)row.append(node('span','capacity-high','待确认'));
+      capacity.append(row);
+    };
+    meter('精灵',a.pokemonCount,a.maxPokemonStorage,cap.pokemonPercent,thresholds.pokemon,a.stockWarning,a.capturedAt);
+    meter('道具',knownBagCount(a)?a.itemCount:null,a.maxItemStorage,cap.itemPercent,thresholds.item,a.itemWarning,a.itemsUpdatedAt??a.capturedAt);
+  } else {
+    state.textContent='尚无仓库快照';
+    capacity.textContent='—';
+  }
+  tr.append(who,state,capacity,actions);
+  return tr;
+}
+
+const layoutKey='pokefleet_warehouse_layout_v1';
+const layout=$('warehouse-layout'),table=$('account-table'),tableBody=table.tBodies[0];
+let compactAccounts=false;
+try { compactAccounts=localStorage.getItem(layoutKey)==='table'; } catch {}
+for(const b of layout.querySelectorAll('[data-layout]')){
+  b.onclick=()=>{
+    compactAccounts=b.dataset.layout==='table';
+    try { localStorage.setItem(layoutKey,b.dataset.layout); } catch { toast('显示方式仅在本次窗口生效'); }
+    renderAccounts();
+  };
 }
 
 const healthPager = createPagination({label: '仓库账号分页', onPage: page => {
@@ -322,7 +379,6 @@ resourceButton.onclick=()=>{
   resourceButton.setAttribute('aria-expanded',String(!resourcePanel.hidden));
   resourceButton.textContent=resourcePanel.hidden?'星尘与经验':'返回容量视图';
   $('resource-sort-label').hidden=resourcePanel.hidden;
-  $('account-list').hidden=!resourcePanel.hidden;
   accountPage=1;renderAccounts();
 };
 $('resource-sort').onchange=()=>{accountPage=1;renderAccounts();};
@@ -335,6 +391,13 @@ function renderAccounts() {
     (directoryIds===null?' · 账号目录尚未核实':'')+
     (matches && !directorySize?' · 当前仅查本地快照，轮换序号需载入 LPM 账号目录':'');
   const list = $('account-list');
+  layout.hidden=!resourcePanel.hidden;
+  list.hidden=!resourcePanel.hidden||compactAccounts;
+  table.hidden=!resourcePanel.hidden||!compactAccounts||!rows.length;
+  for(const b of layout.querySelectorAll('[data-layout]')){
+    b.setAttribute('aria-pressed',String(b.dataset.layout===(compactAccounts?'table':'cards')));
+  }
+  tableBody.replaceChildren();
   list.textContent = '';
   const frag = document.createDocumentFragment();
   const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
@@ -353,16 +416,18 @@ function renderAccounts() {
   }
   resourceTable.cancel();
   for (const row of rows.slice(start,start+PAGE_SIZE)) {
-    if (row.snapshot) frag.append(accountCard(row.snapshot,row.ordinal));
+    if (compactAccounts) frag.append(accountTableRow(row));
+    else if (row.snapshot) frag.append(accountCard(row.snapshot,row.ordinal));
     else {
       const card=node('article','account-card warehouse-missing-account');
+      card.dataset.pfCid=row.id;
       if(globalThis.pfDesktopArtwork)card.append(globalThis.pfDesktopArtwork.avatar(row.id,'warehouse-avatar'));
       card.append(node('h3','',row.label||row.username||row.id),node('span','cid',`#${row.ordinal} · CID ${row.id}`),
         node('div','player',row.username||''),node('span','muted','尚无仓库快照'));
-      card.append(captureChoice(row.id));frag.append(card);
+      card.append(accountActions(row.id,null));frag.append(card);
     }
   }
-  list.append(frag);
+  (compactAccounts?tableBody:list).append(frag);
 }
 
 const healthUI=createHealthUI({send,container:$('view-heal')});
@@ -373,6 +438,7 @@ function pokemonCard(row, selectable=false) {
   const cardArt = locationCardArt(row);
   const hasLocationCard = Boolean(row.locationCardId || row.locationCardName || row.locationCardAsset);
   const card = node('article', `pokemon-card${hasLocationCard ? ' has-card' : ''}`);
+  if(row.credentialId!=null)card.dataset.pfCid=row.credentialId;
   card.tabIndex = 0;
   card.setAttribute('role', 'button');
   card.setAttribute('aria-label', `查看 ${row.name || `#${row.speciesId ?? '?'}`} 详情`);
@@ -1306,3 +1372,39 @@ if(location.hash==='#training')document.querySelector('[data-view=training]').cl
 if(location.hash==='#rosters')document.querySelector('[data-view=rosters]').click();
 
 inventoryViewState=installInventoryViewState({document,storage:localStorage,key:'pokefleet_inventory_view_v1'+(new URLSearchParams(location.search).has('detached')?':detached':''),readSearch:()=>({page:finderPage,accountPage}),restoreSearch:s=>{finderPage=Math.max(1,Number(s?.page)||1);accountPage=Math.max(1,Number(s?.accountPage)||1);},runSearch:(page,filters)=>runFinder(page,{scroll:false,filters}),ready:new Promise(resolve=>{if(document.readyState==='complete')resolve();else addEventListener('load',resolve,{once:true});}).then(()=>finderScopeReady)});
+
+// Only consume a matching, single-use request from this tab and workspace.
+// A reloaded URL alone can never add a second training target.
+if(globalThis.pfDesktop){
+  const receiveQuickDex=async nonce=>{
+    if(!nonce||typeof nonce!=='string')return;
+    const key='pokefleet_quickdex_request_v1';
+    const req=JSON.parse(sessionStorage.getItem(key)||'null');
+    if(!req||req.nonce!==nonce)return;
+    sessionStorage.removeItem(key);
+    const {view,id,form,shiny}=req;
+    if(!Number.isSafeInteger(id)||id<1||id>1025||!(form===null||Number.isSafeInteger(form)&&form>0)
+      ||typeof shiny!=='boolean'||!['finder','training'].includes(view)||!Number.isFinite(req.at)
+      ||Math.abs(Date.now()-req.at)>60000)throw Error('图鉴跳转请求已失效，请重新选择。');
+    await inventoryViewState.restored;
+    document.querySelector('button.nav[data-view="'+view+'"]').click();
+    document.querySelector('main').scrollTop=0;
+    if(view==='training'){await trainingUI.addFromDex(req);return;}
+    // Reset unrelated constraints while respecting the saved account scope
+    // and exclusions. Use a numeric species ID to bypass nickname collisions.
+    for(const control of document.querySelectorAll('.finder-filters input')){
+      if(control.type==='checkbox')control.checked=false;
+      else if(!['finder-range','finder-save-name','finder-pvp-rank'].includes(control.id))control.value='';
+    }
+    $('finder-view').value='accounts';
+    $('finder-pvp').value='';
+    $('finder-query').value='#'+id;
+    $('finder-shiny').checked=shiny;
+    $('finder-form-key').value=form??'';
+    document.querySelector('.finder-filters').dispatchEvent(new Event('filters-loaded'));
+    await runFinder(1);
+  };
+  const consume=nonce=>receiveQuickDex(nonce).catch(e=>toast('图鉴速查 · '+e.message));
+  document.addEventListener('pokefleet:quickdex',e=>{e.preventDefault();void consume(e.detail);});
+  void consume(new URLSearchParams(location.search).get('quickdex'));
+}

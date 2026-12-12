@@ -8,19 +8,20 @@ export function createDailyGiftMonitor({stop,recheck}){
  const filter=node('select');filter.setAttribute('aria-label','日志筛选');filter.append(new Option('全部日志','all'),new Option('仅异常日志','errors'));
  const follow=node('input');follow.type='checkbox';follow.checked=true;const followLabel=node('label','跟随最新日志 ');followLabel.prepend(follow);
  const copy=node('button','复制日志','btn ghost'),stopButton=node('button','停止大号补礼物','btn ghost');copy.type=stopButton.type='button';
- let job=null,stamp=null;
+ let job=null,stamp=null,scopeArgs=()=>({});
  const lines=()=>{const list=(job?.logs||[]).filter(l=>filter.value==='all'||l.level!=='info');return list.map(l=>`${new Date(l.at).toLocaleTimeString()} ${l.level==='error'?'[错误] ':l.level==='warning'?'[注意] ':''}${l.mainName?l.mainName+(l.mainUsername?'（'+l.mainUsername+'）':'')+' → '+(l.friendName||'')+' · ':''}${l.message}`).join('\n');};
  const renderLogs=()=>{const text=lines();if(text===stamp)return;const top=logs.scrollTop;logs.textContent=text||'暂无此类日志。';stamp=text;logs.scrollTop=follow.checked?logs.scrollHeight:top;};
  filter.onchange=()=>{stamp=null;renderLogs();};follow.onchange=()=>{if(follow.checked)logs.scrollTop=logs.scrollHeight;};
  copy.onclick=async()=>{try{await navigator.clipboard.writeText(lines());notice.textContent='日志已复制。';}catch(e){notice.textContent='复制失败：'+e.message;}};
  stopButton.onclick=async()=>{stopButton.disabled=true;try{await stop();}catch(e){notice.textContent=e.message;}finally{stopButton.disabled=false;}};
  const verify=node('button','只复核未确认账号','btn ghost');verify.type='button';
- verify.onclick=async()=>{verify.disabled=true;try{await recheck(job.token);}catch(e){notice.textContent=e.message;}finally{verify.disabled=false;}};
+ verify.onclick=async()=>{verify.disabled=true;try{await recheck(job.token,false,scopeArgs());}catch(e){notice.textContent=e.message;}finally{verify.disabled=false;}};
  const retry=node('button','复核并重试明确失败','btn primary');retry.type='button';
- retry.onclick=async()=>{retry.disabled=true;try{await recheck(job.token,true);}catch(e){notice.textContent=e.message;}finally{retry.disabled=false;}};
+ retry.onclick=async()=>{retry.disabled=true;try{await recheck(job.token,true,scopeArgs());}catch(e){notice.textContent=e.message;}finally{retry.disabled=false;}};
  const policy=node('p','重试会逐一核对好友和原礼物编号。已互动、编号变化或回执不明的操作不会重发。','muted');
- actions.append(filter,followLabel,copy,stopButton,verify,retry,policy);host.append(heading,status,progress,counts,mains,actions,logs,notice);
- function update(value){job=value;host.hidden=!job;if(!job)return;const rows=job.rows||[],done=rows.filter(r=>!['pending','running'].includes(r.state)).length,confirmed=rows.filter(r=>r.state==='done').length,review=rows.filter(r=>['review','pending-result'].includes(r.state)).length;
+ const recovery=node('div',null,'roster-actions gift-recovery-actions');recovery.append(verify,retry,policy);
+ actions.append(filter,followLabel,copy,stopButton);host.append(heading,status,progress,counts,mains,actions,logs,notice,recovery);
+ function update(value){scopeArgs=()=>({});job=value;host.hidden=!job;if(!job)return;const rows=job.rows||[],done=rows.filter(r=>!['pending','running'].includes(r.state)).length,confirmed=rows.filter(r=>r.state==='done').length,review=rows.filter(r=>['review','pending-result'].includes(r.state)).length;
   const targeted=job.scope==='small-open-from-main';
   heading.textContent=targeted?'小号开指定大号礼物 · 运行状态':'大号开送礼物 · 运行状态';
   stopButton.textContent=targeted?'停止开指定礼物':'停止大号补礼物';
@@ -41,5 +42,15 @@ export function createDailyGiftMonitor({stop,recheck}){
   stopButton.hidden=!active;mains.replaceChildren();for(const id of (targeted?[]:new Set(rows.map(r=>r.mainId)))){const own=rows.filter(r=>r.mainId===id),r=own[0],p=job.mainProgress?.[id];mains.append(node('p',`${r.mainName}${r.mainUsername?'（'+r.mainUsername+'）':''} · ${own.filter(r=>!['pending','running'].includes(r.state)).length}/${own.length} · ${p?.message||'等待处理'}${p?.friendName&& !['finished','cleanup'].includes(p.stage)?' → '+p.friendName:''}`));}
   notice.textContent=`开始：${new Date(job.startedAt).toLocaleString()} · 更新：${new Date(job.updatedAt||job.startedAt).toLocaleTimeString()} · 保留最近 1000 条日志${job.logsDropped?'，更早 '+job.logsDropped+' 条已省略':''}`;renderLogs();
  }
- return {host,update};
+ function setScope({mode,targets},args){
+  if(!job||job.scope!=='all-pending-friends')return;
+  scopeArgs=args;
+  const active=job.inFlight||['running','verifying'].includes(job.state)||job.cleanupPending;
+  const check=targets.filter(mainGiftNeedsCheck).length,failed=targets.filter(mainGiftRetryable).length;
+  verify.hidden=active||!check;retry.hidden=active||!failed;
+  verify.textContent=mode+'只复核（'+check+'）';
+  retry.textContent=mode+'重试明确失败（'+failed+'）';
+  policy.hidden=verify.hidden&&retry.hidden;
+ }
+ return {host,recovery,update,setScope};
 }

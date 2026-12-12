@@ -6,6 +6,9 @@ import * as keep from '../extension/lib/keep.js';
 import * as lock from '../extension/lib/operation_lock.js';
 import { FleetGroups, GROUP_OWNER } from '../extension/lib/fleet_groups.js';
 
+import {independentGroup as solo, sparringConfig as duel} from '../extension/lib/sparring.js';
+import {checkpointInfo} from '../extension/lib/fleet_checkpoint.js';
+
 const data = {}, alarms = new Map(), logs = [], emitted = [];
 const local = {
   get: async keys => Object.fromEntries((keys == null ? Object.keys(data) : Array.isArray(keys) ? keys : [keys]).filter(k => Object.hasOwn(data, k)).map(k => [k, structuredClone(data[k])])),
@@ -322,4 +325,257 @@ await test('automatic sparring release confirms the original Winner offline, ret
   await groups.start(independentGroup,config);
   assert.deepEqual((await groups.list()).groups.map(g=>g.slots),[2,2]);
   await groups.stop(independentGroup,{waitForCleanup:true});assert.ok(api.sessions.has(9));
+});
+
+// Exercise the two real engines and their shared coordinator. Session lists
+// may lag a POST; the in-memory API never supplies any group ownership hints.
+
+const range = (first,last) => Array.from({length:last-first+1},(_,i)=>first+i);
+const normal = ids => ({...cfg(ids),tether:false,batchGapMs:0,releaseUnusedOnline:true});
+async function shared(t, slots=2, independent=2) {
+  for (const key of Object.keys(data)) delete data[key];
+  alarms.clear(); fleet.resetFleetCacheForTests(); keep.resetKeepCacheForTests();
+  const timer=globalThis.setTimeout;
+  globalThis.setTimeout=(fn,ms,...args)=>realTimeout(fn,Math.min(2,ms),...args);
+  t.after(()=>{globalThis.setTimeout=timer;});
+  const api=new Api();
+  api.max=slots+independent;
+  api.listCredentials=async()=>range(1,80).map(id=>({id,label:'互动'+id,auth_username:'game'+id}));
+  api.getFriends=async()=>({friends:[]});
+  const groups=new FleetGroups(depsFor(api)); await groups.ready;
+  await groups.save({id:'default',name:'普通轮换',slots,autoRemaining:true});
+  await groups.save({id:solo,name:'独立小号',slots:independent});
+  const {preset}=await savePreset({name:'独立补位',taskType:'raider',config:{max_raids:1}});
+  const presetRun=(ids,concurrency=1)=>({...normal(ids),releaseUnusedOnline:false,
+    configSource:'preset',presetIds:{raider:preset.id},
+    refill:{enabled:true,independent:true,primaryType:'raider',concurrency,retries:0}});
+  const winner=async()=>{
+    await api.activate(9);
+    api.tasks.push({id:'W',credential_id:9,type:'sparring',config:{role:'winner',mode:'friendship',league:'master'},status:'running'});
+  };
+  const stop=id=>groups.stop(id,{waitForCleanup:true});
+  return {api,groups,presetRun,winner,stop,a:groups.instance(),b:groups.instance(solo)};
+}
+async function finishNormal(a) {
+  const f=await a.getRawFleet();
+  assert.equal(f.phase,'soak',f.message);
+  const batch=f.batchNo;
+  f.soakClock={remainingMs:0,updatedAt:Date.now(),paused:false}; f.soakUntil=Date.now();
+  for(let i=0;i<6;i++){
+    await a.advanceFleet();
+    const cur=await a.getRawFleet();
+    if(cur.batchNo!==batch||cur.state==='done'||cur.phase==='connect'&&cur.avoidance?.waiting)return cur;
+  }
+  assert.fail((await a.getRawFleet()).message);
+}
+
+await test('sharing: 38 slots stay full, CID 15 runs first after independent release',async t=>{
+  const {a,b,api,groups,presetRun,stop}=await shared(t,38,2);
+  await groups.start(solo,presetRun([15]));
+  await b.advanceFleet();
+  assert.deepEqual((await b.getRawFleet()).batch.ids,[15]);
+  await groups.start('default',normal(range(1,50)));
+  await a.advanceFleet();
+  const first=await a.getRawFleet();
+  assert.equal(first.phase,'soak',first.message);
+  assert.deepEqual(first.batch.ids,[...range(1,14),...range(16,39)]);
+  assert.deepEqual(first.deferred,[15]);
+  assert.equal(first.stats.failed,0);
+  assert.deepEqual((await a.getPublicFleet()).avoidance,{ids:[15],waiting:1,resumed:0});
+  assert.equal(api.sessions.size,39);
+  assert.deepEqual(api.calls.filter(([op])=>op==='deactivate'),[]);
+  await stop(solo);
+  const second=await finishNormal(a);
+  assert.deepEqual(second.batch.ids,[15,...range(40,50)],second.message);
+  assert.deepEqual(second.avoidance,{ids:[],waiting:0,resumed:1});
+  assert.equal(second.stats.accountsRun,50);
+  assert.equal((await finishNormal(a)).state,'done');
+});
+
+await test('sharing: both engines drain an overlapping pool in parallel, including the last blocked account',async t=>{
+  const {a,b,api,groups,presetRun}=await shared(t);
+  await Promise.all([groups.start('default',normal([1,2,3])),groups.start(solo,presetRun([1,2,3]))]);
+  await Promise.all([a.advanceFleet(),b.advanceFleet()]);
+  const af=await a.getRawFleet(),bf=await b.getRawFleet();
+  assert.equal(af.phase,'soak',af.message);
+  assert.equal(bf.phase,'refill',bf.message);
+  assert.deepEqual([...af.batch.ids,...bf.batch.ids].sort(),[1,2,3]);
+  assert.equal(api.calls.filter(c=>c[0]==='activate').length,3);
+  const wait=await finishNormal(a);
+  assert.equal(wait.phase,'connect');
+  assert.equal(wait.avoidance.waiting,1);
+  assert.equal(wait.stats.skippedBatches,0);
+  assert.deepEqual(wait.deferred,bf.batch.ids);
+  const now=Date.now;
+  let clock=now();
+  t.after(()=>{Date.now=now;});
+  Date.now=()=>clock;
+  for (let i=0;i<36;i++){
+    clock+=5000;
+    const f=await b.getRawFleet();
+    if(f.state==='done')break;
+    for(const j of Object.values(f.refill.active)){
+      if(j.stage==='running')api.tasks.find(task=>String(task.id)===String(j.taskId)).status='completed';
+    }
+    await b.advanceFleet();
+    if((await a.getRawFleet()).phase==='connect')await a.advanceFleet();
+    const both=(await groups.raw()).map(row=>row.fleet);
+    assert.ok(!both[0].batch.ids.some(id=>both[1].batch.ids.includes(id)));
+  }
+  assert.equal((await b.getRawFleet()).state,'done',(await b.getRawFleet()).message);
+  assert.equal((await finishNormal(a)).state,'done');
+  assert.deepEqual(api.calls.filter(c=>c[0]==='activate').map(c=>c[1]).sort(),[1,1,2,2,3,3]);
+  assert.equal(api.sessions.size,0);
+});
+
+await test('sharing: a full queue waits through restart and through active stop cleanup, without logging a skip',async t=>{
+  const {a,b,api,groups,presetRun}=await shared(t);
+  await groups.start('default',normal([1,2]));await a.advanceFleet();
+  await groups.start(solo,presetRun([2,1]));
+  await b.advanceFleet();await b.advanceFleet();
+  const f=await b.getRawFleet();
+  assert.deepEqual(f.avoidance.ids,[2,1]);assert.deepEqual(f.refill.attempts,{});
+  assert.deepEqual(f.refill.pending,[2,1]);assert.deepEqual(f.refill.results,{});
+  fleet.resetFleetCacheForTests();
+  const recovered=new FleetGroups(depsFor(api)); await recovered.recover();
+  const other=recovered.instance(solo);
+  await other.advanceFleet();
+  assert.equal((await other.getRawFleet()).avoidance.waiting,2);
+  const original=api.deactivate.bind(api);
+  let started,finish;
+  const held=new Promise(r=>started=r),done=new Promise(r=>finish=r);
+  api.deactivate=async id=>{await original(id);started();await done;};
+  const cleanup=recovered.stop('default',{waitForCleanup:true});
+  await held;
+  await other.advanceFleet();assert.equal((await other.getRawFleet()).avoidance.waiting,2);
+  finish();await cleanup;
+  await other.advanceFleet();
+  assert.deepEqual((await other.getRawFleet()).batch.ids,[2]);
+  assert.equal((await other.getRawFleet()).avoidance.resumed,1);
+  await recovered.stop(solo,{waitForCleanup:true});
+});
+
+await test('sharing: verified historical IDs cannot tear down the other engine on stop or manual retry',async t=>{
+  const {a,b,api,groups,presetRun,stop}=await shared(t);
+  await groups.start('default',normal([1]));await a.advanceFleet();await stop('default');
+  const key=checkpointInfo(await a.getRawFleet()).key;
+  await groups.start(solo,presetRun([1]));await b.advanceFleet();
+  api.calls.length=0;
+  await groups.resume('default',{mode:'retry',key});
+  await a.advanceFleet();await a.advanceFleet();
+  const f=await a.getRawFleet();
+  assert.equal(f.avoidance.waiting,1);assert.equal(f.state,'waiting');
+  assert.ok(api.sessions.has(1));assert.deepEqual(api.calls,[]);
+  await stop('default');
+  assert.ok(api.sessions.has(1));assert.deepEqual(api.calls,[]);
+  const nextKey=checkpointInfo(await a.getRawFleet()).key;
+  await groups.resume('default',{mode:'next',key:nextKey});
+  await stop(solo);await a.advanceFleet();
+  assert.deepEqual((await a.getRawFleet()).batch.ids,[1]);
+  await stop('default');
+});
+
+await test('sharing: manual Winner survives idle cleanup before, during and after a duel, including all-accounts selection',async t=>{
+  const {a,b,api,groups,winner,stop}=await shared(t);
+  await winner();
+  await groups.start('default',normal([9,1,2,3,4,5,6]));
+  await a.advanceFleet();
+  assert.deepEqual((await a.getRawFleet()).batch.ids,[1,2]);
+  await groups.start(solo,duel(9,[1,2,3]));
+  await b.advanceFleet();
+  const ind=await b.getRawFleet();
+  assert.deepEqual(ind.batch.ids,[3],ind.message);
+  assert.deepEqual(ind.avoidance.ids,[1,2]);
+  assert.deepEqual(ind.refill.attempts,{3:1});
+  const second=await finishNormal(a);
+  assert.deepEqual(second.batch.ids,[4,5]);assert.deepEqual(second.avoidance.ids,[9,3]);
+  await stop(solo);
+  assert.deepEqual((await finishNormal(a)).batch.ids,[3,6]);
+  const last=await finishNormal(a);assert.deepEqual(last.deferred,[9]);
+  assert.match(last.message,/手动停止 Winner/);
+  const view=await a.getPublicFleet();
+  assert.equal(view.runtimeReason.kind,'waiting');assert.equal(view.runSummary.pending,1);
+  assert.match(view.timing.reason,/等待其他任务释放/);
+  assert.ok(api.sessions.has(9));assert.equal(api.tasks[0].status,'running');
+  assert.equal(api.calls.filter(c=>c[0]==='stop'&&c[1]==='W'||c[0]==='deactivate'&&c[1]===9).length,0);
+  api.tasks[0].status='stopped';await api.deactivate(9);
+  await a.advanceFleet();assert.deepEqual((await a.getRawFleet()).batch.ids,[9]);
+  await stop('default');
+});
+
+await test('sharing: never bind a fixed anchor or a manual Winner already in active use by another group',async t=>{
+  const {a,api,groups,presetRun,stop}=await shared(t);
+  await groups.start('default',{...normal([1,2]),anchorIds:[9]});
+  await assert.rejects(groups.start(solo,presetRun([9,3])),/重叠/);
+  await stop('default');
+  await groups.start('default',normal([9,1,2]));await a.advanceFleet();
+  api.tasks.push({id:'W',credential_id:9,type:'sparring',config:{role:'winner',mode:'friendship',league:'master'},status:'running'});
+  await assert.rejects(groups.start(solo,duel(9,[3])),/重叠/);
+});
+
+await test('sharing: hold a leaking account until cleanup is verified even with strictBatch off',async t=>{
+  const {a,b,api,groups,presetRun,stop}=await shared(t);
+  await groups.start('default',{...normal([1,2]),strictBatch:false});await a.advanceFleet();
+  await groups.start(solo,presetRun([1]));
+  const deactivate=api.deactivate.bind(api);
+  api.deactivate=async id=>{if(id!==1)await deactivate(id);};
+  const f=await a.getRawFleet();
+  f.soakClock={remainingMs:0,updatedAt:Date.now(),paused:false};f.soakUntil=Date.now();
+  await a.advanceFleet();
+  const retry=await a.getRawFleet();assert.equal(retry.phase,'teardown',retry.message);
+  await b.advanceFleet();assert.deepEqual((await b.getRawFleet()).avoidance.ids,[1]);
+  api.deactivate=deactivate;
+  await a.advanceFleet();await b.advanceFleet();
+  assert.deepEqual((await b.getRawFleet()).batch.ids,[1]);
+  await stop(solo);
+});
+
+await test('sharing: verified automatic pair release returns both CIDs to regular rotation',async t=>{
+  const {a,b,api,groups,winner,stop}=await shared(t);
+  await winner();await groups.start(solo,duel(9,[1],3,true));await b.advanceFleet();
+  await groups.start('default',normal([9,1,2]));await a.advanceFleet();
+  const f=await a.getRawFleet();
+  assert.deepEqual(f.batch.ids,[2]);assert.deepEqual(f.avoidance.ids,[9,1]);
+  const now=Date.now;let clock=now();t.after(()=>{Date.now=now;});Date.now=()=>clock;
+  for(let i=0;i<20&&(await b.getRawFleet()).state!=='done';i++){clock+=5000;await b.advanceFleet();}
+  const completed=await b.getRawFleet();assert.equal(completed.state,'done',completed.message);
+  assert.equal(api.tasks[0].status,'stopped');
+  assert.deepEqual([...api.sessions.keys()],[2]);
+  assert.deepEqual((await groups.list()).groups.map(g=>g.slots),[4,0]);
+  const next=await finishNormal(a);
+  assert.deepEqual(next.batch.ids,[9,1]);assert.equal(next.avoidance.resumed,2);
+  await stop('default');
+});
+
+await test('sharing: a live Winner cannot be repurposed as a fixed anchor before a duel',async t=>{
+  const {api,groups,winner}=await shared(t);
+  await winner();
+  await assert.rejects(groups.start('default',{...normal([1]),anchorIds:[9]}),/Winner/);
+  assert.equal(api.tasks[0].status,'running');
+  assert.deepEqual(api.calls,[['activate',9]]);
+});
+
+await test('sharing: a rejected login with a live session cannot leak to a waiting group',async t=>{
+  const {a,b,api,groups,presetRun,stop}=await shared(t);
+  await groups.start('default',{...normal([1]),strictBatch:false});await groups.start(solo,presetRun([1]));
+  const activate=api.activate.bind(api);
+  api.activate=async id=>{await activate(id);throw Error('unexpected login response');};
+  await a.advanceFleet();
+  const end=await a.getRawFleet();
+  assert.equal(end.state,'done',end.message);assert.equal(end.stats.batches,1);assert.equal(end.stats.skippedBatches,1);
+  assert.equal(api.sessions.size,0);
+  api.activate=activate;await b.advanceFleet();
+  assert.deepEqual((await b.getRawFleet()).batch.ids,[1]);
+  await stop(solo);
+});
+
+await test('sharing: ordinary refill can backfill around an independent job and retain queued IDs',async t=>{
+  const {a,b,groups,presetRun,stop}=await shared(t);
+  const cfg=presetRun([1,2,3],2);cfg.refill.independent=false;
+  await groups.start(solo,presetRun([1]));await b.advanceFleet();
+  await groups.start('default',cfg);await a.advanceFleet();
+  const f=await a.getRawFleet();
+  assert.deepEqual(f.batch.ids,[2,3]);assert.deepEqual(f.avoidance.ids,[1]);
+  assert.deepEqual(f.refill.pending,[1]);assert.equal(f.refill.attempts[1],undefined);
+  await stop('default');await stop(solo);
 });

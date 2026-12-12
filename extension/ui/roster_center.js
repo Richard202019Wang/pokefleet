@@ -11,9 +11,9 @@ const time=t=>t?new Date(t).toLocaleString():'未知';
 async function call(cmd,args={}){const r=await chrome.runtime.sendMessage({cmd,...args});if(!r?.ok)throw Error(r?.error||'后台无响应');return r.data;}
 function download(name,data){const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=node('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);}
 
-export function createRosterCenter(host,{initialTab='power',groupId='default',runId=null,onTraining=null,onSelect=null}={}){
+export function createRosterCenter(host,{initialTab='power',groupId='default',runId=null,focus=null,onTraining=null,onSelect=null}={}){
  host.classList.add('roster-center');
- if(initialTab==='followup')return createFollowupWorkspace(host,{groupId,runId,onSelect});
+ if(initialTab==='followup')return createFollowupWorkspace(host,{groupId,runId,focus,onSelect});
 
  if(!document.head.querySelector('link[data-power-gap]')){
   const style=document.createElement('link');
@@ -129,6 +129,7 @@ export function createRosterCenter(host,{initialTab='power',groupId='default',ru
  }
  function rowCard(r,t){
   const card=node('article',null,'roster-card pg-record'),check=input('','checkbox'),id=String(r.credentialId);
+  card.dataset.pfCid=id;
   check.dataset.cid=id;check.checked=picked.has(id);check.disabled=r.protected;
   check.onchange=()=>{check.checked?picked.add(id):picked.delete(id);renderSelection();};
   const head=node('div',null,'pg-record-head');

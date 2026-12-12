@@ -42,7 +42,7 @@ export async function inspectMainGiftPlan(plan,friends){
   }
 }
 
-export async function runMainGiftQueue(job,io,{sessions,check,friends,act,change,records}){
+export async function runMainGiftQueue(job,io,{sessions,check,friends,act,change,records,indexes}){
   const main=job.senderId,accounts=new Map((await io.credentials()).map(c=>[Number(c.id),c]));
   if(accounts.get(main)?.auth_username!==job.senderLogin)throw Error('大号登录账号已变更，请重新预览');
   await sessions.ensure(main);check();
@@ -84,6 +84,7 @@ export async function runMainGiftQueue(job,io,{sessions,check,friends,act,change
     if(done||outcome==='rejected')unsettled.delete(i);else unsettled.add(i);
   }
   for(const [i,row] of rows.entries()){
+    if(indexes&&!indexes.has(i))continue;
     if(job.retryMissed&&!canRetryMissed(row))continue;
     const a=accounts.get(row.mainId);
     if(!row.giftId&&a&&row.smallGameName&&a.playerName&&key(row.smallGameName)!==key(a.playerName)){
@@ -93,22 +94,32 @@ export async function runMainGiftQueue(job,io,{sessions,check,friends,act,change
       put(i,result('skipped','账号已变更或已排除'));continue;
     }
     const f=lookup(row,snapshot);
+    if(row.confirmedOpen){
+      // Legacy history may have lost its journal receipt. Never turn a
+      // confirmed opening back into a pending write when resuming a batch.
+      reconcile(i,f);
+      continue;
+    }
     if(row.giftId){
       const write=journal.get([row.mainId,row.playerId,row.giftId].join('|'));
       const receipt=write?.state||row.receipt;
-      if(job.retryMissed&&receipt&&!row.confirmedOpen){
-        // A manual retry keeps the previous identity until both sides agree.
+      if(job.verifyOnly&&receipt){
+        // Preserve the old gift ID and refusal until an explicit retry.
+        // Verification must never turn a changed box into a new write.
+        row.receipt=receipt;
+        if(receipt==='rejected'&&classify(f)==='empty')put(i,{...result('empty'),dayDone:false,mainInteracted:false});
+        else reconcile(i,f);
+        continue;
+      }
+      if(receipt&&(job.retryMissed||receipt==='rejected')){
+        // Resuming also keeps the original identity until both sides agree.
         row.receipt=receipt;
         if(classify(f)==='pending')todo.push(i);
         else if(classify(f)==='empty')put(i,{...result('empty'),dayDone:false,mainInteracted:false});
         else reconcile(i,f);
         continue;
       }
-      if(receipt==='rejected'&&!row.confirmedOpen){
-        // Re-enter the normal preflight. It checks today's interaction and
-        // reads the recipient's current gift ID before submitting anything.
-        put(i,{receipt:null,giftId:null,playerId:null,writeIssue:null});
-      }else if(receipt){
+      if(receipt){
         row.receipt=receipt;reconcile(i,f);continue;
       }
       // No journal entry means the durable write intent was never created.
@@ -118,7 +129,7 @@ export async function runMainGiftQueue(job,io,{sessions,check,friends,act,change
     if(!job.verifyOnly&&(outcome==='pending'||outcome==='identify'))todo.push(i);
   }
   await flush();check();
-  await change(j=>{j.message=job.verifyOnly?'正在读取大号互动状态':job.retryMissed?'正在复核并补开未成功的礼物':'正在并发开礼并复核大号互动状态';});
+  await change(j=>{j.message=(job.verifyOnly?'正在读取大号互动状态':job.retryMissed?'正在复核并补开未成功的礼物':'正在并发开礼并复核大号互动状态')+(indexes?' · 指定 '+indexes.size+' 项':'');});
   // Keep workers dispatching while a single reader verifies completed writes.
   // Writes arriving during a read are queued for the NEXT fresh snapshot.
   let pump=null,pumpError=null;
@@ -242,7 +253,7 @@ export async function runMainGiftQueue(job,io,{sessions,check,friends,act,change
       const box=target.gifts_to_me?.find(g=>typeof g?.giftbox_id==='string'&&/^[1-9]\d{0,19}$/.test(g.giftbox_id)&&BigInt(g.giftbox_id)<=18446744073709551615n)?.giftbox_id;
       if(!box||target.has_gift_to_me!==true){put(i,result('unknown','小号侧未读到完整礼物编号'));return;}
       put(i,{state:'running',open:'已查到礼物，排队开礼',firstIssue:null});
-      if(job.retryMissed&&row.giftId&&(row.playerId!==target.player_id||row.giftId!==box)){
+      if(row.giftId&&(row.playerId!==target.player_id||row.giftId!==box)){
         put(i,result('unknown','大号或礼物编号已变化，未补开，请重新预览'));return;
       }
       await submit(i,target,box);

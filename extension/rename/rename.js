@@ -56,7 +56,7 @@ async function refreshAccounts(){data=await send('renameAccounts',{},45000);cons
  accountIndex=rotationSearchIndex(data.credentials);searchAccounts();selectedIds=rotationSelectionFromSaved(data.saved).selectedIds;renderSelection();}
 function renderPreview(){const rows=draft.rows;$('preview-box').hidden=false;$('preview-summary').textContent=`${draft.options?.nameMode==='random'?'完全随机名字':'保留数字编号'} · ${rows.length} 个账号，${rows.filter(r=>r.status==='queued').length} 个可执行。确认后会修改游戏内名字；已有改名记录将在下方替换为新批次。`;$('preview-rows').replaceChildren();
  $('preview-page').textContent=`第 ${previewPage+1} / ${Math.max(1,Math.ceil(rows.length/100))} 页 · 每页最多 100 个`;$('preview-prev').disabled=previewPage===0;$('preview-next').disabled=(previewPage+1)*100>=rows.length;
- for(const r of rows.slice(previewPage*100,(previewPage+1)*100)){const tr=node('tr');for(const v of [`#${r.ordinal} / ${r.cid}`,r.username,r.candidates[0]||r.currentName||'—',r.message||`${r.candidates.length} 个`])tr.append(node('td',v));$('preview-rows').append(tr);}
+ for(const r of rows.slice(previewPage*100,(previewPage+1)*100)){const tr=node('tr');tr.dataset.pfCid=r.cid;for(const v of [`#${r.ordinal} / ${r.cid}`,r.username,r.candidates[0]||r.currentName||'—',r.message||`${r.candidates.length} 个`])tr.append(node('td',v));$('preview-rows').append(tr);}
  $('start').disabled=!rows.some(r=>r.status==='queued');$('preview-box').scrollIntoView({block:'start'});$('preview-box').focus({preventScroll:true});
 }
 function renderResults(){return preserveView($('rename-records'),renderResultsContent);}
@@ -79,7 +79,7 @@ function renderResultsContent(){
  $('result-prev').disabled=resultPage===0;$('result-next').disabled=(resultPage+1)*100>=rows.length;
  const visible=rows.slice(resultPage*100,(resultPage+1)*100),signature=JSON.stringify(visible);
  if(signature!==lastRows){lastRows=signature;const fragment=document.createDocumentFragment();
-  for(const r of visible){const tr=node('tr');tr.dataset.state=r.status;tr.dataset.viewKey='rename-'+r.cid;for(const v of [r.cid+(r.label?' · '+r.label:''),r.username,r.beforeName||(r.status==='success'?'旧版本未记录':'尚未读取'),r.status==='success'||r.previouslyRenamed?r.currentName:'尚未确认',labels[r.status]||r.status,r.message])tr.append(node('td',v));fragment.append(tr);}$('result-rows').replaceChildren(fragment);
+  for(const r of visible){const tr=node('tr');tr.dataset.pfCid=r.cid;tr.dataset.state=r.status;tr.dataset.viewKey='rename-'+r.cid;for(const v of [r.cid+(r.label?' · '+r.label:''),r.username,r.beforeName||(r.status==='success'?'旧版本未记录':'尚未读取'),r.status==='success'||r.previouslyRenamed?r.currentName:'尚未确认',labels[r.status]||r.status,r.message])tr.append(node('td',v));fragment.append(tr);}$('result-rows').replaceChildren(fragment);
  }
  const eventsKey=JSON.stringify(q.events);if(eventsKey!==lastEvents){lastEvents=eventsKey;$('events').replaceChildren(...q.events.map(e=>{const p=node('p',`${new Date(e.at).toLocaleTimeString()} · CID ${e.cid} · ${e.message}`);p.dataset.viewKey='rename-event-'+e.at+'-'+e.cid+'-'+e.message;return p;}));}
 
@@ -100,7 +100,7 @@ function searchAccounts(){
 function renderHits(){
  $('hits').replaceChildren();searchPager.hidden=!$('search').value.trim();
  searchPager.update({page:searchPage,pages:Math.ceil(searchHits.length/30),total:searchHits.length});
- for(const c of searchHits.slice((searchPage-1)*30,searchPage*30)){const line=node('div');line.append(node('span',`#${c.ordinal} · CID ${c.id} · ${c.label||c.auth_username} `));for(const [label,which] of [['设为起始','from'],['设为结束','to'],['只选此号','both']]){const b=node('button',label);b.onclick=()=>{$('pool').value='range';if(which==='both')$('from').value=$('to').value=c.ordinal;else $(which).value=c.ordinal;invalidate();};line.append(b);}$('hits').append(line);}
+ for(const c of searchHits.slice((searchPage-1)*30,searchPage*30)){const line=node('div');line.dataset.pfCid=c.id;line.append(node('span',`#${c.ordinal} · CID ${c.id} · ${c.label||c.auth_username} `));for(const [label,which] of [['设为起始','from'],['设为结束','to'],['只选此号','both']]){const b=node('button',label);b.onclick=()=>{$('pool').value='range';if(which==='both')$('from').value=$('to').value=c.ordinal;else $(which).value=c.ordinal;invalidate();};line.append(b);}$('hits').append(line);}
 }
 $('search').oninput=searchAccounts;searchAccounts();
 $('cancel-preview').onclick=()=>{invalidate();$('action-status').textContent='已取消预览，候选名字未占用。';$('preview').focus();};

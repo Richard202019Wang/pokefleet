@@ -245,7 +245,7 @@ export function createTrainingRecords({host,getAccounts=()=>[],getCatalog,onActi
     const list=node('div','training-record-list');
     const visibleRows=matching.slice(0,limit);for(const r of matching.slice(limit))if(expanded.has(r.key))visibleRows.push(r);
     for(const r of visibleRows){
-      const card=node('details','training-record-row');card.dataset.state=r.state;card.dataset.recordKey=r.key;card.dataset.viewKey='record-'+r.key;card.open=expanded.has(r.key);card.ontoggle=()=>{if(card.isConnected){if(card.open){expanded.add(r.key);fillDetail();}else{expanded.delete(r.key);detail.replaceChildren();}}};
+      const card=node('details','training-record-row');if(r.credentialId!=null)card.dataset.pfCid=r.credentialId;card.dataset.state=r.state;card.dataset.recordKey=r.key;card.dataset.viewKey='record-'+r.key;card.open=expanded.has(r.key);card.ontoggle=()=>{if(card.isConnected){if(card.open){expanded.add(r.key);fillDetail();}else{expanded.delete(r.key);detail.replaceChildren();}}};
       const summary=node('summary'),line=node('div','training-record-row-title');line.append(node('strong','',`CID ${r.credentialId} · ${r.name||r.original?.name||r.key}`),node('span','training-result-badge',rowNames[r.state]||r.state));summary.append(line,node('span','training-record-reason',r.message||r.error||r.phase||'等待执行'),node('small','muted',`ID …${String(r.original?.instanceId||r.instanceId||'').slice(-8)} · ${time(r.finishedAt||r.startedAt)}`));card.append(summary);
       const detail=node('div','training-record-detail');
       const fillDetail=()=>{if(detail.childElementCount)return;const before=r.original,after=r.current;

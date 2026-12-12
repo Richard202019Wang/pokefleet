@@ -1,3 +1,4 @@
+import {giftScopeIndexes} from './gift_scope.js';
 import {canRetryMissed,inspectMainGiftPlan,runMainGiftQueue} from './main_gift_queue.js';
 import {openSelectedGifts,targetGiftPlan,targetGiftScope,needsGiftCheck,mainGiftNeedsCheck,mainGiftRetryable} from './daily_target_gifts.js';
 import {createDailyNameSessions} from './daily_name_sessions.js';
@@ -59,7 +60,7 @@ export function createDailyGifts(io){
  async function prepare({id,mainIds,scope,mainId,selectedIds,interactionFirst=false,concurrency=3,pinPostcard=false}){
   io.assertStart?.();if(clearing)throw Error('正在清理记录，请稍候');await io.allow();if(running||(await read())?.state==='running')throw Error('大号补开送礼物正在运行');
   const list=scope===targetGiftScope&&!id?{mains:[]}:await io.get(id);if(['starting','running','verify'].includes(list.activeRun?.state))throw Error('请先等小号轮换结束并完成复核');
-  const count=Number(concurrency);if(!Number.isSafeInteger(count)||count<1)throw Error('大号并发请填正整数');
+  const count=Number(concurrency);if(!Number.isSafeInteger(count)||count<1)throw Error('并发数请填正整数');
   if(scope===targetGiftScope){
     const plan=await targetGiftPlan(io,list,mainId,selectedIds);
     if(interactionFirst===true){
@@ -91,7 +92,7 @@ export function createDailyGifts(io){
   if(ticket!==generation)throw Error('启动已取消');
   await replaceJob({...preview,state:'running',startedAt:Date.now(),updatedAt:Date.now(),logs:[],mainProgress:{},message:'已保存名单，准备重新核对大号好友'});await event('queued','任务已启动，等待处理');preview=null;if(ticket!==generation){await change(j=>{j.state='paused';j.message='启动已取消';});await io.lock.releaseOperation('daily-interaction');return read();}cancel=false;await io.wake(100);return read();}finally{if(ticket!==generation)await io.lock.releaseOperation('daily-interaction');starting=false;}
  }
- async function recheck({token,resume=false,retryMissed=false}){
+ async function recheck({token,resume=false,retryMissed=false,targetKeys}){
   retryMissed=retryMissed===true;
   if(retryMissed)resume=true;
   io.assertStart?.();
@@ -99,20 +100,30 @@ export function createDailyGifts(io){
   starting=true;const ticket=++generation;let locked=false,queued=false;
   try{
     await io.allow();const job=await read();
-    const mainBatch=job?.scope==='all-pending-friends';
+    if(!token||job?.token!==token||!['paused','review','done'].includes(job.state))
+      throw Error('记录已变化，请刷新');
+    const mainBatch=job.scope==='all-pending-friends';
+    // Save the exact submitted scope before the worker wakes. Never interpret
+    // an empty, stale or malformed subset as the entire batch.
+    const indexes=giftScopeIndexes(job,targetKeys);
+    const scope=indexes?[...indexes].map(i=>job.rows[i]):job.rows;
     const eligible=mainBatch
-      ? (retryMissed?job.rows.some(mainGiftRetryable):!resume&&job.rows.some(mainGiftNeedsCheck))
-      : job?.scope===targetGiftScope&&(!retryMissed||job.rows.some(canRetryMissed))&&
-          (resume?job.interactionFirst:job.rows.some(needsGiftCheck));
-    if(!token||job?.token!==token||!eligible||!['paused','review','done'].includes(job.state))
-      throw Error('记录已变化或没有待核对账号，请刷新');
+      ? (retryMissed?scope.some(mainGiftRetryable):!resume&&scope.some(mainGiftNeedsCheck))
+      : job.scope===targetGiftScope&&(!retryMissed||scope.some(canRetryMissed))&&
+          (job.interactionFirst||!resume&&scope.some(needsGiftCheck));
+    if(!eligible)throw Error('没有符合条件的账号，请刷新');
     if(mainBatch && retryMissed){
       const list=await io.get(job.listId);
       if(!list || ['starting','running','verify'].includes(list.activeRun?.state))throw Error('原名单不可用或正在轮换，请重新检查');
     }
     await io.lock.acquireOperation({owner:'daily-interaction',kind:'daily',label:mainBatch?'复核大号开送礼物':'复核指定大号礼物'});locked=true;
     if(ticket!==generation)throw Error('复核已取消');
-    await change(j=>{j.originalEnd??=j.finishedAt||j.updatedAt;j.verifyOnly=!resume;j.retryMissed=retryMissed;j.state='running';j.message=resume?'正在刷新大号状态，继续本批':'正在只读复核未确认账号';});
+    await change(j=>{
+      if(j.token!==token||j.updatedAt!==job.updatedAt)throw Error('记录已变化，请刷新后重选');
+      if(indexes)j.targetKeys=[...targetKeys];else delete j.targetKeys;
+      j.originalEnd??=j.finishedAt||j.updatedAt;j.verifyOnly=!resume;j.retryMissed=retryMissed;j.state='running';
+      j.message=(resume?'正在刷新好友状态':'正在只读复核')+(indexes?' · 指定 '+indexes.size+' 项':' · 整批');
+    });
     queued=true;cancel=false;await io.wake(100);
   }finally{starting=false;if(locked&&!queued)await io.lock.releaseOperation('daily-interaction');}
  }
@@ -224,14 +235,22 @@ export function createDailyGifts(io){
   }
   await event('verify','正在复核今日互动',target);await verify(await readFriend());
  }
- async function tick(){const ticket=generation,job=await read();if(ticket!==generation||running||job?.state!=='running')return;running=true;cancel=false;
+ async function tick(){const ticket=generation,job=await read();if(ticket!==generation||running||job?.state!=='running')return;running=true;cancel=false;let indexes;
   try{await io.allow();await io.lock.acquireOperation({owner:'daily-interaction',kind:'daily',label:'大号补开送礼物'});await io.interruptCapture();await sessions.release();check();
+   indexes=giftScopeIndexes(job,job.targetKeys);
    if(job.scope===targetGiftScope){
      const records=job.verifyOnly||job.interactionFirst?[...(await journal.snapshot()).values()]:[];
-     await (job.interactionFirst?runMainGiftQueue:openSelectedGifts)(job,io,{sessions,check,friends,act,change,event,records});
-     await change(j=>{j.state=cancel?'paused':'done';j.message=cancel?'已暂停':(job.verifyOnly?'只读复核结束，可按结果查看账号':'指定大号开礼物结束，可按结果查看账号');});return;
+     await (job.interactionFirst?runMainGiftQueue:openSelectedGifts)(job,io,{sessions,check,friends,act,change,event,records,indexes});
+     await change(j=>{
+       j.state=cancel?'paused':'done';
+       const pending=indexes&&j.rows.some((r,i)=>!indexes.has(i)&&['pending','running'].includes(r.state));
+       if(!cancel&&pending)j.state='paused';
+       const action=job.verifyOnly?'只读复核':job.retryMissed?'复核并补开':'小号开礼';
+       j.message=(cancel?'已暂停':action+'结束')+(indexes?' · 指定 '+indexes.size+' 项':'')+
+         (pending?' · 本批还有未处理账号':'');
+     });return;
    }
-   const credentials=await io.credentials(),byMain=new Map(),usedGifts=new Map(),uncertainSends=new Set();
+   const credentials=await io.credentials(),byMain=new Map(),usedGifts=new Map(),uncertainSends=new Set(),touched=[];
    for(const receipt of (await journal.snapshot()).values()){
      if(receipt.kind!=='send'||receipt.state==='rejected')continue;
      usedGifts.set(receipt.mainId+'|'+receipt.giftId,receipt.playerId);
@@ -241,6 +260,7 @@ export function createDailyGifts(io){
        uncertainSends.add(receipt.mainId+'|'+receipt.playerId);
    }
    for(const [index,target] of job.rows.entries()){
+     if(indexes&&!indexes.has(index))continue;
      if(job.verifyOnly&&!mainGiftNeedsCheck(target)||job.retryMissed&&!mainGiftRetryable(target))continue;
      if(!byMain.has(target.mainId))byMain.set(target.mainId,[]);
      byMain.get(target.mainId).push({index,target});
@@ -255,7 +275,7 @@ export function createDailyGifts(io){
      await event('login','正在登录／确认大号在线',first);await login(cid);check();
      for(const {target,index} of targets){
       check();await io.lock.renewOperation?.('daily-interaction');
-      try{await handleMainFriend(job,target,index,loginName,usedGifts,uncertainSends);}
+      try{await handleMainFriend(job,target,index,loginName,usedGifts,uncertainSends);touched.push(index);}
       catch(e){
        await change(j=>Object.assign(j.rows[index],{state:'review',message:e.message}));
        await event('error',e.message,target,'error');
@@ -271,9 +291,14 @@ export function createDailyGifts(io){
     finally{try{await event('cleanup','正在清理大号临时会话',first);await sessions.releaseOne(cid);await event('finished',cancel?'已停止，临时会话已清理':'本大号处理结束',first);}catch(e){await change(j=>{j.cleanupError=e.message;});await event('error','临时会话清理失败：'+e.message,first,'error');}}
    }}));
    await change(j=>{j.state=cancel?'paused':'verifying';j.message=cancel?'已暂停，未处理项保留':'正在复核互动并清理临时会话';});
-   if(!cancel&&!job.verifyOnly){await event('verifying','正在重新读取互动名单并收尾');await io.refreshList(job.listId,credentials);}
+   if(!cancel&&indexes&&touched.length){
+     const latest=await read();
+     await io.updateGiftTargets?.(job.listId,touched.map(i=>latest.rows[i]));
+   }else if(!cancel&&!job.verifyOnly&&!indexes){
+     await event('verifying','正在重新读取互动名单并收尾');await io.refreshList(job.listId,credentials);
+   }
   }catch(e){await event('error',e.message,null,'error');await change(j=>{j.state=cancel?'paused':'review';j.message=e.message;});}
-  finally{try{await sessions.release();await change(j=>{delete j.cleanupError;if(j.state==='verifying'){j.state='done';j.message=job.verifyOnly?'只读复核完成，未提交礼物操作':'大号开送礼物结束，互动状态已单独核对';}});}catch(e){await change(j=>{j.state='review';j.cleanupError=e.message;});await event('error','临时会话清理失败：'+e.message,null,'error');}await change(j=>{j.finishedAt=Date.now();});await event('finished',(await read())?.message||'任务结束');running=false;if(!await sessions.status())await io.lock.releaseOperation('daily-interaction');}
+  finally{try{await sessions.release();await change(j=>{delete j.cleanupError;if(j.state==='verifying'){j.state='done';j.message=(job.verifyOnly?'只读复核完成，未提交礼物操作':'大号开送礼物结束，互动状态已单独核对')+(indexes?' · 指定 '+indexes.size+' 项':'');}});}catch(e){await change(j=>{j.state='review';j.cleanupError=e.message;});await event('error','临时会话清理失败：'+e.message,null,'error');}await change(j=>{j.finishedAt=Date.now();});await event('finished',(await read())?.message||'任务结束');running=false;if(!await sessions.status())await io.lock.releaseOperation('daily-interaction');}
  }
  return {read,status,history,clearRecord,prepare,start,recheck,tick,inFlight:()=>running,busy,
   stop:async()=>{generation++;cancel=true;preview=null;await change(j=>{if(['running','verifying'].includes(j.state)){j.state='paused';j.message='已请求暂停；等待在途操作结束后清理临时会话';}});await event('stopping','已请求停止，等待在途操作结束并清理会话');if(!running){await sessions.release();}},

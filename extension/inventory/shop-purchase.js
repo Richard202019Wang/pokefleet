@@ -105,7 +105,7 @@ export function createShopPurchaseUI({ send, container }) {
     await refresh();
   }
   function showRow(tbody, row) {
-    const tr = document.createElement('tr'); tbody.append(tr);
+    const tr = document.createElement('tr'); tr.dataset.pfCid=row.cid; tbody.append(tr);
     const who = cell(tr, 'td', '');
     cell(who, 'strong', row.username || row.label || 'CID ' + row.cid);
     cell(who, 'small', [row.label && row.label !== row.username ? row.label : '', 'CID ' + row.cid].filter(Boolean).join(' · '));

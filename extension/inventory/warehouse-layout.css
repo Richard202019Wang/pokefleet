@@ -1,0 +1,186 @@
+/* Account capacity views share controls and state, but use different densities. */
+#view-accounts {container:wh-accounts / inline-size}
+#view-accounts :is(#account-list,#warehouse-layout,#account-table)[hidden] {display:none!important}
+#view-accounts .account-view-bar {
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 16px;margin:4px 0 8px;
+}
+#view-accounts #account-result {margin:3px 0;line-height:1.5}
+#warehouse-layout {
+  display:inline-flex;gap:2px;background:var(--dex-soft,var(--panel2));border:1px solid var(--dex-line,var(--line));
+  padding:2px;border-radius:9px;
+}
+#view-accounts #warehouse-layout button {
+  font-size:12px;line-height:1.4;min-height:28px;padding:4px 12px;border-radius:6px;font-weight:550;
+  color:var(--dex-muted,var(--muted));background:transparent;border:0;box-shadow:none;
+}
+#view-accounts #warehouse-layout button[aria-pressed=true] {
+  color:var(--dex-accent,var(--blue));background:var(--dex-paper,var(--panel));box-shadow:0 1px 3px #0002;
+}
+#view-accounts #warehouse-layout button:hover {color:var(--dex-accent,var(--blue))}
+#view-accounts #account-list {grid-template-columns:repeat(auto-fill,minmax(min(100%,322px),1fr));align-items:stretch;gap:12px}
+#view-accounts #account-list .account-card:not(.warehouse-missing-account) {
+  grid-template-columns:auto minmax(0,1fr);grid-template-rows:1fr auto;gap:10px 12px;padding:14px;
+}
+#account-list .warehouse-card-body,#account-list .warehouse-missing-account {min-width:0;overflow-wrap:anywhere}
+#account-list .warehouse-card-body .card-head {flex-wrap:wrap;gap:2px 8px}
+#account-list .warehouse-card-body .card-head h3 {font-size:16px;white-space:normal}
+#account-list .warehouse-card-body .meta {gap:4px}
+#view-accounts .warehouse-card-actions {
+  display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;
+}
+#account-list .warehouse-card-actions {
+  grid-column:1/-1;align-self:end;margin-top:auto;width:100%;padding-top:10px;border-top:1px solid var(--dex-line,var(--line));
+}
+#view-accounts .warehouse-card-actions .warehouse-capture-pick {font-size:12px;gap:5px;white-space:nowrap}
+#view-accounts .warehouse-card-actions input {margin:0}
+#view-accounts .warehouse-card-actions>:first-child {margin-right:auto}
+#view-accounts :is(#account-list,#account-table) .warehouse-card-actions button {
+  font:inherit;font-weight:550;white-space:nowrap;border-radius:7px;
+  margin:0;padding:5px 8px;min-height:29px;box-shadow:none;
+  color:var(--dex-link,var(--text));background:var(--dex-paper,var(--panel));border:1px solid var(--dex-border,var(--line));
+}
+#view-accounts :is(#account-list,#account-table) .warehouse-card-actions .inspect-account-bag {
+  color:var(--dex-accent,var(--blue));border-color:var(--dex-tint,var(--line));background:var(--dex-tint,var(--panel2));
+}
+#view-accounts :is(#account-list,#account-table) .warehouse-card-actions button:hover {border-color:currentColor}
+#account-table {
+  width:100%;table-layout:fixed;border-spacing:0;text-align:left;font-size:13px;
+  font-variant-numeric:tabular-nums;color:var(--dex-ink,var(--text));background:var(--dex-paper,var(--panel));
+  border:1px solid var(--dex-line,var(--line));border-radius:10px;overflow:hidden;
+}
+#account-table :is(th,td) {padding:8px 10px;text-align:left;line-height:1.5;font-weight:450;overflow-wrap:anywhere}
+#account-table thead {color:var(--dex-muted,var(--muted));font-size:12px;background:var(--dex-soft,var(--panel2))}
+#account-table thead th:last-child {width:253px}
+#account-table tbody :is(th,td) {border-top:1px solid var(--dex-line,var(--line))}
+#account-table tbody tr:hover {background:var(--dex-soft,var(--panel2))}
+#account-table strong {display:block;font-weight:600}
+#account-table small {display:block;font-size:12px}
+#account-table .capacity-high {color:var(--red);font-weight:550}
+#account-table span.capacity-high {display:inline-block;white-space:nowrap;margin-inline-start:4px;font-size:11px}
+@container wh-accounts (max-width:730px) {
+  #account-table {font-size:12px}
+  #account-table tr {display:grid;grid-template-columns:1.3fr 1fr 1fr}
+  #account-table :is(th,td) {padding:6px 7px}
+  #account-table thead th:last-child {display:none}
+  #account-table tbody td:last-child {grid-column:1/-1;border:0;padding-top:0}
+  #account-table small {font-size:11px}
+  #view-accounts #account-search-help {font-size:12px;margin:5px 0 8px}
+  #view-accounts #account-actions {margin:6px 0}
+  #view-accounts .account-view-bar {margin-bottom:6px}
+  #view-accounts #account-result {font-size:12px}
+}
+
+/* Keep the search results reachable when an LPM pane takes half the window. */
+#view-finder {container:wh-find / inline-size}
+#view-finder .finder-filters {margin:0;padding:14px 16px;gap:10px}
+#view-finder .finder-report-options {margin:0;gap:6px 14px}
+#view-finder .finder-report-options label {
+  margin:0;padding:0;border:none;background:none;border-radius:0;font-size:12px;
+  min-width:0;color:var(--dex-muted,var(--muted));
+}
+#view-finder .finder-report-options :is(input,select) {
+  font-size:13px;padding:5px 8px;margin:0;min-height:32px;min-width:0;max-width:100%;
+}
+#view-finder .finder-options .finder-disclosure::after {content:none}
+#view-finder .finder-options .finder-disclosure {
+  padding:4px 9px;background:var(--dex-soft,var(--panel2));color:var(--dex-link,var(--text));border-radius:6px;
+}
+#view-finder .finder-options .finder-disclosure[aria-expanded=true] {
+  background:var(--dex-tint,var(--panel2));color:var(--dex-accent,var(--blue));
+}
+#view-finder .finder-options .finder-disclosure[aria-expanded=true]::before {content:"收起"}
+#view-finder .finder-options .finder-disclosure:hover {text-decoration:underline}
+@container wh-find (min-width:790px) {
+  #view-finder .finder-filters:has(#finder-range-field[hidden]) {grid-template-columns:144px minmax(0,1fr);align-items:end}
+  #view-finder .finder-filters:has(#finder-range-field[hidden])>:not(.finder-primary,.finder-report-options) {grid-column:1/-1}
+  #view-finder .finder-report-options:has(#finder-range-field[hidden]) label:first-child {
+    display:grid;gap:5px;width:100%;font-weight:650;
+  }
+  #view-finder .finder-report-options #finder-view {min-height:35px}
+}
+@container wh-find (max-width:715px) {
+  #view-finder .finder-filters {padding:10px 11px;gap:8px}
+  #view-finder .finder-primary {display:grid;grid-template-columns:minmax(0,1fr) 82px auto;gap:6px}
+  #view-finder .finder-primary button {padding:5px 9px;font-size:13px;min-height:34px}
+  #view-finder .finder-primary .finder-field {gap:3px}
+  #view-finder .finder-primary .finder-field>input {min-height:34px;padding:5px 7px}
+  #view-finder .finder-facet-row {gap:5px}
+  #view-finder .wh-finder-chips {gap:4px}
+  #view-finder .finder-filters label.wh-choice>span {font-size:12px;gap:0;padding:3px 7px;min-height:28px}
+  #view-finder .finder-filters label.wh-choice>span::before {display:none}
+  #view-finder .finder-options {gap:4px 7px;padding-top:6px}
+  #view-finder .wh-scope {gap:6px;margin:7px 0}
+  #view-finder .wh-scope>details.panel {padding:7px 9px;flex-basis:158px}
+  #view-finder .wh-scope>details.panel[open] {flex-basis:100%}
+  #view-finder .wh-scope summary {font-size:12px}
+  #view-finder .result-row {margin:6px 0;padding:4px 0;font-size:12px;gap:4px 10px;align-items:center}
+  #view-finder .result-row h2 {font-size:15px}
+  #view-finder .result-row .warehouse-scope {margin:0;gap:4px 8px}
+}
+@container wh-find (max-width:365px) {
+  #view-finder .finder-primary {grid-template-columns:minmax(0,1fr) auto}
+  #view-finder .finder-primary .finder-field:first-child {grid-column:1/-1}
+  #view-finder .result-row {position:static}
+}
+@container item-finder (max-width:715px) {
+  #item-find-form {gap:6px 9px}
+  #item-find-form label {font-size:12px;margin-bottom:3px}
+  #item-find-form .item-input,#item-submit {min-height:34px;height:34px}
+  #item-quick {margin-top:5px}
+  #item-report {margin-top:8px}
+  #item-actions button {padding:4px 7px;min-height:29px}
+  #item-buckets button {padding:6px 0}
+  #item-pages {padding:4px 0}
+  #item-pages .pf-pagination {gap:4px}
+  #item-pages .pf-pagination>* {gap:3px}
+  #item-pages .pf-pagination :is(button,input,.pf-page-label) {padding:3px 5px;min-height:28px;height:28px}
+  #item-pages .pf-pagination .pf-page-input {width:47px!important}
+  #item-table td {height:46px;padding-block:4px}
+  #item-table th {height:32px;padding-block:4px}
+}
+@container item-finder (max-width:470px) {
+  #item-pages .pf-pagination .pf-page-label {font-size:0;padding:0;gap:0}
+  #item-pages .pf-pagination .pf-page-input {font-size:12px;width:42px!important}
+}
+
+/* A docked view already identifies training in the top bar at desktop widths. */
+#view-training {container:wh-training / inline-size}
+body.desktop-inventory #view-training .pf-training {padding:0 0 16px}
+body.desktop-inventory:not([data-pane-size=compact]) #view-training .sheet-title {display:none}
+#view-training .pf-training .sheet-title {margin:0 0 8px}
+#view-training .sheet-title h2 {font:700 21px/1.35 system-ui;letter-spacing:0}
+#view-training .pf-training .sheet-bottom {gap:8px 12px}
+#view-training .sheet-config>.sheet-disclosure>button {margin:0 7px 4px 0}
+#view-training .sheet-config>.sheet-disclosure p {margin:5px 0 9px}
+#view-training .pf-training .training-record-row>summary::after {
+  align-self:flex-start;color:var(--dex-accent,var(--blue));font-size:12px;font-weight:550;
+  border:1px solid var(--dex-border,var(--line));background:var(--dex-paper,var(--panel));padding:4px 9px;border-radius:7px;
+}
+#view-training .pf-training .sheet-card-head {gap:8px 14px;flex-wrap:wrap}
+#view-training .sheet-strip :is(select,input,button) {min-width:0;max-width:100%;width:100%}
+@container wh-training (max-width:715px) {
+  #view-training .pf-training .training-page-tabs {margin-bottom:10px}
+  #view-training .pf-training .sheet-config>.sheet-strip {gap:7px;padding:9px;margin:0 0 10px}
+  #view-training .pf-training .sheet-config>.sheet-strip>.training-field {flex:1.4 1 117px}
+  #view-training .pf-training .sheet-config>.sheet-strip>.training-field:last-child {flex:.8 1 93px}
+  #view-training .sheet-strip .training-field>:is(button,input,select) {font-size:12px;padding:6px 8px;min-height:33px}
+  #view-training .pf-training .sheet-card-head {padding:10px 12px}
+  #view-training .sheet-links {gap:6px;flex-wrap:wrap}
+  #view-training .sheet-card .sheet-links button {font-size:12px;min-height:31px;padding:6px 9px}
+  #view-training .pf-training .sheet-card-head h3 {font-size:15px}
+  #view-training .sheet-card-head h3 small {font-size:11px;margin-left:6px}
+  #view-training .sheet-table :is(th,td) {font-size:12px;line-height:1.45;padding:7px 5px}
+  #view-training .sheet-table :is(th,td):first-child {padding-left:10px}
+  #view-training .sheet-table :is(th,td):nth-child(2) {width:18%}
+  #view-training .sheet-table :is(th,td):last-child {padding-right:9px;width:17%}
+  #view-training .sheet-dex {display:none}
+  #view-training .sheet-card .sheet-empty {padding:9px 12px;font-size:13px}
+  #view-training .pf-training .sheet-subbar,#view-training .pf-training .sheet-inset {padding:9px 11px;gap:6px}
+  #view-training .pf-training .sheet-bottom {margin-top:10px;padding:8px 10px;font-size:12px;gap:6px 10px}
+  #view-training .pf-training .sheet-bottom .primary {padding:7px 12px}
+}
+@container wh-training (max-width:355px) {
+  #view-training .pf-training .sheet-bottom {position:static}
+  #view-training .pf-training .sheet-config>.sheet-strip>.training-field {flex-basis:100px}
+  #view-training .pf-training .sheet-card-head h3 small {display:block;margin:3px 0 0}
+}

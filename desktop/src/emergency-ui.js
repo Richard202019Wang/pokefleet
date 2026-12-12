@@ -1,6 +1,9 @@
 const el=(tag,text,cls='')=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;n.className=cls;return n;};
 export function installEmergencyStop(bar){
- const button=el('button','紧急停止全部','btn danger'),banner=el('section',null,'workbench-card');button.id='run-emergency-stop';button.style.border='2px solid #df4545';button.style.fontWeight='700';bar.append(button);bar.after(banner);banner.hidden=true;
+ const button=el('button','紧急停止全部','btn danger'),banner=el('section',null,'workbench-card');button.id='run-emergency-stop';button.style.border='2px solid #df4545';button.style.fontWeight='700';const area=el('div',null,'run-global-stop');
+ const scope=el('span','所有已登录 LPM · 含车头和保留号');
+ scope.id='emergency-scope';button.setAttribute('aria-describedby',scope.id);
+ area.append(scope,button);bar.append(area);bar.after(banner);banner.hidden=true;
  const summary=el('p'),details=el('button','查看停止结果','btn');banner.append(summary,details);let snapshot=null,dialog=null,busy=false;
  async function refresh(){try{snapshot=await pfDesktop.call('emergency.status');banner.hidden=!snapshot.held;summary.textContent=snapshot.held?'紧急停止已发出 · 本地禁止新操作；后台清理不再阻止强制解除':'';if(dialog?.open)draw();}catch(e){summary.textContent=e.message;}}
  function draw(){if(!dialog)return;const content=dialog.querySelector('[data-results]');content.replaceChildren();

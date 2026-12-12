@@ -1,3 +1,5 @@
+import {createTaskHub} from './lib/task_hub.js';
+import {accountActivity} from './lib/account_activity.js';
 import {activityKinds, dailyActivities} from './lib/batch_overview.js';
 import {trainingBatchAccountIds} from './lib/training_batch_store.js';
 import {inviteWindow,labelDirectoryCheck,inviteReceipts,valueActionPage} from './lib/invite_capacity.js';
@@ -262,6 +264,7 @@ async function restoreToken() {
 }
 
 async function storeToken(token, user) {
+  taskHub.clear();
   api.setToken(token);
   const patch = { [TOKEN_KEY]: token ?? null };
   // 页面桥接偶尔只有 token 没有 user；不能因此抹掉已保存的资料。
@@ -1557,6 +1560,7 @@ async function buildState() {
   let maxSessions = user?.max_sessions ?? null;
   try {
     const status = await api.sessionStatus();
+    taskHub.observe(status);
     sessions = status?.sessions ?? [];
     focusedCredentialId = status?.focused_credential_id ?? null;
     if (status?.max_sessions != null) maxSessions = status.max_sessions;
@@ -1885,6 +1889,17 @@ const bannedCleanup=createBannedCleanup({
     check();if(keep.protectedIdsSync().has(row.id))throw Error('此账号已设为保留');
   }})
 });
+const taskHub=createTaskHub({
+  authenticated:()=>api.hasToken,
+  sessionStatus:()=>api.sessionStatus({noAuthRetry:true,timeoutMs:6000}),
+  protectedIds:()=>keep.protectedIds(), fleets:()=>groups.raw(), jobs:listJobs,
+  readers:{
+    dailyGifts:()=>daily.gifts.status(), dailyNames:()=>daily.nameReader.read(),
+    training:()=>training.status(), rename:()=>trainerRename.status(),
+    purchase:()=>shopPurchase.issueRows(), heal:()=>healthRotation.issueRows(),
+    capture:()=>getMeta(INVENTORY_RUN_KEY)
+  }
+});
 let warehouseDirectoryRead;
 const handlers = {
   async bannedCleanupPreview(){await restoreToken();return bannedCleanup.preview();},
@@ -1912,6 +1927,9 @@ const handlers = {
     return { synced: true };
   },
 
+  async taskHubSummary({details=false,force=false}={}) {
+    return taskHub.read({details:details===true,force:force===true});
+  },
   async getState() {
     return buildState();
   },
@@ -2780,6 +2798,7 @@ const handlers = {
     const [status,fleets,queue,protectedIds,operations]=await Promise.all([
       api.sessionStatus({noAuthRetry:true,timeoutMs:8000}),groups.raw(),reservations.read(),keep.protectedIds(),operationLock.allOperations()
     ]);
+    taskHub.observe(status);
     const at=Date.now(),catalog=groups.catalog.map(g=>({...g}));
     if(Number.isSafeInteger(Number(status?.max_sessions)))refreshDefaultBudget(catalog,Number(status.max_sessions),protectedIds.size);
     const extra=(status?.sessions??[]).map(s=>'pokefleet_value_invite_session_'+Number(s.credential_id));
@@ -2877,6 +2896,7 @@ const handlers = {
   async rosterFollowupDetail(args){return rosterService.detail(args);},
   async rosterFollowupPreview(args){return rosterService.preview(args);},
   async rosterFollowupStart(args){return rosterService.start(args);},
+  async getAccountActivity(args) { return accountActivity(args, {groups, daily}); },
   async getRunReports({groupId='default'}={}) { await groups.ready;return groups.instance(groupId).getRunReports(); },
 
   async controlRefill({groupId='default',key,action,cid}={}) { await groups.ready;return groups.instance(groupId).controlRefill({key,action,cid}); },

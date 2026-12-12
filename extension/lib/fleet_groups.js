@@ -1,4 +1,5 @@
 import { independentGroup } from './sparring.js';
+import { liveWinnerIds, occupiedIds } from './fleet_avoidance.js';
 import * as singleFleet from './fleet.js';
 import { createNotifier } from './notify.js';
 
@@ -15,6 +16,32 @@ export function refreshDefaultBudget(catalog,max,reserved){
 }
 const unique = ids => [...new Set(ids.map(Number))];
 const claimedIds = claim => [...(claim?.ownedIds ?? []), ...(claim?.winnerClaim ? [claim.winnerClaim] : [])];
+function groupRules(id, cfg, symbiosis) {
+  const pages = symbiosis?.pages ?? [{ cfg }];
+  return {
+    independent: id === independentGroup && pages.every(p => p.cfg.refill?.enabled && p.cfg.refill.independent),
+    anchorClaims: unique(pages.flatMap(p => p.cfg.anchorIds ?? [])),
+    capacityExclusive: pages.some(p => p.cfg.inventoryStream || p.cfg.capacityCleanup || p.cfg.capacityCandy),
+    winnerClaim: cfg.refill?.sparringWinner || null,
+  };
+}
+
+// Fixed anchors cannot move to the back of a queue. A manual Winner may be
+// included in "all accounts", but can never be taken over from an active job.
+function conflicts(a, b) {
+  const theirs = new Set(claimedIds(b));
+  const overlap = claimedIds(a).filter(cid => theirs.has(cid));
+  if (!overlap.length) return overlap;
+  const normal = a.id === 'default' ? a : b.id === 'default' ? b : null;
+  const independent = normal === a ? b : a;
+  if (!normal || !independent.independent) return overlap;
+  const fixed = new Set([...normal.anchorClaims, ...independent.anchorClaims]);
+  const winner = independent.winnerClaim;
+  if (winner && (normal.active?.includes(winner) || normal.ownedIds.every(cid => cid === winner || fixed.has(cid)))) {
+    fixed.add(winner);
+  }
+  return overlap.filter(cid => fixed.has(cid));
+}
 const serial = () => { let tail = Promise.resolve(); return fn => { const next = tail.then(fn); tail = next.catch(() => {}); return next; }; };
 
 /** One coordinator per LPM login. Slots are reservations, never a shared work queue. */
@@ -49,12 +76,31 @@ export class FleetGroups {
       otherSessionClaims: async () => {
         const claims = [...this.admissions].filter(([key]) => key !== id).map(([, claim]) => claim);
         for (const row of await this.raw()) {
-          if (row.id !== id && needsCleanup(row.fleet)) claims.push(row.fleet.group);
+          if (row.id !== id && needsCleanup(row.fleet)) {
+            claims.push(row.fleet.group, { winnerClaim: row.fleet.cfg.refill?.sparringWinner });
+          }
         }
         return new Set(claims.flatMap(claimedIds).map(Number));
       },
+      // Only active jobs own a shared CID. The broader set above is still
+      // used for orphan cleanup so an idle sweep never targets a sibling.
+      otherLeases: async () => {
+        const ids = new Set(), winners = new Set();
+        for (const [key, claim] of this.admissions) {
+          if (key !== id && claim.winnerClaim) winners.add(claim.winnerClaim);
+        }
+        for (const row of await this.raw()) {
+          if (row.id === id || !needsCleanup(row.fleet)) continue;
+          const winner = row.fleet.cfg.refill?.sparringWinner;
+          if (winner) winners.add(winner);
+          for (const cid of occupiedIds(row.fleet)) ids.add(cid);
+        }
+        return {ids, winners};
+      },
       returnSparringSlots: fleetId => this.returnSparringSlots(id, fleetId),
-      prepareGroup: data => this.prepare(id, data),
+      prepareGroup: data => data.cfg.refill?.sparringWinner
+        ? this.sessions(() => this.prepare(id, data))
+        : this.prepare(id, data),
       checkGroupCapacity: async f => {if(!f.group)return;const result=await this.checkCapacity();const current=this.catalog.find(g=>g.id===id);if(current?.autoRemaining)f.group.slots=current.slots;return result;},
       acquireOperation: async args => {
         try { return await d.lock.acquireOperation(scoped() ? { owner: GROUP_OWNER, kind: 'fleetGroups', label: '多车头分组轮换' } : args); }
@@ -128,22 +174,26 @@ export class FleetGroups {
       // with its checkpoint while the read is in flight. Never miss both.
       const pendingClaims = [...this.admissions].filter(([other]) => other !== id).map(([, claim]) => claim);
       const claims = [...(await this.raw()).filter(row => row.id !== id && needsCleanup(row.fleet))
-        .map(row => ({ id: row.id, ...row.fleet.group, capacityExclusive: !!(row.fleet.cfg.inventoryStream || row.fleet.cfg.capacityCleanup || row.fleet.cfg.capacityCandy) })), ...pendingClaims];
-      const capacityExclusive = !!(cfg.inventoryStream || cfg.capacityCleanup || cfg.capacityCandy);
-      if ((capacityExclusive && claims.length) || claims.some(claim => claim.capacityExclusive)) throw new Error('仓库采集或容量整理为独立任务，请等待其他组完成收队后再启动');
-      const winnerClaim=cfg.refill?.releasePair ? cfg.refill.sparringWinner : null;
-      const candidate={ownedIds,winnerClaim};
+        .map(row => ({ id: row.id, ...row.fleet.group, ...groupRules(row.id, row.fleet.cfg, row.fleet.symbiosis),
+          active: occupiedIds(row.fleet) })), ...pendingClaims];
+      const claim = { id, name: group.name, slots: reservation.slots, ownedIds, ...groupRules(id, cfg, symbiosis) };
+      if ((claim.capacityExclusive && claims.length) || claims.some(other => other.capacityExclusive)) throw new Error('仓库采集或容量整理为独立任务，请等待其他组完成收队后再启动');
       for (const other of claims) {
         if (!other.ownedIds) throw new Error('旧单组轮换尚未完成收队，请先停止旧轮换再启用分组');
-        const theirs = new Set(claimedIds(other));
-        const overlap = claimedIds(candidate).filter(cid => theirs.has(cid));
+        const overlap = conflicts(claim, other);
         if (overlap.length) throw new Error(`账号池或大号与「${other.name || other.id}」重叠（CID ${overlap.slice(0, 8).join('、')}）；各组必须使用不同账号`);
+      }
+      // A manual Winner may exist before the independent group is started.
+      // An anchor cannot be deferred and its startup normally stops old tasks.
+      if (claim.anchorClaims.length || claim.capacityExclusive) {
+        const winners = liveWinnerIds(await this.deps.api.listTasks());
+        const cid = winners.find(id => claim.capacityExclusive || claim.anchorClaims.includes(id));
+        if (cid) throw new Error(`对战大号 Winner（CID ${cid}）仍在运行，请先结束对战或更换固定大号`);
       }
       if(group.returnedSlots){
         await chrome.storage.local.set({[GROUPS_KEY]:next});
         this.catalog=next;
       }
-      const claim = { id, name: group.name, slots: reservation.slots, ownedIds, winnerClaim, capacityExclusive };
       this.admissions.set(id, claim); return claim;
     });
   }

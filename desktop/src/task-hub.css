@@ -1,0 +1,85 @@
+/* Reserve a grid row for the strip. No overlay above the page or its actions. */
+.desktop-page:is(.desktop-console,.desktop-inventory)>.desktop-sidebar{grid-row:1/4}
+.desktop-inventory.warehouse-split[data-compact-nav]>.desktop-sidebar{grid-row:1/5}
+.desktop-page #desktop-lpm-panel #task-hub-bar{flex:none;padding:3px 12px;border-top:1px solid var(--desktop-line)}
+.desktop-page #desktop-lpm-panel #task-hub-bar button{font-size:12px;padding:4px 6px;min-height:26px;border:0}
+.desktop-page:is(.desktop-inventory,.desktop-settings):has(>#task-hub-bar)>main{grid-row:2}
+.desktop-page.desktop-rename:has(>#task-hub-bar)>.rename-main{grid-row:1/3}
+.desktop-page.desktop-activities:has(>#task-hub-bar){grid-template-rows:minmax(0,1fr) auto}
+.desktop-page.desktop-activities:has(>#task-hub-bar)>.activity-main{grid-row:1}
+.desktop-activities>#task-hub-bar{grid-row:2}
+.desktop-inventory.warehouse-split[data-compact-nav]>#task-hub-bar{grid-row:4}
+.desktop-page #statusbar:has(#task-hub-bar),.desktop-page>#task-hub-bar{
+  min-width:0;height:auto;min-height:34px;gap:10px;padding:3px 16px;
+  border-top:1px solid var(--desktop-line);background:var(--desktop-panel);
+}
+.desktop-page #statusbar:has(#task-hub-bar) :is(#status-jobs,#status-log){
+  flex:1 1 60px;min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;
+}
+.desktop-page #statusbar:has(#task-hub-bar) #status-jobs{flex:0 2 130px;color:var(--desktop-muted)}
+.desktop-page #statusbar:has(#task-hub-bar) #status-log:empty{display:none}
+#task-hub-bar{
+  display:flex;align-items:center;flex-wrap:wrap;gap:2px 5px;grid-column:2;grid-row:3;
+  min-width:0;flex:0 1 auto;font-size:12px;line-height:1.4;
+}
+#statusbar #task-hub-bar{flex-shrink:0;max-width:calc(100% - 70px)}
+#task-hub-bar button,.desktop-page .task-hub-dialog button{
+  font:inherit;color:var(--desktop-text);cursor:pointer;margin:0;padding:6px 11px;
+  width:auto;height:auto;min-height:30px;background:var(--desktop-panel);
+  border:1px solid var(--desktop-line);border-radius:8px;white-space:nowrap;
+  box-shadow:none;font-variant-numeric:tabular-nums;
+}
+#task-hub-bar button{
+  padding:4px 6px;min-height:26px;min-width:0;line-height:1.4;
+  border:0;font-size:12px;font-weight:550;background:transparent;
+  color:var(--desktop-text);
+}
+#task-hub-bar .hub-slots{font-weight:650}
+#task-hub-bar .hub-exceptions,.desktop-page .task-hub-dialog .hub-primary{color:var(--desktop-accent);font-weight:650}
+#task-hub-bar .hub-alert{color:#a45113}
+[data-theme=dark] #task-hub-bar .hub-alert{color:#ffbc82}
+#task-hub-bar button:hover,.desktop-page .task-hub-dialog button:is(:hover:not(:disabled),[aria-pressed=true]){
+  background:var(--desktop-tint);color:var(--desktop-accent)
+}
+.desktop-page .task-hub-dialog button:disabled{opacity:.48;cursor:default}
+.desktop-page dialog.task-hub-dialog{
+  width:min(880px,94vw);max-width:94vw;max-height:min(86vh,880px);padding:0;
+  margin:auto;color:var(--desktop-text);background:var(--desktop-panel);
+  border-radius:18px;box-shadow:0 18px 68px #0f1f3c2e;
+  border:1px solid var(--desktop-line);font-size:14px;line-height:1.5;
+}
+.desktop-page .task-hub-dialog[open]{display:flex;flex-direction:column;overflow:hidden}
+.task-hub-dialog::backdrop{background:#14234155}
+.task-hub-dialog :is(.hub-head,.hub-tabs,.hub-filters,.hub-foot,.hub-actions,.hub-summary){
+  display:flex;gap:8px;align-items:center;flex-wrap:wrap;
+}
+.task-hub-dialog .hub-head{padding:20px 24px 10px}
+.task-hub-dialog .hub-head h2{margin:0 auto 0 0;font-size:20px;letter-spacing:0;color:inherit}
+.task-hub-dialog :is(.hub-time,.hub-foot,.hub-empty){color:var(--desktop-muted);font-size:13px}
+.task-hub-dialog .hub-tabs{padding:6px 24px 12px;border-bottom:1px solid var(--desktop-line)}
+.desktop-page .task-hub-dialog .hub-tabs button{border:none;font-weight:650}
+.task-hub-dialog .hub-filters{padding:14px 24px;background:var(--desktop-soft)}
+.desktop-page .task-hub-dialog .hub-filters :is(select,input){
+  min-height:36px;min-width:105px;width:auto;max-width:100%;
+  padding:5px 10px;flex:1 1 135px;margin:0;border-radius:8px;
+  border:1px solid var(--desktop-line);background-color:var(--desktop-panel);
+  font:inherit;color:var(--desktop-text);
+}
+.desktop-page .task-hub-dialog .hub-filters select{padding-right:27px}
+.task-hub-dialog .hub-note:not(:empty){padding:12px 24px;font-size:13px;background:var(--desktop-tint);overflow-wrap:anywhere}
+.task-hub-dialog .hub-list{padding:0 24px;overflow:auto;min-height:90px;overscroll-behavior:contain}
+.task-hub-dialog .hub-summary{justify-content:space-between;padding:16px 0}
+.task-hub-dialog .hub-row{
+  display:flex;align-items:center;gap:8px 20px;flex-wrap:wrap;
+  padding:15px 0;background:transparent;margin:0;border:0;border-radius:0;box-shadow:none;
+}
+.task-hub-dialog .hub-row:not(:first-child){border-top:1px solid var(--desktop-line)}
+.task-hub-dialog .hub-copy{flex:1 1 240px;min-width:0;display:grid;gap:4px;overflow-wrap:anywhere}
+.task-hub-dialog .hub-copy span{font-size:13px;color:var(--desktop-accent);font-variant-numeric:tabular-nums}
+.task-hub-dialog .hub-copy small{font-size:13px;color:var(--desktop-muted)}
+.task-hub-dialog .hub-empty{padding:20px 0;text-align:center}
+.task-hub-dialog .hub-foot{padding:14px 24px;border-top:1px solid var(--desktop-line)}
+.task-hub-dialog .hub-foot span{margin-right:auto}
+.desktop-page:is([data-compact-nav],[data-lpm-mode=split]) #statusbar:has(#task-hub-bar){padding:3px 10px;gap:1px 8px;flex-wrap:wrap}
+.desktop-page:is([data-compact-nav],[data-lpm-mode=split]) #statusbar #task-hub-bar{max-width:100%}
+.desktop-page:is([data-compact-nav],[data-lpm-mode=split]) #statusbar:has(#task-hub-bar) #status-jobs{display:none}

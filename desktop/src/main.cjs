@@ -361,6 +361,16 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
    }
    if(method.startsWith('overview.')){
     if(c.role!=='ui')throw Error('总览仅供桌面界面使用');
+    if(method==='overview.taskHub'){
+     const engine=engines.get(p),details=args.details===true;
+     if(!engine?.ready||closingForCleanup)throw Error('当前 LPM 任务引擎尚未就绪');
+     const [reply,batches]=await Promise.all([
+      sendEngine({cmd:'taskHubSummary',details,force:args.force===true},undefined,p,details?30000:10000),
+      batchOverview.read(p,engine)
+     ]);
+     if(!reply?.ok||engines.get(p)!==engine)throw Error(reply?.error||'请刷新当前 LPM 任务状态');
+     return {...reply.data,...batches};
+    }
     if(method==='overview.read'){
      const now=Date.now(),current=args.scope==='current',rows=current?[{...profiles.get(p),identity:profiles.identity(p)}]:profiles.list();
      const spaces=await Promise.all(rows.map(async row=>{
@@ -376,13 +386,18 @@ if(!TEST_MODE&&!app.requestSingleInstanceLock())app.quit();else {
      const profile=String(args.profileId??p),group=String(args.groupId??'default');profiles.get(profile);
      const catalog=store.get(profile,'local','pokefleet_groups_v1').pokefleet_groups_v1??[];
      if(group!=='default'&&!catalog.some(g=>g.id===group))throw Error('工作组已被删除，请刷新总览');
-     const destinations={heal:'core/inventory/dashboard.html#heal',training:'core/inventory/dashboard.html?overview=records#training',purchase:'core/inventory/dashboard.html?overview=records#purchase',rename:'core/rename/index.html?overview=records'};
+     const destinations={capture:'core/inventory/dashboard.html#backup',heal:'core/inventory/dashboard.html#heal',training:'core/inventory/dashboard.html?overview=records#training',purchase:'core/inventory/dashboard.html?overview=records#purchase',rename:'core/rename/index.html?overview=records'};
      if(Object.hasOwn(destinations,args.activity)){
        await showWorkspace(destinations[args.activity],profile,group);
        consoleWindow.webContents.send('pf:event',{name:'desktop',args:[{type:'overview-activity',kind:args.activity}]});
        return true;
      }
      const target={groupId:group,daily:['daily','dailyGifts','dailyNames'].includes(args.activity)?{kind:args.activity,listId:typeof args.listId==='string'?args.listId.slice(0,200):null}:null,tab:['run','fleet','jobs'].includes(args.tab)?args.tab:'fleet',pageId:typeof args.pageId==='string'?args.pageId:null,field:/^fleet-[a-z0-9-]+$/.test(args.field??'')?args.field:null,step:['accounts','formation','finish','tasks'].includes(args.step)?args.step:'tasks',taskType:/^[a-z0-9_]+$/.test(args.taskType??'')?args.taskType:null,role:['main','solo','leader','primary','secondary'].includes(args.role)?args.role:null,message:String(args.message??'').slice(0,600),fix:String(args.fix??'').slice(0,600),openQueue:!!args.openQueue,openSlots:!!args.openSlots};
+     if(target.daily&&['rejected','unknown'].includes(args.giftFilter))target.daily.giftFilter=args.giftFilter;
+     if(typeof args.followupRunId==='string'&&Number.isSafeInteger(args.cid)&&args.cid>0&&
+        ['failed','startup_failed','timeout','idle','disconnected'].includes(args.outcome)){
+      target.followup={groupId:group,runId:args.followupRunId.slice(0,150),focus:{cid:args.cid,outcome:args.outcome}};
+     }
      overviewTargets.set(profile,target);await showWorkspace('core/popup/popup.html',profile,group);
      consoleWindow.webContents.send('pf:event',{name:'desktop',args:[{type:'overview-target'}]});return true;
     }

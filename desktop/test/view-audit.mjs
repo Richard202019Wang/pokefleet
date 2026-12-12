@@ -78,7 +78,17 @@ try {
               };
             if (cmd === 'renameAccounts') data = { credentials: accounts, protectedIds: [], saved: {} };
             if (cmd === 'renameArchives') data = [];
-            if (cmd === 'renameStatus') return { ok: true, data: null };
+            const noData = () => {
+              const reply = { ok: true, data: null };
+              if (cb) queueMicrotask(() => cb(reply));
+              return reply;
+            };
+            if (cmd === 'dailyGiftStatus' && window.sampleGift) {
+              const reply = { ok: true, data: window.sampleGift };
+              if (cb) queueMicrotask(() => cb(reply));
+              return reply;
+            }
+            if (cmd === 'renameStatus') return noData();
             if (cmd === 'getSearchDirectory') {
               data = accounts;
               window.searchCalls++;
@@ -137,7 +147,7 @@ try {
                 'sparringStatus',
               ].includes(cmd)
             )
-              return { ok: true, data: null };
+              return noData();
             if (
               [
                 'relayLists',
@@ -196,6 +206,17 @@ try {
         on,
         async call(name, args = {}) {
           if (name === 'overview.target') return null;
+          if (name === 'overview.taskHub')
+            return {
+              at: Date.now(),
+              capacity: { online: 0, max: 40, free: 40, closing: 0, at: Date.now() },
+              fleets: [],
+              activities: [],
+              jobs: [],
+              issues: [],
+              warnings: [],
+              ...window.hubTest,
+            };
           if (name === 'overview.read')
             return {
               spaces: [
@@ -246,7 +267,7 @@ try {
             return {
               ready: true,
               version,
-              core: '1.13.99',
+              core: '1.13.100',
               backup: {},
               dataPath: 'PokeFleet',
               spaces: [{ id: 'qa', name: '默认 LPM', ready: true, identity: 'demo' }],
@@ -272,7 +293,8 @@ try {
   const go = async (url) => {
     await page.goto(origin + url);
     await page.waitForTimeout(330);
-    if (process.env.DARK === '1') await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
+    if (process.env.DARK === '1')
+      await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
   };
   const click = async (sel) =>
     page.evaluate((s) => {
@@ -291,7 +313,9 @@ try {
       ]
         .filter(
           (e) =>
-            !e.querySelector(':scope > .workflow-footer') && e.clientWidth && e.scrollWidth > e.clientWidth + 3,
+            !e.querySelector(':scope > .workflow-footer') &&
+            e.clientWidth &&
+            e.scrollWidth > e.clientWidth + 3,
         )
         .map((e) => (e.id || e.className || e.nodeName) + ':' + e.clientWidth + '/' + e.scrollWidth);
       const views = [
@@ -314,6 +338,78 @@ try {
   await go(app);
   await click('#tabs [data-tab=run]');
   await snap('01-run');
+  assert.equal(await page.locator('.run-controlbar button:disabled:visible').count(), 0);
+  assert.equal(await page.locator('#run-emergency-stop').getAttribute('aria-describedby'), 'emergency-scope');
+  assert.match(await page.locator('#emergency-scope').innerText(), /所有已登录 LPM/);
+  await page.locator('#quickdex-open').click();
+  const query = page.getByRole('textbox', { name: '查询宝可梦' });
+  await query.fill('pkq');
+  await page.locator('.qd-detail h3').filter({ hasText: '皮卡丘' }).waitFor();
+  await snap('01-quickdex');
+  await query.fill('超梦,Rayquaza,849');
+  await page.locator('.qd-results').filter({ hasText: '颤弦蝾螈' }).waitFor();
+  await snap('01-quickbatch');
+  await page.keyboard.press('Escape');
+  await page.locator('#quickdex-dialog').waitFor({ state: 'detached' });
+  await page.keyboard.press('Control+k');
+  await query.fill('#0849');
+  await page.locator('.qd-detail h3').filter({ hasText: '颤弦蝾螈' }).waitFor();
+  await snap('01-quickform');
+  await page.keyboard.press('Escape');
+  await page.locator('#quickdex-dialog').waitFor({ state: 'detached' });
+  assert.equal(await page.locator('.desktop-sidebar > [role=alert]').count(), 0);
+  await page.evaluate(() => {
+    window.hubTest = {
+      capacity: { at: Date.now(), online: 40, max: 40, free: 0 },
+      fleets: [
+        {
+          kind: 'fleet',
+          name: '普通轮换',
+          active: true,
+          phase: '运行中',
+          total: 157,
+          done: 38,
+          resumed: 1,
+          waiting: 1,
+          failed: 1,
+        },
+        { kind: 'fleet', name: '独立小号 · 对战', active: true, phase: '运行中', total: 140, done: 12 },
+      ],
+      issues: [
+        {
+          kind: 'fleet',
+          category: '上线失败',
+          cid: 7002,
+          label: '互动0003',
+          source: '普通轮换',
+          reason: '上线超时，已确认下线',
+        },
+        {
+          kind: 'dailyGifts',
+          category: '结果待确认',
+          cid: 7055,
+          label: '互动0056',
+          source: '每日互动',
+          reason: '尚未取得大号最新互动状态，请先复核',
+        },
+      ],
+    };
+  });
+  await page.locator('#task-hub-bar .hub-exceptions').click();
+  const hub = page.locator('dialog.task-hub-dialog');
+  await hub.getByText('尚未取得大号最新互动状态，请先复核').waitFor();
+  await snap('01-issues');
+  await hub.getByRole('searchbox').fill('7055');
+  assert.equal(await hub.locator('.hub-row').count(), 1);
+  await hub.getByRole('button', { name: '当前任务' }).click();
+  await hub.getByText(/独立小号 · 对战/).waitFor();
+  await snap('01-hub');
+  await page.evaluate(() => {
+    delete window.hubTest;
+  });
+  await hub.getByRole('button', { name: '刷新' }).click();
+  await hub.getByText('当前没有运行中的任务。').waitFor();
+  await hub.getByRole('button', { name: '关闭' }).click();
   // Exercise real pointer access, independent dock scrolling and the persistent
   // local artwork preference rather than just dispatching clicks into hidden tabs.
   await page.locator('#dex-partner').click();
@@ -390,14 +486,54 @@ try {
     await snap('04-daily' + n);
   }
   await page.keyboard.press('Escape');
+  await go(app);
+  await click('#tabs [data-tab=run]');
+  await page.evaluate(() => {
+    const rows = Array.from({ length: 140 }, (_, i) => ({
+      mainId: i + 1,
+      mainUsername: 'Player' + (i + 1),
+      mainName: '互动' + (i === 139 ? 560 : i + 1),
+      smallGameName: 'Trainer' + (i + 1),
+      message: i % 3 ? 'LPM 返回 FAILED，复核后仍失败' : '大号已确认今日互动',
+      giftOutcome: i % 3 ? 'rejected' : 'interacted',
+      mainInteracted: i % 3 === 0,
+      gameName: 'Fake' + (i + 1),
+    }));
+    window.sampleGift = {
+      token: 'batch',
+      senderId: 7456,
+      senderLogin: 'Main',
+      state: 'done',
+      interactionFirst: true,
+      scope: 'small-open-from-main',
+      rows,
+      message: '小号开礼结束',
+    };
+  });
+  await click('[data-open=daily]');
+  const by = (text) => page.getByRole('button', { name: text, exact: true });
+  await by('小号开大号礼物').click();
+  await page.getByLabel('搜索本批开礼账号').waitFor();
+  await snap('04-recheck');
+  await page.getByLabel('搜索本批开礼账号').fill('互动56');
+  assert.equal(await page.locator('.gift-scoped-row').count(), 2);
+  await by('精确匹配').click();
+  assert.equal(await page.locator('.gift-scoped-row').count(), 1);
+  await snap('04-exact');
+  await page.keyboard.press('Escape');
   await click('#desktop-overview');
   await snap('05-overview');
   await go(app + '?group=g_00000000000000000000000000000094');
   await page.waitForTimeout(600);
   await click('#tabs [data-tab=fleet]');
+  assert.equal(await page.locator('.workbench-subnav').isVisible(), false);
   await snap('06-battle');
   await click('.independent-modes [data-view=preset]');
   await snap('06-preset');
+  await page.locator('.independent-library').click();
+  await page.locator('#tab-presets').waitFor();
+  await page.locator('[data-open=independent]').click();
+  await page.locator('#tab-fleet').waitFor();
   await go('/core/rename/index.html');
   await snap('07-rename');
   await click('#rename-results-tab');
@@ -465,6 +601,16 @@ try {
       await snap('08-trainingrecords');
     }
     if (t === 'accounts') {
+      await page.locator('#warehouse-layout [data-layout=table]').click();
+      const first = page.locator('#account-table tbody tr[data-pf-cid]').first();
+      await first.waitFor();
+      await snap('08-table');
+      await first.click({ button: 'right' });
+      await page.locator('dialog.aa-menu[open]').waitFor();
+      await snap('08-context');
+      await page.keyboard.press('Escape');
+      await page.locator('#warehouse-layout [data-layout=cards]').click();
+      await page.locator('.inspect-account-bag').first().waitFor();
       await click('.inspect-account-bag');
       await snap('08-bag');
       await page.keyboard.press('Escape');

@@ -1,4 +1,5 @@
 import {checkPlan,locateCollectorError} from '../lib/plan_checks.js';
+import {openRosterDialog} from '../ui/roster_center.js';
 import {planFields} from '../lib/plan_fields.js';
 const node=(tag,cls,text='')=>{const e=document.createElement(tag);e.className=cls;e.textContent=text;return e;};
 export function installPlanDiagnostics({capture,getPages,getContext,collectors,selectPage,selectTab,isReady}){
@@ -23,7 +24,9 @@ export function installPlanDiagnostics({capture,getPages,getContext,collectors,s
  function showMessage(message,fix='',anchor){document.querySelector('#plan-field-explanation')?.remove();const note=node('div','plan-field-explanation');note.id='plan-field-explanation';note.setAttribute('role','status');note.append(node('strong','',message),node('p','',fix));if(anchor){const host=anchor.closest('label')??anchor;host.after(note);note.scrollIntoView({block:'nearest'});}else{ensure();panel.open=true;body.prepend(note);}}
  function show(){ensure();panel.open=true;selectTab('fleet');panel.scrollIntoView({block:'start'});}
  function addError(e){const page=getPages().pages.find(p=>p.id===getPages().activeId);const issue=locateCollectorError(e,{pageId:page?.id,pageName:page?.name});latest.push(issue);draw();show();void focus(issue);}
- async function receive(){if(receiveBusy||!window.pfDesktop||!isReady())return;receiveBusy=true;try{const target=await pfDesktop.call('overview.target');if(!target)return;document.querySelector('dialog.overview-dialog')?.close();selectTab(target.tab);if(target.openSlots){$('run-session-outlook')?.click();return;}if(target.daily){document.dispatchEvent(new CustomEvent('pokefleet:overview-daily',{detail:target.daily}));return;}if(target.openQueue){$('btn-schedule').click();return;}if(target.tab==='fleet'){check();if(target.field)await focus(target);else show();}}finally{receiveBusy=false;}}
+ async function receive(){if(receiveBusy||!window.pfDesktop||!isReady())return;receiveBusy=true;try{const target=await pfDesktop.call('overview.target');if(!target)return;document.querySelector('dialog.overview-dialog')?.close();selectTab(target.tab);if(target.openSlots){$('run-session-outlook')?.click();return;}if(target.followup){
+  openRosterDialog({...target.followup,initialTab:'followup',onSelect:ids=>document.dispatchEvent(new CustomEvent('pokefleet:roster-select',{detail:ids}))});return;
+ }if(target.daily){document.dispatchEvent(new CustomEvent('pokefleet:overview-daily',{detail:target.daily}));return;}if(target.openQueue){$('btn-schedule').click();return;}if(target.tab==='fleet'){check();if(target.field)await focus(target);else show();}}finally{receiveBusy=false;}}
  const request=()=>{clearTimeout(timer);timer=setTimeout(()=>{if(isReady())check();},400);};$('fleet-form').addEventListener('input',request);$('fleet-form').addEventListener('change',request);document.addEventListener('pokefleet:page-save',request);document.addEventListener('pokefleet:plan-step',request);
  if(window.pfDesktop)pfDesktop.on.addListener(e=>{if(e.type==='overview-target')void receive();});const poll=setInterval(()=>{if(isReady()){check();void receive();clearInterval(poll);}},500);
  return {check,show,focus,addError,receive};

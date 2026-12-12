@@ -1,3 +1,4 @@
+import {createGiftScope} from './gift_scope.js';
 import {canRetryMissed} from '../lib/main_gift_queue.js';
 import {createRotationAccountPicker} from './rotation_account_picker.js';
 import {createPagination} from './pagination.js';
@@ -16,15 +17,18 @@ export function mainGiftPage({call,accounts,getListId,refresh,say,handoff}){
   const field=(name,control)=>{control.setAttribute('aria-label',name);const e=node('label',name);e.className='roster-field';e.append(control);return e;};
   const draftKey='pokefleet_main_gift_settings_v1';
   let restored=false,hasDraft=false;
-  const picker=createRotationAccountPicker({onChange:saveSettings,title:'小号范围',compact:true,load:()=>call('rosterAccountSelection')});
+  const picker=createRotationAccountPicker({onChange:saveSettings,title:'小号范围',compact:true,giftMode:true,load:()=>call('rosterAccountSelection')});
   picker.set({mode:'selected',selectedIds:[]});
-  config.append(field('查找大号',query),field('送礼大号',sender),field('小号并发',parallel));form.append(config,node('p','小号打开这位大号送出的礼物。按设定并发执行，每笔请求错开 0.2 秒。'),picker.host);
-  const find=node('input'),scopeNote=node('small'),searchLine=node('div');
-  find.type='search';find.placeholder='查找小号、登录账号、游戏名或 CID';find.setAttribute('aria-label','搜索本批开礼账号');
-  searchLine.className='gift-result-search';searchLine.append(find,scopeNote);
-  find.oninput=()=>{page=1;render();};
-  results.append(title,summary,tools,searchLine,table);
+  config.append(field('查找大号',query),field('送礼大号',sender),field('小号并发',parallel));form.append(config,picker.host);
   let preview=null,job=null,editing=false,busy=false,ready=false,loading=null,filter='all',page=1;
+  const selection=createGiftScope({
+    changed:restart=>{if(restart)page=1;render();},
+    resetFilter:()=>{filter='all';}
+  });
+  results.append(title,summary,tools,selection.host,table);
+  picker.host.classList.add('gift-account-picker');
+  const formNote=node('p','小号打开指定大号送来的礼物，每笔请求错开 0.2 秒。');
+  formNote.className='gift-picker-note';
   const act=(text,fn)=>{const b=node('button',text);b.type='button';b.className='btn ghost';b.onclick=async()=>{
     if(busy)return;busy=true;render();try{await fn();}catch(e){say(e.message);}finally{busy=false;render();}
   };return b;};
@@ -32,7 +36,7 @@ export function mainGiftPage({call,accounts,getListId,refresh,say,handoff}){
     if(!sender.value)throw Error('请选择大号');
     preview=await call('dailyGiftPreview',{scope:'small-open-from-main',id:getListId(),interactionFirst:true,mainId:Number(sender.value),
       selectedIds:picker.read().accountIds,concurrency:Number(parallel.value)});
-    editing=false;page=1;filter='all';find.value='';say('');host.closest('.daily-scroll')?.scrollTo(0,0);
+    editing=false;page=1;filter='all';selection.reset();say('');host.closest('.daily-scroll')?.scrollTo(0,0);
   });
   const start=act('开始开礼',async()=>{await call('dailyGiftStart',{token:preview.token});history.hidden=true;recent.textContent='最近 10 次';preview=null;editing=false;await refresh();});
   const edit=act('调整名单',async()=>{
@@ -42,16 +46,26 @@ export function mainGiftPage({call,accounts,getListId,refresh,say,handoff}){
   });
   const back=act('查看运行结果',async()=>{editing=false;});
   const stop=act('停止',async()=>{await call('dailyStop');await refresh();});
-  const resume=act('继续本批',async()=>{await call('dailyGiftRecheck',{token:job.token,resume:true});await refresh();});
-  const retry=act('复核并补开未成功',async()=>{await call('dailyGiftRecheck',{token:job.token,retryMissed:true});await refresh();});
+  async function recheck(options={},rows){
+    await call('dailyGiftRecheck',{token:job.token,...options,...selection.args(rows)});
+    await refresh();
+  }
+  const resume=act('继续本批',()=>recheck({resume:true}));
+  const retry=act('复核并补开未成功',()=>recheck({retryMissed:true}));
   retry.className='btn primary';
-  const verify=act('只复核状态',async()=>{await call('dailyGiftRecheck',{token:job.token});await refresh();});
-  const battle=act('无礼物账号转对战',async()=>{const source=preview||job;await handoff(source.senderId,source.rows.filter(r=>category(r)==='empty').map(r=>r.mainId));});
-  const pendingRows=source=>source.rows.filter(r=>!['skipped','interacted','identify'].includes(category(r))&&(r.mainInteracted===false||['empty','pending'].includes(category(r))));
-  const pendingBattle=act('本批未互动转对战',async()=>{
-    const source=preview||job,rows=pendingRows(source);
-    await handoff(source.senderId,rows.map(r=>r.mainId),'pending',rows.map(r=>({cid:r.mainId,name:r.smallGameName,label:r.mainName})));
-  });
+  const verify=act('只复核状态',()=>recheck());
+  const pending=r=>!r.dayDone&&!r.confirmedOpen&&r.mainInteracted!==true&&
+    !['skipped','interacted','identify'].includes(category(r))&&
+    (r.mainInteracted===false||['empty','pending'].includes(category(r)));
+  async function transfer(emptyOnly){
+    const source=preview||job;
+    const rows=selection.scope().filter(r=>pending(r)&&(!emptyOnly||category(r)==='empty'));
+    if(!rows.length)throw Error('当前范围没有可转对战的未互动小号');
+    await handoff(source.senderId,rows.map(r=>r.mainId),emptyOnly?'empty':'pending',
+      rows.map(r=>({cid:r.mainId,name:r.smallGameName,label:r.mainName})));
+  }
+  const battle=act('无礼物账号转对战',()=>transfer(true));
+  const pendingBattle=act('本批未互动转对战',()=>transfer(false));
   inspect.className=start.className='btn primary';
   const buttons=Object.fromEntries(Object.entries(categories).map(([k,label])=>{const b=node('button',label);b.onclick=()=>{filter=k;page=1;render();};tools.append(b);return [k,b];}));
   const changePage=p=>{page=p;render();tools.scrollIntoView?.({block:'start'});};
@@ -62,7 +76,10 @@ export function mainGiftPage({call,accounts,getListId,refresh,say,handoff}){
   function senders(old=sender.value){
     const q=query.value.trim().toLowerCase();
     const hits=accounts().filter(a=>[a.id,a.label,a.auth_username,a.playerName].some(v=>String(v??'').toLowerCase().includes(q)));
-    const visible=hits.slice(0,80);
+    // Keep an exact label/username available even when a short name
+    // is also a prefix of hundreds of accounts.
+    const exact=q?hits.filter(a=>[a.id,a.label,a.auth_username,a.playerName].some(v=>String(v??'').toLowerCase()===q)):[];
+    const visible=[...new Set([...exact,...hits.slice(0,80)])];
     const selected=hits.find(a=>String(a.id)===old);
     if(selected&&!visible.includes(selected))visible.unshift(selected);
     sender.replaceChildren(new Option('选择大号',''),...visible.map(a=>new Option((a.label||a.auth_username)+' · '+a.id,a.id)));
@@ -124,6 +141,7 @@ export function mainGiftPage({call,accounts,getListId,refresh,say,handoff}){
         list.replaceChildren();
         for(const row of rows.slice(index*20,index*20+20)){
           const line=node('div');line.className='gift-result-line';
+          if(row.mainId)line.dataset.pfCid=String(row.mainId);
           line.append(node('strong',row.mainName),node('span',row.mainUsername),node('span',row.message||categories[category(row)]));list.append(line);
         }
         if(rows.length>20){
@@ -137,43 +155,67 @@ export function mainGiftPage({call,accounts,getListId,refresh,say,handoff}){
     if(!records.length)history.append(node('p','还没有启动过指定大号开礼。'));
     history.hidden=false;recent.textContent='关闭记录';
   });
-  historyBar.className='gift-history-bar';historyBar.append(recent);host.prepend(historyBar,history);
+  historyBar.className='gift-history-bar';historyBar.append(formNote,recent);host.prepend(historyBar,history);
   function render(){
     const data=preview||job,show=!!data&&!editing;
     const active=!!job&&(job.inFlight||job.cleanupPending||['running','verifying'].includes(job.state));
-    form.hidden=show;results.hidden=!show;
-    const rows=data?.rows||[],empty=rows.filter(r=>category(r)==='empty');
-    inspect.hidden=show;start.hidden=!show||!preview;stop.hidden=!active;resume.hidden=!show||!!preview||active||!job||
-      !(job.state==='paused'||job.state==='review'||rows.some(r=>['pending','identify'].includes(category(r))));
-    verify.hidden=!show||!!preview||active||!rows.some(r=>category(r)==='unknown');battle.hidden=!show||active||!empty.length||!handoff;
-    pendingBattle.hidden=!show||active||!handoff||!pendingRows(data).length;
-    const missed=rows.filter(canRetryMissed).length;
-    retry.hidden=!show||!!preview||active||!missed;
-    retry.textContent='复核并补开未成功（'+missed+'）';
+    formNote.hidden=show;form.hidden=show;results.hidden=!show;
+    const rows=data?.rows||[];
+    const {list,targets,mode}=selection.update(data||{rows:[]},rows.filter(r=>filter==='all'||category(r)===filter),filter!=='all',active||busy);
+    const canRecover=show&&!preview&&!active;
+    const waiting=targets.filter(r=>['pending','identify'].includes(category(r)));
+    const empty=targets.filter(r=>pending(r)&&category(r)==='empty').length;
+    const toBattle=targets.filter(pending).length;
+    const missed=targets.filter(canRetryMissed).length;
+    inspect.hidden=show;start.hidden=!show||!preview;stop.hidden=!active;
+    start.textContent='开始整批开礼（'+rows.length+'）';
+    resume.hidden=!canRecover||!targets.length||(!waiting.length&&!['paused','review'].includes(job?.state));
+    resume.textContent=mode==='整批'?'继续本批':'继续'+mode+'范围';
+    verify.hidden=!canRecover||!targets.length;
+    verify.textContent=mode+'只复核（'+targets.length+'）';
+    battle.hidden=!show||active||!empty||!handoff||empty===toBattle;
+    pendingBattle.hidden=!show||active||!handoff||!toBattle;
+    pendingBattle.textContent=mode+'未互动转对战（'+toBattle+'）';
+    battle.textContent=mode+'无礼物转对战（'+empty+'）';
+    retry.hidden=!canRecover||!missed;
+    retry.textContent=mode+'复核并补开未成功（'+missed+'）';
     edit.hidden=!show||active;back.hidden=show||!job;
     for(const b of bar.children)b.disabled=busy;inspect.disabled=busy||active||!ready;start.disabled=busy||active;
     if(!show)return;
     const counts={all:rows.length};for(const r of rows){const c=category(r);counts[c]=(counts[c]||0)+1;}
     title.textContent=(preview?'开礼预览':'开礼结果')+' · '+data.senderLogin;
-    summary.textContent=(preview?'已检查大号好友 · 开礼并发 '+data.concurrency+' · 间隔 0.2 秒 · 已排除 '+data.skipped+' 个账号':(data.message||'')+' · 确认已开 '+rows.filter(r=>r.confirmedOpen).length+' 份');
+    summary.textContent=(preview?'已检查大号好友 · 开礼并发 '+data.concurrency+' · 间隔 0.2 秒 · 已排除 '+data.skipped+' 个账号 · 首次开礼按整批执行':(data.message||'')+' · 确认已开 '+rows.filter(r=>r.confirmedOpen).length+' 份');
     for(const [k,b] of Object.entries(buttons)){b.hidden=['identify','rejected'].includes(k)&&!counts[k]&&filter!==k;b.textContent=categories[k]+' '+(counts[k]||0);b.setAttribute('aria-pressed',String(filter===k));}
-    const q=find.value.trim().toLowerCase();
-    const list=rows.filter(r=>(filter==='all'||category(r)===filter)&&(!q||[r.mainName,r.mainUsername,r.smallGameName,r.mainId].some(v=>String(v??'').toLowerCase().includes(q))));
     const pages=Math.max(1,Math.ceil(list.length/20));page=Math.min(page,pages);
-    scopeNote.textContent='显示 '+list.length+' / '+rows.length+' 个 · 筛选仅影响显示，底部操作按整批执行';
     topPager.hidden=pages<=1;topPager.update({page,pages,total:list.length});
     pager.hidden=pages<=1;pager.update({page,pages,total:list.length});table.replaceChildren();
     for(const r of list.slice((page-1)*20,page*20)){
       const line=node('div'),state=category(r),outcome=node('div');
-      line.className='gift-result-line';line.dataset.state=state;
+      line.className='gift-result-line gift-scoped-row';line.dataset.state=state;
+      if(r.mainId)line.dataset.pfCid=String(r.mainId);
       const label=node('strong',r.state==='running'?'处理中':categories[state]);
       const detail=state==='rejected'&&r.message?.includes('同一礼物已有操作记录')?'可复核并补开':r.confirmedOpen&&r.dayDone&&!r.firstIssue?'确认已开':r.state==='running'?r.open:r.message||r.open;
       outcome.className='gift-result-reason';outcome.append(label);
       if(detail&&detail!==label.textContent&&detail!=='大号已确认今日互动')outcome.append(node('span',detail));
-      line.append(node('strong',r.mainName),node('span',r.mainUsername),outcome);table.append(line);
+      const name=node('div'),actions=node('div'),check=selection.checkbox(r,r.mainName||r.mainUsername,active||busy);
+      name.className='gift-result-name';actions.className='gift-row-actions';
+      name.append(node('strong',r.mainName),node('small',r.mainUsername));
+      if(r.smallGameName&&r.smallGameName!==r.mainName)name.append(node('small',r.smallGameName));
+      if(canRecover&&r.mainId){
+        const read=act('只复核',()=>recheck({},[r]));
+        read.disabled=busy;actions.append(read);
+        if(canRetryMissed(r)){
+          const open=act('复核并补开',()=>recheck({retryMissed:true},[r]));
+          open.disabled=busy;actions.append(open);
+        }
+      }
+      line.append(check,name,outcome,actions);table.append(line);
     }
     if(!list.length)table.append(node('p','没有此状态的账号。'));
   }
   render();
-  return {host,bar,open:async()=>{if(!job||editing)await load();render();},update:v=>{job=v?.interactionFirst?v:null;render();}};
+  return {host,bar,open:async()=>{if(!job||editing)await load();render();},setFilter:value=>{filter=Object.hasOwn(categories,value)?value:'all';page=1;selection.reset();render();},
+    update:v=>{const next=v?.interactionFirst?v:null;
+      if(!preview&&job?.token!==next?.token){page=1;filter='all';}
+      job=next;render();}};
 }

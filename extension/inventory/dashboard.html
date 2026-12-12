@@ -15,6 +15,7 @@
 <link rel="stylesheet" href="../ui/roster_center.css">
 <link rel="stylesheet" href="value-finder.css">
 <link rel="stylesheet" href="item-finder.css">
+<link rel="stylesheet" href="warehouse-layout.css">
 </head>
 <body>
   <header class="topbar">
@@ -122,7 +123,13 @@
       </div>
       <p id="account-search-help" class="muted">可输入部分名称。查多个号可粘贴完整名称、#12–#20 或 CID:123，用逗号或换行分隔。</p>
       <div class="warehouse-scope" id="account-actions"><label><input type="checkbox" data-show-history> 显示历史账号</label><button type="button" data-recapture disabled>补采所选账号（0）</button><button type="button" data-clear-recapture hidden>清空选择</button></div>
-      <p id="account-result" class="muted" role="status"></p>
+      <div class="account-view-bar">
+        <p id="account-result" class="muted" role="status"></p>
+        <div id="warehouse-layout" role="group" aria-label="账号显示方式">
+          <button type="button" class="ghost" aria-controls="account-list" aria-pressed="true" data-layout="cards">卡片</button>
+          <button type="button" class="ghost" aria-controls="account-table" aria-pressed="false" data-layout="table">紧凑表格</button>
+        </div>
+      </div>
       <label id="resource-sort-label" hidden>排序
         <select id="resource-sort" aria-label="星尘与经验排序">
           <option value="stardust-desc">星尘 · 从高到低</option><option value="stardust-asc">星尘 · 从低到高</option>
@@ -135,6 +142,10 @@
         <table aria-label="账号星尘与累计经验"><thead><tr><th scope="col">账号</th><th scope="col">等级</th><th scope="col">星尘</th><th scope="col">累计经验</th></tr></thead><tbody></tbody></table>
       </div>
       <div id="account-list" class="account-grid"></div>
+      <table id="account-table" aria-label="仓库账号与容量" hidden>
+        <thead><tr><th scope="col">账号</th><th scope="col">状态与彩糖</th><th scope="col">精灵 / 道具容量</th><th scope="col">操作</th></tr></thead>
+        <tbody></tbody>
+      </table>
     </section>
 
     <section id="view-item-finder" class="view" hidden>

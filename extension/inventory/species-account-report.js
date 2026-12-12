@@ -164,6 +164,7 @@ export function renderSpeciesReport(host, report, {openAccount, openPokemon, cap
   }
   function card(row) {
     const article=el('article');article.className='panel species-account-row';
+    article.dataset.pfCid=row.id;
     const header=el('div'); header.className='finder-report-options';
     header.append(el('strong',(row.ordinal?'#'+row.ordinal+' · ':'')+row.label),el('span','CID '+row.id));
     article.append(header);
