@@ -43,10 +43,10 @@ export function openDailyDialog({groupId='default',onSelect=null,landing=null}={
  header.append(mark,heading,close);
  const modes=node('nav',null,'daily-mode-tabs');modes.setAttribute('aria-label','每日互动操作');
  const modeSmall=node('button','预设轮换开礼'),modeMain=node('button','大号补开／送礼');
- const modeTarget=node('button','指定大号开礼'),modeTools=node('button','名单工具');
+ const modeTarget=node('button','小号开大号礼物'),modeTools=node('button','名单工具');
  modes.append(modeTarget,modeSmall,modeMain,modeTools);
  const scroll=node('div',null,'daily-scroll'),scope=node('section',null,'daily-scope');
- const editor=disclosure('选择或编辑大号'),smallPage=node('section'),bigPage=node('section'),footer=node('footer',null,'daily-footer');
+ const editor=disclosure('大号范围'),smallPage=node('section'),bigPage=node('section'),footer=node('footer',null,'daily-footer');
  const smallSummary=node('strong'),mainSummary=node('strong'),footerCopy=node('div'),footerActions=node('div',null,'daily-footer-actions'),footerHint=node('small');
  footerCopy.append(smallSummary,mainSummary,footerHint);
  footer.append(footerCopy,footerActions);
@@ -77,10 +77,22 @@ export function openDailyDialog({groupId='default',onSelect=null,landing=null}={
   stopActive.hidden=false;
   try{return await task();}finally{stopActive.hidden=true;}
  }
- const scan=button('检查今日互动',async()=>{const names=mains.value.split(/[\n,，、;；]+/).map(x=>x.trim()).filter(Boolean);say('正在读取大号好友状态；离线且非保留的大号会临时上线，完成后下线。');const result=await checkOperation(()=>call('dailyScan',id?{id}:{mainNames:names,name:title.value}));if(!dialog.isConnected)return;id=result.id;await refresh();editor.open=false;say(result.message);},{primary:true});scopeLine.append(scan,stopActive);actions.append(button('停止读取／清理读取会话',stopRead,{independent:true}),button('刷新账号对应关系',async()=>{if(!id)throw Error('请先选择已保存名单');say('正在重新匹配游戏名字与 LPM 账号…');const result=await call('dailyRematch',{id});setAccounts((await call('dailyAccounts')).credentials);await refresh();say(result.message);}),button('刷新已保存结果',()=>refresh()),button('删除此名单',async()=>{if(!id)throw Error('请选择名单');await call('dailyRemove',{id});id='';current=null;await refresh();say('名单已删除。');}));maintenance.append(actions);
+ const scan=button('检查今日互动',async()=>{const names=mains.value.split(/[\n,，、;；]+/).map(x=>x.trim()).filter(Boolean);say('正在读取大号好友状态；离线且非保留的大号会临时上线，完成后下线。');const result=await checkOperation(()=>call('dailyScan',id?{id}:{mainNames:names,name:title.value}));if(!dialog.isConnected)return;id=result.id;await refresh();editor.open=false;say(result.message);},{primary:true});scopeLine.append(scan,stopActive);actions.append(button('停止读取／清理读取会话',stopRead,{independent:true}),button('刷新账号对应关系',async()=>{if(!id)throw Error('请先选择已保存名单');say('正在重新匹配游戏名字与 LPM 账号…');const result=await call('dailyRematch',{id});setAccounts((await call('dailyAccounts')).credentials);await refresh();say(result.message);}),button('刷新已保存结果',()=>refresh()),button('删除此名单',()=>{
+  if(!id||!current)throw Error('请选择名单');
+  const removeId=id,d=node('dialog',null,'roster-dialog'),body=node('div',null,'roster-center'),error=node('p');
+  body.append(node('h2','删除每日互动名单'),node('p','将删除「'+current.name+'」及其互动结果，无法恢复。'),
+   button('取消',()=>d.close()),button('确认删除',async()=>{
+    try{
+     await call('dailyRemove',{id:removeId});
+     if(id===removeId){saved.value='';saved.onchange();}
+     d.close();await refresh();say('名单已删除。');
+    }catch(e){error.textContent=e.message;}
+   }),error);
+  d.append(body);document.body.append(d);d.onclose=()=>d.remove();d.showModal();
+ }));maintenance.append(actions);
  const clearAll=button('清空全部已结束记录',async()=>{
   const d=node('dialog',null,'roster-dialog'),body=node('div',null,'roster-center'),message=node('p');
-  body.append(node('h2','清空每日互动记录'),node('p',`当前保存 ${all.length} 份名单。清空所有已结束名单及已结束的大号开送礼物结果和日志。正在运行、待复核或暂停待续读的名单会保留。`),node('p','账号对应关系、排除名单和预设继续保留。清空后无法恢复这些结果。'));
+  body.append(node('h2','清空每日互动记录'),node('p',`当前保存 ${all.length} 份名单。将删除已结束名单，并清除当前未运行的开送礼物任务及日志。暂停的开礼任务清除后无法继续。`),node('p','正在使用或等待轮换复核的名单、补名暂停中的名单、账号对应关系、排除名单和预设会保留。小号开大号礼物的最近 10 次历史及防重复提交记录也会保留。'));
   body.append(button('确认清空已结束记录',async()=>{try{const r=await call('dailyClearFinished');await refresh();if(!current){id='';saved.value='';mains.value='';picked.clear();render();}d.close();say(`已清空 ${r.removed} 份名单${r.giftsCleared?'及大号礼物记录':''}；保留 ${r.retained} 份未结束名单。`);}catch(e){message.textContent=e.message;}}),button('取消',()=>d.close()),message);d.append(body);document.body.append(d);d.onclose=()=>d.remove();d.showModal();
  });actions.append(clearAll);
  const giftMonitor=createDailyGiftMonitor({recheck:async token=>{await call('dailyGiftRecheck',{token});await refresh();},stop:async()=>{await call('dailyStop');await refresh();}});bigPage.append(giftMonitor.host);
@@ -207,8 +219,13 @@ export function openDailyDialog({groupId='default',onSelect=null,landing=null}={
  const giftActions=node('div',null,'roster-actions');giftActions.append(button('预览大号补开送礼物',async()=>{
   if(!id||!giftMainSelection.size)throw Error('请先检查互动并选择补礼物的大号');const p=await call('dailyGiftPreview',{id,mainIds:[...giftMainSelection],concurrency:Number(giftConcurrency.value),pinPostcard:giftPin.checked});if(!dialog.isConnected)return;
   const d=node('dialog',null,'roster-dialog'),body=node('div',null,'roster-center'),msg=node('p');body.append(node('h2','确认大号补开送礼物'),node('p',`所选大号 ${new Set(p.rows.map(r=>r.mainId)).size} 个 · 好友关系 ${p.rows.length} 条 · 大号并发 ${p.concurrency}`),node('p','范围为所选大号的全部未互动好友，不受上方小号勾选、搜索筛选和小号排除名单限制。运行时重新核对，已互动好友跳过；开礼物后能送也会送。'));
-  for(const r of p.rows.slice(0,100))body.append(node('p',`${r.mainName}（${r.mainUsername}） → ${r.gameName}${r.username?'（'+r.username+'）':'（无 LPM 登录账号）'}`));
-  if(p.rows.length>100)body.append(node('p',`另有 ${p.rows.length-100} 条所选好友关系，执行后可分页查看。`));
+  const list=node('div',null,'daily-preview-list'),nav=createPagination({label:'补礼预览分页',onPage:showPreviewPage});
+  function showPreviewPage(page){
+    list.replaceChildren();
+    for(const r of p.rows.slice((page-1)*20,page*20))list.append(node('p',r.mainName+'（'+r.mainUsername+'） → '+r.gameName+(r.username?'（'+r.username+'）':'（无 LPM 登录账号）')));
+    nav.update({page,pages:Math.ceil(p.rows.length/20),total:p.rows.length});list.scrollTop=0;
+  }
+  nav.hidden=p.rows.length<=20;showPreviewPage(1);body.append(nav,list);
   body.append(button('确认开始大号补礼物',async()=>{try{await call('dailyGiftStart',{token:p.token});d.close();say('大号补开送礼物已启动，可关闭此页面；进度和日志显示在顶部运行区。');await refresh();giftMonitor.host.scrollIntoView({block:'start'});}catch(e){msg.textContent=e.message;}}),button('返回',()=>d.close()),msg);d.append(body);document.body.append(d);d.onclose=()=>d.remove();d.showModal();
  },{primary:true}));const previewMain=giftActions.firstElementChild;
  bigPage.prepend(giftPanel);
@@ -216,7 +233,7 @@ export function openDailyDialog({groupId='default',onSelect=null,landing=null}={
  footerActions.append(clearSelection,previewSmall,previewMain);
 const giftFilter=select([['all','全部结果'],...Object.entries(giftLabels)]);
 giftFilter.setAttribute('aria-label','按开礼结果筛选');giftFilter.onchange=()=>{giftPage=1;renderGifts();};
-const giftDetails=node('details');giftDetails.id='daily-gift-results';giftDetails.append(node('summary','展开逐个好友结果'),giftState,giftFilter,giftRows,giftPager);giftMonitor.host.append(giftDetails);giftDetails.ontoggle=()=>renderGifts();
+const giftDetails=node('section');giftDetails.id='daily-gift-results';giftDetails.append(node('h3','逐个好友结果'),giftState,giftFilter,giftPager,giftRows);giftMonitor.host.append(giftDetails);
  function renderGifts(){
   targetView.update(giftJob);
   const monitorHost=giftJob?.scope==='small-open-from-main'?targetPage:bigPage;
@@ -230,10 +247,10 @@ const giftDetails=node('details');giftDetails.id='daily-gift-results';giftDetail
   giftRows.replaceChildren();giftPager.hidden=true;if(!giftJob){giftState.textContent='还没有大号补礼物记录。';return;}
   giftState.textContent=giftJob.message+(giftJob.cleanupError?' · 临时会话待清理：'+giftJob.cleanupError:'');
   const targeted=giftJob.scope==='small-open-from-main';giftFilter.hidden=!targeted;
-  if(!giftDetails.open)return;giftPager.hidden=false;
+  if(giftJob.interactionFirst)return;giftPager.hidden=false;
   const filtered=targeted&&giftFilter.value!=='all'?giftJob.rows.filter(r=>giftCategory(r)===giftFilter.value):giftJob.rows;
   const pages=Math.max(1,Math.ceil(filtered.length/20));giftPage=Math.min(giftPage,pages);giftPager.update({page:giftPage,pages,total:filtered.length});
-  if(!filtered.length)giftRows.append(node('p','没有这种结果的账号。'));
+  giftPager.hidden=pages<=1;if(!filtered.length)giftRows.append(node('p','没有这种结果的账号。'));
   for(const r of filtered.slice((giftPage-1)*20,giftPage*20)){const row=node('article',null,'roster-card');row.append(node('strong',targeted?(r.mainName+'（'+r.mainUsername+'） → '+r.gameName):(r.mainName+' → '+r.gameName+(r.username?'（'+r.username+'）':'（无 LPM 登录账号）'))),node('p','开礼物：'+(targeted?giftLabels[giftCategory(r)]:r.open)+' · 送礼物：'+r.send),node('p',r.message||'等待处理'));giftRows.append(row);}
  }
 
@@ -343,7 +360,7 @@ const giftDetails=node('details');giftDetails.id='daily-gift-results';giftDetail
     if(fresh&&r.isLucky===true)level.append(node('b',' ✦','daily-lucky'));
     const state=r.interaction==='done'?'已互动':r.interaction==='pending'?'未互动':'待检查';
     const reason=!fresh?'本次未确认':r.match==='ambiguous'?'名称重名':r.match!=='matched'?'待匹配':r.excluded?'大号／保留号':r.smallOpenExcluded?'已排除':state;
-    const more=disclosure(reason,'daily-row-more');more.querySelector('summary').setAttribute('aria-label',(r.codename||r.label)+' · '+reason+'，查看明细');
+    const more=disclosure(reason,'daily-row-more');more.querySelector('summary').append(node('small','查看明细'));more.querySelector('summary').setAttribute('aria-label',(r.codename||r.label)+' · '+reason+'，查看明细');
     more.ontoggle=()=>{
      if(!more.open||more.childElementCount>1)return;
      const why=r.match==='unmatched'?(r.reason||dailyMatchDiagnosis(r.codename,accounts).reason):r.match==='ambiguous'?'对应多个账号，请核对名称':r.excluded?'大号／保留账号，不自动执行':r.smallOpenExcluded?'已排除小号开礼物，大号仍可补礼':'账号已匹配 · '+(r.nameSource||'账号名称');
@@ -408,9 +425,9 @@ const giftDetails=node('details');giftDetails.id='daily-gift-results';giftDetail
   },active?2000:12000);
  }
  async function loadPresets(){const [global,pages]=await Promise.all([call('listPresets'),call('listPresetPages')]);const old=presets[Number(preset.value)-1];presets=[...global.map(p=>({presetId:p.id,taskType:p.taskType,name:p.name,pageId:''})),...pages.flatMap(pg=>pg.presets.map(p=>({presetId:p.id,taskType:p.taskType,pageId:pg.id,name:pg.name+' / '+p.name})))];preset.replaceChildren(new Option('选择开礼物预设',''));presets.forEach((p,i)=>{if(p.taskType==='friend_manager')preset.append(new Option(p.name,String(i+1)));});preset.value=String(presets.findIndex(p=>p.presetId===old?.presetId&&p.pageId===old?.pageId)+1);}
- saved.onchange=()=>{id=saved.value;current=all.find(l=>l.id===id)||null;if(current){title.value=current.name;mains.value=current.mains.map(m=>accounts.find(a=>Number(a.id)===m.cid)?.auth_username||m.label).join('\n');}else mains.value='';pages.clear();picked.clear();editor.open=!current;render();};
+ saved.onchange=()=>{mainFilter.value='all';friendship.value='all';id=saved.value;current=all.find(l=>l.id===id)||null;if(current){title.value=current.name;mains.value=current.mains.map(m=>accounts.find(a=>Number(a.id)===m.cid)?.auth_username||m.label).join('\n');}else mains.value='';pages.clear();picked.clear();editor.open=!current;render();};
  friendship.onchange=mainFilter.onchange=()=>{pages.clear();render();};
- mains.oninput=()=>{id='';saved.value='';current=null;picked.clear();render();};
+ mains.oninput=()=>{mainFilter.value='all';friendship.value='all';id='';saved.value='';current=null;picked.clear();render();};
  view.onchange=()=>{pages.clear();render();};
  let composing=false;
  query.addEventListener('compositionstart',()=>{composing=true;});

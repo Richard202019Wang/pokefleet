@@ -27,7 +27,7 @@ test('capture, import-style replacement, legacy repair and training update share
   tx.objectStore('accounts').put(input.account);
   await new Promise((ok,bad)=>{tx.oncomplete=ok;tx.onabort=bad;});db.close();
   assert.deepEqual(await ensureTrainingSummaries([5]),[{id:'5',stamp:100,counts:{'150':1,'384':1}}]);
-  await applyTrainingSnapshot(snap(5,200,[{speciesId:144,dynamax:1}]),[]);
+  await applyTrainingSnapshot({...snap(5,200,[{speciesId:144,dynamax:1}]),stockVerified:true},[]);
   await replaceAccountSnapshot(snap(5,150,[]));
   assert.deepEqual((await getAccounts())[0].trainingSpeciesCounts,{'144':1});
   // The debit only changed items: the caller need not supply a second Pokémon list.

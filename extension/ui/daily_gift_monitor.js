@@ -8,10 +8,10 @@ export function createDailyGiftMonitor({stop,recheck}){
  const filter=node('select');filter.setAttribute('aria-label','日志筛选');filter.append(new Option('全部日志','all'),new Option('仅异常日志','errors'));
  const follow=node('input');follow.type='checkbox';follow.checked=true;const followLabel=node('label','跟随最新日志 ');followLabel.prepend(follow);
  const copy=node('button','复制日志','btn ghost'),stopButton=node('button','停止大号补礼物','btn ghost');copy.type=stopButton.type='button';
- let job=null,stamp='';
+ let job=null,stamp=null;
  const lines=()=>{const list=(job?.logs||[]).filter(l=>filter.value==='all'||l.level!=='info');return list.map(l=>`${new Date(l.at).toLocaleTimeString()} ${l.level==='error'?'[错误] ':l.level==='warning'?'[注意] ':''}${l.mainName?l.mainName+(l.mainUsername?'（'+l.mainUsername+'）':'')+' → '+(l.friendName||'')+' · ':''}${l.message}`).join('\n');};
  const renderLogs=()=>{const text=lines();if(text===stamp)return;const top=logs.scrollTop;logs.textContent=text||'暂无此类日志。';stamp=text;logs.scrollTop=follow.checked?logs.scrollHeight:top;};
- filter.onchange=()=>{stamp='';renderLogs();};follow.onchange=()=>{if(follow.checked)logs.scrollTop=logs.scrollHeight;};
+ filter.onchange=()=>{stamp=null;renderLogs();};follow.onchange=()=>{if(follow.checked)logs.scrollTop=logs.scrollHeight;};
  copy.onclick=async()=>{try{await navigator.clipboard.writeText(lines());notice.textContent='日志已复制。';}catch(e){notice.textContent='复制失败：'+e.message;}};
  stopButton.onclick=async()=>{stopButton.disabled=true;try{await stop();}catch(e){notice.textContent=e.message;}finally{stopButton.disabled=false;}};
  const verify=node('button','只复核未确认账号','btn ghost');verify.type='button';

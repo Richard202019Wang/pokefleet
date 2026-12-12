@@ -34,7 +34,10 @@ export function installInventoryViewState({document,storage,key,readSearch,resto
    // controls and the previously executed search independently.
    apply(saved.values);
    await new Promise(resolve=>requestAnimationFrame(resolve));
-   if(main)main.scrollTop=Number(saved.scroll)||0;globalThis.scrollTo(0,Number(saved.windowScroll)||0);
+   // A direct link to e.g. healing must not inherit the finder page's depth.
+   const sameView=!explicit||explicit===saved.view;
+   if(main)main.scrollTop=sameView?Number(saved.scroll)||0:0;
+   globalThis.scrollTo(0,sameView?Number(saved.windowScroll)||0:0);
   }
   restoring=false;save();
  }).catch(()=>{restoring=false;});

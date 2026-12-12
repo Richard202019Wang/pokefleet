@@ -6,7 +6,7 @@ const el=(tag,text,cls)=>{const node=document.createElement(tag);if(text!=null)n
 const states={success:'已完成',skipped:'部分完成或跳过',unknown:'回执待确认',failed:'失败',queued:'排队中',opening:'处理中',stopped:'已停止'};
 
 export function createHealthUI({send,container}) {
-  let mounted=false,visible=false,timer,working=false,reading=false,page=1,known,job,directory,lookup=[];
+  let mounted=false,visible=false,timer,working=false,reading=false,refreshAgain=false,page=1,known,job,directory,lookup=[];
   const pick=key=>container.querySelector('[data-health='+key+']');
   const request=async(cmd,args={})=>{const r=await send({cmd,...args});if(!r?.ok)throw Error(r?.error||'后台未响应');return r.data;};
   function message(text){pick('message').textContent=text;}
@@ -56,11 +56,42 @@ export function createHealthUI({send,container}) {
     resultsPager.update({page:job.page,pages:job.pageCount,total:job.total});
   }
   async function refresh(){
-    if(!visible||reading)return;
+    if(!visible)return;
+    if(reading){refreshAgain=true;return;}
     reading=true;
     try{const requested=page,r=await request('healthStatus',{page,known});if(requested===page&&!r?.unchanged){known=r?.key;job=r;drawRun();}}
     catch(e){message(e.message);}
-    finally{reading=false;clearTimeout(timer);if(visible&&job&&['running','stopping'].includes(job.state))timer=setTimeout(refresh,2000);}
+    finally{
+      reading=false;clearTimeout(timer);
+      const again=refreshAgain;refreshAgain=false;
+      if(visible&&(again||['running','stopping'].includes(job?.state)))timer=setTimeout(refresh,again?0:2000);
+    }
+  }
+  function confirmTreatment(draft){
+    const dialog=el('dialog',null,'hp-bag hp-confirm');
+    dialog.setAttribute('aria-label','确认回血账号');
+    const list=el('ol'),query=el('input'),count=el('p'),actions=el('div',null,'hp-controls');
+    query.type='search';query.placeholder='搜索 LPM 名称、账号或 CID';query.setAttribute('aria-label','查找回血账号');
+    const names=draft.accounts.map(a=>[a.label,a.username,'CID '+a.cid].filter(Boolean).join(' · '));
+    let matches=names;
+    function show(p){
+      const from=(p-1)*20;
+      list.start=from+1;
+      list.replaceChildren(...matches.slice(from,from+20).map(n=>el('li',n)));
+      pager.update({page:p,pages:Math.max(1,Math.ceil(matches.length/20)),total:matches.length});
+      count.textContent='匹配 '+matches.length+' / '+names.length+' 个账号。搜索只影响查看范围。';
+      list.scrollTop=0;
+    }
+    const pager=createPagination({label:'回血预览分页',onPage:show});
+    query.oninput=()=>{const term=query.value.trim().toLowerCase();matches=names.filter(n=>n.toLowerCase().includes(term));show(1);};
+    const cancel=btn('返回修改',()=>dialog.close()),ok=btn('确认治疗 '+names.length+' 个账号',()=>dialog.close('start'));
+    ok.className='primary';actions.append(cancel,ok);
+    dialog.append(el('h2','确认回血账号'),el('p','本批会使用复活和治疗道具。请在提交前核对完整名单。'),query,count,pager,list,actions);
+    show(1);container.append(dialog);
+    return new Promise(resolve=>{
+      dialog.onclose=()=>{dialog.remove();resolve(dialog.returnValue==='start'&&visible);};
+      dialog.showModal();cancel.focus();
+    });
   }
   async function start(){
     if(working)return;
@@ -70,7 +101,9 @@ export function createHealthUI({send,container}) {
       if(!ids.length)throw Error('请先选择账号');
       if(!Number.isSafeInteger(concurrency)||concurrency<1)throw Error('并发账号数须为正整数');
       const draft=await request('healthPreview',{ids,concurrency,treatment});
-      if(treatment&&!confirm('给选中的 '+draft.accounts.length+' 个账号使用复活和治疗道具？'))return;
+      const previewIds=new Set(draft?.accounts?.map(a=>String(a.cid)));
+      if(!previewIds.size||previewIds.size!==ids.length||ids.some(id=>!previewIds.has(String(id))))throw Error('预览账号与所选范围不一致，请刷新后重新选择');
+      if(!visible||treatment&&!await confirmTreatment(draft))return;
       await request('healthStart',{token:draft.token});pick('treat').checked=false;pick('start').textContent='开始检查';
       known=null;page=1;await refresh();message('');
     }finally{working=false;drawRun();}

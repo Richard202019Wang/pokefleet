@@ -29,7 +29,7 @@ test('warehouse polls detect cross-window changes without loading all accounts, 
     assert.equal(await getAccountRevision(),saved.revision,'an ignored stale write does not dirty the display');
     await updateAccountItems('2',{1301:4},1000);
     const items=await getAccountRevision();assert.notEqual(items,saved.revision);
-    await applyTrainingSnapshot({...first,capturedAt:1000},[]);
+    await applyTrainingSnapshot({...first,capturedAt:1000,stockVerified:true},[]);
     const trained=await getAccountRevision();assert.notEqual(trained,items);
     await clearInventoryIndex();
     assert.notEqual(await getAccountRevision(),trained);

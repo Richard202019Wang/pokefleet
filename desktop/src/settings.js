@@ -1,9 +1,9 @@
 import './renderer-adapter.js';
 function showUpdate(s){
- document.querySelector('#update-state').textContent=s.message+(s.phase==='downloading'?` ${s.percent.toFixed(1)}%`:'');
+ document.querySelector('#update-state').textContent=s.message+(s.phase==='downloading'?` ${(Number(s.percent)||0).toFixed(1)}%`:'');
  document.querySelector('#update-hint').textContent=s.installHint;
  document.querySelector('#update-checked').textContent=s.lastCheckedAt?`最近检查：${new Date(s.lastCheckedAt).toLocaleString()}`:'';
- const progress=document.querySelector('#update-progress');progress.hidden=s.phase!=='downloading';progress.value=s.percent;
+ const progress=document.querySelector('#update-progress');progress.hidden=s.phase!=='downloading';progress.value=Number(s.percent)||0;
  const check=document.querySelector('#update-check');check.disabled=!s.enabled||s.busy||['downloaded','installing'].includes(s.phase);
  const download=document.querySelector('#update-download');download.hidden=!s.version||!['available','error'].includes(s.phase);download.disabled=!s.canDownload||s.busy;
  const install=document.querySelector('#update-install');install.hidden=s.manualInstall||!['downloaded','installing'].includes(s.phase);install.disabled=s.busy||s.phase==='installing';

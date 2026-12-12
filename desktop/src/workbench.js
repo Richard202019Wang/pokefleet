@@ -166,7 +166,7 @@ export function installWorkbench() {
 }
 
 export function finishWorkbenchSetup(){
-  const groups=$('desktop-groups');if(groups){const fold=el('details','run-group-management');fold.id='run-group-management';fold.append(el('summary',null,'管理车头分组与固定名额'),groups);$('run-current').after(fold);}
+  const groups=$('desktop-groups');if(groups){const fold=el('section','run-group-management');fold.id='run-group-management';fold.append(groups);$('run-current').after(fold);}
 }
 
 export function organizeSettings(){
@@ -178,7 +178,7 @@ export function organizeSettings(){
   grid.prepend(appearance);categories.general[1].unshift(appearance);
   const select=key=>{for(const [name,[,nodes]]of Object.entries(categories))for(const node of nodes)node.hidden=name!==key;for(const button of navigation.children)button.setAttribute('aria-current',button.dataset.settingsTab===key?'page':'false');sessionStorage.setItem('pf-settings-tab',key);main.scrollTop=0;};
   for(const [key,[label]]of Object.entries(categories)){const button=el('button',null,label);button.type='button';button.dataset.settingsTab=key;button.onclick=()=>select(key);navigation.append(button);}
-  select(sessionStorage.getItem('pf-settings-tab')||'general');
+  const saved=sessionStorage.getItem('pf-settings-tab');select(Object.hasOwn(categories,saved)?saved:'general');
 }
 
 export function organizeWarehouse(){
@@ -189,7 +189,7 @@ export function organizeWarehouse(){
   for(const [view,label]of [['accounts','账号与容量'],['finder','精灵查找'],['capacity','道具整理'],['backup','采集与备份']])document.querySelector(`[data-view="${view}"]`).textContent=label;
   for(const button of document.querySelectorAll('main > nav .nav'))button.addEventListener('click',()=>sessionStorage.setItem('pf-warehouse-view',button.dataset.view));
   // Core listeners are installed after this module; restore once they are ready.
-  addEventListener('load',()=>document.querySelector(`main > nav [data-view="${['#training','#purchase'].includes(location.hash)?location.hash.slice(1):sessionStorage.getItem('pf-warehouse-view')||'accounts'}"]`)?.click());
+  addEventListener('load',()=>document.querySelector(`main > nav [data-view="${['#training','#purchase','#heal'].includes(location.hash)?location.hash.slice(1):sessionStorage.getItem('pf-warehouse-view')||'accounts'}"]`)?.click());
 }
 
 // Move static, lengthy help behind disclosures; live messages and confirmations stay visible.

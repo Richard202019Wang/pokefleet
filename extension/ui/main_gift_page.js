@@ -18,8 +18,12 @@ export function mainGiftPage({call,accounts,getListId,refresh,say,handoff}){
   let restored=false,hasDraft=false;
   const picker=createRotationAccountPicker({onChange:saveSettings,title:'小号范围',compact:true,load:()=>call('rosterAccountSelection')});
   picker.set({mode:'selected',selectedIds:[]});
-  config.append(field('查找大号',query),field('送礼大号',sender),field('小号并发',parallel));form.append(config,node('p','小号并发查号和开礼，每笔请求错开 0.2 秒。失败后可直接复核并补开。'),picker.host);
-  results.append(title,summary,tools,table);
+  config.append(field('查找大号',query),field('送礼大号',sender),field('小号并发',parallel));form.append(config,node('p','小号打开这位大号送出的礼物。按设定并发执行，每笔请求错开 0.2 秒。'),picker.host);
+  const find=node('input'),scopeNote=node('small'),searchLine=node('div');
+  find.type='search';find.placeholder='查找小号、登录账号、游戏名或 CID';find.setAttribute('aria-label','搜索本批开礼账号');
+  searchLine.className='gift-result-search';searchLine.append(find,scopeNote);
+  find.oninput=()=>{page=1;render();};
+  results.append(title,summary,tools,searchLine,table);
   let preview=null,job=null,editing=false,busy=false,ready=false,loading=null,filter='all',page=1;
   const act=(text,fn)=>{const b=node('button',text);b.type='button';b.className='btn ghost';b.onclick=async()=>{
     if(busy)return;busy=true;render();try{await fn();}catch(e){say(e.message);}finally{busy=false;render();}
@@ -28,7 +32,7 @@ export function mainGiftPage({call,accounts,getListId,refresh,say,handoff}){
     if(!sender.value)throw Error('请选择大号');
     preview=await call('dailyGiftPreview',{scope:'small-open-from-main',id:getListId(),interactionFirst:true,mainId:Number(sender.value),
       selectedIds:picker.read().accountIds,concurrency:Number(parallel.value)});
-    editing=false;page=1;filter='all';say('');
+    editing=false;page=1;filter='all';find.value='';say('');host.closest('.daily-scroll')?.scrollTo(0,0);
   });
   const start=act('开始开礼',async()=>{await call('dailyGiftStart',{token:preview.token});history.hidden=true;recent.textContent='最近 10 次';preview=null;editing=false;await refresh();});
   const edit=act('调整名单',async()=>{
@@ -50,7 +54,10 @@ export function mainGiftPage({call,accounts,getListId,refresh,say,handoff}){
   });
   inspect.className=start.className='btn primary';
   const buttons=Object.fromEntries(Object.entries(categories).map(([k,label])=>{const b=node('button',label);b.onclick=()=>{filter=k;page=1;render();};tools.append(b);return [k,b];}));
-  const pager=createPagination({label:'开礼账号结果分页',onPage:p=>{page=p;render();}});results.append(pager);
+  const changePage=p=>{page=p;render();tools.scrollIntoView?.({block:'start'});};
+  const pager=createPagination({label:'开礼账号结果分页',onPage:changePage});
+  const topPager=createPagination({label:'开礼账号结果顶部分页',onPage:changePage});
+  table.before(topPager);results.append(pager);
   bar.append(inspect,start,stop,retry,resume,verify,pendingBattle,battle,edit,back);host.append(form,results);
   function senders(old=sender.value){
     const q=query.value.trim().toLowerCase();
@@ -150,9 +157,21 @@ export function mainGiftPage({call,accounts,getListId,refresh,say,handoff}){
     title.textContent=(preview?'开礼预览':'开礼结果')+' · '+data.senderLogin;
     summary.textContent=(preview?'已检查大号好友 · 开礼并发 '+data.concurrency+' · 间隔 0.2 秒 · 已排除 '+data.skipped+' 个账号':(data.message||'')+' · 确认已开 '+rows.filter(r=>r.confirmedOpen).length+' 份');
     for(const [k,b] of Object.entries(buttons)){b.hidden=['identify','rejected'].includes(k)&&!counts[k]&&filter!==k;b.textContent=categories[k]+' '+(counts[k]||0);b.setAttribute('aria-pressed',String(filter===k));}
-    const list=filter==='all'?rows:rows.filter(r=>category(r)===filter),pages=Math.max(1,Math.ceil(list.length/20));page=Math.min(page,pages);
+    const q=find.value.trim().toLowerCase();
+    const list=rows.filter(r=>(filter==='all'||category(r)===filter)&&(!q||[r.mainName,r.mainUsername,r.smallGameName,r.mainId].some(v=>String(v??'').toLowerCase().includes(q))));
+    const pages=Math.max(1,Math.ceil(list.length/20));page=Math.min(page,pages);
+    scopeNote.textContent='显示 '+list.length+' / '+rows.length+' 个 · 筛选仅影响显示，底部操作按整批执行';
+    topPager.hidden=pages<=1;topPager.update({page,pages,total:list.length});
     pager.hidden=pages<=1;pager.update({page,pages,total:list.length});table.replaceChildren();
-    for(const r of list.slice((page-1)*20,page*20)){const line=node('div');line.className='gift-result-line';line.append(node('strong',r.mainName),node('span',r.mainUsername),node('span',category(r)==='rejected'&&r.message?.includes('同一礼物已有操作记录')?'上次开礼被拒，可复核并补开':r.confirmedOpen&&r.dayDone&&!r.firstIssue?'确认已开，今日已互动':r.state==='running'?r.open:r.message||r.open));table.append(line);}
+    for(const r of list.slice((page-1)*20,page*20)){
+      const line=node('div'),state=category(r),outcome=node('div');
+      line.className='gift-result-line';line.dataset.state=state;
+      const label=node('strong',r.state==='running'?'处理中':categories[state]);
+      const detail=state==='rejected'&&r.message?.includes('同一礼物已有操作记录')?'可复核并补开':r.confirmedOpen&&r.dayDone&&!r.firstIssue?'确认已开':r.state==='running'?r.open:r.message||r.open;
+      outcome.className='gift-result-reason';outcome.append(label);
+      if(detail&&detail!==label.textContent&&detail!=='大号已确认今日互动')outcome.append(node('span',detail));
+      line.append(node('strong',r.mainName),node('span',r.mainUsername),outcome);table.append(line);
+    }
     if(!list.length)table.append(node('p','没有此状态的账号。'));
   }
   render();

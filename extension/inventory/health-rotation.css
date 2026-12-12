@@ -6,3 +6,9 @@
 .hp-row span { flex:1 1 220px;overflow-wrap:anywhere }
 .hp-bag { max-width:min(700px,90vw);max-height:80vh;overflow:auto;border:1px solid #cbd5e1;border-radius:12px;padding:24px }
 .hp-bag li { padding:.4em 0;overflow-wrap:anywhere }
+#view-heal .hp-confirm[open]{display:flex;flex-direction:column;gap:10px;width:min(620px,92vw);max-height:88vh;color:var(--text);background:var(--panel);padding:20px}
+.hp-confirm :is(h2,p){margin:0}
+.hp-confirm ol{min-height:0;overflow:auto;margin:0;padding-left:30px;border-block:1px solid var(--line)}
+.hp-confirm .hp-controls{justify-content:flex-end}
+.hp-confirm input{width:100%;min-width:0}
+.hp-confirm::backdrop{background:#0c152860}

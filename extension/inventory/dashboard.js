@@ -46,7 +46,7 @@ const warehouseSizing=new ResizeObserver(syncNavOffsets);
 warehouseSizing.observe(warehouseNav);
 warehouseSizing.observe(warehouseHeader);
 syncNavOffsets();
-let accountPage = 1, exclusionPage = 1;
+let accountPage = 1, exclusionPage = 1, inclusionPage = 1;
 let accounts = [];
 let directoryIds=null, activeIds=null,showHistory=false;
 const selectedCapture=new Set();
@@ -222,7 +222,7 @@ function accountCard(account, ordinal) {
   body.append(status);
   body.append(node('div', 'player', account.gameAccount || '未记录游戏账号'));
   const meta = node('div', 'meta');
-  meta.append(chip(teamLabel(account.team)), chip(`🍬 ${account.rareCandy ?? 0}`), chip(`XL ${account.rareCandyXl ?? 0}`));
+  meta.append(chip(teamLabel(account.team)), chip(`🍬 ${account.rareCandy ?? "待采集"}`), chip(`XL ${account.rareCandyXl ?? "待采集"}`));
   body.append(meta);
   const pokePct = capacityHealth(account).pokemonPercent;
   const itemKnown = account.itemCountReliable === true && Number.isFinite(Number(account.itemCount));
@@ -232,7 +232,8 @@ function accountCard(account, ordinal) {
   const item = node('strong', itemPct != null && itemPct >= thresholds.item ? 'full' : '',
     `道具 ${itemKnown ? account.itemCount : '?'} / ${account.maxItemStorage ?? '?'}`);
   if (!itemKnown) item.title = 'LPM 本次没有返回真实道具背包占用量；不会把其他 Inventory 资源相加猜测';
-  storage.append(poke, document.createTextNode(' · '), item, node('div', 'muted', `${account.pokemonIndexed ?? 0} 只已索引 · ${timeLabel(account.capturedAt)}`));
+  const stockTime=node('div', 'muted', `${account.pokemonIndexed ?? 0} 只已索引 · ${timeLabel(account.capturedAt)}`);
+  storage.append(poke, document.createTextNode(' · '), item, stockTime);
   if (globalThis.pfDesktop) {
     for(const [label,pct,threshold] of [['精灵容量',pokePct,thresholds.pokemon],['道具容量',itemPct,thresholds.item]]) {
       const meter=node('div','capacity-meter');meter.dataset.full=String(pct!=null&&pct>=threshold);
@@ -241,10 +242,19 @@ function accountCard(account, ordinal) {
       meter.append(node('span',null,`${label} · ${pct!=null?Math.round(pct)+'%':'待采集'}`),bar);storage.append(meter);
     }
   }
+  const bagAt=account.itemsUpdatedAt??account.capturedAt;
+  if(bagAt!==account.capturedAt||account.itemWarning||account.stockWarning){
+    stockTime.textContent=`精灵 · ${timeLabel(account.capturedAt)} · 已索引 ${account.pokemonIndexed??0} 只`;
+    storage.append(node('div','muted',`道具 · ${timeLabel(bagAt)}`));
+  }
   if(account.stockWarning)storage.append(node('div','muted',account.stockWarning+' · '+(account.capturedAt?'保留上次精灵快照':'尚无完整精灵快照')));
   if(account.itemWarning)storage.append(node('div','muted','道具待确认：'+account.itemWarning));
   body.append(storage,historical(account.credentialId)?chip('仅历史快照'):captureChoice(account.credentialId));
-  const missing=document.createElement('button');missing.className='collection-account-open';missing.textContent='查看这个账号缺什么';missing.type='button';missing.addEventListener('click',event=>{event.stopPropagation();void collectionView?.openAccount(account.credentialId);});body.append(missing);
+  const inspect=node('button','inspect-account-bag','查看背包');
+  inspect.type='button';
+  inspect.setAttribute('aria-label','查看背包 · '+(account.label||account.gameAccount||account.credentialId));
+  body.append(inspect);
+  const missing=document.createElement('button');missing.className='collection-account-open';missing.textContent='查看缺口';missing.setAttribute('aria-label','查看这个账号缺什么');missing.type='button';missing.addEventListener('click',event=>{event.stopPropagation();void collectionView?.openAccount(account.credentialId);});body.append(missing);
   const cap = capacityHealth(account);
   if (cap.pokemonFull || cap.itemFull) body.append(node('div', 'capacity-account-warning', [cap.pokemonFull ? '精灵仓库已满' : '', cap.itemFull ? '道具背包已满' : ''].filter(Boolean).join(' · ')));
   card.append(avatar, body);
@@ -264,6 +274,12 @@ const exclusionPager = createPagination({label: '排除账号分页', onPage: pa
   $('exclude-list').scrollTop = 0;
 }});
 $('exclude-list').after(exclusionPager);
+const inclusionPager=createPagination({label:'指定账号分页',onPage:page=>{
+  inclusionPage=page;
+  renderInclusions();
+  $('include-list').scrollTop=0;
+}});
+$('include-list').after(inclusionPager);
 let accountResultCache;
 function accountResults(query,health,capacity) {
   const cache=accountResultCache;
@@ -433,7 +449,7 @@ async function showAccount(id, page = 1, resetFilters = false) {
   body.append(node('p', 'muted', '正在读取这一页…'));
   openDialog(dialog);
   body.scrollTop = 0;
-  const missing=document.createElement('button');missing.className='collection-account-open';missing.textContent='查看这个账号缺什么';missing.onclick=()=>{dialog.close();void collectionView?.openAccount(id);};body.prepend(missing);
+  const missing=document.createElement('button');missing.className='collection-account-open';missing.textContent='查看缺口';missing.setAttribute('aria-label','查看这个账号缺什么');missing.onclick=()=>{dialog.close();void collectionView?.openAccount(id);};body.prepend(missing);
   if (!accountFilterControls || newAccount) {
     accountFilterControls = document.querySelector('.finder-filters').cloneNode(true);
     accountFilterControls.querySelectorAll('.finder-report-options, #finder-normal-field').forEach(el=>el.remove());
@@ -741,6 +757,7 @@ async function runFinder(page = 1, { scroll = true, filters = null } = {}) {
       $('finder-result').textContent=text;
       $('finder-snapshot-times').textContent=directoryIds===null?'账号目录尚未核实，范围仅包含已知账号。':'';
       inventoryViewState?.searched(searchFilters);
+      if(scroll&&!$('view-finder').hidden)$('finder-result').closest('.result-row').scrollIntoView({block:'start'});
       return;
     }
     // Search only local stock, using the last verified full directory. Before
@@ -765,7 +782,7 @@ async function runFinder(page = 1, { scroll = true, filters = null } = {}) {
     result.rows.forEach((row) => frag.append(pokemonCard(row,true)));
     list.append(frag);
     inventoryViewState?.searched(searchFilters);
-    if (scroll) window.scrollTo({ top: document.querySelector('#view-finder').offsetTop - 70, behavior: 'smooth' });
+    if(scroll&&!$('view-finder').hidden)$('finder-result').closest('.result-row').scrollIntoView({block:'start'});
   } catch (err) {
     if (sequence !== finderSearchSequence) return;
     $('finder-account-report').replaceChildren();
@@ -780,9 +797,9 @@ async function runFinder(page = 1, { scroll = true, filters = null } = {}) {
 function updateCaptureStatus(status){
   if (status.ok) {
     $('queue-count').textContent = Number(status.data.pending || 0).toLocaleString();
-    if (document.activeElement !== $('capture-gap')) $('capture-gap').value = status.data.gapMs ?? 1500;
+    if (!$('capture-gap').dataset.edited && document.activeElement !== $('capture-gap')) $('capture-gap').value = status.data.gapMs ?? 1500;
     $('capture-auto').checked = status.data.enabled !== false;
-    const {paused,currentId,currentManual,manualPending=0,waiting,pending,completed=0,failed=0}=status.data;
+    const {paused,currentId,currentManual,manualPending=0,waiting,pending=0,completed=0,failed=0}=status.data;
     if (paused) {
       const state = ['自动采集已暂停'];
       if (currentId != null) state.push((currentManual ? '手动刷新 CID ' : '正在结束 CID ') + currentId);
@@ -999,7 +1016,21 @@ $('clear-index').addEventListener('click', async () => {
     await refresh();
   } catch(error){toast(error.message);}
 });
-$('save-gap').addEventListener('click', async () => { const response = await send({ cmd: 'setInventoryCaptureGap', gapMs: Number($('capture-gap').value) }); toast(response.ok ? `采集间隔已保存：${response.data.gapMs}ms` : response.error); });
+$('capture-gap').addEventListener('input',()=>{
+  $('capture-gap').dataset.edited='1';
+  $('gap-state').textContent='间隔尚未保存';
+});
+$('save-gap').addEventListener('click', async () => {
+  const input=$('capture-gap'), value=input.value;
+  if(!value||!input.checkValidity()){$('gap-state').textContent='请填写 250 至 60000 毫秒。';return;}
+  $('save-gap').disabled=true;
+  try{
+    const response=await send({cmd:'setInventoryCaptureGap',gapMs:Number(value)});
+    if(input.value!==value)return;
+    if(response.ok){delete input.dataset.edited;input.value=response.data.gapMs;}
+    $('gap-state').textContent=response.ok?'已保存 '+response.data.gapMs+' 毫秒':response.error;
+  }finally{$('save-gap').disabled=false;}
+});
 
 if(globalThis.pfAppearance)void pfAppearance.ready.then(()=>pfAppearance.apply());
 else document.documentElement.dataset.theme = localStorage.getItem('inventory-theme') || 'dark';
@@ -1062,6 +1093,9 @@ void refreshAssets();
 await Promise.all([refresh(), refreshBackupState()]);
 void updateDirectoryNames().catch(()=>{});
 
+if(globalThis.pfDesktop){
+  $('drive-help').parentElement.replaceChildren('使用 Desktop app 类型的 OAuth 客户端。将客户端 ID 填在这里，如需密钥，请到桌面设置的「备份与恢复」中保存。回调地址由桌面版自动生成。');
+}
 let driveBusy = false;
 async function refreshDrive(fill = false) {
   const response = await send({ cmd: 'inventoryDriveStatus' });
@@ -1162,19 +1196,23 @@ function renderInclusions() {
   if (!$('include-panel').open || $('view-finder').hidden) return;
   const matches = inclusionMatches();
   const conflicts = includedCredentialIds.filter(id => excluded.has(id)).length;
-  $('include-count').textContent = `已选 ${selected.size} 个 · 其中 ${conflicts} 个被排除${matches.length > 200 ? ` · 筛选匹配 ${matches.length} 个，显示前 200 个，请缩小筛选或选择全部` : ''}`;
+  $('include-count').textContent = `已选 ${selected.size} 个 · 其中 ${conflicts} 个被排除 · 匹配 ${matches.length} 个`;
   const list = $('include-list'); list.textContent = '';
   const addRow = (id, label) => {
     const row = node('label'); row.style.display = 'block';
     const check = node('input'); check.type = 'checkbox'; check.checked = selected.has(id);
     check.addEventListener('change', () => {
       const next = new Set(includedCredentialIds);
-      if (check.checked) next.add(id); else next.delete(id);
+      if (check.checked) {includeEnabled=true;next.add(id);} else next.delete(id);
       saveInclusions([...next]);
     });
     row.append(check, document.createTextNode(`${label}${excluded.has(id) ? '（已排除）' : ''}`)); list.append(row);
   };
-  for (const a of matches.slice(0, 200)) addRow(String(a.credentialId), `${a.label || '账号'} · ${a.gameAccount || ''} · CID ${a.credentialId}`);
+  const perPage=100, pages=Math.max(1,Math.ceil(matches.length/perPage));
+  inclusionPage=Math.min(inclusionPage,pages);
+  inclusionPager.hidden=pages===1;
+  inclusionPager.update({page:inclusionPage,pages,total:matches.length});
+  for (const a of matches.slice((inclusionPage-1)*perPage,inclusionPage*perPage)) addRow(String(a.credentialId), `${a.label || '账号'} · ${a.gameAccount || ''} · CID ${a.credentialId}`);
   const known = new Set(accounts.map(a => String(a.credentialId)));
   for (const id of selected) if (!known.has(id)) addRow(id, `CID ${id}（尚无库存快照）`);
 }
@@ -1186,10 +1224,12 @@ function saveInclusions(ids = includedCredentialIds) {
   renderInclusions(); void runFinder(1, { scroll: false });
 }
 $('include-enabled').addEventListener('change', () => { includeEnabled = $('include-enabled').checked; saveInclusions(); });
-$('include-query').addEventListener('input', renderInclusions);
+$('include-query').addEventListener('input',()=>{inclusionPage=1;renderInclusions();$('include-list').scrollTop=0;});
 $('include-clear').addEventListener('click', () => saveInclusions([]));
-$('include-select-filtered').addEventListener('click', () => saveInclusions([...includedCredentialIds, ...inclusionMatches().map(a => String(a.credentialId))]));
+$('include-select-filtered').addEventListener('click', () => {includeEnabled=true;saveInclusions([...includedCredentialIds, ...inclusionMatches().map(a => String(a.credentialId))]);});
 $('include-add').addEventListener('click', () => {
+  if(!$('include-paste').value.trim()){$('include-feedback').textContent='请先粘贴账号名单。';return;}
+  includeEnabled=true;
   const result = resolveFinderAccounts($('include-paste').value, accounts);
   $('include-feedback').textContent = `匹配 ${result.ids.length} 个；未找到 ${result.missing.length} 个${result.missing.length ? `：${result.missing.slice(0, 5).join('、')}` : ''}；重名 ${result.ambiguous.length} 个${result.ambiguous.length ? `：${result.ambiguous.slice(0, 5).join('、')}（请用 CID 指定）` : ''}。未找到／重名条目不会自动加入。`;
   saveInclusions([...includedCredentialIds, ...result.ids]);

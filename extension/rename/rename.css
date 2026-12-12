@@ -18,3 +18,26 @@
 .rename-main .rename-preview-action{display:flex;justify-content:flex-end;margin:16px 0 5px}
 .rename-main button:focus-visible,.rename-main summary:focus-visible{outline:2px solid #417adc;outline-offset:2px}
 @media(max-width:650px){.desktop-rename .rename-main{padding:10px}.rename-main .rename-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:7px}.rename-main input,.rename-main select{min-width:0}.rename-main .rename-run-actions{position:static}}
+
+.rename-main .rename-log {margin-top:12px;border-top:1px solid var(--desktop-line,#cbd5e1);padding-top:8px}
+.rename-main .rename-log summary {display:flex;align-items:center;justify-content:space-between;list-style:none;gap:8px;padding:6px 0;font-size:14px}
+.rename-main .rename-log summary::after {content:'查看';font-size:13px;padding:5px 10px;border-radius:7px;border:1px solid var(--desktop-line,#cbd5e1);color:var(--desktop-accent,#2563eb)}
+.rename-main .rename-log[open] summary::after {content:'收起'}
+.rename-main .rename-exports {padding:8px 10px}
+.rename-main .rename-exports .rename-actions {margin:0;gap:8px}
+.rename-main .rename-help p {margin:5px 0}
+.rename-main #hits {max-height:min(36vh,350px);overflow:auto;scroll-padding-block:8px}
+.rename-main #hits>div {display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-block:5px;border-bottom:1px solid var(--desktop-line,#cbd5e1)}
+.rename-main #hits>div span {flex:1 1 185px;overflow-wrap:anywhere}
+.rename-main #hits button {margin:0;padding:6px 10px;font-size:13px}
+.rename-main #selection-info {font-size:14px;font-variant-numeric:tabular-nums;color:var(--desktop-accent,#2365bc);font-weight:600}
+.rename-main .rename-grid label,.rename-main .rename-actions label {min-width:0}
+.rename-main .rename-actions label:has(#result-search) {flex:1 1 225px}
+.rename-main .table-scroll {border:1px solid var(--desktop-line,#ccd8eb);border-radius:10px}
+.rename-main .table-scroll :is(td,th){padding:10px 12px;border-color:var(--desktop-line,#ccd8eb);font-size:13px}
+.rename-main #result-rows [data-state=success] td:nth-child(5){color:var(--live-green,#15803d);font-weight:600}
+.rename-main #result-rows [data-state=failed] td:nth-child(5){color:var(--live-red,#ce3946);font-weight:600}
+.rename-main #error:not(:empty) {color:var(--live-red,#ce3946);font-weight:600}
+.rename-main :is(#preview-log,#events,#archives,#blockers,p) {overflow-wrap:anywhere}
+.rename-main .rename-run-actions #archive {margin-inline-start:auto}
+.rename-main .rename-run-actions #stop:not(:disabled) {color:var(--live-red,#ce3946);border-color:currentColor}

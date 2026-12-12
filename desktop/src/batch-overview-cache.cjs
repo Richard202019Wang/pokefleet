@@ -31,6 +31,8 @@ function createBatchOverviewCache(load){
      });
      if(changed.length){
        const versions=new Map(entry.versions);
+       // A failed refresh must not count stale rows as live work.
+       for(const kind of changed)entry.rows.delete(kind);
        try{
          const result=await load(profile,changed);
          const errors=[];

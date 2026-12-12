@@ -1,3 +1,4 @@
+import {createPagination} from '../ui/pagination.js';
 import {cidListsButton} from '../ui/cid-lists.js';
 import {installWaypointImport} from './waypoints.js';
 import { restoreStampPin, updateStampOptions } from './stamp_options.js';
@@ -118,7 +119,8 @@ const TERMINAL_STATES = new Set(['done', 'stopped', 'error']);
 
 const POOL_SIZE = globalThis.pfDesktop ? 60 : 30;          // 600px 视口 20 行 + overscan
 const LOG_MAX = 500;
-const IMPORT_PREVIEW_MAX = 150;
+const IMPORT_PAGE_SIZE = 50;
+let importPage = 1, importPager, importSubmitting = false;
 
 
 let ROW_H = 30;                // init() 时从 CSS --row-h 读取，单一来源
@@ -607,12 +609,12 @@ document.addEventListener('pokefleet:account-action',e=>{
   if(e.detail.action==='keep')toggleKeep(c.id);
 });
 function applyFilter() {
-  // 与参照版一致：不猜“数字是 label 还是第 N 行”，只做简单子串查询。
-  // 轮换页的 #序号查询仍由 renderFleetLookup 处理，并使用同一份排序后的账号数组。
+  // # 序号使用未过滤目录；纯数字仍然匹配保存名称或登录账号。
   const q = accountSearchKey(committedSearchValue($('search')));
   if(S.filterQuery!==q){S.filterQuery=q;$('vlist').scrollTop=0;}
-  S.filtered = !q
-    ? S.credentials
+  const ordinal = /^#\d+$/.test(q) ? Number(q.slice(1)) : null;
+  S.filtered = !q ? S.credentials
+    : ordinal !== null ? S.credentials.slice(Math.max(0, ordinal - 1), ordinal)
     : S.credentials.filter((c) =>
         accountSearchKey(c.label).includes(q)
         || accountSearchKey(c.auth_username).includes(q));
@@ -849,6 +851,7 @@ function updateSelUI() {
 }
 
 function bindSelectionButtons() {
+  $('search').placeholder = '搜索 LPM 名称、登录账号或 #序号';
   const mutate = (fn) => () => {
     fn();
     hideConfirm();
@@ -1297,6 +1300,14 @@ function bindFocus() {
  * 由预览高亮让用户自己核对，而不是静默拆错列。
  */
 function parseImportLine(line) {
+  // A table already has explicit field boundaries. Never split the password
+  // or label again on commas, semicolons or spaces inside a cell.
+  if (line.includes('\t')) {
+    const fields = line.split('\t').map(field => field.trim());
+    if (fields.length > 3 || !fields[0] || !fields[1]) return null;
+    const [username, password, label = ''] = fields;
+    return { username, password, label, warn: false };
+  }
   const t = line.split(/[\s,;]+/).filter(Boolean);
   if (t.length < 2) return null;
   if (t.length === 2) return { username: t[0], password: t[1], label: '', warn: false };
@@ -1315,11 +1326,12 @@ function parseImportText() {
   const rows = [];
   const invalid = [];
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].trim();
-    if (!line) continue;
-    const row = parseImportLine(line);
+    const line = lines[i];
+    if (!line.trim()) continue;
+    const row = parseImportLine(line.includes('\t') ? line : line.trim());
     row ? rows.push(row) : invalid.push(i + 1);
   }
+  importPage = 1;
   S.importRows = rows;
   S.importInvalid = invalid;
   renderImportInfo();
@@ -1327,8 +1339,8 @@ function parseImportText() {
 }
 
 function effectiveGapSec() {
-  const v = Number($('import-gap').value);
-  return Number.isFinite(v) ? Math.min(86400, Math.max(0, v)) : 90;
+  const field = $('import-gap');
+  return field.value !== '' && field.validity.valid ? field.valueAsNumber : null;
 }
 
 function renderImportInfo() {
@@ -1343,7 +1355,7 @@ function renderImportInfo() {
     : '粘贴账号数据后自动解析';
 
   const gapSec = effectiveGapSec();
-  $('import-eta').textContent = rows.length > 1
+  $('import-eta').textContent = gapSec == null ? '请输入 0 至 86400 秒，填 0 可连续导入' : rows.length > 1
     ? `间隔合计 ${fmtDuration((rows.length - 1) * gapSec)} · 另计请求耗时` : '';
 
   const inv = $('import-invalid');
@@ -1355,14 +1367,24 @@ function renderImportInfo() {
     inv.hidden = true;
   }
 
-  $('btn-import-start').disabled = rows.length === 0;
+  $('btn-import-start').disabled = importSubmitting || rows.length === 0 || gapSec == null;
 }
 
 function renderImportTable() {
   const rows = S.importRows;
   const showPw = $('import-showpw').checked;
   const box = $('import-preview');
+  if (!importPager) {
+    importPager = createPagination({
+      label: '导入预览分页', idPrefix: 'import-preview', buttonClass: 'btn tiny',
+      onPage: page => { importPage = page; renderImportTable(); }
+    });
+    box.before(importPager);
+  }
+  importPager.hidden = rows.length <= IMPORT_PAGE_SIZE;
+  importPager.update({page:importPage, pages:Math.ceil(rows.length / IMPORT_PAGE_SIZE), total:rows.length});
   box.textContent = '';
+  box.scrollTop = 0;
   if (!rows.length) return;
 
   const table = document.createElement('table');
@@ -1377,8 +1399,9 @@ function renderImportTable() {
   table.appendChild(thead);
 
   const tbody = document.createElement('tbody');
-  const cap = Math.min(rows.length, IMPORT_PREVIEW_MAX);
-  for (let i = 0; i < cap; i++) {
+  const start = (importPage - 1) * IMPORT_PAGE_SIZE;
+  const cap = Math.min(rows.length, start + IMPORT_PAGE_SIZE);
+  for (let i = start; i < cap; i++) {
     const r = rows[i];
     const tr = document.createElement('tr');
     if (r.warn) {
@@ -1391,15 +1414,6 @@ function renderImportTable() {
       td.textContent = v;
       tr.appendChild(td);
     }
-    tbody.appendChild(tr);
-  }
-  if (rows.length > cap) {
-    const tr = document.createElement('tr');
-    const td = document.createElement('td');
-    td.colSpan = 4;
-    td.className = 'preview-more';
-    td.textContent = `… 还有 ${rows.length - cap} 行未显示`;
-    tr.appendChild(td);
     tbody.appendChild(tr);
   }
   table.appendChild(tbody);
@@ -1417,8 +1431,7 @@ function bindImport() {
   chrome.storage.local.get('pokefleet_import_gap_sec').then(got => { if (Number.isFinite(got.pokefleet_import_gap_sec)) $('import-gap').value = got.pokefleet_import_gap_sec; renderImportInfo(); });
   $('import-showpw').addEventListener('change', renderImportTable);
 
-  // 表格导入：解析成三列后回填到文本框，之后完全走原来那条解析/预览/导入链路，
-  // 不另开一套 —— 用户还能在框里继续改，也不用为文件来源单独维护预览。
+  // Reject ambiguous boundaries before filling the editable three-column text.
   $('btn-import-file').addEventListener('click', () => $('import-file').click());
   $('import-file').addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
@@ -1430,6 +1443,9 @@ function bindImport() {
       if (!rows.length) {
         toast('表格里没解析出任何账号，请检查是否为「账号 / 密码 / 序号」三列', 'warn');
         return;
+      }
+      if (rows.some(r => [r.username,r.password,r.label].some(cell => /[\r\n\t]/.test(cell)))) {
+        throw Error('表格单元格中有换行或制表符，请移除后再导入。本次未替换输入内容。');
       }
       $('import-text').value = rows.map((r) => `${r.username}\t${r.password}\t${r.label}`).join('\n');
       parseImportText();
@@ -1443,10 +1459,13 @@ function bindImport() {
   });
 
   $('btn-import-start').addEventListener('click', async () => {
+    if (importSubmitting) return;
     clearTimeout(timer);parseImportText();
     const rows = S.importRows;
-    if (!rows.length) return;
-    const gapMs = effectiveGapSec() * 1000;
+    const gapSec = effectiveGapSec();
+    if (!rows.length || gapSec == null) return;
+    const gapMs = gapSec * 1000;
+    importSubmitting = true;
     const btn = $('btn-import-start');
     btn.disabled = true;
     btn.textContent = '创建任务中…';
@@ -1457,7 +1476,8 @@ function bindImport() {
       itemAttempts: importAttempts(),
     });
     btn.textContent = '开始导入';
-    btn.disabled = rows.length === 0;
+    importSubmitting = false;
+    renderImportInfo();
     if (!resp.ok) {
       toast(`创建导入任务失败：${resp.error}`);
       return;
@@ -1932,12 +1952,26 @@ function renderPresets() {
   }
 }
 
-async function assignPresetToSelected(preset, btn) {
+function assignPresetToSelected(preset, btn) {
   const ids = [...S.selected];
   if (!ids.length) {
     toast('请先在「账号管理」勾选目标账号', 'warn');
     return;
   }
+  const outside = countOutsideFilter(ids);
+  const overwrite = ids.filter(id => {
+    const current = S.assignments[id]?.[preset.taskType];
+    return current != null && current !== preset.id;
+  }).length;
+  const apply = () => applyPresetAssignment(preset, btn, ids);
+  if (outside || ids.length > 1 || overwrite) {
+    const warning = outside ? '，其中 ' + outside + ' 个不在当前筛选结果内' : '';
+    const conflicts = overwrite ? '。将替换 ' + overwrite + ' 个账号的同类预设' : '';
+    showConfirm(`将「${preset.name}」分配给 ${ids.length} 个账号${warning}${conflicts}。继续？`, apply);
+  } else return apply();
+}
+
+async function applyPresetAssignment(preset, btn, ids) {
   btn.disabled = true;
   let done = 0;
   let failed = 0;

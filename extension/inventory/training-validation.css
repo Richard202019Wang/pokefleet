@@ -38,3 +38,33 @@
   box-sizing: border-box;
   max-width: 100%;
 }
+
+/* Follow the usable pane width even if LPM takes up the other half of the window. */
+.pf-training .sheet-config {container-type:inline-size;min-width:0}
+.pf-training .sheet-card-head,.pf-training .sheet-subbar,.pf-training .sheet-links,
+.pf-training .sheet-edit-tabs,.pf-training .sheet-actions {flex-wrap:wrap}
+.pf-training .sheet-dialog-body {overscroll-behavior:contain;scroll-padding-block:12px}
+.pf-training .sheet-dialog-body .training-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,228px),1fr))}
+.pf-training .sheet-batch-limits,.pf-training .sheet-remainder-note {display:block;margin:10px 0;font-size:14px;line-height:1.5}
+.pf-training .sheet-remainder-note {border-left:3px solid var(--blue);background:var(--panel2);padding:9px 12px}
+.pf-training .sheet-order-tools {padding-top:10px;border-top:1px solid var(--line)}
+.pf-training .sheet-order-tools .sheet-link {margin-inline-start:auto;color:var(--red)}
+.pf-training :is(.sheet-disclosure,.training-record-more,.training-journal,.training-diagnostics) > summary {
+  display:flex;justify-content:space-between;align-items:center;gap:12px;padding-block:8px;list-style:none;
+  color:var(--text);font-size:13px;font-weight:600
+}
+.pf-training :is(.sheet-disclosure,.training-record-more,.training-journal,.training-diagnostics) > summary::after {
+  content:'展开';color:var(--blue);font-weight:550;flex-shrink:0;border:1px solid var(--line);background:var(--panel);
+  padding:4px 10px;border-radius:7px
+}
+.pf-training :is(.sheet-disclosure,.training-record-more,.training-journal,.training-diagnostics)[open] > summary::after {content:'收起'}
+.pf-training .training-record-more {max-width:100%}
+.pf-training .training-record-more[open] > summary {padding-block:0}
+@container(max-width:600px){
+  .pf-training .sheet-table :is(th,td){font-size:13px;padding:10px 5px}
+  .pf-training .sheet-table :is(th,td):first-child{width:28%;padding-left:10px}
+  .pf-training .sheet-table :is(th,td):last-child{width:62px;padding-right:8px}
+  .pf-training .sheet-dex{display:none}
+  .pf-training :is(.sheet-card-head,.sheet-subbar){padding:12px;gap:8px}
+  .pf-training .sheet-bottom{gap:10px}
+}

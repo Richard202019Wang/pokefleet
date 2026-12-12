@@ -22,6 +22,20 @@ export async function mountSparring(panel,call,groupId){
   const el=s=>panel.querySelector(s),msg=el('[role=status]'),pool=el('[data-pool]');
   let selected=[],source='',winner=null,page=0,busy=false,active=false,last=null,timer,reading=false,picker=null;
   const pageSize=6;
+  const waitInput=el('[aria-label="单号等待分钟"]'),release=el('[data-release]');
+  const settingsKey='pokefleet_sparring_options_v1',store=globalThis.chrome?.storage?.local;
+  let edited=false;
+  const saveOptions=()=>{
+    edited=true;
+    if(!waitInput.value||!waitInput.validity.valid)return;
+    store?.set({[settingsKey]:{minutes:Number(waitInput.value),release:release.checked}}).catch(e=>{msg.textContent='对战设置保存失败，'+e.message;});
+  };
+  waitInput.oninput=release.onchange=saveOptions;
+  store?.get(settingsKey).then(data=>{
+    const saved=data[settingsKey];
+    if(edited||!saved||!Number.isInteger(saved.minutes)||saved.minutes<1||saved.minutes>60)return;
+    waitInput.value=saved.minutes;release.checked=saved.release===true;
+  }).catch(e=>{msg.textContent='对战设置读取失败，'+e.message;});
   function render(){
     const manual=source==='manual';
     pool.hidden=!manual;

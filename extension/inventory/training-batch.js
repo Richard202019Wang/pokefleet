@@ -75,7 +75,7 @@ export function installTrainingPicker({host,catalog,getAccounts,getSnapshot,getS
   section.append(accountGrid,dynamicBox,range,nameBox,lookupBox,count,actions,grid,shundoLabel,nonShinyLabel,maxLabel,advancedLabel,el('p','muted','账号上线后按规则重新选择；不存在、已达标或不适用时补选下一只。阶段优先按目标进化链选择，再按攻击 IV / CP 排序。'),status,candidates);
   if(compact){
     const extra=el('details','sheet-disclosure'),tools=el('div','training-actions');
-    extra.append(el('summary','','手动检查仓库'));
+    extra.append(el('summary','','手动检查仓库'),el('p','muted','这里的精灵筛选只用于查看候选。培养时以目标清单和最终预览为准。'));
     const help=advancedLabel.nextElementSibling;
     tools.append(previewButton,reload,cancel);
     extra.append(grid,shundoLabel,nonShinyLabel,maxLabel,advancedLabel,help,tools,candidates);
@@ -100,14 +100,28 @@ export function installTrainingPicker({host,catalog,getAccounts,getSnapshot,getS
   function rule(){return {accountIds:loadedIds,dynamicPowerListId:pool.value==='dynamic'?dynamic.value:null,speciesId:Number(species.value),form:form.value==='all'?null:Number(form.value),policy:policy.value,perAccount:Number(limit.value),preferShundo:shundo.checked,preferAdvanced:advanced.checked,nonShinyOnly:nonShiny.checked,maxOnly:maxOnly.checked,maxPriority:maxPriority.value,excludedKeys:[...excluded]};}
   function anchor(){return {speciesId:Number(species.value),form:form.value==='all'?Number(catalog.pokemon?.[species.value]?.default_form_id)||0:Number(form.value),name:speciesLabel(catalog,species.value),credentialId:loadedIds[0]};}
   async function load(live=false,preview=false){
-    if(!accountData)return;let selected;try{if(pool.value==='dynamic'){if(!dynamic.value)throw Error('请选择动态名单');const resolved=await resolveDynamic(dynamic.value),ids=new Set(resolved.ids.map(String));selected=accountData.credentials.filter(c=>ids.has(String(c.id))&&!accountData.protectedIds.map(String).includes(String(c.id)));if(!selected.length)throw Error('动态名单当前没有符合条件的账号');}else selected=selectRotationAccounts(settings(),accountData.credentials,accountData.protectedIds);}catch(e){invalidate();status.textContent=e.message;return;}
-    const serial=++generation;computeGeneration++;loadedIds=selected.map(c=>String(c.id));snapshots=[];matched=[];chosen=[];excluded.clear();page=0;candidates.replaceChildren();
+    if(!accountData)return;
+    const serial=++generation;
+    let selected;
+    try{
+      if(pool.value==='dynamic'){
+        if(!dynamic.value)throw Error('请选择动态名单');
+        status.textContent='正在核对动态名单…';
+        const resolved=await resolveDynamic(dynamic.value);
+        if(serial!==generation)return;
+        const ids=new Set(resolved.ids.map(String)),protectedIds=new Set(accountData.protectedIds.map(String));
+        selected=accountData.credentials.filter(c=>ids.has(String(c.id))&&!protectedIds.has(String(c.id)));
+        if(!selected.length)throw Error('动态名单当前没有符合条件的账号');
+      }else selected=selectRotationAccounts(settings(),accountData.credentials,accountData.protectedIds);
+    }catch(e){if(serial!==generation)return;invalidate();status.textContent=e.message;return;}
+    computeGeneration++;loadedIds=selected.map(c=>String(c.id));snapshots=[];matched=[];chosen=[];excluded.clear();page=0;candidates.replaceChildren();
     previewEnabled=live||preview;loading=false;fillSpecies();publish();
     if(!previewEnabled)return;
     loading=true;cancel.hidden=false;apply.disabled=reload.disabled=previewButton.disabled=true;
     try{
       status.textContent=live?'正在读取最新背包…':'正在预览本地候选 0 / '+loadedIds.length;
       await yieldUI();
+      if(serial!==generation)return;
       if(live)activeRead=crypto.randomUUID();
       const report=live?await readLive({id:activeRead,accountIds:loadedIds,execution:goal.execution||'rotation'}):null;
       if(serial!==generation)return;

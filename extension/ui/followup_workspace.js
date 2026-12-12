@@ -125,7 +125,7 @@ export function createFollowupWorkspace(host,{groupId='default',runId=null,onSel
   selected=new Set([...pending.keys()].filter(id=>!previous||previous.has(id)));drawList();
  }
  list.onchange=()=>loadList().catch(e=>say(e.message,true));filter.onchange=()=>{listPage=1;drawList();};
- const more=element('details',null,'workflow-more');more.append(element('summary','更多操作'));
+ const more=element('div',null,'workflow-more');
  more.append(button('复制待补跑账号',async()=>{
   if(!selected.size)throw Error('请勾选待补跑账号');
   const names=[...selected].map(cid=>directory.get(cid)?.gameAccount||directory.get(cid)?.label||pending.get(cid)?.[0].label);
@@ -136,6 +136,7 @@ export function createFollowupWorkspace(host,{groupId='default',runId=null,onSel
   const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'})),a=element('a');a.href=url;a.download='PokeFleet-补跑名单.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);
  }),button('删除此补跑名单',async()=>{
   if(!current)throw Error('请选择名单');
+  if(!confirm('删除补跑名单「'+current.name+'」及其补跑历史？该操作无法撤销。'))return;
   await call('rosterRemove',{kind:'followup',id:current.id});await refreshLists();await loadList();say('已删除补跑名单。');
  }));
  const transfer=button('载入轮换选号',async()=>{

@@ -38,7 +38,7 @@ export function installWorkspaceLayout(sidebar) {
       if (next !== narrow) {
         narrow = next;
         parent.toggleAttribute('data-stack-filters',next);
-        disclosure.open = !next;
+        if(!disclosure.dataset.initialized){disclosure.open=true;disclosure.dataset.initialized="true";}
       }
     };
     const watch = new ResizeObserver(fit);
@@ -46,20 +46,8 @@ export function installWorkspaceLayout(sidebar) {
     fit();
     window.addEventListener('pagehide',()=>watch.disconnect(),{once:true});
   }
-  const actions = body.querySelector('.topbar .top-actions');
-  if (actions) {
-    const more = document.createElement('details'), label = document.createElement('summary'), menu = document.createElement('div');
-    more.className = 'warehouse-tools-menu';
-    label.textContent = '更多工具';
-    for (const id of ['capture-online','refresh-assets','theme']) {
-      const control = actions.querySelector('#'+id);
-      if (control) menu.append(control);
-    }
-    more.append(label,menu); actions.append(more);
-    menu.addEventListener('click',e=>{if(e.target.closest('button')) more.open=false;});
-    document.addEventListener('click',e=>{if(more.open&&!more.contains(e.target)) more.open=false;});
-    more.addEventListener('keydown',e=>{if(e.key==='Escape'){more.open=false;label.focus();}});
-  }
+  // Keep the original toolbar buttons in the tab order, including in split mode.
+  body.querySelector('#theme')?.setAttribute('aria-label','切换主题');
 }
 
 // Wrap at group boundaries so eight destinations form 8, 4+4 or four pairs.

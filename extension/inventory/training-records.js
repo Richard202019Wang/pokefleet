@@ -21,7 +21,7 @@ export function createTrainingRecords({host,getAccounts=()=>[],getCatalog,onActi
   let job=null,identity=null,filter='all',query='',limit=50,hiddenKeys=new Set(),afterLog=null,expanded=new Set(),logOpen=false,accountsOpen=false,searchTimer=null,diagnosticLimit=50,smartExpanded=new Set();
   const reportHost=node('section','training-goal-reports'),reportView=createGoalReportView({host:reportHost,getCatalog,onRetry});
   const isLater=e=>!afterLog||(afterLog.sequence==null&&e.sequence!=null)||(afterLog.sequence!=null&&e.sequence!=null?e.sequence>afterLog.sequence:e.at>afterLog.at);
-  let lastRender=null,retryOpen=false,maintenanceOpen=false,clearingId=null,cleaningId=null,stoppingId=null,ackScope='',ackChecked=false;
+  let lastRender=null,retryOpen=false,maintenanceOpen=true,clearingId=null,cleaningId=null,stoppingId=null,ackScope='',ackChecked=false;
   const openPanels=new Set(),panelPages=new Map();
   // Large batches can return hundreds of session failures at once. Only render the opened page.
   function diagnosticPanel(key,title,rows,describe){
@@ -55,7 +55,7 @@ export function createTrainingRecords({host,getAccounts=()=>[],getCatalog,onActi
       next.recoveries?.length,next.pendingRequests?.length,next.performance]):JSON.stringify(next);
     if(signature===lastRender)return;lastRender=signature;
     const nextId=next?.id??null;
-    if(nextId!==identity){identity=nextId;filter='all';query='';limit=50;hiddenKeys.clear();afterLog=null;expanded.clear();smartExpanded.clear();diagnosticLimit=50;logOpen=false;accountsOpen=false;maintenanceOpen=false;retryOpen=false;openPanels.clear();panelPages.clear();ackScope='';ackChecked=false;}
+    if(nextId!==identity){identity=nextId;filter='all';query='';limit=50;hiddenKeys.clear();afterLog=null;expanded.clear();smartExpanded.clear();diagnosticLimit=50;logOpen=false;accountsOpen=false;maintenanceOpen=true;retryOpen=false;openPanels.clear();panelPages.clear();ackScope='';ackChecked=false;}
     job=next;draw();
   }
   function draw(){if(deferSearchRedraw(host,draw))return;return preserveView(host,drawContent);}

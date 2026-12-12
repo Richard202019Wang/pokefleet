@@ -54,7 +54,7 @@
 
     <section id="view-scores" class="view" hidden>
       <div class="panel vf-panel">
-        <div class="vf-heading"><div><h2>选号培养</h2><p>按仓库里实际拥有的精灵和培养资源选号。</p></div><button type="button" id="vf-import" disabled>＋ 粘贴或导入名单</button><button id="vf-run" type="button" class="ghost" disabled>更新仓库结果</button></div>
+        <div class="vf-heading"><div><h2>账号价值筛选</h2><p>按仓库里实际拥有的精灵和培养资源选号。</p></div><button type="button" id="vf-import" disabled>＋ 粘贴或导入名单</button><button id="vf-run" type="button" class="ghost" disabled>更新仓库结果</button></div>
         <section id="vf-import-panel" class="vf-import-panel" hidden></section>
         <fieldset id="vf-controls" disabled><div class="vf-columns"><aside class="vf-side">
           <div class="vf-heading"><h3>我的指标</h3><select id="vf-mode" aria-label="账号匹配方式"><option value="any">至少命中一项</option><option value="all">全部指标都命中</option></select></div>
@@ -238,11 +238,11 @@
       <div class="wh-scope">      <details id="include-panel" class="panel">
         <summary>仅搜索指定账号</summary>
         <label><input id="include-enabled" type="checkbox"> 启用指定账号范围</label>
-        <p class="muted">勾选账号，或粘贴账号名单。启用后只搜索这些账号的已保存库存；未选任何账号时结果为空。原排除名单仍优先生效。</p>
-        <textarea id="include-paste" rows="3" placeholder="每行一个账号名、游戏账号或 CID:123；精确匹配，也可用逗号分隔" style="width:100%"></textarea>
+        <p class="muted">勾选、导入或全选后自动限定范围。取消上方勾选可恢复搜索全部账号。范围为空时不显示结果，排除名单始终优先。</p>
+        <textarea id="include-paste" aria-label="粘贴指定账号名单" rows="3" placeholder="每行一个账号名、游戏账号或 CID:123；精确匹配，也可用逗号分隔" style="width:100%"></textarea>
         <button id="include-add" class="ghost">将名单加入选择</button>
         <p id="include-feedback" class="muted" role="status"></p>
-        <input id="include-query" type="search" placeholder="筛选账号名、游戏账号、训练师名或 CID">
+        <input id="include-query" aria-label="筛选指定账号" type="search" placeholder="筛选账号名、游戏账号、训练师名或 CID">
         <span id="include-count" class="muted"></span>
         <div id="include-list" style="max-height:240px;overflow:auto"></div>
         <button id="include-select-filtered" class="ghost">选择筛选出的全部账号</button>
@@ -251,7 +251,7 @@
       <details id="exclude-panel" class="panel">
         <summary>排除账号（仅影响搜索结果）</summary>
         <p>勾选不想出现在 精灵查找 中的账号，自动保存；取消勾选即可恢复。不会删除库存或改变轮换。</p>
-        <input id="exclude-query" type="search" placeholder="筛选账号名、游戏账号或 CID">
+        <input id="exclude-query" aria-label="筛选排除账号" type="search" placeholder="筛选账号名、游戏账号或 CID">
         <span id="exclude-count" class="muted"></span>
         <div id="exclude-list" style="max-height:240px;overflow:auto"></div>
         <button id="exclude-clear" class="ghost">清空排除名单</button>
@@ -319,11 +319,10 @@
         </section>
       </article>
       <article class="panel">
-        <h2>浏览器存储</h2>
-        <p>数据保存在本扩展的 IndexedDB，只保存每个账号最后一次完整成功快照。采集失败、离线或站点维护都不会覆盖旧数据。</p>
-        <p class="storage-ok">✓ 已启用扩展无限存储权限，无需再点“授予”。</p>
-        <p class="muted">删除扩展、清除扩展数据或更换浏览器资料仍会删除本地索引；重要数据请使用右侧文件夹增量备份。</p>
-        <button id="clear-index" class="danger">清空本地仓库索引</button>
+        <h2>本地仓库数据</h2>
+        <p>每个账号保留最近一次成功采集的库存。采集失败、账号离线或站点维护时会保留已有数据。</p>
+        <p class="muted">清空索引会移除本地快照和账号排名。请先在「文件夹增量备份」中保存一份最新库存。</p>
+        <button id="clear-index" class="danger">清空本地仓库索引…</button>
       </article>
       <article class="panel">
         <h2>文件夹增量备份</h2>
@@ -336,9 +335,9 @@
       <article class="panel">
         <h2>Google Drive 备份与恢复</h2>
         <p>保存到你的个人网盘应用备份区；不需要 Bridge，不上传 LPM 密码或 Token。重装后使用同一 Google 账号和 OAuth 客户端，即可恢复库存。备份区不会显示在普通网盘文件列表中。</p>
-        <p><a href="/desktop.html" target="_blank">首次配置说明</a></p>
+        <p><a href="help.html#google" target="_blank" id="drive-help">首次配置说明</a></p>
         <label>OAuth 客户端 ID <input id="drive-client" type="text" placeholder="…apps.googleusercontent.com"></label>
-        <p class="muted">桌面版自动生成临时回调地址，无需手填：<code id="drive-redirect"></code></p>
+        <p class="muted">授权回调地址 <code id="drive-redirect"></code></p>
         <label><input id="drive-auto" type="checkbox"> 每 5 分钟检查并备份有更新的账号</label>
         <div class="top-actions">
           <button id="drive-save">保存配置</button>
@@ -348,7 +347,7 @@
           <button id="drive-resume">重试暂停的操作</button>
         </div>
         <p id="drive-state" class="muted" role="status">未配置</p>
-        <p class="muted">恢复只合并较新的有效快照；不删除本地账号，不影响轮换方案。首次使用请先完成一次备份，确认成功后再更新或重装扩展。</p>
+        <p class="muted">恢复只合并较新的有效快照；不删除本地账号，不影响轮换方案。更新或重装前请先确认备份完成。</p>
       </article>
       <article class="panel">
         <h2>WPS / 其他网盘备份</h2>
@@ -365,8 +364,9 @@
         <label><input id="capture-auto" type="checkbox"> 轮换挂机时自动更新仓库</label>
         <p>串行采集；普通操作优先，收队时取消剩余采集。服务异常时暂停采集，完整成功才覆盖快照。停止采集后需手动恢复。</p>
         <button id="capture-resume" class="ghost">恢复自动采集</button>
-        <label>读取请求及账号间隔（毫秒） <input id="capture-gap" type="number" min="250" max="60000" step="250"></label>
+        <label>读取请求及账号间隔（毫秒） <input id="capture-gap" type="number" min="250" max="60000" step="1"></label>
         <button id="save-gap">保存间隔</button>
+        <span id="gap-state" class="muted" role="status"></span>
       </article>
 
     </section>

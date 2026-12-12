@@ -22,8 +22,11 @@ icons.training='<path d="M12 3v18M3 12h18M6 6l12 12M18 6 6 18"/>';
 icons.heal='<path d="M8 3h8v5h5v8h-5v5H8v-5H3V8h5z"/>';
 icons.purchase='<path d="M3 4h2l2.3 11h11.8l2-8H6"/><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/>';
 icons.activities='<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 11h18m-13 4h3"/>';
-icons.rename=icons.accounts;icons.independent=icons.plans;
-const labels = { console: '运行', plans:'方案', independent:'独立小号', accounts:'账号', rename:'批量改名', inventory: '仓库', training:'精灵培养', purchase:'轮换购买',heal:'轮换回血', activities:'活动资讯', settings: '桌面设置' };
+icons.rename='<path d="M4 20h16M4 16v-4L15 1l4 4L8 16H4zM12 4l4 4"/>';
+icons.independent='<circle cx="9" cy="7" r="4"/><path d="M2 21v-2a7 7 0 0 1 12-5M18 10v10m-4-4 4 4 4-4"/>';
+icons.daily='<rect x="3" y="8" width="18" height="5" rx="1.5"/><path d="M5 13v8h14v-8M12 8v13M12 8H8a3 3 0 1 1 3-3l1 3Zm0 0h4a3 3 0 1 0-3-3l-1 3Z"/>';
+icons.console='<path d="M3 12h4l3-8 4 16 3-8h4"/>';
+const labels = { console: '运行', plans:'方案', independent:'独立小号', daily:'每日互动', accounts:'账号', rename:'批量改名', inventory: '仓库', training:'精灵培养', purchase:'轮换购买',heal:'轮换回血', activities:'活动资讯', settings: '桌面设置' };
 const consoleTabs={console:'run',plans:'fleet',accounts:'accounts'};
 const sidebar = document.createElement('aside');
 sidebar.className = 'desktop-sidebar';
@@ -34,6 +37,12 @@ sidebar.innerHTML = `<div class="desktop-brand"><span class="desktop-brand-mark"
 document.body.prepend(sidebar);
 sidebar.querySelector('.desktop-brand-mark').innerHTML=icon('ball');
 document.querySelectorAll('[data-open]').forEach(button => button.addEventListener('click', () => {
+  if(button.dataset.open==='daily'){
+    const daily=document.getElementById('run-daily-interaction');
+    if(daily)daily.click();
+    else pfDesktop.call('overview.navigate',{activity:'dailyGifts',tab:'run',groupId:new URL(location.href).searchParams.get('group')||'default'}).catch(error=>alert(error.message));
+    return;
+  }
   if(button.dataset.open==='activities'){if(page!=='activities')pfDesktop.call('open',{url:new URL('/activities.html',location.href).href}).catch(error=>alert(error.message));return;}
   if(button.dataset.open==='independent'){void openIndependent();return;}
   if(['console','plans'].includes(button.dataset.open)&&new URL(location.href).searchParams.get('group')===INDEPENDENT_GROUP){sessionStorage.setItem('pf-desktop-console-tab',button.dataset.open==='plans'?'fleet':'run');pfDesktop.call('groups.select',{id:'default'}).catch(error=>alert(error.message));return;}
@@ -48,7 +57,10 @@ document.querySelectorAll('[data-open]').forEach(button => button.addEventListen
   const tab=consoleTabs[button.dataset.open];
   if(tab&&page==='console'){document.querySelector(`#tabs [data-tab="${tab}"]`)?.click();return;}
   if(tab)sessionStorage.setItem('pf-desktop-console-tab',tab);
-  if(button.dataset.open==='settings')sessionStorage.setItem('pf-settings-tab','general');
+  if(button.dataset.open==='settings'){
+    if(page==='settings'){document.querySelector('[data-settings-tab=general]')?.click();return;}
+    sessionStorage.setItem('pf-settings-tab','general');
+  }
   if(button.closest('.desktop-navigation')&&button.dataset.open===page)return;
   pfDesktop.open(tab?'console':button.dataset.open).catch(error => { document.querySelector('#desktop-engine-state').textContent = error.message; });
 }));

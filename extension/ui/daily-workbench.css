@@ -115,3 +115,32 @@ dialog.daily-workbench {
 .main-gift-history article>div:first-child{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .main-gift-history p{font-size:13px;margin:8px 0}
 .main-gift-history>p{padding:8px 16px}
+
+/* Keep state and the complete scope of batch actions readable at split widths. */
+.daily-workbench :is(.gift-config,.daily-layout,.daily-scroll,.daily-footer-actions,.daily-scope-line) > * {min-width:0}
+.daily-workbench .gift-result-search {display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:4px 0 12px}
+.daily-workbench .gift-result-search input {min-width:0;flex:1 1 245px;padding:8px 10px;border:1px solid var(--daily-rule);border-radius:8px;background:var(--daily-paper);color:var(--daily-ink)}
+.daily-workbench .gift-result-search small {color:var(--daily-muted);font-size:12px}
+.daily-workbench .gift-result-reason {display:flex;gap:6px 10px;align-items:baseline;flex-wrap:wrap}
+.daily-workbench .gift-result-reason strong {font-size:12px;color:var(--daily-accent)}
+.daily-workbench [data-state=interacted] .gift-result-reason strong {color:light-dark(#087453,#64d5b1)}
+.daily-workbench [data-state=rejected] .gift-result-reason strong {color:light-dark(#b82530,#ff999c)}
+.daily-workbench [data-state=unknown] .gift-result-reason strong {color:light-dark(#8b5600,#ffcf7a)}
+.daily-workbench .gift-result-reason span {font-size:13px;flex:1 1 130px}
+.daily-workbench .gift-result-line:hover {background:var(--daily-soft)}
+.daily-workbench .daily-footer {max-height:32vh;overflow:auto;overscroll-behavior:contain}
+.daily-workbench .daily-footer-actions button {white-space:normal;overflow-wrap:anywhere}
+.daily-workbench .daily-scope .daily-fold>summary,.daily-workbench .daily-row-more>summary {display:flex;align-items:center;gap:6px;flex-wrap:wrap;list-style:none;color:var(--daily-ink)}
+.daily-workbench .daily-scope .daily-fold>summary::after,.daily-workbench .daily-row-more>summary small,.daily-workbench .daily-row-more[open]>summary::after {font-size:12px;font-weight:600;color:var(--daily-accent);text-decoration:underline;text-underline-offset:3px}
+.daily-workbench .daily-row-more[open]>summary small {display:none}
+.daily-workbench .daily-scope .daily-fold>summary::after {content:'编辑'}
+.daily-workbench .daily-scope .daily-fold[open]>summary::after,.daily-workbench .daily-row-more[open]>summary::after {content:'收起'}
+.roster-dialog .daily-preview-list {overflow:auto;max-height:36vh;overscroll-behavior:contain;border-block:1px solid var(--border,#d9e1e8);overflow-wrap:anywhere}
+.roster-dialog .daily-preview-list p {margin:0;padding:7px 4px}
+@media(max-width:600px) {
+  .daily-workbench .daily-mode-tabs {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 10px}
+  .daily-workbench .daily-mode-tabs button {white-space:normal;min-width:0;font-size:13px;padding:6px 0}
+  .daily-workbench .daily-footer-actions {gap:5px}
+  .daily-workbench .daily-footer-actions button {padding:7px 9px;font-size:13px}
+  .daily-workbench .gift-result-line .gift-result-reason {grid-column:1/-1}
+}

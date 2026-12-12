@@ -36,13 +36,23 @@ export function installIndependent(){
   management.innerHTML='<span>本组名额</span><strong data-capacity>读取中…</strong><button type="button" class="btn ghost">关闭本组并释放</button><p role="status"></p>';
   const sparring=document.createElement('section');sparring.className='independent-tool battle-panel';
   if(heading)heading.after(modes,management,sparring);else host.prepend(modes,management,sparring);
-  function show(view){
+  const modeKey='pokefleet_independent_view_v1';
+  let chosen=false;
+  function show(view,remember=true){
+    if(remember){
+      chosen=true;
+      globalThis.chrome?.storage?.local?.set({[modeKey]:view}).catch(()=>{});
+    }
     host.dataset.independentView=view;sparring.hidden=view!=='battle';
     for(const button of modes.children)button.setAttribute('aria-pressed',String(button.dataset.view===view));
     host.scrollTop=0;
   }
   for(const button of modes.children)button.onclick=()=>show(button.dataset.view);
-  show('battle');
+  show('battle',false);
+  globalThis.chrome?.storage?.local?.get([modeKey,'pokefleet_gift_battle_selection']).then(data=>{
+    const gift=data.pokefleet_gift_battle_selection;
+    if(!chosen&&data[modeKey]==='preset'&&!(gift?.ids?.length&&Date.now()-gift.at<600000))show('preset',false);
+  }).catch(()=>{});
   const mounted=import('./sparring-panel.js').then(({mountSparring})=>mountSparring(sparring,call,INDEPENDENT_GROUP)).catch(e=>{sparring.textContent=e.message;});
   document.addEventListener('pokefleet:gift-battle',async()=>{show('battle');await mounted;sparring.dispatchEvent(new Event('gift-selection'));});
   const button=management.querySelector('button'),status=management.querySelector('[role=status]');

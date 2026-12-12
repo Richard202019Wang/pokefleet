@@ -31,7 +31,7 @@ const state=(r,now)=>r.story?'官方公告':instant(r.end)<=now?'已结束':inst
 function left(t,now){const min=Math.max(1,Math.ceil((t-now)/60000));return min<60?min+' 分钟':min<1440?Math.ceil(min/60)+' 小时':Math.ceil(min/1440)+' 天';}
 const label=r=>r.official?.title||r.title||r.name;
 function subtitle(r,now){
-  if(r.story)return [r.date?new Date(r.date).toLocaleDateString('zh-CN'):'',...r.places].filter(Boolean).join(' · ');
+  if(r.story)return [r.date?new Date(r.date).toLocaleDateString('zh-CN',{timeZone:'UTC'}):'',...r.places].filter(Boolean).join(' · ');
   const s=state(r,now),end=instant(r.end);
   return [r.type,...r.places,s==='进行中'&&Number.isFinite(end)?'剩 '+left(end,now):s==='即将开始'?local(r.start):s].join(' · ');
 }
@@ -75,7 +75,7 @@ function article(id,source,url) {
 }
 async function detail(){
   const ticket=++generation,r=rows.find(x=>x.id===selected),d=$('detail');d.replaceChildren();d.scrollTop=0;
-  if(!r){d.append(node('p','选择一条活动查看详情','act-empty'));return;}
+  if(!r){pane.classList.remove('show-detail');d.append(node('p','选择一条活动查看详情','act-empty'));return;}
   const back=node('button','‹ 返回列表','act-back');back.onclick=()=>{pane.classList.remove('show-detail');$('list').querySelector('[aria-current=true]')?.focus({preventScroll:true});};
   d.append(back,node('h2',label(r)));
   const tags=node('div','','act-tags');for(const t of new Set([state(r,Date.now()),r.type,...(r.tags||[]),...r.places]))tags.append(node('span',t));d.append(tags);

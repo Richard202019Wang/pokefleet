@@ -19,9 +19,11 @@ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,he
 try {
   const page=await browser.newPage({viewport:{width:1440,height:1050}});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
-  await page.addInitScript(()=>{let stock=40;window.__sent=[];const saved=JSON.parse(localStorage.getItem('capture-qa')||'{}');window.chrome={storage:{local:{get:async k=>({[k]:saved[k]}),set:async o=>{Object.assign(saved,o);localStorage.setItem('capture-qa',JSON.stringify(saved));}}},runtime:{
+  await page.addInitScript(()=>{let stock=40,enabled=true;window.__sent=[];const saved=JSON.parse(localStorage.getItem('capture-qa')||'{}');window.chrome={storage:{local:{get:async k=>({[k]:saved[k]}),set:async o=>{Object.assign(saved,o);localStorage.setItem('capture-qa',JSON.stringify(saved));}}},runtime:{
     onMessage:{addListener:()=>{}},sendMessage:(msg,callback)=>{
-      window.__sent.push(msg);let data={pending:0,gapMs:1500};
+      window.__sent.push(msg);
+      if(msg.cmd==='configureInventoryCapture')enabled=msg.enabled;
+      let data={pending:0,gapMs:1500,enabled};
       if(msg.cmd==='captureOnlineInventory'){
         const ok=window.__sent.filter(entry=>entry.cmd===msg.cmd).length!==2;
         setTimeout(()=>callback(ok?{ok:true,data:{queued:1}}:{ok:false,error:'采集未就绪'}),30);return;
@@ -110,6 +112,7 @@ try {
   assert.equal(await page.evaluate(()=>window.__sent.some(m=>m.cmd==='startInventoryOnly'&&m.start===2&&m.end===20)),true);
   await page.locator('#capture-auto').uncheck();
   assert.equal(await page.evaluate(()=>window.__sent.some(m=>m.cmd==='configureInventoryCapture'&&m.enabled===false)),true);
+  assert.equal(await page.locator('#capture-auto').isChecked(),false);
   await page.screenshot({path:path.join(qa,'backup-light.png'),fullPage:true});
   await page.goto(base+'/inventory/help.html#google');
   assert.equal(await page.evaluate(()=>document.characterSet),'UTF-8');assert.equal((await page.textContent('body')).includes('�'),false);

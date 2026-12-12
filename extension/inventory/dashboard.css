@@ -314,3 +314,41 @@ main > .warehouse-navigation {
 #item-rows article { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 14px; padding:10px 0; border-bottom:1px solid var(--desktop-line,var(--line)); }
 #item-rows small { display:block; overflow-wrap:anywhere; }
 #item-task-dialog { width:min(38rem,90vw); max-height:85vh; box-sizing:border-box; overflow:auto; }
+
+/* Use explicit actions on scope and rule editors, with the same focus target
+   when opened or closed. The controls are native details for keyboard users. */
+:is(.wh-scope,.vf-tools,#view-backup,#view-item-finder) details:not([hidden])>summary,
+#view-accounts .wh-threshold>summary,#finder-search-help>summary {
+  display:flex; align-items:center; justify-content:space-between; gap:8px;
+  list-style:none; cursor:pointer; min-height:34px; width:100%;
+}
+:is(.wh-scope,.vf-tools,#view-backup,#view-item-finder) details>summary::after,
+#view-accounts .wh-threshold>summary::after,#finder-search-help>summary::after {
+  content:'展开'; flex:none; padding:4px 10px; font-weight:600; font-size:12px;
+  color:var(--desktop-accent,var(--blue)); border:1px solid var(--line); border-radius:7px;
+  background:var(--desktop-panel,var(--panel));
+}
+:is(.wh-scope,.vf-tools,#view-backup,#view-item-finder) details[open]>summary::after,
+#view-accounts .wh-threshold[open]>summary::after,#finder-search-help[open]>summary::after {content:'收起'}
+#view-finder .wh-scope .panel {min-width:0}
+.wh-scope :is(input[type="search"],textarea) {width:100%; min-width:0; margin-block:6px}
+.wh-scope textarea {resize:vertical; border:1px solid var(--line); border-radius:8px; background:var(--panel2); color:var(--text); font:inherit; padding:10px}
+.wh-scope :is(#include-list,#exclude-list) label {display:block; cursor:pointer; padding:7px; overflow-wrap:anywhere; border-bottom:1px solid var(--line)}
+.wh-scope :is(#include-list,#exclude-list) label:has(:checked) {background:var(--desktop-tint,var(--panel2))}
+#view-finder .result-row,#capture-run {scroll-margin-top:calc(var(--warehouse-header-height,0px) + var(--warehouse-nav-height,0px) + 4px)}
+#view-accounts .inspect-account-bag {margin:12px 6px 0 0; font:inherit; padding:8px 12px; border-radius:9px}
+#view-backup .panel {overflow-wrap:anywhere}
+#view-backup .panel .top-actions {flex-wrap:wrap; gap:6px}
+#view-backup .panel :is(label,select,input,button) {max-width:100%; min-width:0}
+#view-backup .panel #drive-client {width:100%; margin-block:6px}
+#view-backup .panel #drive-redirect {white-space:normal; overflow-wrap:anywhere}
+#view-backup {grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+#view-accounts #account-query {min-width:0}
+#view-capacity .capacity-filters label {min-width:0;flex-wrap:wrap}
+#view-capacity :is(input,select,fieldset) {max-width:100%;min-width:0}
+#view-capacity .capacity-table-wrap {overscroll-behavior-inline:contain}
+body[data-pane-size=compact] #view-accounts .account-grid {grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr))}
+body[data-pane-size=compact] main>.hero {grid-template-columns:repeat(2,minmax(0,1fr))}
+body[data-pane-size=compact] main>.hero>div {padding:10px 12px}
+body[data-pane-size=compact] #view-backup .capture-counts {grid-template-columns:repeat(2,minmax(0,1fr))}
+#toast {max-width:min(440px,calc(100vw - 40px));overflow-wrap:anywhere}

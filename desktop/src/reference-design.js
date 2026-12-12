@@ -133,7 +133,7 @@ export function installReferenceDesign(page){
   if(page==='settings'){decorateHeading(document.querySelector('main'),479);installSettings();}
   if(page==='inventory'){
     decorateHeading(document.querySelector('main'),7);installCapacity();document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!document.querySelector('dialog:modal'))document.querySelector('#account-dialog.split-account-dialog[open]')?.close();});
-    const names={heal:['轮换回血','检查完整精灵背包，按需使用复活和治疗道具。'],purchase:['轮换购买','选择账号，用各自的金币购买道具背包扩容。'],training:['批量精灵培养','选择账号与精灵，统一设置进化、强化和目标技能。'],collection:['图鉴与统计','历史图鉴与实际持有，按账号核对。'],accounts:['仓库中心','查库存、看容量，按需要整理道具和备份。'],finder:['精灵查找','从已采集库存中查找目标精灵。'],capacity:['道具与精灵整理','按容量筛选账号，使用保存的规则独立执行。'],backup:['采集与备份','查看采集进度，管理仓库快照与备份。'],scores:['找有价值的号','按收藏指标评分，比较账号并管理名单。'],rosters:['属性战力缺口','按账号查看属性缺口并选择培养目标。']};
+    const names={'item-finder':['道具查找','按道具名称、编号和数量筛选账号。'],heal:['轮换回血','检查完整精灵背包，按需使用复活和治疗道具。'],purchase:['轮换购买','选择账号，用各自的金币购买道具背包扩容。'],training:['批量精灵培养','选择账号与精灵，统一设置进化、强化和目标技能。'],collection:['图鉴与统计','历史图鉴与实际持有，按账号核对。'],accounts:['仓库中心','查库存、看容量，按需要整理道具和备份。'],finder:['精灵查找','从已采集库存中查找目标精灵。'],capacity:['道具与精灵整理','按容量筛选账号，使用保存的规则独立执行。'],backup:['采集与备份','查看采集进度，管理仓库快照与备份。'],scores:['找有价值的号','按收藏指标评分，比较账号并管理名单。'],rosters:['属性战力缺口','按账号查看属性缺口并选择培养目标。']};
     for(const b of document.querySelectorAll('main>nav [data-view]'))b.addEventListener('click',()=>{document.body.dataset.warehouseView=b.dataset.view;const copy=names[b.dataset.view]??names.accounts;const h=document.querySelector('main>.desktop-page-heading');h.querySelector('h1').textContent=copy[0];h.querySelector('p').textContent=copy[1];});
   }
 }

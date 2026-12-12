@@ -95,6 +95,7 @@ export function createTrainingUI({send,container,getAccounts,getSnapshot}){
     if(destination)settingsNotice.append(button(...destination,'sheet-link'));
   }
   function show(name,contents,confirm,fn){
+    if(dialogTitle.textContent!==name)body.scrollTop=0;
     dialogTitle.textContent=name;body.replaceChildren(contents);error.textContent='';actions.replaceChildren();
     if(confirm){const ok=button(confirm,async()=>{if(ok.disabled)return;ok.disabled=true;try{await fn();}catch(e){error.textContent=e.message;}finally{ok.disabled=false;}},'primary');actions.append(button('取消',()=>modal.close()),ok);}
     if(!modal.open)modal.showModal();
@@ -123,15 +124,17 @@ export function createTrainingUI({send,container,getAccounts,getSnapshot}){
     batchSummary.textContent=[n?fmt(n)+' 个账号':'尚未选号',state.mode==='smart'||state.mode==='autoEvolve'?modes[state.mode]:state.targets.length+' 项培养目标'].join(' · ');
   }
   function rowEditor(i=-1){
-    editTarget({catalog,getSnapshot,accountIds:accounts?.accountIds||[],current:state.targets[i],mode:state.mode,rules:state.rules,open:show,close:()=>modal.close(),commit:(r,all)=>{
+    function commit(r,all,dest=i){
       if(i<0)state.targets.push(r);else state.targets[i]=r;
       if(all)for(const target of state.targets)for(const [k,v] of Object.entries(r.options)){
         if(['power','targetLevel','allowCandy','allowXL','useRareCandy','useRareXL'].includes(k)||k.endsWith('Budget')||k.endsWith('Reserve'))target.options[k]=v;
       }
+      if(dest!==i)state.targets.splice(dest,0,state.targets.splice(i,1)[0]);
       render();save();
-    },remove:()=>{state.targets.splice(i,1);modal.close();render();save();},move:(n,r)=>{
+    }
+    editTarget({catalog,getSnapshot,accountIds:accounts?.accountIds||[],current:state.targets[i],mode:state.mode,rules:state.rules,open:show,close:()=>modal.close(),commit,remove:()=>{state.targets.splice(i,1);modal.close();render();save();},move:(n,r,all)=>{
       const dest=i+n;if(dest<0||dest>=state.targets.length){error.textContent='已到清单边界';return;}
-      state.targets.splice(dest,0,state.targets.splice(i,1)[0]);modal.close();render();save();
+      commit(r,all,dest);modal.close();
     }});
   }
   function paste(){
@@ -204,6 +207,12 @@ export function createTrainingUI({send,container,getAccounts,getSnapshot}){
       box.append(node('strong','',fmt(payload.selection.accountIds.length)+' 个账号 · 并发上限 '+payload.options.concurrency));
       if(state.mode==='manual'||state.mode==='candy'){
         const entries=payload.smart?.smart.batch.entries,goals=payload.goals||payload.smart?.smart.batch.goals;
+        if(entries){
+          const cap=key=>payload.smart[key].budget==null?'不限':fmt(payload.smart[key].budget)+' 颗';
+          const limits=[['regular','普通彩糖'],['xl','XL 彩糖']].filter(([key])=>payload.smart[key].enabled).map(([key,label])=>label+' '+cap(key));
+          box.append(node('p','sheet-batch-limits','整批上限 · '+limits.join(' · ')));
+          if(payload.smart.smart.batch.useAll)box.append(node('strong','sheet-remainder-note','清单分配后，剩余可用彩糖会继续给首个可接收目标。'));
+        }
         let index=0;
         for(const [i,r] of state.targets.entries()){
           const entry=entries?.[i],opts=state.mode==='candy'?null:r.options;
@@ -255,9 +264,9 @@ export function createTrainingUI({send,container,getAccounts,getSnapshot}){
     try{
       const items=(await chrome.storage.local.get(PRESETS))[PRESETS]||[],wrap=node('div','sheet-preset'),name=input('',()=>{});name.maxLength=80;name.placeholder='方案名称';
       let id='';const saved=list([['','选择已保存方案'],...items.map(x=>[x.id,x.name])],'',v=>{id=v;name.value=items.find(x=>x.id===v)?.name||'';});
-      wrap.append(field('已保存方案',saved),field('名称',name),button('载入',async()=>{const p=items.find(x=>x.id===id);if(!p)return;try{await restore(p);save();modal.close();notice('已载入 '+p.name);}catch(e){error.textContent=e.message;}}),
-        button('删除所选方案',async()=>{if(!id)return;try{await chrome.storage.local.set({[PRESETS]:items.filter(p=>p.id!==id)});await presets();}catch(e){error.textContent=e.message;}}));
-      show('培养方案',wrap,'保存当前方案',async()=>{const title=name.value.trim();if(!title)throw Error('请填写名称');const previous=items.find(p=>p.name===title);if(!previous&&items.length>=50)throw Error('最多保存 50 个方案');await chrome.storage.local.set({[PRESETS]:[...items.filter(p=>p.id!==previous?.id),{...value(),name:title,id:previous?.id||crypto.randomUUID(),updatedAt:Date.now()}]});modal.close();notice('已保存 '+title);});
+      wrap.append(field('已保存方案',saved),field('名称',name),button('载入',async()=>{const p=items.find(x=>x.id===id);if(!p){error.textContent='请先选择要载入的方案';return;}try{await restore(p);save();modal.close();notice('已载入 '+p.name);}catch(e){error.textContent=e.message;}}),
+        button('删除所选方案',async()=>{if(!id){error.textContent='请先选择要删除的方案';return;}if(!confirm('删除培养方案「'+saved.selectedOptions[0].textContent+'」？'))return;try{await chrome.storage.local.set({[PRESETS]:items.filter(p=>p.id!==id)});await presets();}catch(e){error.textContent=e.message;}}));
+      show('培养方案',wrap,'保存当前方案',async()=>{const title=name.value.trim();if(!title)throw Error('请填写名称');const previous=items.find(p=>p.name===title);if(previous&&!confirm('覆盖已保存的培养方案「'+title+'」？'))return;if(!previous&&items.length>=50)throw Error('最多保存 50 个方案');await chrome.storage.local.set({[PRESETS]:[...items.filter(p=>p.id!==previous?.id),{...value(),name:title,id:previous?.id||crypto.randomUUID(),updatedAt:Date.now()}]});modal.close();notice('已保存 '+title);});
     }catch(e){notice(e.message,true);}
   }
   async function retryMissing(ids){

@@ -200,7 +200,7 @@ export function createShopPurchaseUI({ send, container }) {
     const saved = (await chrome.storage.local.get(PREFS))[PREFS] || {};
     form.count.value = saved.count ?? 1; form.concurrency.value = saved.concurrency ?? 54;
     picker.set(saved.picker || { mode: 'selected' }); initial = false;
-    get('picker').ontoggle = () => { if (get('picker').open && !directoryReady) void loadDirectory().catch(e => message(e.message, true)); };
+    get('picker').ontoggle = () => { get('picker').querySelector('summary span').textContent=get('picker').open?'收起选号':'修改选号'; if (get('picker').open && !directoryReady) void loadDirectory().catch(e => message(e.message, true)); };
     for (const field of [form.count, form.concurrency]) field.oninput = changed;
     form.onsubmit = event => { event.preventDefault(); void action(preview); };
     get('confirm').onclick = () => void action(confirm);

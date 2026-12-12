@@ -87,7 +87,7 @@
     <header class="feature-modal-header"><div class="feature-heading"><span class="feature-icon" aria-hidden="true">◷</span><div><h2 id="schedule-title">预约启动</h2><p>保存方案快照，让下一项自动接着运行</p></div></div><button id="sd-close-top" class="feature-close" type="button" aria-label="关闭预约">×</button></header>
     <div class="feature-modal-body">
       <section id="sd-queue-state" class="queue-state" role="status"><span class="state-dot"></span><div><strong id="sd-queue-title">正在读取队列</strong><p id="sd-queue-reason">正在检查预约状态</p></div><button id="sd-pause" class="btn ghost" type="button">暂停调度</button></section>
-      <label class="feature-check queue-pause-after"><input id="sd-pause-after" type="checkbox"><span>当前任务收队后暂停调度</span></label>
+      <label class="feature-check queue-pause-after"><input id="sd-pause-after" type="checkbox"><span>当前预约结束后暂停调度</span></label>
       <div class="reservation-layout">
         <section class="reservation-queue"><div class="feature-section-head"><h3>执行队列</h3><span id="sd-count" class="feature-badge">0 项</span></div><div id="schedule-list" class="sched-list"></div><p class="feature-help">按顺序执行。抢断先收队；未完成部分留记录，不自动补跑。</p></section>
         <section class="reservation-editor"><div class="feature-section-head"><h3 id="sd-editor-title">新增预约</h3><button id="sd-clear" class="btn ghost tiny" type="button">清空</button></div>
@@ -97,11 +97,11 @@
           <p id="sd-after-hint" class="feature-help">等待所有工作组、共生页、独立作业及仓库采集结束。</p>
           <div id="sd-time-fields"><label class="feature-field">启动时间<input type="datetime-local" id="sd-at"></label>
             <label class="feature-field">重复<select id="sd-repeat"><option value="none">仅这一次</option><option value="daily">每天</option><option value="weekly">每周</option></select></label>
-            <label class="feature-check"><input type="checkbox" id="sd-preempt"><span>到点抢断当前任务<small>先完成收队，再启动本项；独立作业与采集仍须结束</small></span></label>
+            <label class="feature-check"><input type="checkbox" id="sd-preempt"><span>到点抢断当前任务<small>会中止轮换和精灵培养，待收队和核对完成后启动。其他独立作业和采集仍须结束。</small></span></label>
             <label class="feature-field">错过时间后<select id="sd-missed"><option value="run">仍然执行这次预约</option><option value="skip">晚于 1 分钟则跳过</option><option value="expire">在宽限时间内执行</option></select></label>
             <label class="feature-field" id="sd-expiry-field">宽限时间<div class="feature-unit-input"><input type="number" id="sd-expiry" min="0.1" max="1440" step="0.1" value="60"><span>分钟</span></div></label>
           </div>
-          <input type="hidden" id="sd-id"><p class="feature-help">“保存并启用”会恢复队列调度，无需再点恢复。</p>
+          <input type="hidden" id="sd-id"><p class="feature-help">保存并启用会恢复整个队列的调度，并取消原有的暂停安排。</p>
         </section>
       </div>
       <div id="pending-box" hidden><div id="pending-list"></div><button id="pending-clear">全部取消</button></div>
@@ -320,7 +320,7 @@
     <!-- Tab: 本地仓库索引 -->
     <section id="tab-inventory" class="tab" hidden>
       <div class="inventory-intro">
-        <div class="inventory-title">Account Health + Smart Finder</div>
+        <div class="inventory-title">账号状态与库存查找</div>
         <p class="muted">账号每次上线后在后台更新一次；只保留最后一次完整成功快照，不会暂停任务，也不会为了采集重新登录。</p>
         <div class="inventory-stats">
           <div><b id="inv-account-count">0</b><span>账号快照</span></div>

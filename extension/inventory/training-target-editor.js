@@ -25,7 +25,7 @@ export function toggle(text,value,change){
   const l=node('label','training-toggle');l.append(n,node('span','',text));return l;
 }
 export function disclosure(title,...children){
-  const d=node('details','sheet-disclosure');d.append(node('summary','',title),...children);return d;
+  const d=node('details','sheet-disclosure');d.open=true;d.append(node('summary','',title),...children);return d;
 }
 export function editTarget({catalog,getSnapshot,accountIds=[],current,mode,rules,open,close,commit,remove,move}){
   let r=structuredClone(current||newTarget()),tab=mode==='candy'?0:1,applyPower=false;
@@ -123,13 +123,23 @@ export function editTarget({catalog,getSnapshot,accountIds=[],current,mode,rules
       for(const [k,title] of [['allowCandy','使用同族糖果'],['useRareCandy','允许补普通彩糖'],['useRareXL','允许补 XL 彩糖']])more.append(toggle(title,o[k],v=>o[k]=v));
       more.append(toggle('同步此强化设置和预算到清单其他目标',applyPower,v=>applyPower=v));
     }
-    if(current)more.append(button('上移',()=>move(-1,r)),button('下移',()=>move(1,r)),button('移除目标',remove,'sheet-link'));
-    wrap.append(disclosure('更多设置',more));
+    wrap.append(disclosure('筛选与资源预算',more));
+    if(current){
+      const order=node('div','training-actions sheet-order-tools');
+      function reorder(direction){
+        try{prepare();move(direction,r,applyPower);}catch(e){hint.textContent=e.message;}
+      }
+      order.append(button('保存并上移',()=>reorder(-1)),button('保存并下移',()=>reorder(1)),button('移除目标',remove,'sheet-link'));
+      wrap.append(order);
+    }
     wrap.addEventListener('input',validate);wrap.addEventListener('change',validate);validate();
-    open(current?'编辑目标':'添加目标',wrap,'保存目标',()=>{
+    function prepare(){
       if(!catalog.pokemon[r.id]||!Number.isSafeInteger(+r.qty)||+r.qty<1||+r.qty>100)throw Error('请检查精灵编号与每号数量（1–100）');
       for(const k of ['regular','xl']){candyRule(r[k]);if(!Number.isSafeInteger(+r[k+'Reserve'])||+r[k+'Reserve']<0)throw Error('保留量必须是非负整数');r[k+'Reserve']=+r[k+'Reserve'];}
-      r.qty=+r.qty;r.options=trainingOptions(o);commit(r,applyPower);close();
+      r.qty=+r.qty;r.options=trainingOptions(o);
+    }
+    open(current?'编辑目标':'添加目标',wrap,'保存目标',()=>{
+      prepare();commit(r,applyPower);close();
     });
   }
   draw();

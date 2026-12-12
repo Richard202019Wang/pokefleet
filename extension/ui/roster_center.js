@@ -216,6 +216,8 @@ export function createRosterCenter(host,{initialTab='power',groupId='default',ru
    if(onTraining)await onTraining(powerId);else{await chrome.storage.local.set({pokefleet_roster_handoff:{powerId}});await chrome.tabs.create({url:chrome.runtime.getURL('inventory/dashboard.html#training')});}
    feedback('已带入培养选号，检查培养设置后即可启动。');
   },'',()=>!!powerId&&!powerDirty),action('删除此动态名单',async()=>{
+   const label=data.power.find(item=>item.id===powerId)?.name||'所选动态名单';
+   if(!window.confirm('确定删除「'+label+'」？删除后无法恢复这份动态名单，仓库快照和账号将保留。'))return;
    await call('rosterRemove',{kind:'power',id:powerId});powerId='';powerDirty=true;await refreshLists();saveDraft();feedback('动态名单已删除。');
   },'pg-danger',()=>!!powerId));
  const pickAll=action('勾选当前筛选账号',()=>{for(const id of visibleIds)picked.add(id);renderSelection();},'',()=>visibleIds.some(id=>!picked.has(id)));

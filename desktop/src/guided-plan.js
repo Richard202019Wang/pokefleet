@@ -63,14 +63,14 @@ export function installGuidedPlan() {
   // send their changes back to them and never create another saved config layer.
   $('fleet-preset-rows').classList.add('guided-native-presets');
   const scheme = form.querySelector('.scheme-bar');form.before(scheme);
-  const schemeTools = make('details', 'guided-scheme-tools');schemeTools.append(make('summary', null, '方案工具'));
+
   const utilities=make('div','guided-utility-menu');
   for (const id of ['scheme-export','scheme-import','scheme-file','scheme-default','scheme-del']) utilities.append($(id));
-  schemeTools.append(utilities);scheme.append($('btn-schedule'),schemeTools);
+  utilities.setAttribute('role','group');utilities.setAttribute('aria-label','方案文件与维护');
+  scheme.append($('btn-schedule'),utilities);
   $('scheme-select').setAttribute('aria-label','已保存的轮换方案');
   $('scheme-load').textContent='载入方案';$('scheme-save').textContent='保存修改';$('btn-schedule').textContent='预约启动';
-  document.addEventListener('click',event=>{if(schemeTools.open&&!schemeTools.contains(event.target))schemeTools.open=false;});
-  schemeTools.addEventListener('keydown',event=>{if(event.key==='Escape'){schemeTools.open=false;schemeTools.querySelector('summary').focus();}});
+
 
 
   const summary = document.querySelector('.plan-summary');summary.classList.add('guided-summary');

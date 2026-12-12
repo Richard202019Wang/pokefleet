@@ -14,7 +14,7 @@ export function installObservability(sidebar,page){
  }
  function action(label,target){const b=node('button','btn ghost tiny',label),key=JSON.stringify(target);b.type='button';b.dataset.overviewAction=key;b.onclick=()=>void navigate(target);return b;}
  function runningCount(s){return s.groups.filter(g=>!['idle','ended'].includes(g.runtime.kind)).length+(s.activities||[]).filter(a=>a.active&&!s.groups.some(g=>g.runId&&g.runId===a.runId)).length+(s.jobs||[]).filter(j=>['running','waiting'].includes(j.state)).length;}
- function issues(s){return (s.errors||0)+(s.warnings||0)+(s.activities||[]).filter(a=>a.attention).length+(s.jobs||[]).filter(j=>['paused','error'].includes(j.state)).length+(s.activityError||!s.ready?1:0)+s.groups.filter(g=>['blocked','cleanup'].includes(g.runtime.kind)).length;}
+ function issues(s){return (s.accountReadError?1:0)+(s.errors||0)+(s.warnings||0)+(s.activities||[]).filter(a=>a.attention).length+(s.jobs||[]).filter(j=>['paused','error'].includes(j.state)).length+(s.activityError||!s.ready?1:0)+s.groups.filter(g=>['blocked','cleanup'].includes(g.runtime.kind)).length;}
  function render(){if(!dialog?.open||!last)return;const scroll=content.scrollTop,focused=document.activeElement?.dataset.overviewAction;
  const spaces=last.spaces.filter(s=>(!search.value||[s.name,s.identity,...s.groups.map(g=>g.name),...(s.activities||[]).map(a=>a.label)].join(' ').toLowerCase().includes(search.value.toLowerCase()))
    &&(filter.value!=='issues'||issues(s))&&(filter.value!=='reserved'||s.queue.pending>0)&&(filter.value!=='running'||runningCount(s)));
@@ -36,10 +36,10 @@ export function installObservability(sidebar,page){
    const entries=[{key:'head',data:[s.name,s.identity,s.ready,s.accountReadError],draw:()=>{
      const head=node('div','overview-space-head'),title=node('div','');
      title.append(node('h3','',s.name),node('p','',s.identity||'尚未登录'));
-     if(s.accountReadError)title.append(node('p','overview-reason','账号读取失败：'+s.accountReadError));
+     if(s.accountReadError)title.append(node('p','overview-reason',s.accountReadError.startsWith('账号读取失败')?s.accountReadError:'账号读取失败：'+s.accountReadError));
      const badge=node('span','overview-badge',s.ready?'后台就绪':'后台未就绪');badge.dataset.state=s.ready?'ok':'warning';head.append(title,badge);return head;
    }}];
-   for(const g of s.groups)entries.push({key:'group:'+g.id,data:g,draw:()=>groupRow(s,g)});
+   for(const g of s.groups)entries.push({key:'group:'+g.id,data:[g,s.accountReadError],draw:()=>groupRow(s,g)});
    entries.push(...batchEntries(s),{key:'queue',data:s.queue,draw:()=>queueRow(s.id,s.queue)});
    syncOverviewRows(section,entries);
  }
@@ -48,7 +48,7 @@ export function installObservability(sidebar,page){
  feedback.textContent='更新于 '+clock(last.at);
  }
  function groupRow(s,g){const row=node('article','overview-group'),top=node('div','overview-group-head'),copy=node('div','');copy.append(node('strong','',g.name),node('span','overview-phase',g.runtime.title));const buttons=node('div','overview-actions');buttons.append(action('查看运行',{profileId:s.id,groupId:g.id,tab:'run'}),action(g.errors?'修正设置':'查看设置',{profileId:s.id,groupId:g.id,tab:'fleet'}));top.append(copy,buttons);row.append(top);if(g.pageName)row.append(node('p','overview-page',`当前第 ${g.pageIndex} / ${g.pageCount} 页 · ${g.pageName}`));row.append(node('p','overview-reason',runtimeText(g.runtime)));if(g.timing){const time=node('div','overview-time');time.append(node('span','',`已耗时 ${duration(g.timing.elapsedMs)}`),node('span','',`已处理 ${g.timing.completed} / ${g.timing.total}`),node('span','',`预计剩余：${eta(g.timing)}`));row.append(time);}
- if(g.issues.length){const list=node('div','overview-issues');for(const issue of g.issues.slice(0,20)){const item=node('div','overview-issue');item.dataset.severity=issue.severity;const text=node('div','');text.append(node('span','check-location',issue.pageName),node('strong','',issue.message),node('p','',issue.fix));item.append(text,action('前往修改',{...issue,tab:'fleet'}));list.append(item);}if(g.issues.length>20)list.append(node('p','',`还有 ${g.issues.length-20} 项，请进入设置查看。`));row.append(list);}else row.append(node('p','overview-check-ok',g.configured?'已检查保存的草稿，未发现设置错误':'尚未保存草稿；进入方案后开始设置'));return row;}
+ if(g.issues.length){const list=node('div','overview-issues');for(const issue of g.issues.slice(0,20)){const item=node('div','overview-issue');item.dataset.severity=issue.severity;const text=node('div','');text.append(node('span','check-location',issue.pageName),node('strong','',issue.message),node('p','',issue.fix));item.append(text,action('前往修改',{...issue,tab:'fleet'}));list.append(item);}if(g.issues.length>20)list.append(node('p','',`还有 ${g.issues.length-20} 项，请进入设置查看。`));row.append(list);}else if(g.configured&&s.accountReadError)row.append(node('p','overview-reason','请刷新账号后再核对当前草稿。'));else row.append(node('p','overview-check-ok',g.configured?'已检查保存的草稿，未发现设置错误':'尚未保存草稿；进入方案后开始设置'));return row;}
  function queueRow(id,q){const queue=node('div','overview-queue');queue.append(node('span','',q.paused?'预约已暂停：'+(q.reason||'手动暂停'):q.active?'预约正在执行：'+q.active.name:q.pending?`${q.pending} 项预约 · 下一项「${q.next.name}」${q.next.mode==='after'?'等全部任务结束':new Date(q.next.at).toLocaleString()}`:'暂无等待中的预约'),action('管理预约',{profileId:id,groupId:'default',tab:'fleet',openQueue:true}));return queue;}
  function batchEntries(s){
    const list=s.activities||[],entries=[];
