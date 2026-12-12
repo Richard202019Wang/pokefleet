@@ -50,6 +50,7 @@ export function createHealthUI({send,container}) {
     pick('rows').replaceChildren(...job.rows.map(row=>{
       const line=el('div',null,'hp-row'),name=row.label||row.username||String(row.cid);
       line.append(el('strong',name),el('span',(states[row.state]||row.state)+(row.reason?' · '+row.reason:'')));
+      if(row.cleanup)line.append(el('span',row.cleanup));
       if(!['opening','queued'].includes(row.state))line.append(btn('查看精灵',()=>showBag(row.cid,name)));
       return line;
     }));
@@ -104,6 +105,10 @@ export function createHealthUI({send,container}) {
       const previewIds=new Set(draft?.accounts?.map(a=>String(a.cid)));
       if(!previewIds.size||previewIds.size!==ids.length||ids.some(id=>!previewIds.has(String(id))))throw Error('预览账号与所选范围不一致，请刷新后重新选择');
       if(!visible||treatment&&!await confirmTreatment(draft))return;
+      const current=picker.read();
+      if(JSON.stringify(ids)!==JSON.stringify(current.accountIds)||treatment!==pick('treat').checked||
+        concurrency!==(pick('parallel').value?Number(pick('parallel').value):current.accountIds.length))
+        throw Error('选号或回血设置已变化，请重新预览');
       await request('healthStart',{token:draft.token});pick('treat').checked=false;pick('start').textContent='开始检查';
       known=null;page=1;await refresh();message('');
     }finally{working=false;drawRun();}
@@ -112,9 +117,9 @@ export function createHealthUI({send,container}) {
     container.innerHTML=`<section class="panel hp-panel"><h2>轮换回血</h2><div data-health="picker"></div><div class="hp-controls"><label>并发账号数 <input type="number" min="1" step="1" data-health="parallel"></label><label><input type="checkbox" data-health="treat"> 使用治疗和复活道具</label><button type="button" data-health="start">开始检查</button><button type="button" class="ghost" hidden data-health="stop">停止并收队</button></div><p role="status" data-health="message"></p></section>
     <section class="panel hp-panel"><h3>本次运行</h3><p data-health="progress"></p><div data-health="pages"></div><div data-health="rows"></div></section>
     <section class="panel hp-panel"><h3>背包检查记录</h3><div class="hp-controls"><input type="search" aria-label="搜索检查记录" placeholder="账号、LPM 名称或 CID" data-health="search"><button class="ghost" data-health="reload">查看最近检查</button></div><p data-health="historyInfo" role="status"></p><div data-health="historyPages"></div><div data-health="history" class="hp-history"></div></section><dialog data-health="bag" class="hp-bag"></dialog>`;
-    picker=createRotationAccountPicker({load:accounts,title:'选择账号',allLabel:'全部可参与账号（含在线保留号）',protectionNote:'在线保留号处理后保持在线。'});picker.set({mode:'selected',selectedIds:[]});pick('picker').append(picker.host);
+    picker=createRotationAccountPicker({load:()=>{directory=null;return accounts();},title:'选择账号',allLabel:'全部可参与账号（含在线保留号）',protectionNote:'在线保留号处理后保持在线。'});picker.set({mode:'selected',selectedIds:[]});pick('picker').append(picker.host);
     pick('parallel').placeholder='按名额';pick('treat').onchange=()=>pick('start').textContent=pick('treat').checked?'开始轮换回血':'开始检查';
-    pick('start').onclick=()=>start().catch(e=>message(e.message));
+    pick('start').onclick=()=>start().catch(e=>{message(e.message);pick('message').scrollIntoView?.({block:'nearest'});});
     pick('stop').onclick=async()=>{try{await request('healthStop',{id:job.id});await refresh();}catch(e){message(e.message);}};
     pick('reload').onclick=()=>history().catch(e=>message(e.message));pick('search').oninput=()=>drawHistory();
     resultsPager=createPagination({label:'本次账号分页',onPage:async p=>{page=p;known=null;await refresh();}});

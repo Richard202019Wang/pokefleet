@@ -61,7 +61,7 @@ export function installLpmPanel(sidebar,{detached=false}={}){
  $('lpm-split').onclick=()=>run(()=>call('lpm.mode',{mode:state.mode==='split'?'full':'split'}));
  $('lpm-auto').onchange=()=>run(()=>call('lpm.auto',{value:$('lpm-auto').checked}));
  for(const [id,action]of [['lpm-refresh','reload'],['lpm-back','back'],['lpm-forward','forward'],['lpm-home','home'],['lpm-external','external']])$(id).onclick=()=>run(()=>call('lpm.action',{action}));
- sidebar.addEventListener('click',event=>{if(event.target.closest('[data-open]')&&state.mode==='full')void run(()=>call('lpm.mode',{mode:'off'}));},true);
+ sidebar.addEventListener('click',event=>{if(event.target.closest('[data-open],[data-warehouse]')&&state.mode==='full')void run(()=>call('lpm.mode',{mode:'off'}));},true);
  const receive=event=>{if(event.type==='lpm')render(event.state);};pfDesktop.on.addListener(receive);
  const resize=new ResizeObserver(schedule);resize.observe(panel);resize.observe($('lpm-view-slot'));resize.observe(sidebar);
  const dialogs=new MutationObserver(records=>{if(state.mode==='off')return;if(records.some(r=>r.target.tagName==='DIALOG'||r.target.classList?.contains('pop-panel')||[...r.addedNodes,...r.removedNodes].some(n=>n.nodeType===1&&(n.matches('dialog,.pop-panel')||n.querySelector('dialog,.pop-panel')))))schedule();});

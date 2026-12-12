@@ -1,0 +1,875 @@
+/* Desktop design tokens. The game artwork and inventory cards keep their own colors. */
+html.desktop-root:root {
+  --dex-paper: #fff;
+  --dex-soft: #f7f8fa;
+  --dex-line: #e5e7eb;
+  --dex-ink: #20232b;
+  --dex-muted: #656c7a;
+  --dex-red: #d83240;
+  --dex-accent: #c92838;
+  --dex-tint: #fce9eb;
+  --dex-hover: #eceff3;
+  --dex-border: #dce0e6;
+  --dex-link: #474e5b;
+  --dex-stamp: #e9ebee;
+  --desktop-bg: var(--dex-paper);
+  --desktop-panel: var(--dex-paper);
+  --desktop-soft: var(--dex-soft);
+  --desktop-line: var(--dex-line);
+  --desktop-text: var(--dex-ink);
+  --desktop-muted: var(--dex-muted);
+  --desktop-accent: var(--dex-accent);
+  --desktop-tint: var(--dex-tint);
+  --desktop-shadow: none;
+  --ref-shadow: none;
+}
+html.desktop-root[data-theme='dark'] {
+  --dex-paper: #1b1d22;
+  --dex-soft: #22252b;
+  --dex-line: #363940;
+  --dex-ink: #f1f2f5;
+  --dex-muted: #b1b5bf;
+  --dex-red: #cb3040;
+  --dex-accent: #ff8992;
+  --dex-tint: #42262d;
+  --dex-hover: #30333b;
+  --dex-border: #464a55;
+  --dex-link: #d0d4dd;
+  --dex-stamp: #32363f;
+}
+html.desktop-root body.desktop-page {
+  --desktop-sidebar: 202px;
+  --bg: var(--dex-paper);
+  --panel: var(--dex-paper);
+  --panel2: var(--dex-soft);
+  --panel3: var(--dex-hover);
+  --muted: var(--dex-muted);
+  --text: var(--dex-ink);
+  --line: var(--dex-line);
+  --blue: var(--dex-accent);
+  --border: var(--dex-line);
+  --fg: var(--dex-ink);
+  --card: var(--dex-paper);
+  --primary: var(--dex-accent);
+  --ref-shadow: none;
+  font-family:
+    Inter,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    'PingFang SC',
+    'Microsoft YaHei',
+    'Noto Sans CJK SC',
+    sans-serif;
+  background: var(--dex-paper);
+  color: var(--dex-ink);
+  font-variant-numeric: tabular-nums;
+}
+html.desktop-root body.desktop-page[data-compact-nav] {
+  --desktop-sidebar: 150px;
+}
+html.desktop-root body.desktop-page[data-compact-nav][data-lpm-mode='split'] {
+  --desktop-sidebar: 128px;
+}
+.desktop-page :is(input, textarea, select, button) {
+  font-family: inherit;
+  accent-color: var(--dex-accent);
+}
+.desktop-page
+  :is(input, textarea, select):not(
+    [type='radio'],
+    [type='checkbox'],
+    [type='range'],
+    [type='file'],
+    [type='color'],
+    [type='button']
+  ):not(:disabled) {
+  border-color: var(--dex-border);
+  border-radius: 8px;
+  color: var(--dex-ink);
+  background-color: var(--dex-paper);
+}
+.desktop-page :is(input, textarea, select):not([type='radio'], [type='checkbox']):not(:disabled):focus-visible {
+  border-color: var(--dex-accent);
+  outline: 3px solid var(--dex-tint);
+  outline-offset: 0;
+}
+.desktop-page :is(input, textarea)::placeholder {
+  color: var(--dex-muted);
+  opacity: 0.84;
+}
+.desktop-page :is(button, input, select, textarea):disabled {
+  cursor: not-allowed;
+}
+.desktop-page :is(input, button, select, textarea) {
+  font-variant-numeric: tabular-nums;
+}
+.desktop-page :is(progress, input[type='checkbox'], input[type='radio']) {
+  accent-color: var(--dex-accent);
+}
+.desktop-page.reference-design :is(.desktop-page-heading, .activity-top) h1,
+.desktop-page.reference-design .rename-main h1 {
+  font-size: 25px;
+  font-weight: 700;
+  letter-spacing: -0.55px;
+  line-height: 1.35;
+  color: var(--dex-ink);
+}
+.desktop-page .desktop-page-heading :is(.eyebrow, .page-mascot),
+.desktop-page .eyebrow {
+  display: none;
+}
+.desktop-page .desktop-page-heading p,
+.desktop-page .muted {
+  color: var(--dex-muted);
+}
+.desktop-page.reference-design
+  :is(
+    .workbench-card,
+    .panel,
+    .account-inspector,
+    .theme-preview,
+    .settings-grid > section,
+    .scheme-bar,
+    .run-group-management,
+    .rename-main > section,
+    .live-panel,
+    .act-row,
+    .account-metrics > div,
+    .toolbar,
+    .plan-summary,
+    .run-tool-link,
+    .utility-action,
+    .live-metric
+  ) {
+  box-shadow: none;
+  border-color: var(--dex-line);
+  border-radius: 11px;
+}
+.desktop-page.reference-design
+  :is(
+    button.btn,
+    button.ghost,
+    .heading-actions button,
+    .top-actions > button,
+    .utility-action,
+    .settings-grid button,
+    .rename-main button,
+    .workbench-card button,
+    .action-button
+  ) {
+  box-shadow: none;
+  border-radius: 8px;
+  font-weight: 550;
+}
+.desktop-page.reference-design
+  :is(
+    .btn.solid,
+    .btn.primary.solid,
+    .settings-grid .primary,
+    .import-stage-actions .primary,
+    .feature-modal .btn.primary,
+    .btn.primary:not(.ghost),
+    .rename-main button.primary
+  ),
+.desktop-inventory.reference-design
+  :is(#capture-online, #item-search, #finder-search, .hp-primary, .sp-primary),
+.desktop-page.reference-design .workbench-card button.primary {
+  background: var(--dex-red);
+  border-color: var(--dex-red);
+  color: white;
+  box-shadow: none;
+}
+.desktop-page.reference-design
+  :is(.btn.primary, .settings-grid .primary, .rename-main button.primary):not(:disabled):hover {
+  background: #c22736;
+  border-color: #c22736;
+  color: white;
+  filter: none;
+}
+.desktop-page.reference-design
+  :is(.desktop-page-heading, .topbar, .top-actions, .desktop-settings-header)
+  button:not(.danger):not(.primary):not(.solid):not(:disabled) {
+  background: var(--dex-paper);
+  border-color: var(--dex-border);
+  color: var(--dex-link);
+  box-shadow: none;
+}
+.desktop-page.reference-design
+  :is(.desktop-page-heading, .topbar, .desktop-settings-header)
+  button:not(:disabled):hover {
+  background: var(--dex-soft);
+  color: var(--dex-ink);
+}
+.desktop-inventory.reference-design #capture-state {
+  display: inline-flex;
+  white-space: normal;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  font-size: 12px;
+}
+.desktop-inventory.reference-design main > nav.warehouse-page-nav[hidden] {
+  display: none !important;
+}
+.desktop-inventory.reference-design[data-warehouse-view='item-finder'] .desktop-page-heading p {
+  display: none;
+}
+.desktop-page.reference-design :is(.workbench-subnav, .settings-tabs) {
+  background: var(--dex-paper);
+  border-color: var(--dex-line);
+  gap: 22px;
+  padding-block: 0;
+}
+.desktop-page.reference-design :is(.workbench-subnav, .settings-tabs) button {
+  background: transparent;
+  color: var(--dex-muted);
+  border-radius: 0;
+  padding: 9px 2px;
+  align-self: stretch;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  font-weight: 500;
+}
+.desktop-page.reference-design :is(.workbench-subnav, .settings-tabs) button[aria-current='page'] {
+  color: var(--dex-ink);
+  background: none;
+  border-color: var(--dex-accent);
+  font-weight: 650;
+}
+.desktop-page.reference-design :is(.workbench-subnav, .settings-tabs) button:hover {
+  color: var(--dex-accent);
+}
+.desktop-page.reference-design :is(.btn, .panel, .heading-actions) .pf-icon,
+.desktop-page .heading-actions button svg {
+  color: inherit;
+}
+.desktop-page
+  :is(.feature-modal, .daily-workbench, .roster-dialog, .feature-heading, .name-panel, #lpm-spaces) {
+  --fp: var(--dex-paper);
+  --ft: var(--dex-ink);
+  --fs: var(--dex-soft);
+  --fl: var(--dex-line);
+  --fm: var(--dex-muted);
+  --fa: var(--dex-accent);
+  --fi: var(--dex-tint);
+}
+.desktop-page.reference-design :is(.feature-modal, .feature-dialog, dialog:not(.split-account-dialog)) {
+  border: 1px solid var(--dex-line);
+  border-radius: 16px;
+  color: var(--dex-ink);
+  background: var(--dex-paper);
+  box-shadow: 0 20px 74px #181b2726;
+}
+.desktop-page dialog::backdrop {
+  background: #191d293f;
+}
+.desktop-page.reference-design :is(.feature-icon, .run-tool-icon, .run-welcome-icon) {
+  background: var(--dex-tint);
+  color: var(--dex-accent);
+  box-shadow: none;
+}
+.desktop-page.reference-design
+  :is(.settings-tabs, .account-status-filters, .daily-tabs, .workspace-view-tabs)
+  button[aria-pressed='true'] {
+  background: var(--dex-tint);
+  color: var(--dex-accent);
+}
+.desktop-page.reference-design #run-empty:not([hidden]) {
+  background: var(--dex-soft);
+  border: 0;
+  border-radius: 10px;
+  box-shadow: none;
+}
+.desktop-page.reference-design :is(.run-tool-link, .live-metric, .account-metrics > div) {
+  background: var(--dex-paper);
+}
+.desktop-page.reference-design :is(.run-tool-link, .overview-stat, .act-row):not(:disabled):hover {
+  background: var(--dex-soft);
+  border-color: var(--dex-border);
+}
+.desktop-page.reference-design #run-empty .run-welcome-icon {
+  background: var(--dex-paper);
+  color: var(--dex-accent);
+}
+.desktop-page.reference-design :is(.account-metrics, .live-metrics) {
+  gap: 9px;
+}
+.desktop-page.reference-design .account-metrics > div {
+  padding: 9px 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  background: var(--dex-soft);
+  border: 0;
+}
+.desktop-page.reference-design .account-metrics strong {
+  font-size: 19px;
+  margin: 0;
+}
+.desktop-page .rename-main :is(table, td, th) {
+  border-color: var(--dex-line);
+}
+.desktop-page .rename-main :is(h1, h2, h3, th, strong) {
+  color: var(--dex-ink);
+}
+.desktop-page .rename-main p {
+  color: var(--dex-muted);
+}
+.desktop-page.reference-design .rename-main > section {
+  background: var(--dex-paper);
+}
+.desktop-page
+  :is(.rename-main, .account-status-filters, .account-filter-bar, .plan-actions)
+  button:not(:disabled):not(.primary):not(.danger):not([aria-pressed='true']):not(.solid) {
+  background: var(--dex-paper);
+  color: var(--dex-link);
+  border-color: var(--dex-border);
+}
+.desktop-page :is(.rename-main, .account-filter-bar) button:not(:disabled):hover {
+  background: var(--dex-soft);
+}
+/* Give every action a visible label even when built with a native disclosure. */
+.desktop-page details > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.desktop-page details > summary::-webkit-details-marker {
+  display: none;
+}
+.desktop-page
+  details:not(.account-filter-disclosure)
+  > summary:not(:has(button)):not([data-no-toggle-label])::after {
+  content: '展开';
+  color: var(--dex-accent);
+  font-weight: 550;
+  font-size: 12px;
+  margin-inline-start: 9px;
+  white-space: nowrap;
+}
+.desktop-page
+  details[open]:not(.account-filter-disclosure)
+  > summary:not(:has(button)):not([data-no-toggle-label])::after {
+  content: '收起';
+}
+/* All navigation scrolls independently from the profile selector and LPM pane. */
+body.desktop-page.reference-design .desktop-sidebar {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 17px 12px 8px;
+  gap: 0;
+  background: var(--dex-soft);
+  border-right: 1px solid var(--dex-line);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+body.desktop-page.reference-design .desktop-sidebar .desktop-brand {
+  margin: 4px 9px 15px;
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 9px;
+}
+body.desktop-page.reference-design .desktop-brand strong {
+  font-size: 22px;
+  color: var(--dex-ink);
+  font-weight: 750;
+  letter-spacing: -1px;
+}
+body.desktop-page.reference-design :is(.desktop-brand-mark, .desktop-login-mark) {
+  width: 32px;
+  height: 32px;
+  min-width: 0;
+  flex-shrink: 0;
+  background: #fff;
+  box-shadow: none;
+  transform: rotate(-23deg);
+  border-radius: 50%;
+}
+body.desktop-page.reference-design .desktop-login-mark {
+  width: 48px;
+  height: 48px;
+}
+body.desktop-page.reference-design :is(.desktop-brand-mark, .desktop-login-mark) > svg {
+  filter: none;
+  width: 100%;
+  height: 100%;
+}
+body.desktop-page.reference-design .desktop-sidebar .desktop-navigation {
+  flex: 1 1 auto;
+  min-height: 148px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--dex-border) transparent;
+  padding: 0 4px 0 0;
+  margin: 0 -4px 0 0;
+  gap: 2px;
+  background: none;
+  box-shadow: none;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+}
+.desktop-sidebar .dex-section {
+  padding: 11px 11px 6px;
+  color: var(--dex-muted);
+  font-size: 12px;
+  letter-spacing: 0.4px;
+}
+.desktop-sidebar .dex-section:first-child {
+  padding-top: 2px;
+}
+body.desktop-page.reference-design .desktop-sidebar :is(.desktop-navigation button, .desktop-settings-link) {
+  display: flex;
+  flex: 0 0 auto;
+  position: relative;
+  align-items: center;
+  justify-content: start;
+  gap: 11px;
+  padding: 7px 11px;
+  min-height: 35px;
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  line-height: 1.38;
+  font-size: 14px;
+  color: var(--dex-link);
+  font-weight: 500;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  box-shadow: none;
+  background: transparent;
+  text-align: left;
+  margin: 0;
+  filter: none;
+}
+body.desktop-page.reference-design
+  .desktop-sidebar
+  :is(.desktop-navigation button, .desktop-settings-link)
+  svg {
+  display: block;
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+body.desktop-page.reference-design .desktop-sidebar .desktop-navigation button::before,
+body.desktop-page.reference-design .desktop-sidebar .desktop-navigation button::after {
+  display: none;
+}
+body.desktop-page.reference-design
+  .desktop-sidebar
+  :is(.desktop-navigation button, .desktop-settings-link):hover {
+  background: var(--dex-hover);
+  color: var(--dex-ink);
+}
+body.desktop-page.reference-design .desktop-sidebar button:is([aria-current='page'], .lpm-active) {
+  background: var(--dex-tint);
+  color: var(--dex-accent);
+  font-weight: 650;
+}
+body.desktop-page .desktop-sidebar .desktop-space-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 7px;
+  align-items: center;
+  margin: 0;
+  padding: 9px 3px 5px;
+  border-top: 1px solid var(--dex-line);
+}
+body.desktop-page .desktop-space-picker label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dex-muted);
+}
+body.desktop-page .desktop-space-picker #desktop-space-select {
+  grid-row: 2;
+  grid-column: 1/-1;
+  min-width: 0;
+  width: 100%;
+  padding: 5px 7px;
+  font-size: 13px;
+  min-height: 31px;
+  height: 31px;
+}
+body.desktop-page .desktop-space-picker button {
+  grid-row: 1;
+  grid-column: 2;
+  border: 0;
+  color: var(--dex-link);
+  background: none;
+  min-height: 23px;
+  padding: 0;
+  font-size: 12px;
+  width: auto;
+}
+body.desktop-page .desktop-space-picker button:hover {
+  color: var(--dex-accent);
+}
+body.desktop-page.reference-design .desktop-sidebar-bottom {
+  margin-top: 0;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 2px;
+  padding: 0 2px;
+  background: none;
+  border: 0;
+}
+body.desktop-page.reference-design .desktop-sidebar .desktop-settings-link {
+  padding: 5px;
+  min-height: 30px;
+  font-size: 13px;
+  gap: 7px;
+}
+body.desktop-page.reference-design .desktop-sidebar-bottom :is(#desktop-version, .desktop-engine) {
+  margin: 2px 1px;
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--dex-muted);
+}
+body.desktop-page.reference-design .desktop-sidebar-bottom .desktop-engine i {
+  margin-right: 0;
+}
+.desktop-page.reference-design #dex-partner {
+  width: 100%;
+  min-height: 0;
+  display: flex;
+  position: relative;
+  isolation: isolate;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 0 9px;
+  border: 0;
+  color: var(--dex-ink);
+  background: transparent;
+  border-radius: 10px;
+  box-shadow: none;
+}
+.desktop-page.reference-design #dex-partner:hover {
+  filter: none;
+  background: var(--dex-hover);
+}
+#dex-partner .dex-stamp {
+  position: absolute;
+  z-index: -1;
+  top: 4px;
+  left: 50%;
+  transform: translateX(-50%) rotate(-24deg);
+  height: calc(100% - 24px);
+  color: var(--dex-stamp);
+}
+#dex-partner .dex-art {
+  width: clamp(72px, 11.4vh, 128px);
+  height: clamp(72px, 11.4vh, 128px);
+  object-fit: contain;
+  filter: drop-shadow(0 4px 2px #2d303609);
+}
+#dex-partner span {
+  display: flex;
+  gap: 5px;
+  align-items: baseline;
+  font-size: 12px;
+  white-space: normal;
+}
+#dex-partner small {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--dex-muted);
+}
+.desktop-page.reference-design #dex-partner-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  padding: 22px;
+  width: min(480px, 92vw);
+  max-height: 88vh;
+  overflow: auto;
+}
+#dex-partner-dialog > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 0 13px;
+}
+#dex-partner-dialog h2 {
+  margin: 0;
+  font-size: 18px;
+}
+#dex-partner-dialog button {
+  font-size: 13px;
+  padding: 6px 11px;
+  margin: 0;
+  background: var(--dex-paper);
+  color: var(--dex-link);
+  border: 1px solid var(--dex-border);
+  border-radius: 8px;
+}
+#dex-partner-dialog > section {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  border: 0;
+  background: none;
+  padding: 0;
+  margin: 0;
+}
+#dex-partner-dialog > section button {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 7px;
+  border: 0;
+  line-height: 1.5;
+  padding: 7px 0;
+}
+#dex-partner-dialog button[aria-pressed='true'] {
+  background: var(--dex-tint);
+  color: var(--dex-accent);
+}
+#dex-partner-dialog button:hover {
+  background: var(--dex-soft);
+  filter: none;
+}
+#dex-partner-dialog img {
+  width: min(64px, 14vw);
+  height: min(64px, 14vw);
+  object-fit: contain;
+}
+body.desktop-page[data-compact-nav].reference-design .desktop-sidebar {
+  padding: 11px 7px 6px;
+}
+body.desktop-page[data-compact-nav].reference-design .desktop-sidebar .desktop-brand {
+  margin: 3px 5px 12px;
+  gap: 6px;
+}
+body.desktop-page[data-compact-nav].reference-design .desktop-sidebar .desktop-brand > div {
+  display: block;
+}
+body.desktop-page[data-compact-nav].reference-design .desktop-brand strong {
+  font-size: 17px;
+  letter-spacing: -0.75px;
+}
+body.desktop-page[data-compact-nav].reference-design .desktop-brand-mark {
+  width: 25px;
+  height: 25px;
+}
+body.desktop-page[data-compact-nav].reference-design
+  .desktop-sidebar
+  :is(.desktop-navigation button, .desktop-settings-link) {
+  font-size: 12.5px;
+  padding: 6px 5px;
+  gap: 7px;
+  min-height: 32px;
+}
+body.desktop-page[data-compact-nav].reference-design
+  .desktop-sidebar
+  :is(.desktop-navigation button, .desktop-settings-link)
+  svg {
+  width: 16px;
+  height: 16px;
+}
+body.desktop-page[data-compact-nav].reference-design .desktop-space-picker {
+  padding: 5px 0 3px;
+  gap: 4px 2px;
+}
+body.desktop-page[data-compact-nav].reference-design .desktop-space-picker :is(label, button) {
+  font-size: 11px;
+}
+body.desktop-page[data-compact-nav].reference-design .desktop-sidebar-bottom {
+  justify-content: center;
+}
+body.desktop-page[data-compact-nav].reference-design .desktop-sidebar-bottom #desktop-version {
+  display: none;
+}
+body.desktop-page[data-pane-size='compact'].reference-design :is(.desktop-page-heading, .activity-top) h1 {
+  font-size: 21px;
+}
+body.desktop-page[data-pane-size='compact'].reference-design :is(.settings-tabs, .workbench-subnav) {
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 0 12px;
+}
+body.desktop-page[data-pane-size='compact'] #capture-state {
+  font-size: 11px;
+  line-height: 1.35;
+}
+@media (max-height: 740px) {
+  .desktop-page.reference-design #dex-partner {
+    flex-direction: row;
+    gap: 6px;
+    padding: 4px 0;
+  }
+  #dex-partner .dex-art {
+    width: 52px;
+    height: 52px;
+  }
+  #dex-partner .dex-stamp {
+    display: none;
+  }
+  #dex-partner span {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+  }
+  body.desktop-page.reference-design .desktop-sidebar .desktop-brand {
+    margin-bottom: 8px;
+  }
+}
+@media (max-height: 550px) {
+  .desktop-page.reference-design #dex-partner {
+    padding: 0;
+  }
+  #dex-partner .dex-art {
+    height: 35px;
+    width: 35px;
+  }
+  body.desktop-page.reference-design #dex-partner small {
+    display: none;
+  }
+}
+
+/* A flexing status takes any space left over by the toolbar, including when
+   the right side of the window is occupied by a native LPM view. */
+body.desktop-inventory.reference-design > .topbar .top-actions {
+  flex: 1 1 530px;
+  align-items: center;
+  max-width: 100%;
+}
+body.desktop-inventory.reference-design > .topbar .top-actions #capture-state {
+  flex: 1 1 125px;
+  justify-content: flex-end;
+  padding-right: 9px;
+}
+body.desktop-inventory.reference-design[data-pane-size='compact'] > .topbar .top-actions #capture-state {
+  flex-basis: 100%;
+  justify-content: flex-start;
+}
+.desktop-page.reference-design .desktop-sidebar .desktop-navigation {
+  scrollbar-color: #c7cbd3 transparent;
+}
+html[data-theme='dark'] .desktop-page.reference-design .desktop-sidebar .desktop-navigation {
+  scrollbar-color: #595e69 transparent;
+}
+.desktop-page.reference-design #btn-refresh {
+  background: var(--dex-paper);
+  color: var(--dex-link);
+  border-color: var(--dex-border);
+}
+.desktop-page.reference-design :is(.desktop-group-card, .desktop-space-card)[data-active='true'] {
+  background: var(--dex-soft);
+  border-color: var(--dex-border);
+  box-shadow: inset 3px 0 var(--dex-accent);
+}
+.desktop-page.reference-design .run-tool-link .run-tool-icon {
+  color: var(--dex-link);
+  background: var(--dex-soft);
+}
+.desktop-page.reference-design .desktop-sidebar .desktop-navigation::-webkit-scrollbar-thumb {
+  background: var(--dex-border);
+  border-radius: 10px;
+}
+/* The old popup styling also supplies switches, payment and finder buttons
+   without the shared button classes. Keep toggles separate from warnings. */
+body.desktop-console.reference-design #btn-login,
+body.desktop-inventory.reference-design
+  :is(
+    #finder-run,
+    #account-finder-run,
+    #capacity-review,
+    #capture-only,
+    #archive-save,
+    #backup-all,
+    .pg-workspace .btn.pg-primary,
+    .shop-primary,
+    [data-health='start'],
+    .hp-confirm button:not(.ghost),
+    .vf-actions button.primary
+  ) {
+  color: white;
+  background: var(--dex-red);
+  border-color: var(--dex-red);
+  box-shadow: none;
+}
+body.desktop-page
+  .run-aux-tools
+  :is(#run-daily-interaction, #run-region-relay, #run-followup)
+  .run-tool-symbol {
+  color: var(--dex-link);
+  background: var(--dex-soft);
+}
+body.desktop-inventory
+  :is(.shop-pages, .shop-dialog-actions, .hp-controls, .vf-bar, .warehouse-scope)
+  button:not(.shop-primary):not([data-health='start']):not(.danger):not(.primary),
+body.desktop-inventory :is(.inspect-account-bag, #vf-import, #vf-save),
+body.desktop-rename #rename-records button:not(.primary):not(.danger):not(#stop) {
+  color: var(--dex-link);
+  background: var(--dex-paper);
+  border-color: var(--dex-border);
+  font-weight: 500;
+}
+body.desktop-inventory .inspect-account-bag:hover {
+  color: var(--dex-accent);
+  background: var(--dex-tint);
+}
+body.desktop-page.reference-design
+  :is(.btn.primary.solid, .rename-actions .primary, .shop-primary, [data-health='start']):not(:disabled):hover {
+  color: #fff;
+  background: #be2735;
+  border-color: #be2735;
+  filter: none;
+}
+body.desktop-page.reference-design :is(#fleet-form, .settings, .panel) input[type='checkbox']:checked {
+  background-color: var(--dex-red);
+  border-color: var(--dex-red);
+}
+body.desktop-page.reference-design .desktop-sidebar .desktop-navigation #desktop-overview span {
+  white-space: nowrap;
+}
+body.desktop-page[data-compact-nav][data-lpm-mode='split'] #desktop-overview span {
+  font-size: 11px;
+  letter-spacing: -0.25px;
+}
+body.desktop-page[data-compact-nav][data-lpm-mode='split']
+  .desktop-sidebar
+  .desktop-navigation
+  #desktop-overview {
+  gap: 4px;
+  padding-inline: 3px;
+}
+body.desktop-page.reference-design .desktop-sidebar .desktop-navigation {
+  position: relative;
+  scrollbar-width: thin;
+}
+body.desktop-page.reference-design .desktop-sidebar .desktop-navigation:focus-visible {
+  outline: 2px solid var(--dex-accent);
+  outline-offset: -2px;
+}
+body.desktop-page.reference-design .desktop-sidebar .desktop-navigation > button {
+  scroll-margin-block: 6px;
+}
+body.desktop-page.reference-design .desktop-sidebar .desktop-navigation::-webkit-scrollbar {
+  width: 5px;
+}
+body.desktop-inventory #view-purchase details[data-shop='picker'] > summary::after {
+  display: none;
+}
+body.desktop-inventory #view-purchase details[open][data-shop='picker'] > summary span {
+  font-size: 0;
+}
+body.desktop-inventory #view-purchase details[open][data-shop='picker'] > summary span::after {
+  content: '收起选号';
+  font-size: 13px;
+}

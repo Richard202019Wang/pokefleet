@@ -1,3 +1,4 @@
+import {SHEET_LIMITS} from './training_limits.js';
 import {formRule,formLabel,currentForm} from './training_form.js';
 import {trainingOptions,evolutionGoalReached,evolutionBranches,evolutionTargets,evolutionBlock,evolutionCost,addCost,candyResources,moveLabel,speciesLabel} from './training_plan.js';
 import {shinyPerfectRank,maxPriorityRank,trainingSelection,selectTrainingPokemon,trainingGoalReached} from './training_selection.js';
@@ -18,7 +19,7 @@ export function normalizeTrainingGoals(inputs,selection,common,catalog,maxGoals=
     if(o.evolve==='target'&&s.speciesId!==o.targetDex&&!evolutionTargets(catalog,{speciesId:s.speciesId,form:s.form||0}).some(t=>t.dex===o.targetDex&&(!o.targetForm||t.form===o.targetForm)))throw Error('目标进化阶段不在所选精灵的进化链上');
     return {id:'goal-'+(i+1),selection:s,options:o,skillsEnabled:g.skillsEnabled!==false,maxType,quantity:s.perAccount,...Array.isArray(g.candidateKeys)?{candidateKeys:[...new Set(g.candidateKeys.map(String))]}:{}};
   });
-  if(result.reduce((n,g)=>n+g.quantity,0)>100)throw Error('每账号目标数量合计最多 100 只');
+  if(result.reduce((n,g)=>n+g.quantity,0)>SHEET_LIMITS.perAccount)throw Error('每账号目标数量合计最多 '+SHEET_LIMITS.perAccount+' 只');
   return result;
 }
 export function requestedGoalLevel(catalog,options,playerLevel){

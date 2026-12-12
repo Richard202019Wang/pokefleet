@@ -31,7 +31,10 @@ window.addEventListener('error',e=>reportError(e.error||e.message));
 window.addEventListener('unhandledrejection',e=>reportError(e.reason));
 function settings(){return {mode:$('pool').value,from:Number($('from').value),to:Number($('to').value),order:$('order').value,text:$('names').value,field:'auto',skipMissing:$('skip').checked,selectedIds};}
 function options(){return {nameMode:$('name-mode').value,concurrency:Number($('rename-concurrency').value),attempts:Number($('attempts').value),nameLayout:$('name-layout').value,letterStyle:$('letter-style').value,featureSource:$('feature-source').value.trim(),prefixes:$('name-mode').value!=='random'&&$('prefix-mode').value==='custom'?$('prefixes').value:''};}
-function invalidate(){selectionVersion++;draft=null;$('preview-box').hidden=true;renderSelection();}
+function discardPreview(id){
+ if(id)void send('renameCancelPreview',{draftId:id}).catch(e=>note('清理旧预览失败，生成新预览会替换旧预览。'+e.message));
+}
+function invalidate(){selectionVersion++;discardPreview(draft?.id);draft=null;$('preview-box').hidden=true;renderSelection();}
 function renderSelection(){
  const random=$('name-mode').value==='random';for(const el of document.querySelectorAll('[data-numbered-rule]'))el.hidden=random;$('random-name-help').hidden=!random;
  $('names-box').hidden=$('pool').value!=='names';$('prefix-box').hidden=random||$('prefix-mode').value!=='custom';
@@ -58,7 +61,7 @@ function renderPreview(){const rows=draft.rows;$('preview-box').hidden=false;$('
 }
 function renderResults(){return preserveView($('rename-records'),renderResultsContent);}
 function renderResultsContent(){
- const q=current,active=['running','review'].includes(q?.state);$('preview').disabled=working||!data||active;$('start').disabled=working||!draft||active||!draft?.rows.some(r=>r.status==='queued');
+ const q=current,active=['running','review'].includes(q?.state);$('cancel-preview').disabled=working;$('preview').disabled=working||!data||active;$('start').disabled=working||!draft||active||!draft?.rows.some(r=>r.status==='queued');
  $('stop').disabled=!q||q.state==='done'||q.state==='paused';$('resume').disabled=working||!q||!(q.state==='paused'||q.state==='done'&&q.rows.some(r=>r.status==='failed'));$('resume').textContent=q?.state==='done'?'重试失败账号':'继续改名';$('reconcile').disabled=!q||q.state==='running';$('ack').hidden=!q?.pending||q.state==='running';$('report').disabled=!q;
  $('archive').disabled=working||!q;$('diagnostic').disabled=working;
  $('blockers').replaceChildren(...(q?.blockers||[]).map(b=>node('p',b.account+'：'+b.message)));
@@ -100,9 +103,10 @@ function renderHits(){
  for(const c of searchHits.slice((searchPage-1)*30,searchPage*30)){const line=node('div');line.append(node('span',`#${c.ordinal} · CID ${c.id} · ${c.label||c.auth_username} `));for(const [label,which] of [['设为起始','from'],['设为结束','to'],['只选此号','both']]){const b=node('button',label);b.onclick=()=>{$('pool').value='range';if(which==='both')$('from').value=$('to').value=c.ordinal;else $(which).value=c.ordinal;invalidate();};line.append(b);}$('hits').append(line);}
 }
 $('search').oninput=searchAccounts;searchAccounts();
-$('preview').onclick=()=>action(async()=>{draft=null;previewPage=0;$('preview-box').hidden=true;const version=selectionVersion,selection=settings(),opts=options();const count=selectRotationAccounts(selection,data.credentials,data.protectedIds).length;note(`生成 ${count} 个账号的候选名字，每号最多 ${opts.attempts} 个；使用已加载列表，无需重新请求账号`);const next=await send('renamePreview',{selection,options:opts,snapshotId:data.snapshotId},45000);
- if(version!==selectionVersion)throw Error('生成预览期间修改了账号或命名规则，请按新设置重新预览。');
- draft=next;if(pane==='settings')renderPreview();else{$('preview-box').hidden=true;draft=null;}},'正在生成改名预览');
+$('cancel-preview').onclick=()=>{invalidate();$('action-status').textContent='已取消预览，候选名字未占用。';$('preview').focus();};
+$('preview').onclick=()=>action(async()=>{discardPreview(draft?.id);draft=null;previewPage=0;$('preview-box').hidden=true;const version=selectionVersion,selection=settings(),opts=options();const count=selectRotationAccounts(selection,data.credentials,data.protectedIds).length;note(`生成 ${count} 个账号的候选名字，每号最多 ${opts.attempts} 个；使用已加载列表，无需重新请求账号`);const next=await send('renamePreview',{selection,options:opts,snapshotId:data.snapshotId},45000);
+ if(version!==selectionVersion){discardPreview(next.id);throw Error('生成预览期间修改了账号或命名规则，请按新设置重新预览。');}
+ draft=next;if(pane==='settings')renderPreview();else{discardPreview(next.id);$('preview-box').hidden=true;draft=null;}},'正在生成改名预览');
 $('preview-prev').onclick=()=>{if(previewPage>0){previewPage--;renderPreview();}};
 $('preview-next').onclick=()=>{if(draft&&(previewPage+1)*100<draft.rows.length){previewPage++;renderPreview();}};
 $('start').onclick=()=>action(async()=>{if(!draft||pane!=='settings')throw Error('请重新预览');current=await send('renameStart',{draftId:draft.id});draft=null;showPane('records');renderResults();$('rename-records').scrollIntoView({block:'start'});},'正在启动改名批次');

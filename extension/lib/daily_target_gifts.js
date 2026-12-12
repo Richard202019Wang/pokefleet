@@ -143,3 +143,20 @@ export async function openSelectedGifts(job,io,{sessions,check,friends,act,chang
   if(errors.length)throw errors[0].reason;
   await event('finished','指定大号的礼物已处理');
 }
+
+// Interaction status and the result of an individual write are independent.
+// A later interaction is not evidence that a timed-out send succeeded.
+export function mainGiftUncertain(row) {
+  return ['openReceipt','sendReceipt'].some(k => ['pending','unknown'].includes(row[k]));
+}
+export function mainGiftRejected(row) {
+  return row.openReceipt==='rejected' || row.sendReceipt==='rejected';
+}
+export function mainGiftRetryable(row) {
+  if (row.state==='done' || row.interactedToday===true || !row.actorLogin) return false;
+  return row.openReceipt==='rejected' && giftId(row.openGiftId)
+    || row.sendReceipt==='rejected' && giftId(row.sendGiftId);
+}
+export function mainGiftNeedsCheck(row) {
+  return mainGiftUncertain(row) || mainGiftRejected(row) || ['review','pending-result'].includes(row.state);
+}

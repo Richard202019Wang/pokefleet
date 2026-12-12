@@ -1,3 +1,4 @@
+import {SHEET_LIMITS} from './training_limits.js';
 import {readPokemonPages,stockIsVerified} from './inventory_pages.js';
 import {formPlan,formRule,currentForm} from './training_form.js';
 import {autoEvolveOptions,autoEvolutionCandidates,autoEvolveProtected,buddyPokemonId} from './auto_evolve.js';
@@ -282,8 +283,8 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
     if(!smart&&!goalInputs&&!hasGoal(options))throw Error('请设置进化、强化或目标技能');
     if(!cat.pokemon?.[selection.speciesId])throw Error('精灵种类不在当前资料中');
     const job={id:crypto.randomUUID(),state:'queued',createdAt:now(),options,catalog:cat,metadataVersion:cat.version,selection,accountIndex:0,completed:{},attempted:{},accountResults:[],index:0,rows:[],log:[],pending:null};
-    if(smart){job.smart=normalizeCandyConfig({...smart,...smart.smart?.batch?Object.fromEntries(['regular','xl'].map(t=>[t,{...smart[t],budget:smart[t]?.budget??1000000}])):{},strategy:'smart',enabled:true,preview:false});if(smart.smart?.batch)for(const t of ['regular','xl'])if(smart[t]?.budget==null)job.smart[t].budget=Number.MAX_SAFE_INTEGER;validateCandyConfig(job.smart);job.smart.smart=smartCandyOptions(smart.smart);if(smart.smart?.batch?.goals?.length)normalizeTrainingGoals(smart.smart.batch.goals,selection,options,cat,60);job.maxReference=smart.smart?.batch?null:await loadMaxReference();job.smartAccounts={};job.goalReports=[];}
-    if(goalInputs){job.goals=normalizeTrainingGoals(goalInputs,selection,options,cat,60);job.goalReports=[];}
+    if(smart){job.smart=normalizeCandyConfig({...smart,...smart.smart?.batch?Object.fromEntries(['regular','xl'].map(t=>[t,{...smart[t],budget:smart[t]?.budget??1000000}])):{},strategy:'smart',enabled:true,preview:false});if(smart.smart?.batch)for(const t of ['regular','xl'])if(smart[t]?.budget==null)job.smart[t].budget=Number.MAX_SAFE_INTEGER;validateCandyConfig(job.smart);job.smart.smart=smartCandyOptions(smart.smart);if(smart.smart?.batch?.goals?.length)normalizeTrainingGoals(smart.smart.batch.goals,selection,options,cat,SHEET_LIMITS.goals);job.maxReference=smart.smart?.batch?null:await loadMaxReference();job.smartAccounts={};job.goalReports=[];}
+    if(goalInputs){job.goals=normalizeTrainingGoals(goalInputs,selection,options,cat,SHEET_LIMITS.goals);job.goalReports=[];}
     await storage.set({[STOP_KEY]:null});stopRequested=false;log(job,'按最新背包动态选择：跳过已达标或不适用精灵，自动补选下一只');await save(job);await wake(500);return publicJob(job);
   }
   async function ensureCandidateSession(job,cid){
@@ -392,7 +393,7 @@ export function createTraining({api,storage,lock,getPokemon,saveSnapshot=async()
         if(job.index<job.rows.length)return true;
       }
       if(job.smart.smart.continueTraining&&job.smartAccounts[cid].goals.length){
-        job.goals=normalizeTrainingGoals(job.smartAccounts[cid].goals,job.selection,job.options,job.catalog,60);
+        job.goals=normalizeTrainingGoals(job.smartAccounts[cid].goals,job.selection,job.options,job.catalog,SHEET_LIMITS.goals);
         if(await nextGoalCandidate(job,cid))return true;
       }else{const saved=job.smartAccounts[cid];job.accountResults.push({credentialId:cid,completed:job.rows.filter(r=>r.credentialId===cid&&r.smartDone).length,outcome:(!!job.smart.smart.batch&&saved.skipped.length>0)||job.rows.some(r=>r.credentialId===cid&&r.state!=='done')||Object.values(saved.diagnostics?.remaining||{}).some(n=>n>0)||['regular','xl'].some(t=>job.smart[t].enabled&&job.smart[t].mode==='all'&&saved.diagnostics?.stockAfterPlan?.[t]>0)?'partial':'done',reason:'糖果分配已结束；'+(saved.skipped.join('；')||'具体数量与去向见分配明细')});job.accountIndex++;await save(job);}
       }catch(e){if(e.cleanupCid||recoverable(e)||[401,403].includes(Number(e.status))||e.code==='TRAINING_SESSION_REVIEW')throw e;job.accountResults.push({credentialId:cid,completed:0,outcome:'skipped',reason:e.message});log(job,`CID ${cid}：智能分配跳过：${e.message}`);job.accountIndex++;await save(job);}

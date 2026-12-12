@@ -1,3 +1,4 @@
+import {SHEET_LIMITS} from './training_limits.js';
 import {formLabel,formRule} from './training_form.js';
 import {TRAINING_DEFAULTS, trainingOptions, evolutionTargets, movePools, speciesLabel, moveLabel} from './training_plan.js';
 import {normalizeTrainingGoals} from './training_goals.js';
@@ -39,17 +40,70 @@ export function migrateDraft(saved){
   const mode=d.mode||(d.candyOnly?'candy':d.smartMode?'smart':d.autoEvolveMode?'autoEvolve':'manual');
   return {sheetVersion:1,mode,targets,rules,concurrency:(mode==='smart'?d.smart?.concurrency:mode==='autoEvolve'?d.autoConcurrency||d.autoEvolveConcurrency:d.draft?.concurrency)||1,picker:d.picker,smart:d.smart,budgets:Object.fromEntries(['regular','xl'].map(k=>[k,d.batchLimits?.[k]?.budget??null])),useAll:!!d.batchUseAll};
 }
-export function parseTargets(text,catalog){
-  const lines=text.trim().split(/\r?\n/).filter(s=>s.trim());
-  if(!lines.length)throw Error('请添加至少一行');
-  return lines.map((line,i)=>{
+const hasCandy = row => [row.regular,row.xl].some(raw => {
+  try {
+    const rule = candyRule(raw);
+    return rule?.mode === 'all' || rule?.amount > 0;
+  } catch { return false; } // compileTarget supplies the field error.
+});
+export function sheetUsage(rows,mode) {
+  let goals=0,perAccount=0,pending=0;
+  const issues=new Map();
+  for (const [i,row] of rows.entries()) {
+    const qty=Number(row.qty),errors=[];
+    if (i>=SHEET_LIMITS.rows) errors.push('单个方案最多 '+SHEET_LIMITS.rows+' 行');
+    if (!Number.isSafeInteger(qty)||qty<1||qty>SHEET_LIMITS.perAccount)
+      errors.push('每号数量请填 1–'+SHEET_LIMITS.perAccount+' 的整数');
+    if(mode==='manual'){
+      const active=hasTrainingAction({...TRAINING_DEFAULTS,...row.options});
+      // Two-column paste creates a draft with actions to be set later.
+      // Reserve its training slots until it becomes a candy-only row.
+      if(active||!hasCandy(row)){
+        if(!active)pending++;
+        goals++;
+        if(Number.isSafeInteger(qty)&&qty>0)perAccount+=qty;
+        if(goals>SHEET_LIMITS.goals)errors.push('培养目标最多 '+SHEET_LIMITS.goals+' 项');
+        if(perAccount>SHEET_LIMITS.perAccount)errors.push('每号培养总数最多 '+SHEET_LIMITS.perAccount+' 只');
+      }
+    }
+    if(errors.length)issues.set(i,errors.join('，'));
+  }
+  return {rows:rows.length,goals,perAccount,pending,issues};
+}
+export function inspectTargetPaste(text,catalog,{targets=[],mode='manual'}={}) {
+  const rows=[],lineNumbers=[],issues=[];
+  let count=0;
+  for(const [i,line] of text.split(/\r?\n/).entries()){
+    if(!line.trim())continue;
+    count++;
+    if(targets.length+count>SHEET_LIMITS.rows){
+      if(count===Math.max(1,SHEET_LIMITS.rows-targets.length+1))
+        issues.push({line:i+1,message:'单个方案最多 '+SHEET_LIMITS.rows+' 行，已有 '+targets.length+' 行'});
+      continue;
+    }
     try{
-      const parts=line.split(/[,，]/).map(s=>s.trim()),[id,qty,regular='',xl='']=parts;
-      if(parts.length<2||parts.length>4||!catalog.pokemon[id])throw Error('请填写有效精灵编号和数量');
+      const parts=line.split(/[,，\t]/).map(s=>s.trim()),[id,qty,regular='',xl='']=parts;
+      if(parts.length<2||parts.length>4||!/^\d+$/.test(id)||!Object.hasOwn(catalog.pokemon,id))
+        throw Error('请填写有效精灵编号和数量');
       candyRule(regular);candyRule(xl);
-      return {...newTarget(id),qty:num(qty,1,'每号数量'),regular,xl};
-    }catch(e){throw Error('第 '+(i+1)+' 行：'+e.message);}
-  });
+      rows.push({...newTarget(id),qty:num(qty,1,'每号数量'),regular,xl});
+      lineNumbers.push(i+1);
+    }catch(e){issues.push({line:i+1,message:e.message});}
+  }
+  const usage=sheetUsage([...targets,...rows],mode);
+  for(const [i,message] of usage.issues){
+    if(i<targets.length)issues.push({line:0,message:'原清单第 '+(i+1)+' 行，'+message});
+    else issues.push({line:lineNumbers[i-targets.length],message});
+  }
+  issues.sort((a,b)=>a.line-b.line);
+  return {rows,count,usage,issues};
+}
+export function parseTargets(text,catalog,state) {
+  const {rows,count,issues}=inspectTargetPaste(text,catalog,state);
+  if(!count)throw Error('请添加至少一行');
+  const issue=issues[0];
+  if(issue)throw Error((issue.line?'第 '+issue.line+' 行：':'')+issue.message);
+  return rows;
 }
 export function targetPools(catalog,row){
   const o=row.options;
@@ -83,7 +137,7 @@ export function compileTarget(r,mode,rules,catalog){
   if(!train&&![entry.regular,entry.xl].some(rule=>rule&&(rule.mode==='all'||rule.amount>0)))throw Error(mode==='candy'
     ?'普通彩糖或 XL 彩糖至少填一项：正数、正百分比或「全部」。'
     :'请选择进化阶段、强化等级或目标技能，也可单独改变形态，也可以在「给糖」里填数量。');
-  if(train&&quantity>100)throw Error('每号数量请填 1–100 的整数');
+  if(quantity>SHEET_LIMITS.perAccount)throw Error('每号数量请填 1–'+SHEET_LIMITS.perAccount+' 的整数');
   if(train&&o.evolve==='target'&&(!catalog.pokemon[o.targetDex]||Number(r.id)!==o.targetDex&&!evolutionTargets(catalog,{speciesId:r.id,form:r.form||0}).some(t=>t.dex===o.targetDex&&(!o.targetForm||t.form===o.targetForm))))throw Error('目标进化阶段不在所选精灵的进化链上，请修改「进化到」。');
   if(train&&['fastTargets','chargedTargets','secondTargets'].some(key=>o[key].length)){
     const pools=targetPools(catalog,r);
@@ -106,18 +160,19 @@ export function compileSheet(state,accounts,catalog,smart){
     return {selection:{...selection,nonShinyOnly:smart.smart.nonShiny,shinyOnly:false,maxOnly:true},options:{...options,execution:smart.smart.execution,unattended:smart.smart.unattended},smart};
   }
   if(!state.targets.length)throw Object.assign(Error('请先添加培养目标'),{field:'targets'});
-  if(state.targets.length>100)throw Error('单个方案最多 100 行');
+  const {issues}=sheetUsage(state.targets,mode);
   for(const budget of Object.values(state.budgets||{}))if(budget!=null&&(!Number.isSafeInteger(budget)||budget<1||budget>1000000))throw Object.assign(Error('整批彩糖上限请填 1–1000000 或留空'),{field:'rules'});
   const entries=[],goals=[];
   for(const [i,r] of state.targets.entries()){
     try{
+      if(issues.has(i))throw Error(issues.get(i));
       const {entry,goal}=compileTarget(r,mode,rules,catalog);
       entries.push(entry);if(goal)goals.push(goal);
     }catch(e){
       throw Object.assign(Error('第 '+(i+1)+' 行 #'+r.id+'：'+e.message),{rowIndex:i});
     }
   }
-  const normalized=goals.length?normalizeTrainingGoals(goals,selection,options,catalog,60):[];
+  const normalized=goals.length?normalizeTrainingGoals(goals,selection,options,catalog,SHEET_LIMITS.goals):[];
   // Only the outer selection carries the account list. A lane supplies its own
   // account IDs when normalizing goals, including after a desktop restart.
   for(const g of normalized)delete g.selection.accountIds;

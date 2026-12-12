@@ -68,7 +68,7 @@ test('a paused queue performs just the manual request; partial HTTP success reta
   }finally{await capture.stopInventoryCapture();Date.now=oldNow;}
 });
 
-test('empty transition without authoritative count accepts a second independent identical read, or a single explicit zero',async()=>{
+test('repeated empty reads cannot replace an indexed account without verification by the collector',async()=>{
   const c=credential(52);await replaceAccountSnapshot(contents(c,1));
   const empty=at=>normalizeCompleteInventorySnapshot({credential:c,capturedAt:at,player:{name:'QA'},pokemon:{pokemon:[]},inventory:{items:[]}});
   await assert.rejects(replaceAccountSnapshot(empty(100),{captureStartedAt:90}),e=>e.captureRetry);
@@ -76,36 +76,42 @@ test('empty transition without authoritative count accepts a second independent 
   const tomorrow=24*60*60*1000;
   await assert.rejects(replaceAccountSnapshot(empty(tomorrow+100),{captureStartedAt:tomorrow+90}),e=>e.captureRetry);
   assert.equal((await getAccountSnapshot(52)).account.rareCandy,35);
-  await replaceAccountSnapshot(empty(tomorrow+205),{captureStartedAt:tomorrow+200});
+  await assert.rejects(replaceAccountSnapshot(empty(tomorrow+205),{captureStartedAt:tomorrow+200}),e=>e.captureRetry);
+  assert.equal((await getAccountSnapshot(52)).pokemon.length,1);
+  const exact=normalizeCompleteInventorySnapshot({credential:c,capturedAt:tomorrow+225,player:{name:'QA',pokemonCount:0,item_count:0},pokemon:[],inventory:{items:[]}});
+  // A raw snapshot with plausible totals is not a receipt from the live collector.
+  await assert.rejects(replaceAccountSnapshot(exact,{captureStartedAt:tomorrow+220}),/完整性/);
+  assert.equal((await getAccountSnapshot(52)).account.rareCandy,35);
+  capture.initInventoryCapture({api:{getPlayer:async()=>({name:'QA',pokemonCount:0,item_count:0}),
+    syncPokemon:async()=>[],syncInventory:async()=>({items:[]})},captureForms:async()=>({}),backup:async()=>{},saveDiagnostic:async()=>{}});
+  await capture.captureFullAccount(c,'verified-zero',new AbortController().signal);
   assert.equal((await getAccountSnapshot(52)).pokemon.length,0);
-  await replaceAccountSnapshot(contents(c,tomorrow+210));
-  const exact=normalizeCompleteInventorySnapshot({credential:c,capturedAt:tomorrow+225,player:{name:'QA',pokemonCount:0},pokemon:[],inventory:{items:[]}});
-  await replaceAccountSnapshot(exact,{captureStartedAt:tomorrow+220});
   assert.equal((await getAccountSnapshot(52)).account.rareCandy,0);
 });
 
 test('unready player envelopes and invalid totals cannot authorize an empty warehouse',async()=>{
   const c = credential(53);
   await replaceAccountSnapshot(contents(c, 1));
-  const empty = async player => {
-    const snapshot = normalizeCompleteInventorySnapshot({
-      credential:c, player, pokemon:[], inventory:{items:[]}, capturedAt:100,
-    });
-    await replaceAccountSnapshot(snapshot, {captureStartedAt:90});
-  };
+  const empty = player => normalizeCompleteInventorySnapshot({
+    credential:c, player, pokemon:[], inventory:{items:[]}, capturedAt:100,
+  });
   const zero = {name:'QA', pokemon_count:'0'};
   const invalid = [
     {ready:false, data:zero}, {data:{inventory:{...zero, complete:false}}},
     {data:{pagination:{has_more:true}, data:zero}},
     ...['unavailable', false, ' ', [], -1, 0.5, '9007199254740992'].map(pokemon_count=>({name:'QA',pokemon_count})),
   ];
-  for (const player of invalid) await assert.rejects(empty(player), error=>error.captureRetry===true);
+  for (const player of invalid) assert.throws(()=>empty(player),error=>error.captureRetry===true);
   const saved = await getAccountSnapshot(c.id);
   assert.equal(saved.pokemon.length,1);
   assert.equal(saved.account.rareCandy,35);
-  await empty({data:zero});
+  await assert.rejects(replaceAccountSnapshot(empty({data:zero}),{captureStartedAt:90}),/完整性/);
+  capture.initInventoryCapture({api:{getPlayer:async()=>({data:zero}),syncPokemon:async()=>[],
+    syncInventory:async()=>({items:[]})},captureForms:async()=>({}),backup:async()=>{},saveDiagnostic:async()=>{}});
+  await capture.captureFullAccount(c,'only-pokemon-confirmed',new AbortController().signal);
   assert.equal((await getAccountSnapshot(c.id)).pokemon.length,0);
-  assert.equal((await getAccountSnapshot(c.id)).account.rareCandy,0);
+  assert.equal((await getAccountSnapshot(c.id)).account.rareCandy,35);
+  assert.match((await getAccountSnapshot(c.id)).account.itemWarning,/空/);
 });
 
 test('clear is atomic with capture, removes matching and receipts, fences an older scan and preserves presets',async()=>{
@@ -171,18 +177,29 @@ test('collector and auditor honor wire readiness before the real API unwraps dat
     await replaceAccountSnapshot(contents(c,1));
     capture.initInventoryCapture({api,captureForms:async()=>({}),saveDiagnostic:async()=>{},backup:async()=>{}});
     const read = () => capture.captureFullAccount(c,'envelope',new AbortController().signal);
-    for (const method of ['player','pokemon','inventory']) {
+    for (const method of ['player','pokemon']) {
       blocked = method;
       await assert.rejects(read(), error=>error.captureRetry===true);
       const saved = await getAccountSnapshot(c.id);
       assert.equal(saved.pokemon.length,1);
       assert.equal(saved.account.rareCandy,35);
+      assert.match(saved.account.itemWarning,/空/);
     }
+    blocked = 'inventory';
+    await read();
+    const partial = await getAccountSnapshot(c.id);
+    assert.equal(partial.pokemon.length,0);
+    assert.equal(partial.account.rareCandy,35);
+    assert.equal(partial.account.itemsUpdatedAt,1);
+    assert.match(partial.account.itemWarning,/完整同步/);
     blocked = '';
+    responses.inventory.data.item_count = 0;
     requests.length = 0;
     await read();
     assert.deepEqual(requests,['player','pokemon','inventory','state']);
     assert.equal((await getAccountSnapshot(c.id)).pokemon.length,0);
+    assert.equal((await getAccountSnapshot(c.id)).account.rareCandy,0);
+    assert.equal((await getAccountSnapshot(c.id)).account.itemWarning,undefined);
     assert.deepEqual(await api.getPlayer(c.id),player);
 
     const run = createCollectionAuditor({

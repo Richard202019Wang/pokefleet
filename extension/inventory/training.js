@@ -1,3 +1,4 @@
+import {SHEET_LIMITS} from '../lib/training_limits.js';
 import {createGoalReportView} from './training-goal-report.js';
 import {pokemonArtUrls} from './assets.js';
 import {installTrainingPicker} from './training-batch.js';
@@ -6,7 +7,7 @@ import {createTrainingRecords} from './training-records.js';
 import {speciesLabel} from '../lib/training_plan.js';
 import {formPlan,currentForm,formCostLabel} from '../lib/training_form.js';
 import {allocateGoalSlots,assignGoalCandidates} from '../lib/training_goals.js';
-import {hasTrainingAction,compileSheet,compileTarget,describeTarget,migrateDraft,modes,parseTargets} from '../lib/training_sheet_plan.js';
+import {hasTrainingAction,compileSheet,compileTarget,describeTarget,migrateDraft,modes,parseTargets,inspectTargetPaste,sheetUsage} from '../lib/training_sheet_plan.js';
 import {node,button,field,input,list,toggle,disclosure,editTarget} from './training-target-editor.js';
 
 const DRAFT='pokefleet_training_sheet_v1', OLD='pokefleet_training_draft_v2', PRESETS='pokefleet_training_presets_v1';
@@ -125,6 +126,7 @@ export function createTrainingUI({send,container,getAccounts,getSnapshot}){
   }
   function rowEditor(i=-1){
     function commit(r,all,dest=i){
+      if(i<0&&state.targets.length>=SHEET_LIMITS.rows)throw Error('单个方案最多 '+SHEET_LIMITS.rows+' 行');
       if(i<0)state.targets.push(r);else state.targets[i]=r;
       if(all)for(const target of state.targets)for(const [k,v] of Object.entries(r.options)){
         if(['power','targetLevel','allowCandy','allowXL','useRareCandy','useRareXL'].includes(k)||k.endsWith('Budget')||k.endsWith('Reserve'))target.options[k]=v;
@@ -137,10 +139,42 @@ export function createTrainingUI({send,container,getAccounts,getSnapshot}){
       commit(r,all,dest);modal.close();
     }});
   }
+  function usageText(usage,rows=usage.rows){
+    return ['清单 '+rows+'/'+SHEET_LIMITS.rows+' 行',
+      state.mode==='manual'&&'培养目标 '+usage.goals+'/'+SHEET_LIMITS.goals+' 项',
+      state.mode==='manual'&&'每号 '+usage.perAccount+'/'+SHEET_LIMITS.perAccount+' 只'
+    ].filter(Boolean).join(' · ');
+  }
   function paste(){
-    const box=node('div'),text=node('textarea');text.rows=7;text.placeholder='529,2\n884,1,100,全部';
-    box.append(field('每行填写「精灵编号, 每号数量, 普通彩糖, XL 彩糖」，两列彩糖可留空。',text));
-    show('批量粘贴目标',box,'添加到清单',()=>{state.targets.push(...parseTargets(text.value,catalog));modal.close();render();save();});
+    const box=node('div'),text=node('textarea'),counter=node('p','sheet-import-count');
+    const details=node('div','sheet-import-errors'),note=node('p','muted');
+    text.rows=7;text.placeholder='529,2\n884,1,100,全部';
+    text.setAttribute('aria-describedby','sheet-paste-count sheet-paste-errors');
+    counter.id='sheet-paste-count';details.id='sheet-paste-errors';details.setAttribute('aria-live','polite');
+    box.append(field('每行填写精灵编号、每号数量、普通彩糖和 XL 彩糖。用逗号或制表符分隔，彩糖可留空。',text),counter,note,details);
+    function validate(){
+      const {count,usage,issues}=inspectTargetPaste(text.value,catalog,state);
+      counter.textContent='本次 '+count+' 行 · '+usageText(usage,state.targets.length+count);
+      note.textContent=usage.pending?'有 '+usage.pending+' 行待设置动作，已计入培养额度。只给糖的行不占培养额度。':
+        state.mode==='manual'?'只给糖的行不占培养额度。':'只给糖时，每行的彩糖总额不会乘以精灵数量。';
+      details.replaceChildren();
+      for(const issue of issues.slice(0,5)){
+        const row=node('div','sheet-import-issue');
+        if(issue.line)row.append(button('第 '+issue.line+' 行',()=>{
+          const lines=text.value.split('\n');
+          const start=lines.slice(0,issue.line-1).reduce((n,line)=>n+line.length+1,0);
+          text.focus();text.setSelectionRange(start,start+lines[issue.line-1].length);
+        },'sheet-link'));
+        row.append(node('span','',issue.message));details.append(row);
+      }
+      if(issues.length>5)details.append(node('p','','另有 '+(issues.length-5)+' 行需要修改。'));
+      text.setAttribute('aria-invalid',String(!!issues.length));
+      actions.querySelector('.primary').disabled=!!issues.length;
+    }
+    show('批量粘贴目标',box,'添加到清单',()=>{
+      state.targets.push(...parseTargets(text.value,catalog,state));modal.close();render();save();
+    });
+    text.oninput=validate;validate();text.focus();
   }
   function rulesDialog(){
     const r=clone(state.rules),budgets=clone(state.budgets||{}),grid=node('div','training-grid');
@@ -173,7 +207,8 @@ export function createTrainingUI({send,container,getAccounts,getSnapshot}){
     }else if(state.mode==='autoEvolve'){
       const {card}=section('每号低耗进化 1 只');card.append(node('p','sheet-inset','优先耗糖少，再按 IV、CP 选取。'),disclosure('个体保护',node('p','muted','跳过闪光、满 IV、亮晶晶、神兽、收藏、伙伴及超极巨化精灵。')));
     }else{
-      const {card,bar,name}=section('目标清单');name.append(node('small','',state.targets.length+' 项'));
+      const {card,bar,name}=section('目标清单'),usage=sheetUsage(state.targets,state.mode);
+      name.append(node('small','',usageText(usage)));
       const tools=node('div','sheet-links');tools.append(button('批量粘贴',paste),button('＋ 添加目标',()=>rowEditor(),'sheet-add'));bar.append(tools);
       const table=node('table','sheet-table'),thead=table.createTHead().insertRow();
       for(const t of ['精灵','每号数量','培养动作',''])thead.append(node('th','',t));
@@ -183,7 +218,7 @@ export function createTrainingUI({send,container,getAccounts,getSnapshot}){
         details.append(node('strong','',speciesLabel(catalog,r.id,r.form).split(' · ')[0]),node('small','','#'+r.id));mon.append(badge,details);
         tr.insertCell().append(mon);tr.insertCell().textContent=r.qty+' 只';const cell=tr.insertCell(),edit=button('编辑',()=>rowEditor(i),'sheet-link');
         tr.dataset.trainingTargetRow=String(i+1);
-        try{compileTarget(r,state.mode,state.rules,catalog);cell.textContent=describeTarget(r,catalog,state.mode==='candy');}
+        try{if(usage.issues.has(i))throw Error(usage.issues.get(i));compileTarget(r,state.mode,state.rules,catalog);cell.textContent=describeTarget(r,catalog,state.mode==='candy');}
         catch(e){
           const hint=node('span','sheet-row-issue',e.message);hint.dataset.trainingRowIssue='';hint.id='training-row-issue-'+(i+1);
           edit.setAttribute('aria-describedby',hint.id);edit.setAttribute('aria-label','修改第 '+(i+1)+' 行 #'+r.id);

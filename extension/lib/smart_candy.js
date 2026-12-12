@@ -1,3 +1,4 @@
+import {SHEET_LIMITS} from './training_limits.js';
 import {maxPriorityRank} from './training_selection.js';
 import {parseBatchTargets,planBatchCandy} from './training_batch_targets.js';
 import {MAX_TYPES,maxAttacks} from './max_reference.js';
@@ -5,7 +6,7 @@ import {evolutionTargets,speciesLabel,trainingFormMatches} from './training_plan
 export const DEFAULT_CANDY_FALLBACK=[890,888,889];
 export function smartCandyOptions(raw={}){
  if(raw.batch?.entries){
-  if(!Array.isArray(raw.batch.entries)||!raw.batch.entries.length||raw.batch.entries.length>100)throw Error('目标清单需为 1–100 行');
+  if(!Array.isArray(raw.batch.entries)||!raw.batch.entries.length||raw.batch.entries.length>SHEET_LIMITS.rows)throw Error('目标清单需为 1–'+SHEET_LIMITS.rows+' 行');
   for(const e of raw.batch.entries){
    if(!Number.isSafeInteger(e.speciesId)||e.speciesId<1||!e.selection)throw Error('精灵编号或筛选无效');
    for(const k of ['regular','xl']){

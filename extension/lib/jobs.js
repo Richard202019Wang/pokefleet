@@ -21,7 +21,7 @@ const MAX_LOG = 500;
 /** @typedef {'running'|'waiting'|'done'|'stopped'|'error'} JobState */
 
 /** UI 契约里 job 的字段集合（§1）。emit / getState / listJobs 一律只暴露这些。 */
-const PUBLIC_FIELDS = ['id', 'kind', 'state', 'total', 'done', 'ok', 'failed', 'message', 'startedAt', 'finishedAt'];
+const PUBLIC_FIELDS = ['id', 'kind', 'state', 'total', 'done', 'ok', 'failed', 'message', 'startedAt', 'lastProgressAt', 'finishedAt'];
 const TERMINAL_STATES = new Set(['done', 'stopped', 'error']);
 
 // ——— 作业元数据缓存（F3：single-flight，杜绝冷启动并发覆盖） ———
@@ -102,6 +102,10 @@ export async function patchJob(id, patch) {
   const jobs = await load();
   const job = jobs[id];
   if (!job) return null;
+  // Polling and internal bookkeeping must not make a stalled job look fresh.
+  if (['done','ok','failed','state','message'].some(key => Object.hasOwn(patch, key) && job[key] !== patch[key])) {
+    job.lastProgressAt = Date.now();
+  }
   Object.assign(job, patch);
   stampFinished(job);
   await persist();

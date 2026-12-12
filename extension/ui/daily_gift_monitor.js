@@ -1,4 +1,4 @@
-import {giftCategory,giftLabels,needsGiftCheck} from '../lib/daily_target_gifts.js';
+import {giftCategory,giftLabels,needsGiftCheck,mainGiftNeedsCheck,mainGiftRetryable} from '../lib/daily_target_gifts.js';
 const node=(tag,text,cls='')=>{const n=document.createElement(tag);n.className=cls;if(text!=null)n.textContent=text;return n;};
 const label={running:'运行中',verifying:'复核收尾中',paused:'已暂停',review:'需要检查',done:'已结束'};
 export function createDailyGiftMonitor({stop,recheck}){
@@ -16,7 +16,10 @@ export function createDailyGiftMonitor({stop,recheck}){
  stopButton.onclick=async()=>{stopButton.disabled=true;try{await stop();}catch(e){notice.textContent=e.message;}finally{stopButton.disabled=false;}};
  const verify=node('button','只复核未确认账号','btn ghost');verify.type='button';
  verify.onclick=async()=>{verify.disabled=true;try{await recheck(job.token);}catch(e){notice.textContent=e.message;}finally{verify.disabled=false;}};
- actions.append(filter,followLabel,copy,stopButton,verify);host.append(heading,status,progress,counts,mains,actions,logs,notice);
+ const retry=node('button','复核并重试明确失败','btn primary');retry.type='button';
+ retry.onclick=async()=>{retry.disabled=true;try{await recheck(job.token,true);}catch(e){notice.textContent=e.message;}finally{retry.disabled=false;}};
+ const policy=node('p','重试会逐一核对好友和原礼物编号。已互动、编号变化或回执不明的操作不会重发。','muted');
+ actions.append(filter,followLabel,copy,stopButton,verify,retry,policy);host.append(heading,status,progress,counts,mains,actions,logs,notice);
  function update(value){job=value;host.hidden=!job;if(!job)return;const rows=job.rows||[],done=rows.filter(r=>!['pending','running'].includes(r.state)).length,confirmed=rows.filter(r=>r.state==='done').length,review=rows.filter(r=>['review','pending-result'].includes(r.state)).length;
   const targeted=job.scope==='small-open-from-main';
   heading.textContent=targeted?'小号开指定大号礼物 · 运行状态':'大号开送礼物 · 运行状态';
@@ -29,7 +32,12 @@ export function createDailyGiftMonitor({stop,recheck}){
     counts.textContent='已处理 '+done+'/'+rows.length+' · 确认已开 '+(amounts.opened||0)+' 个号'+
       Object.entries(giftLabels).filter(([k])=>k!=='opened'&&amounts[k]).map(([k,title])=>' · '+title+' '+amounts[k]).join('');
   }
-  verify.hidden=!targeted||active||!rows.some(needsGiftCheck);
+  verify.hidden=active||!rows.some(targeted?needsGiftCheck:mainGiftNeedsCheck);
+  verify.textContent=targeted?'只复核未确认账号':'只复核互动状态';
+  const failed=targeted?0:rows.filter(mainGiftRetryable).length;
+  retry.hidden=active||!failed;
+  retry.textContent='复核并重试明确失败（'+failed+'）';
+  policy.hidden=targeted||active||verify.hidden&&retry.hidden;
   stopButton.hidden=!active;mains.replaceChildren();for(const id of (targeted?[]:new Set(rows.map(r=>r.mainId)))){const own=rows.filter(r=>r.mainId===id),r=own[0],p=job.mainProgress?.[id];mains.append(node('p',`${r.mainName}${r.mainUsername?'（'+r.mainUsername+'）':''} · ${own.filter(r=>!['pending','running'].includes(r.state)).length}/${own.length} · ${p?.message||'等待处理'}${p?.friendName&& !['finished','cleanup'].includes(p.stage)?' → '+p.friendName:''}`));}
   notice.textContent=`开始：${new Date(job.startedAt).toLocaleString()} · 更新：${new Date(job.updatedAt||job.startedAt).toLocaleTimeString()} · 保留最近 1000 条日志${job.logsDropped?'，更早 '+job.logsDropped+' 条已省略':''}`;renderLogs();
  }

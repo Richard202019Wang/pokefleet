@@ -9,6 +9,7 @@ import { isLegendary, parseFinderQuery, parseDexList } from './inventory_search.
 const POKEMON_KEYS = ['pokemon', 'pokemons', 'pokemon_data', 'pokemonData', 'storage_pokemon', 'inventory_pokemon'];
 const POKEMON_COUNT_KEYS = ['pokemon_count', 'pokemonCount', 'currentPokemonStorage'];
 const ITEM_KEYS = ['items', 'item', 'item_data', 'itemData', 'inventory_items'];
+const ITEM_TOTAL_KEYS = ['total_items','totalItems','item_count','itemCount','current_item_storage','currentItemStorage'];
 
 const first = (obj, keys, fallback = null) => {
   for (const key of keys) {
@@ -271,6 +272,23 @@ export function completeInventoryItemCounts(payload) {
   return counts;
 }
 
+// In particular, false, [], whitespace and fractional numbers cannot stand in
+// for a server-confirmed empty bag. A contradictory positive total wins over
+// zero for the purpose of protecting stock from an empty list.
+export function inventoryItemTotal(inventory, player) {
+  let value = null;
+  for (const source of [unwrap(inventory), unwrap(player)]) {
+    for (const key of ITEM_TOTAL_KEYS) {
+      const raw = source?.[key];
+      if (raw == null || raw === '') continue;
+      const n = typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : raw;
+      if (!Number.isSafeInteger(n) || n < 0) return null;
+      if (value == null || value === 0) value = n;
+    }
+  }
+  return value;
+}
+
 export function normalizeCompleteInventorySnapshot(data) {
   const player = unwrap(data.player, '玩家资料');
   const rawCount = first(player, POKEMON_COUNT_KEYS);
@@ -304,11 +322,7 @@ export function normalizeInventorySnapshot({ credential, player, pokemon, invent
   const pokemonCount = numberOr(first(p, POKEMON_COUNT_KEYS), pokemons.length);
   const maxItems = numberOr(first(p, ['maxItemStorage', 'max_item_storage', 'item_storage_max', 'itemStorageMax']),
     numberOr(first(inv, ['maxItemStorage', 'max_item_storage']), null));
-  const explicitItemCount = numberOr(
-    first(inv, ['total_items', 'totalItems', 'item_count', 'itemCount', 'current_item_storage', 'currentItemStorage'],
-      first(p, ['total_items', 'totalItems', 'item_count', 'itemCount', 'current_item_storage', 'currentItemStorage'], null)),
-    null,
-  );
+  const explicitItemCount = inventoryItemTotal(inv, p);
   // Never derive bag usage by summing every Inventory row. That collection can
   // contain currencies/resources which do not consume ordinary bag slots.
   const itemCountReliable = explicitItemCount != null && explicitItemCount >= 0;

@@ -1,3 +1,4 @@
+import {SHEET_LIMITS} from '../lib/training_limits.js';
 import {trainingForms,partnerOptions,formCostLabel} from '../lib/training_form.js';
 import {evolutionTargets,speciesLabel,moveLabel,trainingOptions} from '../lib/training_plan.js';
 import {newTarget,targetPools,candyRule,compileTarget} from '../lib/training_sheet_plan.js';
@@ -134,7 +135,7 @@ export function editTarget({catalog,getSnapshot,accountIds=[],current,mode,rules
     }
     wrap.addEventListener('input',validate);wrap.addEventListener('change',validate);validate();
     function prepare(){
-      if(!catalog.pokemon[r.id]||!Number.isSafeInteger(+r.qty)||+r.qty<1||+r.qty>100)throw Error('请检查精灵编号与每号数量（1–100）');
+      if(!catalog.pokemon[r.id]||!Number.isSafeInteger(+r.qty)||+r.qty<1||+r.qty>SHEET_LIMITS.perAccount)throw Error('请检查精灵编号与每号数量（1–'+SHEET_LIMITS.perAccount+'）');
       for(const k of ['regular','xl']){candyRule(r[k]);if(!Number.isSafeInteger(+r[k+'Reserve'])||+r[k+'Reserve']<0)throw Error('保留量必须是非负整数');r[k+'Reserve']=+r[k+'Reserve'];}
       r.qty=+r.qty;r.options=trainingOptions(o);
     }

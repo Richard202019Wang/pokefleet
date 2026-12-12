@@ -5,12 +5,12 @@ dialog.daily-workbench {
   --daily-rule:var(--desktop-line,var(--border,#dee6ef));
   --daily-paper:var(--desktop-panel,var(--card,#fff));
   --daily-soft:var(--desktop-soft,var(--bg,#f5f7fb));
-  --daily-tint:var(--desktop-tint,#eaf0fd);
-  --daily-accent:var(--desktop-accent,#315fc5);
+  --daily-tint:var(--desktop-tint,#fce8e9);
+  --daily-accent:var(--desktop-accent,#cc2c3a);
   box-sizing:border-box;width:min(990px,95vw);max-width:95vw;max-height:92vh;
   margin:auto;padding:0;border:1px solid var(--daily-rule);border-radius:16px;
   overflow:hidden;background:var(--daily-paper);color:var(--daily-ink);
-  box-shadow:0 20px 80px #132c4e35;
+  box-shadow:0 20px 80px #181b2430;
 }
 .daily-workbench .daily-layout {
   box-sizing:border-box;display:flex;flex-direction:column;width:100%;max-height:91vh;
@@ -40,7 +40,7 @@ dialog.daily-workbench {
 .daily-workbench .roster-field select {border:1px solid var(--daily-rule);background:var(--daily-paper);color:var(--daily-ink);border-radius:8px}
 .daily-workbench .daily-scope .daily-fold {border:0;margin:6px 0 0;padding:0}
 .daily-workbench .daily-fold {border-top:1px solid var(--daily-rule);margin:8px 0 0;padding:8px 0 0}
-.daily-workbench .daily-fold>summary {display:list-item;padding:4px 0;cursor:pointer;font-weight:600;font-size:13px;color:var(--daily-muted)}
+.daily-workbench .daily-fold>summary {display:flex;align-items:center;gap:8px;list-style:none;padding:4px 0;cursor:pointer;font-weight:600;font-size:13px;color:var(--daily-muted)}
 .daily-workbench .daily-fold[open]>summary {color:var(--daily-ink);margin-bottom:8px}
 .daily-workbench .daily-scroll h3 {margin:14px 0 7px;font-size:17px}
 .daily-workbench .daily-result-head {justify-content:space-between;margin:16px 0 8px}
@@ -52,7 +52,7 @@ dialog.daily-workbench {
 .daily-workbench .roster-center button {background:var(--daily-paper);color:var(--daily-ink);border:1px solid var(--daily-rule);border-radius:8px;padding:7px 11px;font-weight:600;cursor:pointer}
 .daily-workbench .roster-center button[aria-pressed=true]:not(.daily-mode-tabs button) {background:var(--daily-tint);border-color:var(--daily-accent);color:var(--daily-accent)}
 .daily-workbench .roster-center button:disabled {cursor:default;opacity:.5}
-.daily-workbench .roster-center button.primary {background:#255ed6!important;border-color:#255ed6!important;color:white!important}
+.daily-workbench .roster-center button.primary {background:var(--dex-red,#d6303e)!important;border-color:var(--dex-red,#d6303e)!important;color:white!important}
 .daily-workbench .daily-mode-tabs button {border:0;border-bottom:3px solid transparent;border-radius:0;padding:10px 1px}
 .daily-workbench .daily-mode-tabs button[aria-pressed=true] {border-bottom-color:var(--daily-accent)}
 .daily-workbench .daily-toolbar {align-items:flex-end;gap:7px;margin:8px 0 12px}
@@ -143,4 +143,23 @@ dialog.daily-workbench {
   .daily-workbench .daily-footer-actions {gap:5px}
   .daily-workbench .daily-footer-actions button {padding:7px 9px;font-size:13px}
   .daily-workbench .gift-result-line .gift-result-reason {grid-column:1/-1}
+}
+
+/* Keep recovery actions and their scope readable at split widths. */
+.daily-workbench .daily-mode-tabs button[aria-pressed=true]{color:var(--daily-ink)!important;border-bottom-width:2px}
+.daily-workbench .daily-mode-tabs button{border-bottom-width:2px}
+.daily-workbench .roster-center button.primary:hover{filter:brightness(.95)}
+.daily-workbench .daily-gift-monitor .roster-actions p{flex-basis:100%;margin:3px 0;font-size:12px;line-height:1.6}
+.daily-workbench .daily-gift-monitor .daily-state-tabs{margin:10px 0 5px}
+.daily-workbench .main-receipts p{margin:0;line-height:1.55;font-size:13px;color:var(--daily-muted)}
+.daily-workbench .main-receipts{grid-template-columns:minmax(100px,1fr) minmax(125px,1.6fr) minmax(110px,1fr)}
+.daily-workbench .daily-gift-monitor .daily-gift-log{height:clamp(96px,17vh,175px);background:var(--daily-soft);color:var(--daily-ink)}
+.daily-workbench summary::-webkit-details-marker,.daily-preview-config summary::-webkit-details-marker{display:none}
+.roster-dialog .daily-preview-config summary{display:flex;align-items:center;gap:8px;list-style:none;cursor:pointer}
+.roster-dialog .daily-preview-config>summary::after{content:'查看配置';font-size:13px;color:var(--desktop-accent,#cd303e)}
+.roster-dialog .daily-preview-config[open]>summary::after{content:'收起配置'}
+.roster-dialog .daily-preview-config pre{max-height:28vh;overflow:auto}
+@media(max-width:600px){
+ .daily-workbench .main-receipts{grid-template-columns:minmax(0,1fr);gap:4px}
+ .daily-workbench .daily-gift-monitor .daily-state-tabs button{padding:5px 7px;font-size:12px}
 }

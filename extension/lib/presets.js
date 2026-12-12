@@ -1,4 +1,5 @@
 import { serializePresetMutation } from './preset_mutations.js';
+import { configFingerprint } from './config_patch.js';
 /**
  * 本地预设库 + 按号配置分配（§3）。
  *
@@ -64,7 +65,7 @@ async function loadPresets() {
       if (migrated) await chrome.storage.local.set({ [PRESETS_KEY]: presetCache });
       presetLoad = null;
       return presetCache;
-    })();
+    })().catch(error => { presetLoad = presetCache = null; throw error; });
   }
   return presetLoad;
 }
@@ -85,7 +86,7 @@ async function loadAssignments() {
       }
       assignLoad = null;
       return assignCache;
-    })();
+    })().catch(error => { assignLoad = assignCache = null; throw error; });
   }
   return assignLoad;
 }
@@ -462,7 +463,7 @@ export function parseBundleEntries(json, { skipped = [], allowEmpty = false } = 
  * 主任务区和“预设”页沿用这条路径；大号独立 Bundle 不调用它。
  * @param {string|object} json bundle 文本或已解析对象
  */
-async function importBundleInternal(json) {
+async function importBundleInternal(json, {preview = false, fingerprint} = {}) {
   const skipped = [];
   const entries = parseBundleEntries(json, { skipped, allowEmpty: true });
 
@@ -474,6 +475,23 @@ async function importBundleInternal(json) {
   const keyOf = (p) => `${p.source}\x00${p.taskType}\x00${p.name}`;
   const existingByKey = new Map(Object.values(store).map((p) => [keyOf(p), p]));
 
+  if (preview || fingerprint !== undefined) {
+    // Match import semantics exactly. Same display name with a different source
+    // or type is kept alongside the new entry and is never overwritten.
+    const matches = entries.map(entry => existingByKey.get(keyOf(entry)) ?? null);
+    const names = new Set(Object.values(store).map(p => p.name));
+    const token = await configFingerprint({entries, matches, skipped,
+      named:entries.map(e => names.has(e.name))});
+    if (preview) {
+      const changes = entries.map((e, i) => ({
+        name:e.name, taskType:e.taskType,
+        state:!matches[i] ? 'new' : JSON.stringify(matches[i].config) === JSON.stringify(e.config) ? 'same' : 'changed',
+        duplicate:names.has(e.name),
+      }));
+      return {fingerprint:token, changes, skipped};
+    }
+    if (token !== fingerprint) throw Error('预设或导入内容已改变，请重新预览');
+  }
   const created = [];
   const updated = [];
   const byTaskType = {};
@@ -542,6 +560,88 @@ export async function resolveDispatchItems(credentialIds, taskType, { config = n
 /** @returns {Promise<object>} {[credentialId]: {[taskType]: presetId}} */
 export async function listAssignments() {
   return loadAssignments();
+}
+
+// Each storage.set replaces the complete map. Only publish a staged copy after it
+// has been persisted, and stop the batch at the first storage error.
+const ASSIGN_CHUNK = 1000;
+
+function sameAssignments(a, b) {
+  return b && typeof b === 'object' && !Array.isArray(b)
+    && Object.keys(a).length === Object.keys(b).length
+    && Object.entries(a).every(([task, id]) => Object.hasOwn(b, task) && b[task] === id);
+}
+
+export function assignPresetBatch({ rows, preset, clearAll = false } = {}) {
+  return serializePresetMutation(async () => {
+    if (!Array.isArray(rows) || !rows.length) throw Error('请选择要分配的账号');
+    const seen = new Set();
+    for (const row of rows) {
+      if (!Number.isSafeInteger(row?.id) || row.id <= 0 || seen.has(row.id) || !Object.hasOwn(row, 'before')) {
+        throw Error('账号编号无效、重复或缺少分配快照，请重新选择');
+      }
+      seen.add(row.id);
+    }
+    if (clearAll !== true) {
+      const store = await loadPresets();
+      const current = preset && Object.hasOwn(store, preset.id) && store[preset.id];
+      if (!current || current.id !== preset.id || current.taskType !== preset.taskType ||
+          current.name !== preset.name || current.updatedAt !== preset.updatedAt ||
+          JSON.stringify(current.config) !== JSON.stringify(preset.config)) {
+        throw Error('预设已变更或删除，请刷新后重新选择');
+      }
+    }
+    const result = {succeeded: [], failed: [], notAttempted: [], reasons: {}};
+    const fail = (id, reason) => {
+      result.failed.push(id);
+      result.reasons[id] = reason;
+    };
+    const done = value => clearAll === true ? !Object.keys(value ?? {}).length
+      : value?.[preset.taskType] === preset.id;
+    let current = await loadAssignments();
+    for (let start = 0; start < rows.length; start += ASSIGN_CHUNK) {
+      const staged = {...current};
+      const pending = [];
+      for (const {id, before} of rows.slice(start, start + ASSIGN_CHUNK)) {
+        const old = current[id] ?? {};
+        if (done(old)) {
+          result.succeeded.push(id);
+          continue;
+        }
+        const matches = clearAll === true ? sameAssignments(old, before) : (old[preset.taskType] ?? null) === before;
+        if (!matches) {
+          fail(id, '分配已变更，请重新核对');
+          continue;
+        }
+        if (clearAll === true) delete staged[id];
+        else staged[id] = {...old, [preset.taskType]:preset.id};
+        pending.push(id);
+      }
+      if (!pending.length) continue;
+      try {
+        await chrome.storage.local.set({[ASSIGN_KEY]:staged});
+        assignCache = current = staged;
+        result.succeeded.push(...pending);
+      } catch {
+        // A missing acknowledgement may mean the storage backend committed.
+        assignCache = assignLoad = null;
+        let actual;
+        try {
+          actual = await loadAssignments();
+        } catch {
+          assignCache = assignLoad = null;
+        }
+        result.error = actual ? '保存分配失败，请查看未完成名单' : '写入结果未确认，重试前会先核对已有分配';
+        for (const id of pending) {
+          if (actual && done(actual[id])) result.succeeded.push(id);
+          else fail(id, actual ? '写入失败' : '未确认');
+        }
+        result.notAttempted = rows.slice(start + ASSIGN_CHUNK).map(row => row.id);
+        break;
+      }
+    }
+    return result;
+  });
 }
 
 async function assignPresetInternal(credentialId, taskType, presetId) {
@@ -738,6 +838,9 @@ export function deletePresetPage(...args) { return serializePresetMutation(async
 export function importPresetPages(...args) { return serializePresetMutation(async () => { try { return await importPresetPagesInternal(...args); } catch (error) { presetCache = null; presetLoad = null; assignCache = null; assignLoad = null; throw error; } }); }
 export function savePreset(...args) { return serializePresetMutation(async () => { try { return await savePresetInternal(...args); } catch (error) { presetCache = null; presetLoad = null; assignCache = null; assignLoad = null; throw error; } }); }
 export function deletePreset(...args) { return serializePresetMutation(async () => { try { return await deletePresetInternal(...args); } catch (error) { presetCache = null; presetLoad = null; assignCache = null; assignLoad = null; throw error; } }); }
+export function previewPresetBundle(json) {
+  return serializePresetMutation(() => importBundleInternal(json, {preview:true}));
+}
 export function importBundle(...args) { return serializePresetMutation(async () => { try { return await importBundleInternal(...args); } catch (error) { presetCache = null; presetLoad = null; assignCache = null; assignLoad = null; throw error; } }); }
 export function assignPreset(...args) { return serializePresetMutation(async () => { try { return await assignPresetInternal(...args); } catch (error) { presetCache = null; presetLoad = null; assignCache = null; assignLoad = null; throw error; } }); }
 

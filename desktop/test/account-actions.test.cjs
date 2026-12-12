@@ -17,12 +17,21 @@ test('account actions preserve spreadsheet fields and selection scope across fil
   let confirmText,confirmAction;
   const harness={
     $, S, document, ...await import('../../extension/ui/pagination.js'),
+    ...await import('../../extension/popup/assignment_results.js'),
     ...await import('../../extension/lib/account_search.js'),
     ...await import('../../extension/lib/xlsx.js'),
     chrome:{storage:{local:{get:async()=>({}),set:async()=>{}}}},
     committedSearchValue:field=>field.value,renderList(){},updateSelUI(){},hydratePresets(){},
     showConfirm(text,apply){confirmText=text;confirmAction=apply;},
-    send:async m=>{sent.push(m);return {ok:true,data:{jobId:'sample'}};},
+    send:async m=>{
+      sent.push(m);
+      if(m.cmd==='assignPresetBatch'){
+        const data=m.rows.length===2 ? {succeeded:[12],failed:[],notAttempted:[4]}
+          : {succeeded:[4],failed:[],notAttempted:[]};
+        return {ok:true,data};
+      }
+      return {ok:true,data:{jobId:'sample'}};
+    },
     toast(){},switchTab(){},importAttempts:()=>3,
   };
   const code=[
@@ -58,7 +67,17 @@ test('account actions preserve spreadsheet fields and selection scope across fil
   api.assignPresetToSelected({name:'test',taskType:'raid',id:'new'},document.createElement('button'));
   assert.equal(sent.length,1);assert.match(confirmText,/1 个不在当前筛选/);assert.match(confirmText,/替换 1 个/);
   await confirmAction();
-  assert.deepEqual(sent.slice(1).map(m=>m.credentialId),[12,4]);
+  assert.equal(sent.length,2);
+  assert.equal(sent[1].cmd,'assignPresetBatch');
+  assert.deepEqual(sent[1].rows,[{id:12,before:null},{id:4,before:'old'}]);
+  assert.match($('assignment-result').textContent,/未尝试 1/);
+  assert.match($('assignment-result').querySelector('.assignment-list').textContent,/CID 4/);
+  S.selected.clear(); S.selected.add(99);
+  $('assignment-result').querySelector('.primary').click();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(sent[2].rows,[{id:4,before:'old'}]);
+  assert.match($('assignment-result').textContent,/成功 2/);
+  assert.equal($('assignment-result').querySelector('.primary'),null);
 });
 
 test('overview keeps one active default row and surfaces account read failures',async t=>{
@@ -94,4 +113,40 @@ test('overview keeps one active default row and surfaces account read failures',
   for(let i=0;i<8;i++)stat('issues').click();
   assert.equal(document.querySelectorAll('.overview-group').length,2);
   assert.match(document.querySelector('.overview-content').textContent,/账号读取失败，请进入空间刷新/);
+});
+
+test('bundle review cancels untouched imports and submits only after explicit confirmation',async t=>{
+  const {reviewBundle,highlightJsonError}=await import('../../extension/ui/preset_import.js');
+  const dom=new JSDOM('<textarea id="field"></textarea>');
+  const oldDocument=global.document;
+  global.document=dom.window.document;
+  t.after(()=>{global.document=oldDocument;dom.window.close();});
+  dom.window.HTMLDialogElement.prototype.showModal??=function(){this.open=true;};
+  dom.window.HTMLDialogElement.prototype.close??=function(){this.open=false;};
+  const field=document.querySelector('#field');
+  field.value='\n\n{\n"v": bad\n}';
+  assert.throws(()=>JSON.parse(field.value),error=>{
+    assert.match(highlightJsonError(field,error),/第 4 行/);
+    assert.equal(field.selectionStart,field.value.indexOf('b'));
+    return true;
+  });
+  field.value='{}';
+  const sent=[];
+  const send=async m=>{
+    sent.push(m);
+    return m.cmd==='previewPresetBundle'
+      ? {ok:true,data:{changes:[{name:'route',taskType:'routing',state:'changed',duplicate:true}],skipped:['bad'],fingerprint:'before'}}
+      : {ok:true,data:{imported:1}};
+  };
+  const run=async button=>{
+    const review=reviewBundle({send,field,json:field.value});
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.match(document.querySelector('#bundle-review').textContent,/变更 1.*同名 1/);
+    document.querySelector('#bundle-review [data-'+button+']').click();
+    return review;
+  };
+  assert.equal(await run('cancel'),null);
+  assert.deepEqual(sent.map(m=>m.cmd),['previewPresetBundle']);
+  assert.deepEqual(await run('apply'),{imported:1});
+  assert.deepEqual(sent.at(-1),{cmd:'importBundle',json:'{}',fingerprint:'before'});
 });

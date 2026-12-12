@@ -71,3 +71,16 @@ dialog.independent-create{width:min(480px,calc(100vw - 36px));padding:22px;backg
   .reference-design .guided-plan .plan-steps button b{font-size:12px!important}
   #schedule-panel .reservation-tabs{padding:0 14px}
 }
+
+#schedule-panel .feature-footer-actions{flex-wrap:wrap}
+#schedule-panel .reservation-controls{margin:0}
+#schedule-panel .reservation-meta{margin:6px 0 10px}
+#schedule-panel .reservation-meta dt{white-space:nowrap}
+#schedule-panel #sd-impact{max-width:720px;margin:auto;overflow-wrap:anywhere}
+#schedule-panel #sd-impact :is(h3,h4){margin:0 0 10px;color:var(--pw-ink)}
+#schedule-panel #sd-impact h3{font-size:17px}
+#schedule-panel #sd-impact h4{margin-top:20px;font-size:14px}
+#schedule-panel #sd-impact p{margin:.5em 0;line-height:1.6}
+#schedule-panel .reservation-impact-row{display:grid;grid-template-columns:1fr auto;padding:11px 0;gap:5px 12px;border-top:1px solid var(--pw-line)}
+#schedule-panel .reservation-impact-row b{font-size:13px;color:var(--pw-active)}
+#schedule-panel .reservation-impact-row small{grid-column:1/-1;color:var(--pw-muted)}

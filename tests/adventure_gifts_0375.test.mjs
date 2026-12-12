@@ -1,7 +1,11 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {LpmApi} from '../extension/lib/api.js';
 import {installAdventureTasks,effectPokemon,ADVENTURE_KEY} from '../extension/lib/adventure_effect.js';
-import {createDailyGifts,GIFT_JOURNAL,outgoingGifts} from '../extension/lib/daily_gifts.js';
+import {createDailyGifts,outgoingGifts} from '../extension/lib/daily_gifts.js';
+import {GIFT_JOURNAL_INDEX} from '../extension/lib/daily_gift_journal.js';
+// Inspect and mutate the actual persisted partition, not a snapshot returned
+// from the journal cache. These checks still exercise concurrent claims.
+const persistedJournal=s=>Object.assign({},...s.db[GIFT_JOURNAL_INDEX].pages.map(name=>s.db[name]));
 import {dailyFriends} from '../extension/lib/daily_interaction.js';
 const storage=()=>{const db={};return {db,get:async k=>({[k]:structuredClone(db[k])}),set:async v=>Object.assign(db,structuredClone(v))};};
 function effects(){const s=storage(),api=new LpmApi(),calls=[];let held=false;
@@ -27,7 +31,7 @@ function gifts(){const s=storage(),calls=[],sessions=new Map(),rows=[1,2].map(ma
 const options={id:'list',mainIds:[1,2],selectedIds:[3],concurrency:2,pinPostcard:false};
 test('targeted mains open then also send even if opening already produced interaction; verify, cleanup and release lock',async()=>{const h=gifts(),p=await h.service.prepare(options);await h.service.start({token:p.token});await h.service.tick();const job=await h.service.read();assert.equal(job.state,'done');assert.ok(job.rows.every(r=>r.state==='done'));assert.equal(h.calls.filter(c=>c.open).length,2);assert.equal(h.calls.filter(c=>c.send).length,2);assert.ok(h.calls.filter(c=>c.send||c.open).every(c=>c.body.player_id==='p3'&&typeof c.body.giftbox_id==='string'));assert.equal(h.sessions.size,0);assert.equal(h.owner,null);});
 test('already-interacted friend, empty main selection, and main with existing task cannot write',async()=>{const h=gifts();h.interacted.add(1);h.api.listTasks=async()=>[{credential_id:2,status:'running'}];await assert.rejects(h.service.prepare({...options,mainIds:[]}));const p=await h.service.prepare(options);await h.service.start({token:p.token});await h.service.tick();assert.equal(h.calls.filter(c=>c.open||c.send).length,0);});
-test('gift write timeout is not retried by a later run; persistent journal preserves uint64 strings',async()=>{const h=gifts();h.api.openGift=async(cid,b)=>{h.calls.push({open:cid});throw Error('timeout');};h.api.sendGift=async()=>({result:'SUCCESS'});for(let i=0;i<2;i++){const p=await h.service.prepare({...options,mainIds:[1]});await h.service.start({token:p.token});await h.service.tick();}assert.equal(h.calls.filter(c=>c.open).length,1);assert.ok(Object.values(h.s.db[GIFT_JOURNAL]).some(r=>r.state==='unknown'&&r.giftId==='13169185104967803248'));});
+test('gift write timeout is not retried by a later run; persistent journal preserves uint64 strings',async()=>{const h=gifts();h.api.openGift=async(cid,b)=>{h.calls.push({open:cid});throw Error('timeout');};h.api.sendGift=async()=>({result:'SUCCESS'});for(let i=0;i<2;i++){const p=await h.service.prepare({...options,mainIds:[1]});await h.service.start({token:p.token});await h.service.tick();}assert.equal(h.calls.filter(c=>c.open).length,1);assert.ok(Object.values(persistedJournal(h.s)).some(r=>r.state==='unknown'&&r.giftId==='13169185104967803248'));});
 test('pause in flight finishes pending open but sends no more gifts and cleans owned sessions',async()=>{const h=gifts();let entered,go;const ready=new Promise(r=>entered=r);h.api.openGift=async()=>{entered();return new Promise(r=>go=r);};const p=await h.service.prepare({...options,mainIds:[1]});await h.service.start({token:p.token});const run=h.service.tick();await ready;await h.service.stop();go({result:'SUCCESS'});await run;assert.equal(h.calls.filter(c=>c.send).length,0);assert.equal(h.sessions.size,0);assert.equal((await h.service.read()).state,'paused');});
 test('borrowed/protected online main stays online; unknown inventory gift IDs are never fabricated',async()=>{const h=gifts();h.sessions.set(1,{credential_id:1,status:'online'});h.io.protectedIds=async()=>[1];const p=await h.service.prepare({...options,mainIds:[1]});await h.service.start({token:p.token});await h.service.tick();assert.equal(h.sessions.size,1);assert.deepEqual(outgoingGifts({items:[{id:1,count:10}],gifts:[{giftbox_id:18446744073709551614}]}),[]);});
 test('all pending friends includes unmatched, ambiguous and protected friend identities; ignores old small selection',async()=>{
@@ -56,7 +60,7 @@ test('live progress survives reads; paused in-flight gift cannot be cleared; com
  let j=await h.service.status();assert.equal(j.inFlight,true);assert.equal(j.mainProgress[1].stage,'open');assert.equal(j.logs.at(-1).friendName,'Small3');assert.ok(j.logs.some(l=>l.stage==='login'));
  await h.service.stop();assert.equal(await h.service.clearRecord(),false);assert.equal((await h.service.status()).inFlight,true);release({result:'SUCCESS'});await run;
  j=await h.service.status();assert.equal(j.inFlight,false);assert.equal(j.cleanupPending,false);assert.ok(j.logs.some(l=>l.stage==='stopping'));assert.ok(j.finishedAt>=j.startedAt);
- const journal=structuredClone(h.s.db[GIFT_JOURNAL]);assert.equal(await h.service.clearRecord(),true);assert.equal(await h.service.read(),null);assert.deepEqual(h.s.db[GIFT_JOURNAL],journal);assert.equal(await h.service.clearRecord(),false);
+ const journal=structuredClone(persistedJournal(h.s));assert.equal(await h.service.clearRecord(),true);assert.equal(await h.service.read(),null);assert.deepEqual(persistedJournal(h.s),journal);assert.equal(await h.service.clearRecord(),false);
 });
 test('gift errors appear in persisted log and legacy records remain readable',async()=>{
  const h=gifts();h.api.openGift=async()=>{throw Error('request timeout');};const p=await h.service.prepare({...options,mainIds:[1]});await h.service.start({token:p.token});await h.service.tick();const j=await h.service.status();assert.ok(j.logs.some(l=>l.level==='warning'&&l.message.includes('request timeout')));assert.equal(createDailyGifts(h.io).inFlight(),false);assert.deepEqual((await createDailyGifts(h.io).status()).logs,j.logs);
@@ -327,7 +331,7 @@ for(const mode of ['rejected','timeout','interacted','missing','changed','still-
    if(id===4){
     if(mode==='changed')result.friends[0].gifts_to_me[0].giftbox_id='999';
     if(mode==='unclear')delete result.friends[0].interacted_today;
-    if(mode==='newer-claim')h.s.db[GIFT_JOURNAL]['4|p1|open|104'].at+=1;
+    if(mode==='newer-claim')persistedJournal(h.s)['4|p1|open|104'].at+=1;
    }
    return result;
   };
@@ -364,4 +368,92 @@ test('140-account batch: retry the 76 rejected rows, excluding two opened manual
  assert.equal(rows.filter(r=>r.dayDone).length,135);
  assert.equal(rows.filter(r=>r.giftOutcome==='empty').length,5);
  assert.equal(h.sessions.size,0);
+});
+
+for(const action of ['open','send']){
+ for(const mode of ['retry','new','manual','changed','timeout','unknown','429','disabled','reassigned']){
+  test('main '+action+' recovery only submits fresh eligible requests: '+mode,async()=>{
+   const h=gifts(),opts={...options,mainIds:[1]},posts=[],incoming='18146744073709551611',outgoing='17446744073709551611';
+   let done=false,second=false;
+   h.api.getFriends=async()=>({friends:[{player_id:'p3',codename:'Small3',
+    interacted_today:done,has_gift_to_me:action==='open'&&!done,
+    gifts_to_me:[{giftbox_id:second&&mode==='changed'?'321':incoming}],
+    can_send_gift:action==='send'&&!done&&!(second&&mode==='disabled')}]});
+   h.api.syncInventory=async()=>({gifts:[{giftbox_id:second&&mode==='changed'?'456':outgoing}]});
+   const post=async(cid,body)=>{
+    posts.push(body);
+    if(second){done=true;return {result:'SUCCESS'};}
+    if(mode==='429')throw Object.assign(Error('busy'),{status:429});
+    if(mode==='timeout')throw Error('timeout');
+    return {result:mode==='unknown'?'UNKNOWN':'REJECTED'};
+   };
+   h.api.openGift=action==='open'?post:async()=>{throw Error('unexpected open')};
+   h.api.sendGift=action==='send'?post:async()=>{throw Error('unexpected send')};
+   const p=await h.service.prepare(opts);
+   await h.service.start(p);await h.service.tick();
+   const first=(await h.service.read()).rows[0];
+   const uncertain=['timeout','unknown'].includes(mode);
+   assert.equal(first[action+'Receipt'],uncertain?'unknown':'rejected');
+   assert.equal(first[action+'GiftId'],action==='open'?incoming:outgoing);
+   assert.equal(first.state,'pending-result');
+   const restart=createDailyGifts(h.io);
+   await restart.recheck({token:p.token});await restart.tick();
+   assert.equal(posts.length,1,'read-only check must not write');
+   second=true;
+   if(mode==='manual')done=true;
+   if(mode==='disabled'&&action==='open')h.api.getFriends=async()=>({friends:[{player_id:'p3',codename:'Small3',interacted_today:false,has_gift_to_me:false}]});
+   if(mode==='reassigned')h.io.credentials=async()=>[{id:1,auth_username:'different'}];
+   if(uncertain)await assert.rejects(restart.recheck({token:p.token,retryMissed:true}));
+   if(uncertain||mode==='new')await restart.start(await restart.prepare(opts));
+   else await restart.recheck({token:p.token,retryMissed:true});
+   await restart.tick();
+   const row=(await restart.read()).rows[0];
+   const retry=['retry','new','429'].includes(mode);
+   assert.equal(posts.length,retry?2:1);
+   if(retry){assert.deepEqual(posts[0],posts[1]);assert.equal(row[action+'Receipt'],'confirmed');}
+   if(uncertain)assert.equal(row[action+'Receipt'],'unknown');
+   if(retry||mode==='manual')assert.equal(row.state,'done');
+   assert.equal(h.sessions.size,0);
+   assert.equal(h.owner,null);
+  });
+ }
+}
+
+test('an uncertain send blocks changing the box for the same friend or sending that box to another friend',async()=>{
+ const h=gifts(),list=await h.io.get(),posts=[];
+ const row=list.mains[0].rows[0];
+ list.mains[0].rows.push({...row,playerId:'p4',codename:'Small4'});
+ h.api.getFriends=async()=>({friends:[3,4].map(id=>({player_id:'p'+id,codename:'Small'+id,interacted_today:false,has_gift_to_me:false,can_send_gift:true}))});
+ h.api.syncInventory=async()=>({gifts:posts.length<1?[{giftbox_id:'101'}]:[{giftbox_id:'101'},{giftbox_id:'102'}]});
+ h.api.sendGift=async(cid,b)=>{posts.push([b.player_id,b.giftbox_id]);throw Error('timeout');};
+ for(let i=0;i<2;i++){
+  const service=createDailyGifts(h.io);
+  await service.start(await service.prepare({...options,mainIds:[1]}));await service.tick();
+ }
+ assert.deepEqual(posts,[['p3','101'],['p4','102']]);
+});
+test('a recovered failed open does not retry a failed send after interaction has already succeeded',async()=>{
+ const h=gifts(),calls=[];
+ let retry=false;
+ h.api.openGift=async cid=>{calls.push('open');if(retry)h.interacted.add(cid);return {result:retry?'SUCCESS':'FAILED'};};
+ h.api.sendGift=async()=>{calls.push('send');return {result:'FAILED'};};
+ const p=await h.service.prepare({...options,mainIds:[1]});
+ await h.service.start(p);await h.service.tick();retry=true;
+ await h.service.recheck({token:p.token,retryMissed:true});await h.service.tick();
+ assert.deepEqual(calls,['open','send','open']);
+ assert.equal((await h.service.read()).rows[0].state,'done');
+});
+
+test('old rejected timeout remains a barrier, old explicit denial becomes retryable on a fresh main batch',async()=>{
+ const h=gifts(),stamp=Date.now();
+ const legacy={};
+ for(const i of [1,2]){
+   const row={mainId:i,kind:'open',playerId:'p3',giftId:'13169185104967803248',state:'rejected',at:stamp,
+    message:i===1?'LPM 返回：TIMED_OUT':'LPM 返回：DAILY_LIMIT_REACHED'};
+   legacy[[i,row.playerId,row.kind,row.giftId].join('|')]=row;
+ }
+ await h.s.set({pokefleet_daily_gift_writes_v1:legacy});
+ await h.service.start(await h.service.prepare(options));await h.service.tick();
+ assert.deepEqual(h.calls.filter(c=>c.open).map(c=>c.open),[2]);
+ const j=await h.service.read();assert.deepEqual(j.rows.map(r=>r.openReceipt),['unknown','confirmed']);
 });

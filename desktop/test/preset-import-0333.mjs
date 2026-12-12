@@ -9,15 +9,15 @@ try{
  const login=await page.evaluate(()=>chrome.runtime.sendMessage({cmd:'login',username:'desktop-qa',password:'test-only',remember:true}));assert.equal(login.ok,true,JSON.stringify(login));await page.reload();await page.waitForFunction(()=>document.querySelector('#view-main')?.hidden===false);
 
  await page.evaluate(()=>document.querySelector('#tabs [data-tab="presets"]').click());
- await page.locator('#bundle-text').waitFor();
+ await page.locator('[data-target="bundle-text"]').click();await page.locator('#bundle-text').waitFor();
  const types=['researcher','box_cleanup','buddy_manager','collector','friend_manager','incubator','item_cleanup','max_battler','mega_rotator','raider','routing','shadow_hunter','stamp_rally'];
  const bundle={_lpm_manager_bundle:true,tools:{...Object.fromEntries(types.map(t=>[t,{tag:t}])),routard:{center_lat:0,center_lon:0,radius_km:2}}};
- await page.locator('#bundle-text').fill(JSON.stringify(bundle,null,2));await page.locator('#btn-bundle-import').click();
+ await page.locator('#bundle-text').fill(JSON.stringify(bundle,null,2));await page.locator('#btn-bundle-import').click();await page.locator('#bundle-review [data-apply]').click();
  await page.waitForFunction(()=>document.querySelector('#bundle-result').textContent.includes('已导入 13 个预设'));
  const summary=await page.locator('#bundle-result').innerText();assert.match(summary,/已忽略 1 个不支持项（routard）/);assert.doesNotMatch(summary,/routard ×/);
  await page.waitForFunction(()=>document.querySelector('#preset-list').textContent.includes('routing'));assert.doesNotMatch(await page.locator('#preset-list').innerText(),/routard/);
  const first=await page.evaluate(()=>chrome.runtime.sendMessage({cmd:'listPresets'}));assert.equal(first.data.length,13);assert.ok(first.data.some(p=>p.taskType==='routing'));
- await page.locator('#btn-bundle-import').click();await page.waitForFunction(()=>document.querySelector('#bundle-result').textContent.includes('更新 13 个'));
+ await page.locator('#btn-bundle-import').click();await page.locator('#bundle-review [data-apply]').click();await page.waitForFunction(()=>document.querySelector('#bundle-result').textContent.includes('更新 13 个'));
  const second=await page.evaluate(()=>chrome.runtime.sendMessage({cmd:'listPresets'}));assert.deepEqual(second.data.map(p=>p.id).sort(),first.data.map(p=>p.id).sort());
  await page.setViewportSize({width:1100,height:900});await page.evaluate(()=>pfAppearance.set('light'));await page.locator('#bundle-result').scrollIntoViewIfNeeded();await page.screenshot({path:path.join(qa,'bundle-import-filtered.png')});
  await page.locator('#bundle-text').fill(JSON.stringify({_lpm_manager_bundle:true,tools:{routard:{}}}));await page.locator('#btn-bundle-import').click();await page.waitForFunction(()=>document.querySelector('#bundle-result').textContent.includes('没有可导入的有效预设'));assert.equal((await page.evaluate(()=>chrome.runtime.sendMessage({cmd:'listPresets'}))).data.length,13);

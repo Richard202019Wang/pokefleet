@@ -5,7 +5,12 @@
 <main class="help-page">
 <h1>备份、恢复与图片素材</h1>
 <p>这里介绍 Chrome 扩展的备份方法。桌面版请在「采集与备份」查看授权说明。库存备份不包含登录密码、Token、轮换方案或运行断点。</p>
-<nav><a href="#local">本地备份</a><a href="#google">Google Drive</a><a href="#wps">WPS 个人云盘</a><a href="#media">图片与 PvP</a><a href="#candy">使用 Candy</a></nav>
+<nav><a href="#items">道具查找</a><a href="#local">本地备份</a><a href="#google">Google Drive</a><a href="#wps">WPS 个人云盘</a><a href="#media">图片与 PvP</a><a href="#candy">使用 Candy</a></nav>
+<section id="items" class="panel"><h2>查找道具和保存不足名单</h2>
+<p>在「道具查找」输入道具名或编号，可直接点选常用道具。账号范围留空时查全部，也可以选择已存名单、跨页勾选，或粘贴多行账号。</p>
+<p>「复制名单」会复制当前筛选下所有页的登录账号，缺失登录名时使用 CID。「保存不足名单」与「不足账号轮换」只使用已确认数量不足的账号。核对名单并确认后才会启动轮换。</p>
+<p>待确认的账号不会按零个计入不足。点「查看背包」可查上次保存的道具和快照时间。精灵与道具的更新时间可能不同。</p>
+</section>
 <section id="local" class="panel"><h2>先备份，再更新</h2>
 <p>更新时尽量覆盖原扩展文件夹并在 chrome://extensions 点重新加载，不要先卸载。卸载扩展会删除它的本地数据；恢复需要事先成功生成的备份。</p>
 <p>文件夹备份：仓库中心 → 采集与备份 → 选择备份文件夹 → 立即备份全部最新快照。账号之后成功采集会增量写入自己的 JSON 文件。</p>

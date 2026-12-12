@@ -47,13 +47,15 @@ export function createShopPurchaseUI({ send, container }) {
   function showPreview() {
     const preview = draft;
     const start = (previewPage - 1) * 12;
-    const names = preview.accounts.slice(start, start + 12).map(a => a.username || a.label || 'CID ' + a.cid);
+    const names = preview.accounts.slice(start, start + 12).map(a => [a.label && a.label !== a.username ? a.label : '', a.username, 'CID ' + a.cid].filter(Boolean).join(' · '));
     get('dialog-title').textContent = '确认购买道具背包扩容';
     get('dialog-detail').textContent = number(preview.accounts.length) + ' 个账号 · 每号 ' + number(preview.count)
       + ' 次 · 并发 ' + number(preview.concurrency) + ' 个账号';
     get('budget').hidden = false;
     get('budget').textContent = '合计最多 ' + number(preview.maxCoins) + ' 金币，每号最多 ' + number(preview.count * preview.maxPrice) + ' 金币';
-    get('names').textContent = names.join('、');
+    get('names').replaceChildren();
+    get('names').scrollTop = 0;
+    for (const name of names) cell(get('names'), 'span', name);
     get('preview-nav').hidden = preview.accounts.length <= 12;
     get('preview-prev').disabled = previewPage === 1;
     get('preview-next').disabled = start + 12 >= preview.accounts.length;
@@ -65,7 +67,7 @@ export function createShopPurchaseUI({ send, container }) {
     if (busyAction) return;
     busyAction = true; message(''); get('preview').disabled = true; get('confirm').disabled = true;
     try { await operation(); }
-    catch (e) { dialog(false); message(e.message, true); }
+    catch (e) { dialog(false); message(e.message, true); get('message').scrollIntoView?.({block:'nearest'}); }
     finally {
       busyAction = false; get('confirm').disabled = false; get('preview').disabled = running(latest);
     }
@@ -77,6 +79,9 @@ export function createShopPurchaseUI({ send, container }) {
     const version = formVersion;
     const result = await request('shopPreview', { ids, count: Number(form.count.value), concurrency: Number(form.concurrency.value) });
     if (version !== formVersion) throw Error('购买设置已变化，请重新预览');
+    const previewIds = new Set(result?.accounts?.map(a => String(a.cid)));
+    if (!previewIds.size || previewIds.size !== ids.length || ids.some(cid => !previewIds.has(String(cid))))
+      throw Error('预览账号与所选范围不一致，请刷新账号列表');
     draft = result;
     reviewed = null; previewPage = 1; showPreview();
   }
@@ -90,7 +95,11 @@ export function createShopPurchaseUI({ send, container }) {
   }
   async function confirm() {
     if (reviewed) await request('shopReviewed', reviewed);
-    else if (draft) await request('shopStart', { token: draft.token });
+    else if (draft) {
+      const token = draft.token;
+      draft = null;
+      await request('shopStart', { token });
+    }
     else throw Error('设置已变化，请重新预览');
     dialog(false); reviewed = null; draft = null; known = undefined;
     await refresh();

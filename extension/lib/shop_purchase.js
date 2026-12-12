@@ -29,6 +29,26 @@ function verifyCid(snapshot, cid) {
     throw Error('商店响应中的账号与当前账号不一致');
   return snapshot;
 }
+function indexCredentials(credentials) {
+  if (!Array.isArray(credentials)) throw Error('账号列表不完整，请刷新后重新预览');
+  const result = new Map();
+  for (const account of credentials) {
+    const cid = Number(account?.id);
+    if (!Number.isSafeInteger(cid) || cid < 1 || result.has(cid))
+      throw Error('账号列表中的 CID 缺失或重复，请刷新后重新预览');
+    result.set(cid, account);
+  }
+  return result;
+}
+function identityIssue(expected, current) {
+  const name = 'CID ' + expected.cid + '（' + (expected.username || '未知账号') + '）';
+  if (!current) return name + ' 已不在账号列表';
+  if (typeof expected.username !== 'string' || !expected.username.trim() ||
+      typeof current.auth_username !== 'string' || !current.auth_username.trim()) return name + ' 登录账号缺失';
+  if (expected.username !== current.auth_username) return name + ' 登录账号已变为 ' + current.auth_username;
+  if (current.locked || current.is_locked) return name + ' 已锁定';
+  return '';
+}
 function quote(shop) {
   const balance = coins(shop?.pokecoins);
   if (balance === null || !Array.isArray(shop?.items)) throw Error('商店余额或商品列表读取不完整');
@@ -74,7 +94,49 @@ export function createShopPurchase({ api, storage, lock, directory, isProtected,
   const label = health ? '轮换回血' : '轮换购买';
   const persist = checkpointWriter(storage);
   const active = new Set(), reads = new Map();
-  let retainedScope=new Set();
+  let retainedScope = new Set(), scopeByCid = new Map();
+  function setScope(list) {
+    accounts = list;
+    retainedScope = new Set(accounts.filter(a => a.retained).map(a => a.cid));
+    scopeByCid = new Map(accounts.map(a => [a.cid, a]));
+  }
+  // Share one fresh account index across a wave of workers. A request arriving
+  // after a read started joins the NEXT wave, never a cached or older verdict.
+  let nextDirectory, directoryTail = Promise.resolve();
+  function freshIndex() {
+    if (!nextDirectory) {
+      nextDirectory = directoryTail.then(async () => {
+        nextDirectory = null;
+        return indexCredentials(api.listCredentials
+          ? await api.listCredentials(readOptions) : (await directory()).credentials);
+      });
+      directoryTail = nextDirectory.then(() => {}, () => {});
+    }
+    return nextDirectory;
+  }
+  async function verifyIdentity(cid) {
+    const expected = scopeByCid.get(cid);
+    if (!expected) throw Error('账号不在预览名单中，请重新预览');
+    const issue = identityIssue(expected, (await freshIndex()).get(cid));
+    if (issue) throw Object.assign(Error(issue), { identityChanged: true });
+  }
+  async function recheckPreview(draft) {
+    const data = await directory(), current = indexCredentials(data.credentials);
+    const blocked = new Set(data.protectedIds.map(Number));
+    const retained = new Set((health ? data.onlineRetained || [] : []).map(Number));
+    const changes = [];
+    for (const a of draft.accounts) {
+      const issue = identityIssue(a, current.get(a.cid));
+      if (issue) changes.push(issue);
+      else if (blocked.has(a.cid) || retained.has(a.cid) !== !!a.retained)
+        changes.push('CID ' + a.cid + '（' + a.username + '）的保留或在线状态已变化');
+    }
+    if (changes.length) {
+      preview = null;
+      const extra = changes.length > 5 ? '，另有 ' + (changes.length - 5) + ' 个账号变化' : '';
+      throw Error('未启动，' + changes.slice(0, 5).join('、') + extra + '。请刷新账号列表并重新预览。');
+    }
+  }
   let job, accounts = [], rows = new Map(), loading, preview, revision = 0;
   let scheduling = false, rerun = false, starting = false, halted = false, stopSequence = 0;
   let metaWrites = Promise.resolve(), scheduleError = '', cooldown = 0, heldId, leaseAt = 0, finishing, reviewing = false;
@@ -121,9 +183,9 @@ export function createShopPurchase({ api, storage, lock, directory, isProtected,
       const header = stored[jobKey];
       if (!header) { job = null; return; }
       const scope = stored[SCOPE];
-      if (scope?.id !== header.id || scope.accounts?.length !== header.total) throw Error('轮换购买名单断点不完整，已停止派发');
+      if (scope?.id !== header.id || scope.accounts?.length !== header.total) throw Error(label + '名单断点不完整，已停止派发');
       const recovered = await loadRows(header, scope.accounts);
-      accounts = scope.accounts; retainedScope=new Set(accounts.filter(a=>a.retained).map(a=>a.cid)); rows = recovered; job = header; halted = header.state !== 'running'; revision++;
+      setScope(scope.accounts); rows = recovered; job = header; halted = header.state !== 'running'; revision++;
     })().finally(() => { loading = null; });
     return loading;
   }
@@ -140,27 +202,41 @@ export function createShopPurchase({ api, storage, lock, directory, isProtected,
     check(id);
     if (isProtectedNow(cid) && !(health && treating && retainedScope.has(cid))) throw Object.assign(Error('账号已设为保留'), { shopProtected: true });
   }
+  async function authorize(id, cid, treating = false) {
+    beforeWrite(id, cid, treating);
+    await verifyIdentity(cid);
+    const protectedAccount = await isProtected(cid);
+    if (retainedScope.has(cid) && (!protectedAccount || !treating))
+      throw Object.assign(Error('CID ' + cid + ' 预览时为在线保留号，当前保留或在线状态已变化'), {identityChanged:true});
+    if (protectedAccount && !retainedScope.has(cid))
+      throw Object.assign(Error('账号已设为保留'), { shopProtected: true });
+    beforeWrite(id, cid, treating);
+  }
   const owner = id => (health ? 'healthRotation:' : 'shopPurchase:') + id;
   async function prepare({ ids, count, concurrency, treatment = false }) {
+    if (starting) throw Error('正在核对账号，请稍后重新预览');
     if (!Array.isArray(ids) || !ids.length) throw Error('请先选择账号');
     const wanted = [...new Set(ids.map(cid => positiveInteger(cid, '账号编号')))];
     count = positiveInteger(count, '每号购买次数'); concurrency = positiveInteger(concurrency, '并发账号数');
     const maxCoins = count * SHOP_ITEM.maxPrice * wanted.length;
     if (!Number.isSafeInteger(maxCoins)) throw Error('购买次数过大，无法准确计算预算');
     const data = await directory();
-    const indexed = new Map(data.credentials.map(c => [Number(c.id), c]));
+    const indexed = indexCredentials(data.credentials);
     const protectedSet = new Set(data.protectedIds.map(Number));
-    const retained=new Set(health?data.onlineRetained:[]);
+    const retained = new Set((health ? data.onlineRetained || [] : []).map(Number));
     const scope = wanted.map(cid => {
       const c = indexed.get(cid);
-      if (!c || c.locked || c.is_locked || protectedSet.has(cid)) throw Error('账号名单已变化或包含保留账号，请刷新选号');
+      if (!c || protectedSet.has(cid)) throw Error('CID ' + cid + ' 名单已变化或包含保留账号，请刷新选号');
+      const issue = identityIssue({ cid, username: c.auth_username }, c);
+      if (issue) throw Error(issue + '，请刷新选号');
       return { cid, label: c.label || '', username: c.auth_username || '', ...(retained.has(cid)?{retained:true}:{}) };
     });
+    if (starting) throw Error('正在核对账号，请稍后重新预览');
     preview = { token: crypto.randomUUID(), at: now(), ...(health ? {treatment: treatment === true} : {}), count, concurrency, accounts: scope, maxCoins };
-    return { ...preview, sku: SHOP_ITEM.sku, maxPrice: SHOP_ITEM.maxPrice };
+    return { ...structuredClone(preview), sku: SHOP_ITEM.sku, maxPrice: SHOP_ITEM.maxPrice };
   }
   async function start({ token }) {
-    if (starting || reviewing) throw Error('正在保存购买批次，请稍后重试');
+    if (starting || reviewing) throw Error('正在保存' + label + '批次，请稍后重试');
     starting = true;
     const sequence = stopSequence;
     let acquired, committed = false;
@@ -170,6 +246,9 @@ export function createShopPurchase({ api, storage, lock, directory, isProtected,
       if (busyStates.includes(job?.state) || active.size) throw Error('上一批仍在执行或收队');
       const draft = preview;
       if (!draft || token !== draft.token || now() - draft.at > 300000) throw Error('预览已失效，请重新选择');
+      await recheckPreview(draft);
+      if (sequence !== stopSequence) throw stoppedError();
+      if (preview !== draft || now() - draft.at > 300000) throw Error('预览已失效，请重新选择');
       const header = { id: token, count: draft.count, concurrency: draft.concurrency, total: draft.accounts.length,
         state: 'running', startedAt: now(), ...(health ? {treatment:draft.treatment} : {sku:SHOP_ITEM.sku}) };
       await acquire(token);
@@ -179,7 +258,7 @@ export function createShopPurchase({ api, storage, lock, directory, isProtected,
       if (sequence !== stopSequence) throw stoppedError();
       await setAlarm(true);
       await storage.set({ [jobKey]: header, [SCOPE]: { id: token, accounts: draft.accounts } });
-      committed = true; preview = null; job = header; accounts = draft.accounts; retainedScope=new Set(accounts.filter(a=>a.retained).map(a=>a.cid)); rows = next;
+      committed = true; preview = null; job = header; setScope(draft.accounts); rows = next;
       halted = sequence !== stopSequence; cooldown = 0; scheduleError = ''; revision++;
       if (halted) { job.state = 'stopping'; await headerWrite(job); }
       wake(0);
@@ -200,7 +279,10 @@ export function createShopPurchase({ api, storage, lock, directory, isProtected,
         sessionStatus: () => sharedRead('sessionStatus'), listTasks: () => sharedRead('listTasks'),
         activate: async (account, opts) => {
           let sent = false;
-          try { return await api.activate(account, { ...opts, beforeSend: () => { beforeWrite(id, cid); sent = true; } }); }
+          try {
+            await authorize(id, cid);
+            return await api.activate(account, { ...opts, beforeSend: () => { beforeWrite(id, cid); sent = true; } });
+          }
           catch (error) {
             if (!sent) { await save(cid, { session: null }); throw Object.assign(error, { requestNotSent: true }); }
             throw error;
@@ -232,7 +314,7 @@ export function createShopPurchase({ api, storage, lock, directory, isProtected,
       await save(cid, { state: 'buying', ...offer, pending: intent, reason: '' });
       let result, sent = false;
       try {
-        check(id);
+        await authorize(id, cid);
         result = await api.purchaseShop(cid, SHOP_ITEM.sku, {
           noAuthRetry: true, timeoutMs: 20000, beforeSend: () => { beforeWrite(id, cid); sent = true; }
         });
@@ -279,6 +361,8 @@ export function createShopPurchase({ api, storage, lock, directory, isProtected,
       if (await isProtected(cid)) {
         await transfer('账号已转为保留，保留在线会话'); return;
       }
+      // A reassigned CID no longer identifies our original session.
+      await verifyIdentity(cid);
       // An activation may have reached LPM after a timeout. Cancel only our
       // journaled CID after its grace period and verify absence before retiring it.
       if (row.session.phase === 'activating' && now() - row.session.at >= 30000) {
@@ -295,6 +379,7 @@ export function createShopPurchase({ api, storage, lock, directory, isProtected,
       await sessions.release();
       if (row.cleanup) await save(cid, { cleanup: '', cleanupAt: 0 });
     } catch (error) {
+      if (error.identityChanged) { await transfer(error.message + '，未自动下线，请在 LPM 核对'); return; }
       // Shopping creates no session tasks or tethers. A new fleet/task has
       // explicitly taken over this account, so relinquish only our ownership.
       if (error.code === 'TRAINING_BUSY') { await transfer('其他任务正在使用此号，保留在线会话'); return; }
@@ -323,13 +408,16 @@ export function createShopPurchase({ api, storage, lock, directory, isProtected,
         const session=status?.sessions?.find(s=>Number(s.credential_id)===cid);
         const reason=healthSessionProblem(session,tasks,cid);
         if(reason){await save(cid,{state:'skipped',reason});return;}
-        const result=await runHealth({api,storage,cid,token:id,write:job.treatment===true,check:()=>beforeWrite(id,cid,true)});
+        await authorize(id, cid, true);
+        const result = await runHealth({ api, storage, cid, token:id, write:job.treatment === true,
+          check:() => beforeWrite(id, cid, true), authorize:() => authorize(id, cid, true) });
         await save(cid,{state:result.state,reason:result.reason});
       } else await buy(cid, id);
     } catch (error) {
       const row = rows.get(cid);
       if (row.pending) await uncertain(cid, '购买结果待确认，不会重复提交');
       else if (halted || error.shopStopped) await save(cid, { state: 'stopped', reason: '已停止派发' });
+      else if (error.identityChanged) await save(cid, { state: 'skipped', reason: error.message + '，已停止此账号' });
       else if (error.code === 'TRAINING_SESSION_PENDING' && row.session?.phase === 'activating' && now() - row.session.at < 90000) {
         keepOpening = true;
         await save(cid, { state: 'queued', retryAt: now() + 600, reason: '上线稍慢，正在确认原会话' });
@@ -353,7 +441,7 @@ export function createShopPurchase({ api, storage, lock, directory, isProtected,
     void work.catch(error => {
       // A failed durable checkpoint stops future dispatch. On recovery an
       // unretired intent is always treated as unknown.
-      scheduleError = '无法保存购买断点：' + error.message;
+      scheduleError = '无法保存' + label + '断点，' + error.message;
       halted = true;
     }).finally(() => { active.delete(row.cid); revision++; wake(0); });
   }
@@ -411,11 +499,11 @@ export function createShopPurchase({ api, storage, lock, directory, isProtected,
   }
   async function stop({ id } = {}) {
     if (id && job === undefined) await load();
-    if (id && id !== job?.id) throw Error('购买批次已变化，请刷新');
+    if (id && id !== job?.id) throw Error(label + '批次已变化，请刷新');
     stopSequence++;
     halted = true;
     await load();
-    if (id && id !== job?.id) throw Error('购买批次已变化，请刷新');
+    if (id && id !== job?.id) throw Error(label + '批次已变化，请刷新');
     if (finishing) await finishing;
     if (job && busyStates.includes(job.state)) {
       halted = true; job.state = 'stopping'; await headerWrite(job); revision++; wake(0);
@@ -474,7 +562,7 @@ export function createShopPurchase({ api, storage, lock, directory, isProtected,
   }
   async function acknowledge({ id, cid, intent }) {
     await load(); cid = Number(cid);
-    if (starting || reviewing) throw Error('正在保存购买批次，请稍后重试');
+    if (starting || reviewing) throw Error('正在保存' + label + '批次，请稍后重试');
     const row = rows.get(cid);
     if (!job || job.id !== id || active.has(cid) || row?.session || !row?.pending || row.pending.id !== intent || shown(row) !== 'unknown')
       throw Error('待确认记录已变化，请刷新');

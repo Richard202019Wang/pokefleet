@@ -411,7 +411,7 @@ export class LpmApi {
   activateAdventureEffect(credentialId,body) { assertPokemonInstance(body.pokemon_id); return this.request('/api/game/adventure_effect',{method:'POST',credentialId,body,noAuthRetry:true,timeoutMs:20000}); }
   setAdventureAuto(credentialId,body) { assertPokemonInstance(body.pokemon_id); if(typeof body.enabled!=='boolean')throw Error('自动开启设置无效');return this.request('/api/game/adventure_effect/auto',{method:'POST',credentialId,body,noAuthRetry:true,timeoutMs:15000}); }
   openGift(credentialId,body,{beforeSend}={}) { assertPokemonInstance(body.giftbox_id);return this.request('/api/game/open_gift',{method:'POST',credentialId,body,beforeSend,noAuthRetry:true,timeoutMs:20000}); }
-  sendGift(credentialId,body) { assertPokemonInstance(body.giftbox_id);return this.request('/api/game/send_gift',{method:'POST',credentialId,body,noAuthRetry:true,timeoutMs:20000}); }
+  sendGift(credentialId,body,{beforeSend}={}) { assertPokemonInstance(body.giftbox_id);return this.request('/api/game/send_gift',{method:'POST',credentialId,body,beforeSend,noAuthRetry:true,timeoutMs:20000}); }
   getFriends(credentialId, options = {}) {
     return this.request('/api/game/friends', { ...options, credentialId });
   }

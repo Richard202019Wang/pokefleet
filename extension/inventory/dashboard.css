@@ -25,7 +25,7 @@ body.modal-open { overflow:hidden; }
 .help-page li { margin:12px 0; }
 .help-page a,.topbar>a { color:var(--blue); }
 button,input,select { font:inherit; }
-button { border:1px solid #39659d; color:#fff; background:#24578e; border-radius:10px; padding:8px 13px; cursor:pointer; font-weight:650; }
+button { border:1px solid var(--dex-red,#39659d); color:#fff; background:var(--dex-red,#24578e); border-radius:10px; padding:8px 13px; cursor:pointer; font-weight:650; }
 button:hover:not(:disabled) { filter:brightness(1.12); }
 button:disabled { opacity:.45; cursor:not-allowed; }
 button.ghost { background:var(--panel2); border-color:var(--line); color:var(--text); }
@@ -305,14 +305,8 @@ main > .warehouse-navigation {
 
 #view-item-finder .item-find-controls { display:flex; flex-wrap:wrap; align-items:end; gap:12px; }
 #view-item-finder .item-find-controls label { display:grid; gap:5px; min-width:0; flex:1 1 10rem; }
-#item-find-form label:first-child { flex:2 1 17rem; }
 #view-item-finder :is(input,select,textarea) { width:100%; min-width:0; box-sizing:border-box; }
-#item-scope { resize:vertical; }
 .item-find-bar { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-block:10px; }
-#item-report-title { margin:0 auto 0 0; }
-#item-buckets button[aria-pressed="true"] { outline:2px solid currentColor; outline-offset:-2px; font-weight:700; }
-#item-rows article { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 14px; padding:10px 0; border-bottom:1px solid var(--desktop-line,var(--line)); }
-#item-rows small { display:block; overflow-wrap:anywhere; }
 #item-task-dialog { width:min(38rem,90vw); max-height:85vh; box-sizing:border-box; overflow:auto; }
 
 /* Use explicit actions on scope and rule editors, with the same focus target
@@ -352,3 +346,75 @@ body[data-pane-size=compact] main>.hero {grid-template-columns:repeat(2,minmax(0
 body[data-pane-size=compact] main>.hero>div {padding:10px 12px}
 body[data-pane-size=compact] #view-backup .capture-counts {grid-template-columns:repeat(2,minmax(0,1fr))}
 #toast {max-width:min(440px,calc(100vw - 40px));overflow-wrap:anywhere}
+
+/* One readable line for warehouse counts. Keep existing per-view visibility. */
+body main>.hero.warehouse-counts {
+  display:flex;align-items:center;flex-wrap:wrap;gap:6px 20px;
+  padding:0;margin:0 0 16px;
+}
+body main>.hero.warehouse-counts>div,
+body.desktop-page.desktop-inventory[data-pane-size] main>.hero.warehouse-counts>div {
+  display:flex;align-items:baseline;gap:7px;flex-direction:row-reverse;justify-content:flex-end;
+  padding:0;box-shadow:none;background:none;border:0;border-radius:0;
+}
+body main>.hero.warehouse-counts>div strong,
+body.desktop-page.desktop-inventory[data-pane-size] main>.hero.warehouse-counts>div strong {
+  margin:0;font-size:14px;line-height:1.5;color:var(--dex-ink,var(--text));font-variant-numeric:tabular-nums
+}
+body main>.hero.warehouse-counts>div span {margin:0;font-weight:400;color:var(--dex-muted,var(--muted));font-size:12px}
+body[data-warehouse-view=item-finder] main>.hero.warehouse-counts {display:none}
+body[data-pane-size=compact] main>.hero.warehouse-counts {gap:5px 14px}
+body:has(.help-page) {
+  --blue:#be2531;--bg:#f7f8fa;--panel:#fff;--line:#e6e8ec;--text:#20232b;--muted:#656b76;
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif
+}
+body:has(.help-page) .topbar {background:var(--panel);backdrop-filter:none}
+body:has(.help-page) .brand {font-size:20px;font-weight:700}
+body:has(.help-page) .help-page .panel {background:var(--panel);border:1px solid var(--line);box-shadow:none;border-radius:12px}
+body:has(.help-page) .help-page {line-height:1.75;overflow-wrap:anywhere}
+body:has(.help-page) .help-page h2 {margin-top:0;font-size:18px}
+body:has(.help-page) .help-page nav {display:flex;gap:8px 22px;flex-wrap:wrap}
+@media(prefers-color-scheme:dark){
+  body:has(.help-page) {--blue:#ff8b94;--bg:#16181e;--panel:#20232b;--line:#343740;--text:#edeef1;--muted:#acb1bc}
+}
+
+/* Keep account lookup and repair actions together, above the first page. */
+body.desktop-inventory.desktop-page main>.hero.warehouse-counts {gap:6px 20px}
+#view-accounts .filters,#view-accounts .warehouse-account-field {
+  background:none;border:0;padding:0;box-shadow:none;margin:0;
+}
+#view-accounts .filters {align-items:end;gap:10px}
+#view-accounts .warehouse-account-field {gap:7px;font-size:13px;font-weight:550}
+#view-accounts .filters :is(input,select,button) {
+  height:39px;border-radius:8px;font-size:13px;font-weight:500;min-width:0;max-width:100%;
+  background:var(--dex-paper,var(--panel));color:var(--dex-ink,var(--text));border-color:var(--dex-border,var(--line))
+}
+#view-accounts .filters select {flex:0 1 168px}
+#view-accounts #account-search-help {margin:7px 0 12px}
+#view-accounts #account-actions {gap:7px;flex-wrap:wrap}
+#view-accounts #account-actions label {margin-right:8px}
+#view-accounts #account-result {margin:9px 0}
+#view-accounts #health-pages .pf-pagination {margin-bottom:10px;border:0;font-size:12px;gap:8px 14px}
+#view-accounts #health-pages .pf-pagination :is(input,button) {font-size:12px;min-height:30px;height:30px;padding:4px 9px}
+#view-accounts #health-pages .pf-pagination input {width:56px!important}
+#view-accounts .account-card {border-color:var(--dex-line,var(--line));background:var(--dex-paper,var(--panel));box-shadow:none}
+#view-accounts .account-card:hover {transform:none;border-color:var(--dex-border,var(--line));background:var(--dex-soft,var(--panel2))}
+#view-accounts .account-card .meta .chip {
+  border-radius:6px;border:0;background:var(--dex-soft,var(--panel2));font-size:11px;
+  color:var(--dex-link,var(--text));font-weight:500;padding:3px 7px
+}
+#view-accounts .account-card .health,#view-accounts .account-card .storage {font-size:12px;line-height:1.55}
+#view-accounts .account-card .player {font-size:13px}
+#view-accounts .account-card :is(.inspect-account-bag,.collection-account-open),
+.warehouse-scope button:not([hidden]),#view-accounts #account-actions button:not([hidden]){
+  font-size:12px;padding:7px 10px;min-height:32px;border-radius:8px;font-weight:550;
+  background:var(--dex-paper,var(--panel));color:var(--dex-link,var(--text));border:1px solid var(--dex-border,var(--line))
+}
+#view-accounts .account-card .inspect-account-bag,#view-accounts #account-actions [data-recapture]:enabled {
+  color:var(--dex-accent,var(--red));border-color:var(--dex-tint,var(--line));background:var(--dex-tint,var(--panel2))
+}
+#view-accounts .account-card .inspect-account-bag {margin:10px 6px 0}
+#view-accounts .warehouse-missing-account .warehouse-avatar {height:46px;width:46px;object-fit:contain}
+#view-accounts .warehouse-missing-account {gap:6px}
+body[data-pane-size=compact] #view-accounts .filters select {flex:1 1 132px}
+body[data-pane-size=compact] #view-accounts .warehouse-account-field {flex-basis:100%}

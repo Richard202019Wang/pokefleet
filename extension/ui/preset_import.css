@@ -1,0 +1,11 @@
+#bundle-review {
+  position:fixed; inset:0; margin:auto; padding:22px;
+  width:min(540px,94vw); max-height:85vh; overflow:auto;
+  background:var(--desktop-panel, var(--card, Canvas)); color:var(--desktop-text, var(--fg, CanvasText));
+  border:1px solid var(--desktop-line, var(--border, #aaa)); border-radius:14px;
+}
+#bundle-review::backdrop{background:#15171e70}
+#bundle-review p{margin:12px 0;line-height:1.7}
+#bundle-review .bundle-review-rows{max-height:44vh; overflow:auto}
+#bundle-review .bundle-review-rows>div{display:grid;grid-template-columns:74px minmax(0,1fr);border-bottom:1px solid var(--desktop-line, var(--border,#ddd));padding:9px 0;overflow-wrap:anywhere}
+#bundle-review .dialog-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}

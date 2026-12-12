@@ -10,6 +10,7 @@ const DB_VERSION = 2;
 const BACKUP_HANDLE_KEY = 'backupDirectoryHandle';
 export const INVENTORY_CLEAR_KEY = 'warehouse-index-cleared';
 const ACCOUNT_REVISION = 'warehouse-account-revision';
+const LATEST_ITEMS = 'warehouse-latest-items-at';
 const accountNameOrder = new Intl.Collator('zh', {numeric:true, sensitivity:'base'});
 
 // A single key lets open warehouse windows detect committed changes without
@@ -111,7 +112,46 @@ function latestResourceStats(current, incoming) {
 
 const bagFields=['items','itemDetails','itemCount','itemCountReliable','maxItemStorage','itemsUpdatedAt','capacityUpdatedAt','rareCandy','rareCandyXl'];
 const unreadBag={items:{},itemDetails:{},itemsUpdatedAt:0,capacityUpdatedAt:null,itemCount:null,itemCountReliable:false,maxItemStorage:null,rareCandy:null,rareCandyXl:null};
-function copyBag(to,from){for(const key of bagFields)to[key]=from[key];}
+function copyBag(to,from){
+  for(const key of bagFields)to[key]=from[key];
+  // Legacy nonempty snapshots stored both times in capturedAt. If new Pokémon
+  // were saved alone, keep the old time rather than dating the bag as fresh.
+  if (from.itemsUpdatedAt == null && from.capturedAt && hasPositiveItems(from))
+    to.itemsUpdatedAt = from.capturedAt;
+}
+const hasPositiveItems = row => row?.itemCount > 0 || row?.rareCandy > 0 || row?.rareCandyXl > 0 ||
+  Object.values(row?.items ?? {}).some(n => n > 0);
+
+// Read only the one account summary on a suspect empty response. Never load
+// its Pokémon, and never keep an IDB transaction open across network I/O.
+export async function accountHadItems(credentialId) {
+  const db = await openInventoryDb();
+  try {
+    const tx = db.transaction('accounts','readonly');
+    return hasPositiveItems(await req(tx.objectStore('accounts').get(String(credentialId))));
+  } finally { db.close(); }
+}
+
+// Repeat the empty-transition check inside the write transaction. Another
+// capture may have committed a nonempty bag while a reread was in flight.
+function emptyBagWarning(previous, account, items) {
+  if (Object.values(items ?? {}).some(n => n > 0)) return null;
+  if (account?.itemCount > 0) return '道具总数与空清单不符';
+  if (account?.itemCountReliable === true && account.itemCount === 0) return null;
+  return hasPositiveItems(previous) ? '空清单缺少可信的道具总数，已保留上次道具快照' : null;
+}
+
+// Keep the latest item timestamp in the existing v2 metadata store. An index
+// version bump would make rolling back the desktop app impossible.
+function noteItemTime(tx, account) {
+  const at = Number(account.itemsUpdatedAt ?? account.capturedAt);
+  if (!Number.isFinite(at) || at <= 0) return;
+  const meta = tx.objectStore('meta');
+  const cursor = meta.get(LATEST_ITEMS);
+  cursor.onsuccess = () => {
+    if (!(cursor.result?.value >= at)) meta.put({key:LATEST_ITEMS,value:at});
+  };
+}
 
 export async function retainStockAfterRead(credential,startedAt,reason,bag,itemError){
   const cid=String(credential.id);
@@ -127,9 +167,11 @@ export async function retainStockAfterRead(credential,startedAt,reason,bag,itemE
       next.stockAttemptAt=startedAt;next.stockWarning=reason;
     }
     if(startedAt>=(next.itemsUpdatedAt??next.capturedAt)){
-      if(bagAccount){copyBag(next,{...bagAccount,items:bag.counts});delete next.itemWarning;}
-      else if(itemError)next.itemWarning=itemError;
+      const warning = itemError || (bagAccount && emptyBagWarning(next,bagAccount,bag.counts));
+      if(warning)next.itemWarning=warning;
+      else if(bagAccount){copyBag(next,{...bagAccount,items:bag.counts});delete next.itemWarning;}
     }
+    noteItemTime(tx,next);
     next.health=effectiveAccountHealth(next);store.put(next);markAccountsChanged(tx);
     await finished;
     return Boolean(prior?.capturedAt);
@@ -158,9 +200,11 @@ async function storeSnapshot(tx, txDone, snapshot, onlyNewer, captureRank, captu
     changed=true;
     const keepPokemon=prior&&priorFullAt>fullAt;
     const next=keepPokemon?{...prior}:{...snapshot.account,credentialId,items:snapshot.items??{}};
-    const itemSource=snapshot.itemReadError || prior && priorItemAt>itemAt ? prior??unreadBag : {...snapshot.account,items:snapshot.items??{}};
+    const itemError = snapshot.itemReadError || (captureStartedAt != null &&
+      emptyBagWarning(prior,snapshot.account,snapshot.items));
+    const itemSource=itemError || prior && priorItemAt>itemAt ? prior??unreadBag : {...snapshot.account,items:snapshot.items??{}};
     copyBag(next,itemSource);
-    if(snapshot.itemReadError && priorItemAt<=itemAt)next.itemWarning=snapshot.itemReadError;
+    if(itemError && priorItemAt<=itemAt)next.itemWarning=itemError;
     else if(itemSource.itemWarning)next.itemWarning=itemSource.itemWarning;
     else delete next.itemWarning;
     if(prior?.stockWarning && prior.stockAttemptAt>(captureStartedAt??fullAt)){
@@ -188,6 +232,7 @@ async function storeSnapshot(tx, txDone, snapshot, onlyNewer, captureRank, captu
         delete committed.itemReadError;
       }
     }
+    noteItemTime(tx,next);
     accounts.put(next);
   }
   await txDone;
@@ -337,14 +382,16 @@ export async function searchPokemonPage(filters = {}, page = 1, pageSize = 60, d
 
 export async function inventoryStats() {
   const db = await openInventoryDb();
-  const tx = db.transaction(['accounts', 'pokemon'], 'readonly');
-  const txDone = done(tx);
-  const accountReq = tx.objectStore('accounts').count();
-  const pokemonReq = tx.objectStore('pokemon').count();
-  const [accounts, pokemon] = await Promise.all([req(accountReq), req(pokemonReq)]);
-  await txDone;
-  db.close();
-  return { accounts, pokemon };
+  try {
+    const tx = db.transaction(['accounts','pokemon','meta'],'readonly');
+    const store = tx.objectStore('accounts');
+    const [accounts,pokemon,latest,items] = await Promise.all([
+      req(store.count()),req(tx.objectStore('pokemon').count()),
+      req(store.index('capturedAt').openKeyCursor(null,'prev')),
+      req(tx.objectStore('meta').get(LATEST_ITEMS)),done(tx),
+    ]);
+    return {accounts,pokemon,lastPokemonAt:latest?.key??0,lastItemsAt:items?.value??0};
+  } finally { db.close(); }
 }
 
 export async function getStoredPokemon(key) {
@@ -368,6 +415,13 @@ export async function updateAccountItems(credentialId, items, at = Date.now(), c
   request.onsuccess = () => {
     const account = request.result;
     if (!account || Number(account.itemsUpdatedAt || account.capturedAt || 0) > at) return;
+    const warning = emptyBagWarning(account,fresh,items);
+    if (warning) {
+      account.itemWarning = warning;
+      store.put(account);
+      markAccountsChanged(tx);
+      return;
+    }
     account.items = items; account.itemsUpdatedAt = at;
     account.rareCandy = Number(items['1301'] ?? 0);
     account.rareCandyXl = Number(items['1302'] ?? 0);
@@ -380,6 +434,7 @@ export async function updateAccountItems(credentialId, items, at = Date.now(), c
     if (fresh) account.itemDetails = fresh.itemDetails;
     delete account.itemWarning;
     account.health = effectiveAccountHealth(account);
+    noteItemTime(tx,account);
     store.put(account);
     markAccountsChanged(tx);
   };
@@ -402,7 +457,7 @@ export async function clearInventoryIndex() {
     for (const prefix of ['collection:','collection-diagnostic:','audit:','warehouse-empty-check:',captureRankKey('')]) {
       meta.delete(IDBKeyRange.bound(prefix,prefix+'\uffff'));
     }
-    for (const key of [INVENTORY_RUN_KEY,'cultivation-picker-index-v1','warehouse-rank-published']) meta.delete(key);
+    for (const key of [INVENTORY_RUN_KEY,'cultivation-picker-index-v1','warehouse-rank-published',LATEST_ITEMS]) meta.delete(key);
     const clearedAt = Date.now();
     meta.put({key:INVENTORY_CLEAR_KEY,value:clearedAt});
     markAccountsChanged(tx);
@@ -427,8 +482,13 @@ export async function applyTrainingSnapshot(snapshot,keys,delta=null) {
   markAccountsChanged(tx);
   const next={...previous,...snapshot.account,credentialId:cid,items:snapshot.items,itemsUpdatedAt:snapshot.capturedAt,trainingUpdatedAt:snapshot.capturedAt};
   if(snapshot.stockVerified && previous?.stockAttemptAt<=(snapshot.account.stockReadStartedAt??snapshot.capturedAt))delete next.stockWarning;
+  const warning = !matchesBase && emptyBagWarning(previous,snapshot.account,snapshot.items);
   if(previous?.itemsUpdatedAt>snapshot.capturedAt)copyBag(next,previous);
-  else delete next.itemWarning;
+  else if (warning) {
+    copyBag(next,previous??unreadBag);
+    next.itemWarning = warning;
+  } else delete next.itemWarning;
+  noteItemTime(tx,next);
   for(const k of ['label','gameAccount','playerName'])if(!next[k]&&previous?.[k])next[k]=previous[k];
   if(previous?.collection)next.collection={...previous.collection,
     stats:latestResourceStats(previous.collection.stats,snapshot.account.collection?.stats)};

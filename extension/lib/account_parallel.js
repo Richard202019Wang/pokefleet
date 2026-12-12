@@ -288,18 +288,23 @@ export function createAccountParallel({kind,makeWorker,options}){
     for(let i=0;i<count;i++)buckets[i]=[ids[i]];
    }
    if(!rename)cancellation.check();
-   await lock.acquireOperation({owner,kind,label:'并发'+(rename?'改名':'培养')});acquired=true;await options.interruptCapture?.();
+   await lock.acquireOperation({owner,kind,label:'并发'+(rename?'改名':'培养')});acquired=true;if(!rename)await options.interruptCapture?.();
    const p={id:crypto.randomUUID(),state:rename?'running':'queued',createdAt:Date.now(),options:args.options||draft.options,pending:null,selection:args.selection||draft?.selection,log:[],parallel:{excluded,...(pool?{pool,requested,awaitCapacity:capacity===0}:{}),limit:count,accountIds:rename?draft.rows.map(r=>String(r.cid)):ids,initializing:true,lanes:buckets.map(()=>({values:{}}))}};
-   if(!rename)cancellation.check();await replaceBatch(p,{[sessionKey]:null},rename?null:()=>cancellation.check());created=true;const children=instances(p);
+   if(rename){
+    // Validate all identities once, then reserve the complete set of prefixes
+    // and persist every lane or none. A rejected lane must not consume names.
+    const laneById=new Map();
+    buckets.forEach((bucket,i)=>bucket.forEach(id=>laneById.set(id,i)));
+    await base.startParallel(draft.id,q=>{
+     const lanes=p.parallel.lanes;
+     for(const lane of lanes)lane.values[key]={...q,id:crypto.randomUUID(),rows:[],options:{...q.options,concurrency:1}};
+     for(const row of q.rows)lanes[laneById.get(String(row.cid))??0].values[key].rows.push(row);
+     p.parallel.initializing=false;project(p);return p;
+    },()=>{if(cancelled)throw Error('已停止启动后续账号');});
+    created=true;laneRead=null;await options.wake?.(1);return publish();
+   }
+   cancellation.check();await replaceBatch(p,{[sessionKey]:null},()=>cancellation.check());created=true;const children=instances(p);
    try{
-    if(rename){
-     for(let i=0;i<count;i++){
-      if(cancelled)throw Error('已停止启动后续账号');
-      const rows=draft.rows.filter(r=>buckets[i].includes(String(r.cid))||i===0&&r.status!=='queued'),d={...draft,id:crypto.randomUUID(),rows,options:{...draft.options,concurrency:1}};
-      await transact(v=>{v.parallel.lanes[i].values[previewKey]=d;});
-      await children[i].start({draftId:d.id});
-     }
-    }else{
      const prepared=await Promise.allSettled(children.map((child,i)=>{
       cancellation.check();
       return child.queue({...args,options:{...args.options,concurrency:1},...(args.selection?{selection:{...args.selection,accountIds:buckets[i]}}:{keys:buckets[i].flatMap(id=>groups.get(id))})});
@@ -307,7 +312,6 @@ export function createAccountParallel({kind,makeWorker,options}){
      const failure=prepared.find(r=>r.status==='rejected');
      if(failure)throw failure.reason;
      cancellation.check();
-    }
     await transact(v=>{
      const par=v.parallel;
      if(par.pool?.length&&par.limit<requested){

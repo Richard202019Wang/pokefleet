@@ -189,7 +189,14 @@ export function organizeWarehouse(){
   for(const [view,label]of [['accounts','账号与容量'],['finder','精灵查找'],['capacity','道具整理'],['backup','采集与备份']])document.querySelector(`[data-view="${view}"]`).textContent=label;
   for(const button of document.querySelectorAll('main > nav .nav'))button.addEventListener('click',()=>sessionStorage.setItem('pf-warehouse-view',button.dataset.view));
   // Core listeners are installed after this module; restore once they are ready.
-  addEventListener('load',()=>document.querySelector(`main > nav [data-view="${['#training','#purchase','#heal'].includes(location.hash)?location.hash.slice(1):sessionStorage.getItem('pf-warehouse-view')||'accounts'}"]`)?.click());
+  addEventListener('load',()=>{
+    const tabs=[...document.querySelectorAll('main > nav .nav')];
+    const initial=[location.hash.slice(1),sessionStorage.getItem('pf-warehouse-view'),'accounts'];
+    for(const view of initial){
+      const b=tabs.find(t=>t.dataset.view===view);
+      if(b){b.click();break;}
+    }
+  });
 }
 
 // Move static, lengthy help behind disclosures; live messages and confirmations stay visible.

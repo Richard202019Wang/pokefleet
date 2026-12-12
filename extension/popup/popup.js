@@ -1,3 +1,5 @@
+import {highlightJsonError, reviewBundle} from '../ui/preset_import.js';
+import {renderAssignmentResult} from './assignment_results.js';
 import {createPagination} from '../ui/pagination.js';
 import {cidListsButton} from '../ui/cid-lists.js';
 import {installWaypointImport} from './waypoints.js';
@@ -11,6 +13,7 @@ import {installAdventureConfig,adventureForm} from '../ui/adventure_config.js';
 import { installPresetBulkDeletion, installPagePresetReplacement } from './preset_bulk.js';
 import { installPresetReplacement } from './preset_replace.js';
 import {smartCandyControls} from '../inventory/smart-candy-controls.js';
+import {inventoryStatusText} from '../ui/inventory-status.js';
 import {installPlanDiagnostics} from './plan_diagnostics_ui.js';
 import {installBulkTimes} from './bulk_times.js';
 import {reviewSchemeSave,openSchemeVersions} from './scheme_versions_ui.js';
@@ -206,7 +209,7 @@ function sendOnce(msg) {
 const STATEFUL_COMMANDS = new Set([
   'startFleet', 'stopFleet', 'resumeFleet', 'controlRefill', 'controlRun', 'killAll',
   'batchActivate', 'batchDeactivate', 'dispatchTask', 'stopTasks',
-  'importAccounts', 'retryFailed', 'setMain',
+  'importAccounts', 'retryFailed', 'setMain', 'assignPresetBatch', 'importBundle',
 ]);
 
 /**
@@ -1188,8 +1191,8 @@ function dispatchGo() {
     applyUniform(preset.config ?? null);
     desc = `预设「${preset.name}」`;
   } else {
-    const raw = $('task-config').value.trim();
-    if (!raw) {
+    const raw = $('task-config').value;
+    if (!raw.trim()) {
       errEl.textContent = '自定义 JSON 不能为空';
       errEl.hidden = false;
       return;
@@ -1198,7 +1201,7 @@ function dispatchGo() {
     try {
       cfg = JSON.parse(raw);
     } catch (e) {
-      errEl.textContent = `JSON 解析失败：${e.message}`;
+      errEl.textContent = highlightJsonError($('task-config'), e);
       errEl.hidden = false;
       return;
     }
@@ -1679,7 +1682,10 @@ function updateJobCard(card, job) {
   card.kind.textContent = KIND_LABELS[job.kind] || job.kind || '任务';
   card.badge.className = `badge st-${state}`;
   card.badge.textContent = JOB_STATES[state] || state;
-  card.time.textContent = job.startedAt ? fmtClock(job.startedAt) : '';
+  const started = job.startedAt ? '开始 ' + fmtClock(job.startedAt) : '';
+  const progress = job.lastProgressAt ? '最近进度 ' + fmtClock(job.lastProgressAt)
+    : ACTIVE_STATES.has(state) ? '等待进度更新' : '';
+  card.time.textContent = [started, progress].filter(Boolean).join(' · ');
 
   const active = ACTIVE_STATES.has(state);
   card.stopBtn.hidden = !active;
@@ -1958,12 +1964,10 @@ function assignPresetToSelected(preset, btn) {
     toast('请先在「账号管理」勾选目标账号', 'warn');
     return;
   }
+  const rows = ids.map(id => ({id, before:S.assignments[id]?.[preset.taskType] ?? null}));
   const outside = countOutsideFilter(ids);
-  const overwrite = ids.filter(id => {
-    const current = S.assignments[id]?.[preset.taskType];
-    return current != null && current !== preset.id;
-  }).length;
-  const apply = () => applyPresetAssignment(preset, btn, ids);
+  const overwrite = rows.filter(row => row.before != null && row.before !== preset.id).length;
+  const apply = () => applyPresetAssignment(preset, btn, rows);
   if (outside || ids.length > 1 || overwrite) {
     const warning = outside ? '，其中 ' + outside + ' 个不在当前筛选结果内' : '';
     const conflicts = overwrite ? '。将替换 ' + overwrite + ' 个账号的同类预设' : '';
@@ -1971,25 +1975,58 @@ function assignPresetToSelected(preset, btn) {
   } else return apply();
 }
 
-async function applyPresetAssignment(preset, btn, ids) {
+let assigning = false;
+async function applyPresetAssignment(preset, btn, rows, succeeded = []) {
+  if (assigning) { toast('请等待当前分配结束', 'warn'); return; }
+  assigning = true;
+  const previous = btn.textContent;
   btn.disabled = true;
-  let done = 0;
-  let failed = 0;
-  for (const id of ids) {
-    const resp = await send({
-      cmd: 'assignPreset',
-      credentialId: id,
-      taskType: preset.taskType,
-      presetId: preset.id,
+  btn.textContent = '处理中 · ' + rows.length + ' 个账号';
+  const clearAll = preset == null;
+  const title = clearAll ? '清除账号分配' : '分配「' + preset.name + '」';
+  try {
+    const resp = await send({cmd:'assignPresetBatch', rows, preset, clearAll});
+    let result = resp.data;
+    if (!resp.ok || !result?.succeeded) {
+      // The engine may have saved some chunks before a lost IPC reply.
+      // Read back instead of assuming failure or replaying every mutation.
+      const read = await send({cmd:'listAssignments'});
+      result = {succeeded:[],failed:[],notAttempted:[],reasons:{},error:resp.error || '未收到完整分配结果'};
+      for (const {id} of rows) {
+        const value = read.data?.[id];
+        const done = read.ok && read.data && (clearAll ? !Object.keys(value ?? {}).length
+          : value?.[preset.taskType] === preset.id);
+        if (done) result.succeeded.push(id);
+        else {
+          result.failed.push(id);
+          result.reasons[id] = read.ok && read.data ? '分配未完成' : '结果未确认';
+        }
+      }
+    }
+    result.succeeded = [...succeeded, ...result.succeeded];
+    const remaining = new Set([...result.failed, ...result.notAttempted]);
+    const retryRows = rows.filter(row => remaining.has(row.id));
+    function retry(button) {
+      // Never replace a newer assignment under the original confirmation.
+      const latest = retryRows.map(({id}) => ({id, before:clearAll
+        ? {...S.assignments[id]} : S.assignments[id]?.[preset.taskType] ?? null}));
+      const changed = latest.filter((row, i) => JSON.stringify(row.before) !== JSON.stringify(retryRows[i].before)).length;
+      const run = () => applyPresetAssignment(preset, button, latest, result.succeeded);
+      if (!changed) return run();
+      showConfirm(`未完成的 ${latest.length} 个账号中有 ${changed} 个分配已变化。仍要${title}？`, run);
+    }
+    renderAssignmentResult({
+      target:$(clearAll ? 'assign-summary' : 'preset-list'),
+      title, result, credentials:S.credentials,
+      onRetry:retry,
     });
-    resp.ok ? done++ : failed++;
-    if ((done + failed) % 50 === 0) btn.textContent = `分配中 ${done + failed}/${ids.length}`;
+    toast(`${title} · 成功 ${result.succeeded.length} · 失败 ${result.failed.length} · 未尝试 ${result.notAttempted.length}`, remaining.size ? 'warn' : 'ok');
+    await hydratePresets();
+  } finally {
+    assigning = false;
+    btn.textContent = previous;
+    btn.disabled = false;
   }
-  btn.textContent = '分配给选中';
-  btn.disabled = false;
-  if (failed) toast(`分配完成：成功 ${done}，失败 ${failed}`);
-  else toast(`已将「${preset.name}」分配给 ${done} 个账号`, 'ok');
-  hydratePresets();
 }
 
 /* —— 预设编辑器 —— */
@@ -2026,8 +2063,8 @@ async function savePresetFromEditor() {
     errEl.hidden = false;
     return;
   }
-  const raw = $('preset-config').value.trim();
-  if (!raw) {
+  const raw = $('preset-config').value;
+  if (!raw.trim()) {
     errEl.textContent = '配置 JSON 不能为空';
     errEl.hidden = false;
     return;
@@ -2036,7 +2073,7 @@ async function savePresetFromEditor() {
   try {
     config = JSON.parse(raw);
   } catch (e) {
-    errEl.textContent = `JSON 解析失败：${e.message}`;
+    errEl.textContent = highlightJsonError($('preset-config'), e);
     errEl.hidden = false;
     return;
   }
@@ -2065,8 +2102,9 @@ async function importBundleFromText() {
   const resEl = $('bundle-result');
   errEl.hidden = true;
 
-  const raw = $('bundle-text').value.trim();
-  if (!raw) {
+  resEl.textContent = '';
+  const raw = $('bundle-text').value;
+  if (!raw.trim()) {
     errEl.textContent = '请先粘贴或载入 Bundle JSON';
     errEl.hidden = false;
     return;
@@ -2074,21 +2112,24 @@ async function importBundleFromText() {
   try {
     JSON.parse(raw);
   } catch (e) {
-    errEl.textContent = `JSON 解析失败：${e.message}`;
+    errEl.textContent = highlightJsonError($('bundle-text'), e);
     errEl.hidden = false;
     return;
   }
 
   const btn = $('btn-bundle-import');
   btn.disabled = true;
-  const resp = await send({ cmd: 'importBundle', json: raw });
-  btn.disabled = false;
-  if (!resp.ok) {
-    errEl.textContent = `导入失败：${resp.error}`;
+  let d;
+  try {
+    d = await reviewBundle({send,field:$('bundle-text'),json:raw});
+    if (!d) { resEl.textContent = '已取消，预设未修改'; return; }
+  } catch (error) {
+    errEl.textContent = '导入失败 · ' + error.message;
     errEl.hidden = false;
     return;
+  } finally {
+    btn.disabled = false;
   }
-  const d = resp.data ?? {};
   const parts = Object.entries(d.byTaskType ?? {})
     .map(([k, v]) => (typeof v === 'number' ? `${taskLabel(k)} ×${v}` : taskLabel(k)));
   // 同名同类型会被覆盖而非新建，所以要分开报数，否则重复导入时用户看不出到底新增了什么
@@ -2113,7 +2154,7 @@ function bindBundle() {
     if (!f) return;
     try {
       text.value = await f.text();
-      resEl.textContent = `已载入 ${f.name}，点击「导入」确认`;
+      resEl.textContent = `已载入 ${f.name}，点击「检查并导入」预览`;
       errEl.hidden = true;
     } catch (err) {
       errEl.textContent = `读取文件失败：${err.message}`;
@@ -2130,7 +2171,7 @@ function bindBundle() {
         return;
       }
       text.value = t;
-      resEl.textContent = '已从剪贴板载入，点击「导入」确认';
+      resEl.textContent = '已从剪贴板载入，点击「检查并导入」预览';
       errEl.hidden = true;
     } catch {
       toast('无法读取剪贴板，请直接在文本框中 Ctrl+V');
@@ -2288,35 +2329,21 @@ function renderAssignments() {
   }
 }
 
-async function clearSelectedAssignments() {
-  const pairs = [];
-  for (const id of S.selected) {
-    const byTask = S.assignments[id];
-    if (!byTask || typeof byTask !== 'object') continue;
-    for (const [tt, pid] of Object.entries(byTask)) {
-      if (pid != null) pairs.push([id, tt]);
-    }
-  }
+function clearSelectedAssignments() {
   if (!S.selected.size) {
     toast('请先在「账号管理」勾选账号', 'warn');
     return;
   }
-  if (!pairs.length) {
+  const rows = [...S.selected].filter(id => Object.keys(S.assignments[id] ?? {}).length)
+    .map(id => ({id, before:{...S.assignments[id]}}));
+  if (!rows.length) {
     toast('选中账号没有本地分配', 'warn');
     return;
   }
-  const btn = $('btn-assign-clear');
-  btn.disabled = true;
-  let done = 0;
-  let failed = 0;
-  for (const [id, tt] of pairs) {
-    const resp = await send({ cmd: 'assignPreset', credentialId: id, taskType: tt, presetId: null });
-    resp.ok ? done++ : failed++;
-  }
-  btn.disabled = false;
-  if (failed) toast(`清除分配：成功 ${done}，失败 ${failed}`);
-  else toast(`已清除 ${done} 条分配`, 'ok');
-  hydratePresets();
+  const outside = countOutsideFilter(rows.map(row => row.id));
+  const warning = outside ? '，其中 ' + outside + ' 个不在当前筛选结果内' : '';
+  showConfirm(`清除 ${rows.length} 个账号的全部本地预设分配${warning}？`,
+    () => applyPresetAssignment(null, $('btn-assign-clear'), rows));
 }
 
 function bindPresets() {
@@ -2329,7 +2356,7 @@ function bindPresets() {
     $('preset-editor').hidden = true;
   });
   $('btn-preset-save').addEventListener('click', savePresetFromEditor);
-  bindTwoClick($('btn-assign-clear'), '确认清除？', clearSelectedAssignments);
+  $('btn-assign-clear').addEventListener('click', clearSelectedAssignments);
 }
 
 /* ---------------- 轮换 ---------------- */
@@ -5856,8 +5883,11 @@ function bindFleet() {
 
 /* ---------------- v1.11 本地仓库 ---------------- */
 
+let inventorySummaryVersion = 0;
 async function refreshInventorySummary() {
+  const version = ++inventorySummaryVersion;
   const resp = await send({ cmd: 'getInventoryOverview' });
+  if (version !== inventorySummaryVersion) return;
   if (!resp.ok) {
     $('inventory-status').textContent = `读取失败：${resp.error}`;
     return;
@@ -5866,29 +5896,54 @@ async function refreshInventorySummary() {
   $('inv-account-count').textContent = Number(data.accounts ?? 0).toLocaleString();
   $('inv-pokemon-count').textContent = Number(data.pokemon ?? 0).toLocaleString();
   $('inv-pending-count').textContent = Number(data.pending ?? 0).toLocaleString();
-  $('inv-gap').value = Number(data.gapMs ?? 1500);
-  $('inventory-status').textContent = data.pending
-    ? `后台正在顺序采集，剩余 ${data.pending} 个账号`
-    : '后台采集队列空闲';
+  const gap = $('inv-gap');
+  if (!gap.dataset.edited && document.activeElement !== gap) gap.value = Number(data.gapMs ?? 1500);
+  $('inventory-status').textContent = inventoryStatusText(data);
 }
 
 function bindInventory() {
+  const gap = $('inv-gap'), feedback = $('inventory-feedback');
+  setInterval(() => {
+    if (!document.hidden && !$('tab-inventory').hidden && !$('view-main').hidden)
+      void refreshInventorySummary().catch(() => {});
+  }, 5000);
+  gap.addEventListener('input', () => {
+    gap.dataset.edited = '1';
+    feedback.textContent = '间隔尚未保存';
+  });
   $('btn-inventory-open').addEventListener('click', () => {
     chrome.tabs.create({ url: chrome.runtime.getURL('inventory/dashboard.html') });
   });
   $('btn-inventory-capture').addEventListener('click', async () => {
     const button = $('btn-inventory-capture');
     button.disabled = true;
-    const resp = await send({ cmd: 'captureOnlineInventory' });
-    button.disabled = false;
-    $('inventory-status').textContent = resp.ok
-      ? `已把 ${resp.data.queued} 个在线账号加入后台队列`
-      : `加入队列失败：${resp.error}`;
-    await refreshInventorySummary();
+    try {
+      const resp = await send({ cmd: 'captureOnlineInventory' });
+      feedback.textContent = resp.ok
+        ? `已把 ${resp.data.queued} 个在线账号加入后台队列`
+        : `加入队列失败：${resp.error}`;
+      await refreshInventorySummary();
+    } catch (error) { feedback.textContent = error.message; }
+    finally { button.disabled = false; }
   });
   $('btn-inventory-gap').addEventListener('click', async () => {
-    const resp = await send({ cmd: 'setInventoryCaptureGap', gapMs: Number($('inv-gap').value) });
-    $('inventory-status').textContent = resp.ok ? `采集间隔已保存：${resp.data.gapMs}ms` : resp.error;
+    const value = gap.value;
+    if (!value || !gap.checkValidity()) {
+      feedback.textContent = '请输入 250 至 60000 毫秒的整数间隔。';
+      return;
+    }
+    $('btn-inventory-gap').disabled = true;
+    try {
+      const resp = await send({ cmd: 'setInventoryCaptureGap', gapMs: Number(value) });
+      if (gap.value !== value) return;
+      if (resp.ok) {
+        inventorySummaryVersion++;
+        delete gap.dataset.edited;
+        gap.value = resp.data.gapMs;
+      }
+      feedback.textContent = resp.ok ? `采集间隔已保存：${resp.data.gapMs}ms` : resp.error;
+    } catch (error) { feedback.textContent = error.message; }
+    finally { $('btn-inventory-gap').disabled = false; }
   });
 }
 

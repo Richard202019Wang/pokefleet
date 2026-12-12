@@ -709,6 +709,7 @@ const groups = new FleetGroups({
 });
 
 const reservations=new Reservations({
+ groupName:id=>groups.catalog?.find(g=>g.id===id)?.name,relays:()=>relay.list(),
  captureConfig:cfg=>captureSchemeConfig(cfg,presets,cfg),
  freezeAccounts:async cfg=>{
   await restoreToken();
@@ -1969,6 +1970,7 @@ const handlers = {
     await log('info','批量改名：开始生成预览（使用已加载账号列表）');
     try{const draft=await trainerRename.preview({...args,credentials:renameAccountSnapshot.credentials,protectedIds:renameAccountSnapshot.protectedIds});await log('info',`批量改名：预览已生成，共 ${draft.rows.length} 个账号`);return draft;}catch(e){await log('error','批量改名：预览失败：'+e.message);throw e;}
   },
+  async renameCancelPreview(args){return trainerRename.cancelPreview(args);},
   async renameStart(args){await restoreToken();return trainerRename.start(args);},
   async renameStatus(){const q=await trainerRename.status();if(!q)return null;const session=(await chrome.storage.local.get('pokefleet_rename_session_v1')).pokefleet_rename_session_v1;return {...q,session,blockers:renameBlockers({...q,session})};},
   async renameArchive(args){await restoreToken();return trainerRename.archive(args);},
@@ -2384,12 +2386,13 @@ const handlers = {
   // ——— 预约 ———
   async listSchedules(){await reservations.initialize();return (await reservations.list()).items;},
   async scheduleQueueStatus(){await reservations.initialize();return reservations.list();},
-  async scheduleQueueControl(args){const result=await reservations.control(args);if(args.action==='pause'&&!args.value)void reservations.tick().catch(()=>{});return result;},
+  async scheduleImpact(args){await reservations.initialize();return reservations.preview(args);},
+  async scheduleQueueControl(args){const result=await reservations.control(args,{requireApproval:true});if(args.action==='pause'&&!args.value)void reservations.tick().catch(()=>{});return result;},
   async listPendingSchedules(){return [];},
   async cancelPendingSchedule(){return {removed:0};},
-  async saveSchedule({item}){await reservations.initialize();const result=await reservations.save(item);void reservations.tick().catch(e=>log('warn','预约检查失败：'+e.message));return result;},
+  async saveSchedule({item,approval}){await reservations.initialize();const result=await reservations.save(item,{approval,requireApproval:true});if(result.enabled)void reservations.tick().catch(e=>log('warn','预约检查失败：'+e.message));return result;},
   async deleteSchedule({id}){return reservations.control({id,action:'delete'});},
-  async toggleSchedule({id,enabled}){return reservations.control({id,action:'toggle',value:enabled});},
+  async toggleSchedule({id,enabled,approval}){return reservations.control({id,action:'toggle',value:enabled,approval},{requireApproval:true});},
 
   // ——— 日志导出 ———
   async exportLog() {
@@ -2701,8 +2704,12 @@ const handlers = {
     return presets.deletePreset(presetId);
   },
 
-  async importBundle({ json }) {
-    return presets.importBundle(json);
+  async previewPresetBundle({ json }) {
+    return presets.previewPresetBundle(json);
+  },
+
+  async importBundle({ json, fingerprint }) {
+    return presets.importBundle(json, {fingerprint});
   },
 
   async readTaskPreset({ pageId, presetId, taskType }) {
@@ -2746,6 +2753,10 @@ const handlers = {
 
   async listAssignments() {
     return presets.listAssignments();
+  },
+
+  async assignPresetBatch(message) {
+    return presets.assignPresetBatch(message);
   },
 
   async assignPreset({ credentialId, taskType, presetId }) {
@@ -2973,7 +2984,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     sendResponse({ ok: false, error: '请从仓库中心执行容量整理' }); return false;
   }
 
-  if (msg.groupId && msg.groupId !== 'default' && ['saveSchedule','toggleSchedule','applySchemeVersion'].includes(cmd)) { sendResponse({ ok: false, error: '预约属于默认组，请切换默认组管理；本组使用独立启动和停止' }); return false; }
+  if (msg.groupId && msg.groupId !== 'default' && ['saveSchedule','toggleSchedule','scheduleImpact','applySchemeVersion'].includes(cmd)) { sendResponse({ ok: false, error: '预约属于默认组，请切换默认组管理；本组使用独立启动和停止' }); return false; }
   const stop = LONG_COMMANDS.has(cmd) ? keepAlive() : null;
   Promise.resolve().then(async()=>{if(await disconnectAll.isHeld() && /^(start|resume|batch|dispatch|restart|rename(Start|Resume)|training(Start|Queue|Resume)|inventoryCandy(Use|CapacityStart)|inventoryCleanupStart)/.test(cmd))throw Error('全部断开保护中，请先到账号页解除断开保护');return invokeCommand(cmd,msg);})
     .then((data) => { stop?.(); sendResponse({ ok: true, data }); })

@@ -121,21 +121,46 @@ export function createTrainerRename({api,storage,lock,isProtected=async()=>false
   const protectedEntry=c=>byLogin.get(renameIdentity(c.auth_username))||null;
   const fresh=new Map(buildRenameRows(selected.filter(c=>!protectedEntry(c)&&!duplicates.has(Number(c.id))&&!unresolved[renameIdentity(c.auth_username)]&&!unresolved['cid:'+c.id]),options,names).map(r=>[r.cid,r]));
   const rows=selected.map(c=>{const duplicateOf=duplicates.get(Number(c.id)),held=unresolved[renameIdentity(c.auth_username)]||unresolved['cid:'+c.id];if(held||duplicateOf)return {cid:Number(c.id),username:c.auth_username,label:String(c.label||''),ordinal:c.ordinal,candidates:[],attempt:0,status:'skipped',duplicateOf,message:held?'历史批次结果未确认，已隔离，不能自动再次改名':'同一登录账号重复记录，已合并执行；保留记录 '+duplicateOf};const old=protectedEntry(c);if(!old)return fresh.get(Number(c.id));return {cid:Number(c.id),username:c.auth_username,label:String(c.label||''),ordinal:c.ordinal,suffix:accountSuffix(c.auth_username),candidates:[],attempt:0,status:'skipped',previouslyRenamed:true,renameEvidence:old.source,beforeName:old.beforeName,currentName:old.currentName,message:protectedMessage(old)};});
-  await nameRegistry.reserve(rows.flatMap(r=>r.candidates));
   const draft={renamePolicyVersion:54,nameGeneratorVersion:RENAME_GENERATOR_VERSION,id:crypto.randomUUID(),createdAt:now(),selection,options,rows};
-  await storage.set({[RENAME_HISTORY]:history,[RENAME_DRAFT]:draft});return draft;
+  await storage.set({[RENAME_DRAFT]:draft});return draft;
  });}
- async function start({draftId}){return serial(async()=>{
+ async function cancelPreview({draftId}){return serial(async()=>{
+  if(!draftId||(await read(RENAME_DRAFT))?.id!==draftId)return false;
+  await storage.remove(RENAME_DRAFT);return true;
+ });}
+ async function confirmDraft(draftId,buildBatch,check){
   if(await busy())throw Error('已有改名批次运行或待核对');
-  const draft=await read(RENAME_DRAFT);if(!draft||draft.id!==draftId||draft.nameGeneratorVersion!==RENAME_GENERATOR_VERSION)throw Error('预览已失效，请重新预览');
-  const latest=await api.listCredentials(),map=new Map(latest.map(c=>[Number(c.id),c]));
-  if(draft.rows.some(r=>map.get(r.cid)?.auth_username!==r.username))throw Error('账号列表或登录名已变化，请重新预览');
+  const draft=await read(RENAME_DRAFT);
+  if(!draft||draft.id!==draftId||draft.nameGeneratorVersion!==RENAME_GENERATOR_VERSION)throw Error('预览已失效，请重新预览');
   if(duplicateRenameRows(draft.rows).length)throw Error('批次包含重复登录账号，请重新生成预览去重');
   if(!draft.rows.some(r=>r.status==='queued'))throw Error('没有可改名账号');
-  await acquire();try{
-   await interruptCapture();stopRequested=false;
-   const q={...draft,state:'running',startedAt:now(),pending:null,events:[],message:'改名批次已开始'};await save(q);await storage.remove(RENAME_DRAFT);await wake(1);return q;
-  }catch(e){await lock.releaseOperation(OWNER);throw e;}
+  const latest=await api.listCredentials(),map=new Map(latest.map(c=>[Number(c.id),c]));
+  if(draft.rows.some(r=>map.get(r.cid)?.auth_username!==r.username))throw Error('账号列表或登录名已变化，请重新预览');
+  const q={...draft,state:'running',startedAt:now(),updatedAt:now(),pending:null,events:[],message:'改名批次已开始'};
+  const batch=buildBatch?buildBatch(q):q;
+  const names=draft.rows.filter(r=>r.status==='queued').flatMap(r=>r.candidates);
+  const profiles=new Set(Object.values((await read('pokefleet_profile_rows'))||{}).map(renameLetterKey));
+  if(names.some(n=>profiles.has(renameLetterKey(n))))throw Error('候选名字与最新账号资料冲突，请重新预览');
+  await nameRegistry.commit(names,{[RENAME_KEY]:batch,[RENAME_DRAFT]:null,[SESSION_KEY]:null},async()=>{
+   if((await read(RENAME_DRAFT))?.id!==draftId)throw Error('预览已失效，请重新预览');
+   check?.();
+   await interruptCapture();
+   check?.();
+  });
+  return batch;
+ }
+ const startParallel=(draftId,buildBatch,check)=>serial(()=>confirmDraft(draftId,buildBatch,check));
+ async function start({draftId}){return serial(async()=>{
+  if(await busy())throw Error('已有改名批次运行或待核对');
+  await acquire();let committed=false;
+  try{
+   stopRequested=false;
+   const q=await confirmDraft(draftId,null,()=>{
+    if(stopRequested)throw Error('已取消改名启动');
+   });
+   committed=true;
+   notify({evt:'renameUpdated'});await wake(1);return q;
+  }catch(e){if(!committed)await lock.releaseOperation(OWNER);throw e;}
  });}
  async function tick(){return serial(async()=>{
   const q=await status();if(!q||q.state!=='running')return;running=true;
@@ -225,5 +250,5 @@ export function createTrainerRename({api,storage,lock,isProtected=async()=>false
   if(['running','stopping','review'].includes(q?.state))return false;
   await lock.releaseOperation(OWNER);return true;
  });}
- return {preview,start,tick,stop,reconcile,resume,recover,status,busy,releaseIdle,cleanupForArchive:args=>serial(()=>sessions.release({acknowledge:args?.acknowledgeOffline===true})),inFlight:()=>running};
+ return {preview,cancelPreview,start,startParallel,tick,stop,reconcile,resume,recover,status,busy,releaseIdle,cleanupForArchive:args=>serial(()=>sessions.release({acknowledge:args?.acknowledgeOffline===true})),inFlight:()=>running};
 }

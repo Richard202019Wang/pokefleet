@@ -1,3 +1,4 @@
+import { icon } from './ui-icons.js';
 import {installWorkspaceLayout} from './workspace-layout.js';
 import {openIndependent,installIndependent,INDEPENDENT_GROUP} from './independent.js';
 import {installObservability} from './observability.js';
@@ -7,7 +8,7 @@ import { installWorkspaces } from './workspaces.js';
 import { installWorkbench, finishWorkbenchSetup, organizeSettings, organizeWarehouse, compactExplanations } from './workbench.js';
 import { bindAppearance } from './appearance.js';
 import { installUtilityToolbar } from './utility-toolbar.js';
-import { icon } from './ui-icons.js';
+import {dexLogo,installPokedex} from './pokedex.js';
 import { installLpmPanel } from './lpm-panel.js';
 
 const page = document.body.dataset.desktopPage;
@@ -26,16 +27,16 @@ icons.rename='<path d="M4 20h16M4 16v-4L15 1l4 4L8 16H4zM12 4l4 4"/>';
 icons.independent='<circle cx="9" cy="7" r="4"/><path d="M2 21v-2a7 7 0 0 1 12-5M18 10v10m-4-4 4 4 4-4"/>';
 icons.daily='<rect x="3" y="8" width="18" height="5" rx="1.5"/><path d="M5 13v8h14v-8M12 8v13M12 8H8a3 3 0 1 1 3-3l1 3Zm0 0h4a3 3 0 1 0-3-3l-1 3Z"/>';
 icons.console='<path d="M3 12h4l3-8 4 16 3-8h4"/>';
-const labels = { console: '运行', plans:'方案', independent:'独立小号', daily:'每日互动', accounts:'账号', rename:'批量改名', inventory: '仓库', training:'精灵培养', purchase:'轮换购买',heal:'轮换回血', activities:'活动资讯', settings: '桌面设置' };
+const labels = { console: '运行中心', plans:'轮换方案', independent:'独立小号', daily:'每日互动', accounts:'账号管理', rename:'批量改名', inventory: '仓库', training:'精灵培养', purchase:'轮换购买',heal:'轮换回血', activities:'活动资讯', settings: '桌面设置' };
 const consoleTabs={console:'run',plans:'fleet',accounts:'accounts'};
 const sidebar = document.createElement('aside');
 sidebar.className = 'desktop-sidebar';
-sidebar.innerHTML = `<div class="desktop-brand"><span class="desktop-brand-mark" aria-hidden="true">P</span><div><strong>PokeFleet</strong><span>DESKTOP</span></div></div>
-  <div class="desktop-nav-label">工作空间</div>
+sidebar.innerHTML = `<div class="desktop-brand"><span class="desktop-brand-mark" aria-hidden="true">P</span><div><strong>PokeFleet</strong></div></div>
+
   <nav class="desktop-navigation" aria-label="桌面导航">${Object.entries(labels).map(([key, label]) => `<button type="button" data-open="${key}"${consoleTabs[key]?` data-console="${consoleTabs[key]}"`:""}${key === page ? ' aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${icons[key]}</svg><span>${label}</span></button>`).join('')}</nav>
   <div class="desktop-sidebar-bottom"><div class="desktop-engine"><i aria-hidden="true"></i><span id="desktop-engine-state">正在连接后台</span></div><p>关闭窗口后继续运行<br>退出请使用应用菜单</p><span id="desktop-version">PokeFleet Desktop</span></div>`;
 document.body.prepend(sidebar);
-sidebar.querySelector('.desktop-brand-mark').innerHTML=icon('ball');
+sidebar.querySelector('.desktop-brand-mark').innerHTML=dexLogo;
 document.querySelectorAll('[data-open]').forEach(button => button.addEventListener('click', () => {
   if(button.dataset.open==='daily'){
     const daily=document.getElementById('run-daily-interaction');
@@ -74,7 +75,7 @@ if (page === 'console') {
   login.querySelector('h2').textContent = '登录你的工作空间';
   login.querySelector('p').textContent = '使用 LivePokemap 站点账号继续';
   const mark = document.createElement('span');
-  mark.className = 'desktop-login-mark'; mark.innerHTML = icon('ball'); mark.setAttribute('aria-hidden', 'true'); login.prepend(mark);
+  mark.className = 'desktop-login-mark'; mark.innerHTML = dexLogo; mark.setAttribute('aria-hidden', 'true'); login.prepend(mark);
   const note = document.createElement('p'); note.className = 'desktop-login-note'; note.textContent = '登录信息加密保存在本机'; login.append(note);
   for (const [id, name] of [['btn-diag', '诊断'], ['btn-notify', '登录与通知']]) {
     const button = document.querySelector('#' + id); button.textContent = name; button.classList.add('desktop-text-action');
@@ -105,7 +106,7 @@ installWorkspaceLayout(sidebar);
 
 async function refreshDesktopStatus() {
   try {
-    const status = await pfDesktop.call('desktop.status'); document.querySelector('#desktop-version').textContent = `Desktop ${status.version}`;
+    const status = await pfDesktop.call('desktop.status'); document.querySelector('#desktop-version').textContent = `Desktop ${status.version||'—'}`;
     document.querySelector('#desktop-engine-state').textContent = status.ready ? '后台已就绪' : '后台正在启动'; sidebar.dataset.ready = String(status.ready);
   } catch { document.querySelector('#desktop-engine-state').textContent = '后台暂未连接'; sidebar.dataset.ready = 'false'; }
 }
@@ -116,7 +117,7 @@ sidebar.querySelector('.desktop-sidebar-bottom').prepend(updateNotice);
 updateNotice.addEventListener('click',()=>{sessionStorage.setItem('pf-settings-tab','update');pfDesktop.open('settings');});
 function showUpdateNotice(s){
  updateNotice.hidden=!s.version;
- updateNotice.textContent=s.phase==='downloaded'?(s.manualInstall?'更新已下载 · 打开 DMG':'更新已下载 · 重启安装'):s.phase==='downloading'?`更新下载中 ${Math.floor(s.percent)}%`:`新版本 ${s.version}`;
+ updateNotice.textContent=s.phase==='downloaded'?(s.manualInstall?'更新已下载 · 打开 DMG':'更新已下载 · 重启安装'):s.phase==='downloading'?`更新下载中 ${Math.floor(Number(s.percent)||0)}%`:`新版本 ${s.version}`;
 }
 pfDesktop.on.addListener(event=>{if(event.type==='update')showUpdateNotice(event.state);});
 pfDesktop.call('update.status').then(showUpdateNotice).catch(()=>{});
@@ -138,19 +139,4 @@ if(page==='console'){
  }
 }
 
-if(page==='inventory'){
-  const sections=['training','purchase','heal'];
-  const syncWarehouseNav=()=>{
-    const view=sections.find(key=>document.querySelector('#view-'+key)?.hidden===false)||'inventory';
-    const title=document.querySelector('.topbar .subtitle');
-    if(title)title.textContent={inventory:'仓库中心',training:'批量精灵培养',purchase:'轮换购买',heal:'轮换回血'}[view];
-    for(const key of [...sections,'inventory']){
-      const button=sidebar.querySelector('[data-open='+key+']');
-      if(key===view)button?.setAttribute('aria-current','page');else button?.removeAttribute('aria-current');
-    }
-  };
-  const observer=new MutationObserver(syncWarehouseNav);
-  for(const key of sections)observer.observe(document.querySelector('#view-'+key),{attributes:true,attributeFilter:['hidden']});
-  syncWarehouseNav();
-}
-
+installPokedex(sidebar,page);

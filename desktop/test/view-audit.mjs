@@ -255,7 +255,8 @@ try {
           return {};
         },
         async fetch({ url }) {
-          if (new URL(url).origin !== location.origin) return { status: 404, headers: [], body: new Uint8Array() };
+          if (new URL(url).origin !== location.origin)
+            return { status: 404, headers: [], body: new Uint8Array() };
           const r = await nativeFetch(url);
           return { status: r.status, headers: [...r.headers], body: new Uint8Array(await r.arrayBuffer()) };
         },
@@ -313,6 +314,28 @@ try {
   await go(app);
   await click('#tabs [data-tab=run]');
   await snap('01-run');
+  // Exercise real pointer access, independent dock scrolling and the persistent
+  // local artwork preference rather than just dispatching clicks into hidden tabs.
+  await page.locator('#dex-partner').click();
+  assert.equal(await page.locator('#dex-partner-dialog section button').count(), 20);
+  await page.locator('#dex-partner-dialog').getByRole('button', { name: '伊布', exact: true }).click();
+  await page.reload();
+  await page.waitForSelector('#dex-partner');
+  assert.equal(await page.locator('#dex-partner strong').textContent(), '伊布');
+  await page.locator('#dex-partner').click();
+  await page.locator('#dex-partner-dialog').getByRole('button', { name: '皮卡丘', exact: true }).click();
+  const dock = page.locator('.desktop-navigation');
+  const scrollLimit = await dock.evaluate((el) => el.scrollHeight - el.clientHeight);
+  if (scrollLimit > 0) {
+    const savedScroll = await page.locator('#tab-run').evaluate((el) => el.scrollTop);
+    await dock.hover();
+    await page.mouse.wheel(0, 1200);
+    await page.waitForFunction(() => document.querySelector('.desktop-navigation').scrollTop > 0);
+    assert.equal(await page.locator('#tab-run').evaluate((el) => el.scrollTop), savedScroll);
+    await dock.evaluate((el) => (el.scrollTop = 0));
+  }
+  if (process.env.DARK === '1') await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
+  await click('#tabs [data-tab=run]');
   await click('#desktop-group-add');
   await page.waitForTimeout(70);
   await page.locator('#desktop-group-add').evaluate((e) => e.scrollIntoView({ block: 'center' }));
@@ -422,8 +445,16 @@ try {
     db.close();
   });
   await go('/core/inventory/dashboard.html');
-  for (const t of await page.locator('button.nav[data-view]').evaluateAll((l) => l.map((e) => e.dataset.view))) {
-    await click('button.nav[data-view="' + t + '"]');
+  for (const t of await page
+    .locator('button.nav[data-view]')
+    .evaluateAll((l) => l.map((e) => e.dataset.view))) {
+    const key = t === 'accounts' ? 'inventory' : t;
+    const navButton = page.locator(
+      '.desktop-navigation [data-open="' + key + '"],.desktop-navigation [data-warehouse="' + key + '"]',
+    );
+    await navButton.click();
+    assert.equal(await page.locator('button.nav.active').getAttribute('data-view'), t);
+    assert.equal(await navButton.getAttribute('aria-current'), 'page');
     await snap('08-' + t);
     if (t === 'training') {
       for (const mode of ['candy', 'smart', 'autoEvolve']) {

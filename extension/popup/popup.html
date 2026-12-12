@@ -88,6 +88,7 @@
     <div class="feature-modal-body">
       <section id="sd-queue-state" class="queue-state" role="status"><span class="state-dot"></span><div><strong id="sd-queue-title">正在读取队列</strong><p id="sd-queue-reason">正在检查预约状态</p></div><button id="sd-pause" class="btn ghost" type="button">暂停调度</button></section>
       <label class="feature-check queue-pause-after"><input id="sd-pause-after" type="checkbox"><span>当前预约结束后暂停调度</span></label>
+      <section id="sd-impact" aria-label="启用影响预览" hidden></section>
       <div class="reservation-layout">
         <section class="reservation-queue"><div class="feature-section-head"><h3>执行队列</h3><span id="sd-count" class="feature-badge">0 项</span></div><div id="schedule-list" class="sched-list"></div><p class="feature-help">按顺序执行。抢断先收队；未完成部分留记录，不自动补跑。</p></section>
         <section class="reservation-editor"><div class="feature-section-head"><h3 id="sd-editor-title">新增预约</h3><button id="sd-clear" class="btn ghost tiny" type="button">清空</button></div>
@@ -101,12 +102,12 @@
             <label class="feature-field">错过时间后<select id="sd-missed"><option value="run">仍然执行这次预约</option><option value="skip">晚于 1 分钟则跳过</option><option value="expire">在宽限时间内执行</option></select></label>
             <label class="feature-field" id="sd-expiry-field">宽限时间<div class="feature-unit-input"><input type="number" id="sd-expiry" min="0.1" max="1440" step="0.1" value="60"><span>分钟</span></div></label>
           </div>
-          <input type="hidden" id="sd-id"><p class="feature-help">保存并启用会恢复整个队列的调度，并取消原有的暂停安排。</p>
+          <input type="hidden" id="sd-id"><p class="feature-help">仅保存会将本条预约设为停用，保留队列暂停安排。保存并启用前可核对整个队列与受影响任务。</p>
         </section>
       </div>
       <div id="pending-box" hidden><div id="pending-list"></div><button id="pending-clear">全部取消</button></div>
     </div>
-    <footer class="feature-modal-footer"><div id="sd-status" class="feature-status" role="status"></div><div class="feature-footer-actions"><button id="sd-cancel" class="btn ghost" type="button">关闭</button><button id="sd-save" class="btn primary" type="button">保存并启用</button></div></footer>
+    <footer class="feature-modal-footer"><div id="sd-status" class="feature-status" role="status"></div><div class="feature-footer-actions"><button id="sd-cancel" class="btn ghost" type="button">关闭</button><button id="sd-save-only" class="btn ghost" type="button">仅保存</button><button id="sd-save" class="btn primary" type="button">保存并启用</button><button id="sd-back" class="btn ghost" type="button" hidden>返回</button><button id="sd-confirm" class="btn primary" type="button" hidden>确认启用</button></div></footer>
   </div>
 
   <!-- 诊断面板 -->
@@ -321,14 +322,14 @@
     <section id="tab-inventory" class="tab" hidden>
       <div class="inventory-intro">
         <div class="inventory-title">账号状态与库存查找</div>
-        <p class="muted">账号每次上线后在后台更新一次；只保留最后一次完整成功快照，不会暂停任务，也不会为了采集重新登录。</p>
+        <p class="muted">上线后后台采集。精灵与道具分别核对，未确认时保留各自上次的快照。采集不会中断任务或重新登录。</p>
         <div class="inventory-stats">
           <div><b id="inv-account-count">0</b><span>账号快照</span></div>
           <div><b id="inv-pokemon-count">0</b><span>宝可梦索引</span></div>
           <div><b id="inv-pending-count">0</b><span>后台待采集</span></div>
         </div>
         <label class="inline-num">账号采集间隔(ms)
-          <input id="inv-gap" type="number" value="1500" min="250" max="60000" step="250">
+          <input id="inv-gap" type="number" value="1500" min="250" max="60000" step="1">
         </label>
         <div class="toolbar">
           <button id="btn-inventory-open" class="btn primary solid">打开仓库中心</button>
@@ -336,6 +337,7 @@
           <button id="btn-inventory-gap" class="btn ghost">保存间隔</button>
         </div>
         <div id="inventory-status" class="status"></div>
+        <div id="inventory-feedback" role="status" class="muted"></div>
       </div>
     </section>
 
@@ -401,7 +403,7 @@
       <div class="toolbar bundle-actions">
         <span id="bundle-result" class="muted"></span>
         <span class="spacer"></span>
-        <button id="btn-bundle-import" class="btn primary">导入</button>
+        <button id="btn-bundle-import" class="btn primary">检查并导入</button>
       </div>
       <div id="bundle-error" class="err-text pad-x" hidden></div>
 

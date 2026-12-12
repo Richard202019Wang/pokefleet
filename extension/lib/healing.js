@@ -39,7 +39,7 @@ export function healthSessionProblem(session, tasks, cid) {
 
 // The snapshot is the complete list from the last observation. A bulk reply
 // contains counts only, so it cannot identify which individual is healthy now.
-export async function runHealth({api,storage,cid,token,write=false,check=()=>{}}) {
+export async function runHealth({api,storage,cid,token,write=false,check=()=>{},authorize}) {
   const key = healingKey(cid);
   if (active.has(key)) throw Error('此账号已有检查或回血正在进行');
   active.add(key);
@@ -69,6 +69,8 @@ export async function runHealth({api,storage,cid,token,write=false,check=()=>{}}
     await save({...snapshot,state:'pending',pendingIds,reason:'已登记用药请求'});
     let sent=false;
     try {
+      await authorize?.();
+      check();
       const result=await api.smartHealBulk(cid,targets.map(p=>({pokemon_id:p.id,hp:p.hp,max_hp:p.max})),{
         beforeSend:()=>{check();sent=true;}
       });

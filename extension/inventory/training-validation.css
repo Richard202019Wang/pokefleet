@@ -68,3 +68,9 @@
   .pf-training :is(.sheet-card-head,.sheet-subbar){padding:12px;gap:8px}
   .pf-training .sheet-bottom{gap:10px}
 }
+.pf-training .sheet-import-count{font-size:13px;font-weight:600;line-height:1.65;margin-block:10px 4px}
+.pf-training .sheet-import-errors{display:grid;gap:6px;color:var(--red);font-size:13px}
+.pf-training .sheet-import-issue{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.pf-training .sheet-import-issue .sheet-link{flex-shrink:0;padding-inline:0}
+.pf-training .sheet-card-head h3{flex-wrap:wrap;line-height:1.6}
+.pf-training .sheet-card-head h3 small{white-space:normal}

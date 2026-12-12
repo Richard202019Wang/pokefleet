@@ -3,8 +3,8 @@ import {setMeta} from './inventory_db.js';
 import {indexPokemon, readResources} from '../inventory/cultivation-picker.js';
 import {extractCollectionData} from './collection_data.js';
 import {readPokemonPages,validateStockIndividuals} from './inventory_pages.js';
-import { inventoryResponseChecks, normalizeInventorySnapshot,completeInventoryItemCounts } from './inventory_normalize.js';
-import { replaceAccountSnapshot, backupSnapshot, inventoryStats, getAccountSnapshot, retainStockAfterRead } from './inventory_db.js';
+import { inventoryResponseChecks, normalizeInventorySnapshot,completeInventoryItemCounts,inventoryItemTotal } from './inventory_normalize.js';
+import { replaceAccountSnapshot, backupSnapshot, inventoryStats, getAccountSnapshot, retainStockAfterRead,accountHadItems } from './inventory_db.js';
 
 const QUEUE_KEY = 'pokefleet_inventory_capture_queue_v1';
 const STATS_KEY = 'pokefleet_inventory_capture_stats_v1';
@@ -154,12 +154,14 @@ async function wait(ms, signal) {
 async function readWarehouse(credential,read,check,diagnostic,verifyCount=false){
   const cid=credential.id;
   function checkOwner(payload){
-    for(const node of [payload,payload?.data]){
+    let node=payload;
+    for(let depth=0;depth<6 && node && typeof node==='object';depth++){
       const owner=node?.credential_id??node?.credentialId;
       if(owner!=null && String(owner)!==String(cid))throw Object.assign(Error('回包账号与当前 CID 不一致'),{captureRetry:true});
+      node=node.data??node.inventory;
     }
   }
-  const scoped=(method,ms)=>read(method,ms,{validateResponse:payload=>{checkOwner(payload);inventoryResponseChecks[method]?.(payload);}});
+  const scoped=(method,ms)=>read(method,ms,{cache:'no-store',validateResponse:payload=>{checkOwner(payload);inventoryResponseChecks[method]?.(payload);}});
   function localFailure(e){
     if(e?.name==='AbortError'||e?.noSession||e?.status===412||e?.auth||[401,403,429].includes(e?.status)||e?.isRateLimited)throw e;
     return e;
@@ -178,6 +180,7 @@ async function readWarehouse(credential,read,check,diagnostic,verifyCount=false)
           Number.isSafeInteger(Number(raw)) && Number(raw) >= 0) reportedCount = Number(raw);
     } catch (err) {
       localFailure(err);
+      player = null;
       if (verifyCount || err.captureRetry) throw err;
     }
     box = await readPokemonPages(path => read('syncPokemon',20000,{
@@ -199,10 +202,31 @@ async function readWarehouse(credential,read,check,diagnostic,verifyCount=false)
     if (verifyCount && reportedCount === null)
       throw Object.assign(Error('CID '+cid+' 玩家资料缺少有效精灵数量，无法核对清单'),{countCheckFinal:true});
   } catch (err) {stockError=localFailure(err);}
-  try{
-    inventory=await scoped('syncInventory',15000);checkOwner(inventory);
-    counts=completeInventoryItemCounts(inventory);
-  }catch(e){itemError=localFailure(e);}
+  try {
+    for (let pass=0; pass<2; pass++) {
+      inventory=await scoped('syncInventory',15000);
+      checkOwner(inventory);
+      counts=completeInventoryItemCounts(inventory);
+      if (Object.values(counts).some(n => n>0)) break;
+      const total = inventoryItemTotal(inventory,player);
+      if (total === 0) break;
+      if (pass) throw Error(total > 0 ? '再次读取后，道具总数仍与空清单不符' :
+        '两次读取都为空，未核实道具总数，保留上次快照');
+      // Only a transition from actual stock warrants an extra remote request.
+      // A custom persistence adapter can supply its own account-summary lookup.
+      const hadItems = deps.accountHadItems ?? (deps.saveSnapshot ? null : accountHadItems);
+      if (!await hadItems?.(cid)) {
+        if (total > 0) throw Error('道具总数与空清单不符');
+        break;
+      }
+      await check();
+      diagnostic.bagRechecked = true;
+    }
+  } catch(e) {
+    itemError=localFailure(e);
+    counts=null;
+    diagnostic.itemWarning=itemError.message;
+  }
   let snapshot;
   if(!stockError && box){
     snapshot=normalizeInventorySnapshot({credential,player,pokemon:box.pokemon,inventory:itemError?{}:inventory,capturedAt:Date.now()},null,counts??{});
@@ -219,10 +243,6 @@ async function readWarehouse(credential,read,check,diagnostic,verifyCount=false)
       if (!verifyCount && reportedCount !== null && reportedCount !== rows.length)
         snapshot.account.stockCountReading = {player:reportedCount, listed:rows.length, at:snapshot.capturedAt};
     }catch(e){stockError=e;}
-  }
-  if(!itemError){
-    const a=snapshot?.account??normalizeInventorySnapshot({credential,player,inventory,pokemon:[]},[],counts).account;
-    if(a.itemCount>0 && !Object.values(counts).some(n=>n>0))itemError=Error('道具总数与空清单不符');
   }
   if(stockError){
     await check();
@@ -246,7 +266,7 @@ async function readWarehouse(credential,read,check,diagnostic,verifyCount=false)
   snapshot.stockVerified=true;
   snapshot.account.stockReadStartedAt=diagnostic.startedAt;
   snapshot.account.pokemonComplete=true;
-  if(itemError){snapshot.itemReadError=itemError.message;diagnostic.itemWarning=itemError.message;}
+  if(itemError)snapshot.itemReadError=itemError.message;
   return snapshot;
 }
 async function captureOne(item, standalone = false) {

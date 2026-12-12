@@ -14,6 +14,7 @@
 
 <link rel="stylesheet" href="../ui/roster_center.css">
 <link rel="stylesheet" href="value-finder.css">
+<link rel="stylesheet" href="item-finder.css">
 </head>
 <body>
   <header class="topbar">
@@ -30,7 +31,7 @@
   </header>
 
   <main>
-    <section class="hero">
+    <section class="hero warehouse-counts">
       <div><strong id="account-count">0</strong><span>账号快照</span></div>
       <div><strong id="pokemon-count">0</strong><span>宝可梦已索引</span></div>
       <div><strong id="queue-count">0</strong><span>后台待采集</span></div>
@@ -100,18 +101,18 @@
       <div class="filters">
         <label class="warehouse-account-field"><span>搜索账号</span><input id="account-query" type="search" placeholder="名称、登录名、训练师名、#序号或 CID" aria-describedby="account-search-help"></label>
         <button id="toggle-account-resources" type="button" class="ghost" aria-expanded="false" aria-controls="account-resources">星尘与经验</button>
-        <select id="health-filter">
+        <select id="health-filter" aria-label="状态">
           <option value="">全部状态</option>
-          <option value="healthy">Healthy</option>
-          <option value="unhealthy">Unhealthy · 容量达到阈值</option>
+          <option value="healthy">正常</option>
+          <option value="unhealthy">容量达到预警阈值</option>
           <option value="near-full">接近满仓</option>
           <option value="full">已满仓</option>
           <option value="overflow">已超容量</option>
-          <option value="warned">Warned</option>
-          <option value="suspended">Suspended</option>
-          <option value="banned">Banned</option>
+          <option value="warned">收到警告</option>
+          <option value="suspended">账号暂停</option>
+          <option value="banned">账号封禁</option>
         </select>
-        <select id="capacity-filter">
+        <select id="capacity-filter" aria-label="容量">
           <option value="">全部容量</option>
           <option value="pokemon-limit">精灵仓库已满</option>
           <option value="item-limit">道具背包已满</option>
@@ -120,7 +121,7 @@
         </select>
       </div>
       <p id="account-search-help" class="muted">可输入部分名称。查多个号可粘贴完整名称、#12–#20 或 CID:123，用逗号或换行分隔。</p>
-      <div class="warehouse-scope"><label><input type="checkbox" data-show-history> 显示历史账号</label><button type="button" data-recapture disabled>补采所选账号（0）</button><button type="button" data-clear-recapture hidden>清空选择</button></div>
+      <div class="warehouse-scope" id="account-actions"><label><input type="checkbox" data-show-history> 显示历史账号</label><button type="button" data-recapture disabled>补采所选账号（0）</button><button type="button" data-clear-recapture hidden>清空选择</button></div>
       <p id="account-result" class="muted" role="status"></p>
       <label id="resource-sort-label" hidden>排序
         <select id="resource-sort" aria-label="星尘与经验排序">
@@ -137,26 +138,86 @@
     </section>
 
     <section id="view-item-finder" class="view" hidden>
-      <form id="item-find-form" class="panel item-find-controls">
-        <label>账号范围<textarea id="item-scope" rows="2" placeholder="全部当前账号，或填 #1-40、CID:123、账号名"></textarea></label>
-        <label>道具名称或 ID<input id="item-key" list="item-options" required autocomplete="off" placeholder="例如 神奇糖果 或 1301"></label>
-        <datalist id="item-options"></datalist>
-        <label>每号至少（个）<input id="item-min" type="number" min="0" step="1" value="1" required></label>
-        <button type="submit">查找道具</button>
-      </form>
-      <p id="item-message" class="muted" role="status">按最近保存的道具背包比较，每个账号只计一次。</p>
-      <section id="item-report" class="panel" hidden>
-        <div class="item-find-bar"><h3 id="item-report-title"></h3><button type="button" id="item-task">用不足账号执行任务</button></div>
-        <div id="item-buckets" class="item-find-bar" aria-label="库存结果">
-          <button type="button" data-bucket="below"></button><button type="button" data-bucket="met"></button><button type="button" data-bucket="unknown"></button>
+      <form id="item-find-form">
+        <div class="item-query-field">
+          <label for="item-key">道具名称或 ID</label>
+          <div class="item-input"><span id="item-icon" aria-hidden="true"></span><input id="item-key" list="item-options" required autocomplete="off" placeholder="道具名称或 ID" value="神奇糖果"></div>
+          <datalist id="item-options"></datalist>
         </div>
-        <div id="item-pages"></div><div id="item-rows"></div>
+        <div class="item-query-field">
+          <label for="item-scope">账号范围</label>
+          <div class="item-input" id="item-scope-field">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="9" cy="7.6" r="3.7"/><path d="M2 20v-1.4c0-6.3 14-6.3 14 0V20M16 4c4 0 5 6.5 0 7m2 3c2.3.6 4 2 4 5"/></svg>
+            <input id="item-scope" type="text" autocomplete="off" placeholder="全部账号" aria-describedby="item-scope-hint">
+          </div>
+        </div>
+        <div class="item-query-field">
+          <label for="item-min">每号至少（个）</label>
+          <div class="item-input item-stepper">
+            <button type="button" id="item-decrease" aria-label="减少最低数量">−</button>
+            <input id="item-min" type="number" min="0" step="1" value="1" required>
+            <button type="button" id="item-increase" aria-label="增加最低数量">＋</button>
+          </div>
+        </div>
+        <button type="submit" id="item-submit">
+          <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15.3 15.3l5 5"/></svg>查找道具
+        </button>
+      </form>
+      <div id="item-scope-hint" class="muted">支持 #1-40、CID:123、账号名或 LPM 名称。可直接粘贴多行名单，清空后查全部。</div>
+      <div id="item-quick"><span>常用道具</span></div>
+      <p id="item-message" class="muted" role="status"></p>
+      <section id="item-report" aria-labelledby="item-report-title" hidden>
+        <div class="item-find-bar item-report-tools">
+          <div id="item-buckets" role="group" aria-label="库存结果">
+            <button type="button" data-bucket="all"></button><button type="button" data-bucket="met"></button>
+            <button type="button" data-bucket="below"></button><button type="button" data-bucket="unknown"></button>
+          </div>
+          <div id="item-actions">
+            <button type="button" class="ghost" id="item-copy"><svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M5 16h-.6Q2.5 16 2.5 14V5Q2.5 2.5 5 2.5h9q2 0 2 2V5"/></svg>复制名单</button>
+            <button type="button" class="ghost" id="item-recapture" hidden>补采待确认账号</button>
+            <button type="button" class="ghost" id="item-task">不足账号轮换</button>
+          </div>
+        </div>
+        <div id="item-pages"></div>
+        <table id="item-table" aria-labelledby="item-report-title">
+          <thead><tr>
+            <th scope="col">LPM 名称</th><th scope="col">登录账号</th>
+            <th scope="col" id="item-count-heading" aria-sort="none">
+              <button type="button" id="item-sort">持有数量<span aria-hidden="true">⇅</span></button>
+            </th>
+            <th scope="col">查询结果</th><th scope="col">快照时间</th><th scope="col">操作</th>
+          </tr></thead>
+          <tbody id="item-rows"></tbody>
+        </table>
+        <p id="item-empty" class="muted" hidden></p>
+        <p id="item-report-title" class="muted" role="status"></p>
       </section>
+      <dialog id="item-scope-dialog" aria-labelledby="item-scope-title">
+        <div class="item-find-bar"><h2 id="item-scope-title">选择账号名单</h2><button type="button" id="item-pick-close" class="ghost">取消</button></div>
+        <div class="item-find-bar" id="item-pick-stored"><button type="button" class="ghost" id="item-pick-all">使用全部账号</button></div>
+        <input type="search" id="item-pick-query" aria-label="筛选可选账号" placeholder="查找账号、LPM 名称、#1-40 或 CID:123">
+        <div class="item-find-bar">
+          <button type="button" class="ghost" id="item-pick-matches">全选匹配账号</button>
+          <button type="button" class="ghost" id="item-pick-clear">清空勾选</button>
+        </div>
+        <div id="item-pick-pages"></div>
+        <div id="item-pick-rows"></div>
+        <div class="item-find-bar">
+          <span id="item-pick-count" role="status"></span>
+          <button type="button" id="item-pick-apply" disabled>使用勾选账号</button>
+        </div>
+      </dialog>
+      <dialog id="item-copy-fallback" aria-labelledby="item-copy-heading">
+        <h2 id="item-copy-heading">复制账号名单</h2>
+        <p>剪贴板暂不可用，已选中全部筛选结果。请按 ⌘C 或 Ctrl+C 复制。</p>
+        <textarea id="item-copy-text" rows="8" readonly aria-label="当前筛选的全部账号"></textarea>
+        <form method="dialog"><button type="submit" class="ghost">关闭</button></form>
+      </dialog>
       <dialog id="item-task-dialog" aria-labelledby="item-task-title">
         <form id="item-task-form">
           <h2 id="item-task-title">不足账号轮换</h2>
           <p id="item-task-summary" role="status"></p>
-          <details id="item-task-review" hidden><summary>查看本次执行名单</summary><textarea id="item-task-ids" rows="5" readonly aria-label="本次执行名单"></textarea></details>
+          <label id="item-task-review" hidden>本次执行名单<textarea id="item-task-ids" rows="5" readonly aria-label="本次执行名单"></textarea></label>
           <div class="item-find-controls">
             <label>执行任务<select id="item-task-type" required></select></label>
             <label>任务预设<select id="item-task-preset"></select></label>

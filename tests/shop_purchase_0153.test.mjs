@@ -256,3 +256,77 @@ test('if an external task takes over an owned session after the purchase, the ne
   assert.equal(s.counts.success,2); assert(h.sessions.has(1)); assert.deepEqual(h.closed,[2]);
   assert.match(s.rows[0].cleanup,/其他任务/);
 });
+
+test('the entire preview is rechecked before a purchase job opens any account', async () => {
+  const h = fixture([400,400,400,400]);
+  const draft = await h.engine.prepare({count:1, concurrency:4, ids:[1,2,3,4]});
+  draft.accounts[0].username = 'replacement'; // the UI cannot rewrite the engine's preview
+  h.credentials[0].auth_username = 'replacement';
+  h.credentials[1].is_locked = true;
+  h.credentials[2].id = 44;
+  h.protectedIds.add(4);
+  await assert.rejects(h.engine.start(draft), error => {
+    assert.match(error.message, /CID 1.*user1.*replacement/);
+    assert.match(error.message, /CID 2.*已锁定/);
+    assert.match(error.message, /CID 3.*不在/);
+    assert.match(error.message, /CID 4.*保留/);
+    return true;
+  });
+  await assert.rejects(h.engine.start(draft),/失效/);
+  assert.equal(await h.engine.status(),null);
+  assert.deepEqual(h.opened,[]);
+  assert.deepEqual(h.buys,[]);
+});
+
+test('credential changes during the queue fence login, each debit and release of a reassigned CID', async () => {
+  const h = fixture([1000,1000,1000],{onBuy(cid) {
+    if (cid === 1) h.credentials[0].auth_username='other';
+  }});
+  const read = h.api.readShop;
+  h.api.readShop = async cid => {
+    const result = await read(cid);
+    if (cid === 2) h.credentials[1].locked = true;
+    return result;
+  };
+  await h.begin(2,1);
+  h.credentials[2].auth_username = 'swapped';
+  const result=await h.finish();
+  assert.deepEqual(h.opened,[1,2]);
+  assert.deepEqual(h.buys,[1]);
+  assert.deepEqual(h.closed,[]);
+  assert.equal(result.rows[0].bought,1);
+  assert.match(result.rows[0].reason,/user1.*other/);
+  assert.match(result.rows[0].cleanup,/未自动下线/);
+  assert.match(result.rows[1].reason,/锁定/);
+  assert.match(result.rows[2].reason,/swapped/);
+  assert.equal(result.counts.skipped,3);
+  assert.ok(result.rows.every(row=>!row.pending));
+});
+
+test('54 simultaneous purchases coalesce fresh directory checks but never reuse a previous debit check', async () => {
+  const h=fixture(Array(54).fill(400),{online:Array.from({length:54},(_,i)=>i+1)});
+  let reads=0;
+  h.api.listCredentials=async opts=>{
+    assert.equal(opts.cache,'no-store');
+    reads++;
+    return h.credentials.map(c=>({...c,locked:reads===2&&c.id===1}));
+  };
+  await h.begin(2,54);
+  const result=await h.finish();
+  assert.equal(reads,2);
+  assert.equal(result.purchased,107);
+  assert.equal(result.rows[0].bought,1);
+  assert.match(result.rows[0].reason,/锁定/);
+});
+
+test('stopping during the new directory recheck fences the queued purchase', async () => {
+  const h=fixture([1000],{online:[1]});
+  const entered=deferred(),release=deferred();
+  h.api.listCredentials=async()=>{entered.resolve();await release.promise;return h.credentials;};
+  const d=await h.begin();
+  await h.engine.tick();await entered.promise;
+  await h.engine.stop({id:d.token});release.resolve();
+  const s=await h.finish();
+  assert.equal(s.purchased,0);assert.deepEqual(h.buys,[]);
+  assert.equal(s.rows[0].pending,null);
+});

@@ -1405,3 +1405,16 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
 #log-view[data-level="error"] .log-line:not(.lv-error){display:none}
 .log-scope{display:flex;align-items:center;gap:8px;padding:8px 16px;font-size:12px}
 #log-filter-empty{padding:0 16px 14px}
+
+#assignment-result { margin:8px 0 14px; border:1px solid var(--border); border-radius:10px; padding:12px; min-width:0; }
+#assignment-result .assignment-actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; }
+#assignment-result strong { margin-right:auto; overflow-wrap:anywhere; }
+#assignment-result .assignment-actions [aria-pressed="true"] { color:var(--primary); border-color:currentColor; }
+#assignment-result .pf-pagination { margin:10px 0; gap:8px 12px; }
+#assignment-result .pf-page-buttons { gap:4px; }
+#assignment-result .pf-page-buttons button { padding-inline:8px; }
+#assignment-result .assignment-list { max-height:165px; overflow:auto; }
+#assignment-result .assignment-list div { padding:6px 2px; border-top:1px solid var(--border); overflow-wrap:anywhere; }
+#assignment-result .err-text { margin-bottom:10px; }
+#jobs-list .job-top { flex-wrap:wrap; }
+#jobs-list .job-task { font-size:12px; }

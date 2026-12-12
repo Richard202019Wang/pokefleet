@@ -1,4 +1,5 @@
 import {installItemFinder} from './item-finder.js';
+import {inventoryStatusText} from '../ui/inventory-status.js';
 import {readSpeciesReport,renderSpeciesReport,formSuggestions} from './species-account-report.js';
 import {createResourceTable} from './account-resources.js';
 import {createHealthUI} from './health-rotation.js';
@@ -122,13 +123,14 @@ function toast(text) {
   setTimeout(() => $('toast').classList.remove('show'), 3200);
 }
 
-const teamLabel = (team) => ({ 1: 'Team Blue', 2: 'Team Red', 3: 'Team Yellow' }[Number(team)] ?? 'Team Unknown');
-const timeLabel = (at) => at ? new Date(at).toLocaleString() : '从未更新';
+const teamLabel = (team) => ({ 1: '蓝队', 2: '红队', 3: '黄队' }[Number(team)] ?? '队伍未知');
+const shortTimestamp=new Intl.DateTimeFormat('zh-CN',{dateStyle:'short',timeStyle:'short'});
+const timeLabel = at => at && Number.isFinite(new Date(at).getTime()) ? shortTimestamp.format(new Date(at)) : '从未更新';
 const usage = (current, max) => current != null && current !== '' && Number.isFinite(Number(current)) && Number(max) > 0
   ? Math.round((Number(current) / Number(max)) * 100) : null;
 const healthLabel = (health) => ({
-  healthy: 'Healthy', 'near-full': '接近满仓', full: '已满仓', overflow: '已超容量',
-  warned: 'Warned', suspended: 'Suspended', banned: 'Banned',
+  healthy: '正常', 'near-full': '接近满仓', full: '已满仓', overflow: '已超容量',
+  warned: '收到警告', suspended: '账号暂停', banned: '账号封禁',
 }[health] ?? health);
 
 function node(tag, className, text) {
@@ -222,13 +224,13 @@ function accountCard(account, ordinal) {
   body.append(status);
   body.append(node('div', 'player', account.gameAccount || '未记录游戏账号'));
   const meta = node('div', 'meta');
-  meta.append(chip(teamLabel(account.team)), chip(`🍬 ${account.rareCandy ?? "待采集"}`), chip(`XL ${account.rareCandyXl ?? "待采集"}`));
+  meta.append(chip(teamLabel(account.team)), chip(`彩糖 ${account.itemWarning ? "待确认" : account.rareCandy ?? "待采集"}`), chip(`XL ${account.itemWarning ? "待确认" : account.rareCandyXl ?? "待采集"}`));
   body.append(meta);
   const pokePct = capacityHealth(account).pokemonPercent;
   const itemKnown = account.itemCountReliable === true && Number.isFinite(Number(account.itemCount));
   const itemPct = capacityHealth(account).itemPercent;
   const storage = node('div', 'storage');
-  const poke = node('strong', pokePct != null && pokePct >= thresholds.pokemon ? 'full' : '', `Pokémon ${account.pokemonCount ?? '?'} / ${account.maxPokemonStorage ?? '?'}`);
+  const poke = node('strong', pokePct != null && pokePct >= thresholds.pokemon ? 'full' : '', `精灵 ${account.pokemonCount ?? '?'} / ${account.maxPokemonStorage ?? '?'}`);
   const item = node('strong', itemPct != null && itemPct >= thresholds.item ? 'full' : '',
     `道具 ${itemKnown ? account.itemCount : '?'} / ${account.maxItemStorage ?? '?'}`);
   if (!itemKnown) item.title = 'LPM 本次没有返回真实道具背包占用量；不会把其他 Inventory 资源相加猜测';
@@ -309,7 +311,7 @@ function accountResults(query,health,capacity) {
   return accountResultCache;
 }
 const currentWarehouseRows=()=>accountResults($('account-query').value,$('health-filter').value,$('capacity-filter').value).rows;
-$('account-result').before(cidListsButton({label:'保存筛选账号为名单',getIds:()=>currentWarehouseRows().map(row=>row.id)}));
+$('account-actions').append(cidListsButton({label:'保存筛选账号为名单',getIds:()=>currentWarehouseRows().map(row=>row.id)}));
 let finderMatchedIds=[];
 $('finder-result').after(cidListsButton({label:'保存匹配精灵的账号',getIds:()=>finderMatchedIds}));
 const resourcePanel=$('account-resources'), resourceButton=$('toggle-account-resources');
@@ -354,6 +356,7 @@ function renderAccounts() {
     if (row.snapshot) frag.append(accountCard(row.snapshot,row.ordinal));
     else {
       const card=node('article','account-card warehouse-missing-account');
+      if(globalThis.pfDesktopArtwork)card.append(globalThis.pfDesktopArtwork.avatar(row.id,'warehouse-avatar'));
       card.append(node('h3','',row.label||row.username||row.id),node('span','cid',`#${row.ordinal} · CID ${row.id}`),
         node('div','player',row.username||''),node('span','muted','尚无仓库快照'));
       card.append(captureChoice(row.id));frag.append(card);
@@ -436,9 +439,9 @@ function openDialog(dialog) {
   syncModalBodyState();
 }
 
-async function showAccount(id, page = 1, resetFilters = false) {
+async function showAccount(id, page = 1, resetFilters = false, initialTab = 'pokemon') {
   const newAccount = resetFilters || accountDialogId !== String(id);
-  if(newAccount){ accountTab='pokemon'; itemQuery=''; itemCategory='all'; itemPage=1; }
+  if(newAccount){ accountTab=initialTab; itemQuery=''; itemCategory='all'; itemPage=1; }
   disposeItemArt();
   accountDialogId = String(id);
   accountDialogPage = Math.max(1, page);
@@ -799,18 +802,8 @@ function updateCaptureStatus(status){
     $('queue-count').textContent = Number(status.data.pending || 0).toLocaleString();
     if (!$('capture-gap').dataset.edited && document.activeElement !== $('capture-gap')) $('capture-gap').value = status.data.gapMs ?? 1500;
     $('capture-auto').checked = status.data.enabled !== false;
-    const {paused,currentId,currentManual,manualPending=0,waiting,pending=0,completed=0,failed=0}=status.data;
-    if (paused) {
-      const state = ['自动采集已暂停'];
-      if (currentId != null) state.push((currentManual ? '手动刷新 CID ' : '正在结束 CID ') + currentId);
-      const remaining = Math.max(0, manualPending - (currentManual ? 1 : 0));
-      if (remaining) state.push('手动待采 ' + remaining);
-      $('capture-state').textContent = state.join(' · ');
-    } else {
-      const state = currentId != null ? '正在采集 CID '+currentId : waiting ? '采集等待任务/服务恢复' : '采集空闲';
-      $('capture-state').textContent = `${state} · 待采 ${pending} 个账号 · 历史采集次数（含重复采集）：成功 ${completed} 次，失败 ${failed} 次`;
-    }
-  }
+    $('capture-state').textContent = inventoryStatusText(status.data);
+  } else $('capture-state').textContent = status.error || '暂时无法读取采集状态';
 }
 // Polling only updates capture status and the pending-data notice. It never
 // replaces visible account lists, collection cards, filters or open dialogs.
@@ -855,6 +848,8 @@ async function updateDirectoryNames(refreshFinder=true){
 }
 const itemFinder = installItemFinder({
   rows: () => accountLookup, directorySize: () => directorySize,
+  openBag: id => showAccount(id, 1, true, 'items'),
+  prepareCapture,
   getAccounts, send
 });
 function indexAccounts(directory){
@@ -1259,9 +1254,9 @@ for(const box of document.querySelectorAll('[data-show-history]'))box.onchange=(
 };
 for(const b of document.querySelectorAll('[data-recapture]'))b.onclick=()=>prepareCapture([...selectedCapture].filter(id=>!historical(id)));
 for(const b of document.querySelectorAll('[data-clear-recapture]'))b.onclick=()=>{selectedCapture.clear();syncCaptureSelection();};
-const repair=document.createElement('button');repair.type='button';repair.textContent='补采筛选中缺快照的账号';
-repair.onclick=()=>prepareCapture(currentWarehouseRows().filter(r=>!r.snapshot||r.snapshot.pokemonComplete!==true||r.snapshot.stockWarning).map(r=>r.id));
-$('account-result').before(repair);
+const repair=document.createElement('button');repair.type='button';repair.textContent='补采缺失或待确认的账号';
+repair.onclick=()=>prepareCapture(currentWarehouseRows().filter(r=>!r.snapshot||r.snapshot.pokemonComplete!==true||r.snapshot.stockWarning||r.snapshot.itemWarning).map(r=>r.id));
+$('account-actions').append(repair);
 const fullCapture = installCaptureProgress({send,toast,onSaved:markPendingUpdate});
 
 finderScopeReady = Promise.all([chrome.storage.local.get(EXCLUDE_KEY), chrome.storage.local.get(INCLUDE_KEY)]).then(([got, included]) => {

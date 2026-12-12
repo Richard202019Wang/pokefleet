@@ -56,11 +56,40 @@ test('a 54-slot rotation checks all 54 bags concurrently and never opens, closes
   let release;const gate=new Promise(r=>release=r);let peak=0;
   Object.assign(f.api,{activate:()=>assert.fail(),deactivate:()=>assert.fail(),sessionStatus:async()=>({max_sessions:54,sessions}),listTasks:async()=>[],
     syncPokemon:async cid=>{f.reads.push(cid);peak++;await gate;return mons;}});
-  const engine=createShopPurchase({...f,health:true,lock:{acquireOperation:async()=>{},releaseOperation:async()=>{}},directory:async()=>({credentials:ids.map(id=>({id})),protectedIds:[],onlineRetained:[1]}),isProtected:async cid=>cid===1,isProtectedNow:cid=>cid===1,wake(){}});
+  const engine=createShopPurchase({...f,health:true,lock:{acquireOperation:async()=>{},releaseOperation:async()=>{}},directory:async()=>({credentials:ids.map(id=>({id,auth_username:'test-'+id})),protectedIds:[],onlineRetained:[1]}),isProtected:async cid=>cid===1,isProtectedNow:cid=>cid===1,wake(){}});
   const draft=await engine.prepare({ids,count:1,concurrency:54});await engine.start(draft);await engine.tick();
   for(let i=0;i<40&&peak!==54;i++)await turn();assert.equal(peak,54);release();
   for(let i=0;i<70&&(await engine.status()).state!=='done';i++){await turn();await engine.tick();}
   assert.equal((await engine.status()).state,'done');assert.equal(new Set(f.reads).size,54);assert.equal(f.posts.length,0);
   assert.equal(healthSessionProblem({...sessions[0],tethered_to:3},[],1),'账号仍跟随车头');
   assert.ok(healthSessionProblem(sessions[0],[{credential_id:1,status:'running'}],1));
+});
+
+test('healing rejects changed identity, lock and online retention at confirmation, then rechecks after HP read',async()=>{
+  const f=fixture(),credential={id:1,auth_username:'original'};
+  let retained=true;
+  Object.assign(f.api,{
+    sessionStatus:async()=>({max_sessions:1,sessions:[{credential_id:1,status:'online'}]}),
+    listTasks:async()=>[],
+    syncPokemon:async()=>{credential.auth_username='newlogin';return mons;},
+    activate:()=>assert.fail(),deactivate:()=>assert.fail(),
+  });
+  const engine=createShopPurchase({...f,health:true,lock:{acquireOperation:async()=>{},releaseOperation:async()=>{}},
+    directory:async()=>({credentials:[credential],protectedIds:[],onlineRetained:retained?[1]:[]}),
+    isProtected:async()=>retained,isProtectedNow:()=>retained,wake(){}});
+  const preview=()=>engine.prepare({ids:[1],count:1,concurrency:1,treatment:true});
+  let draft=await preview();retained=false;
+  await assert.rejects(engine.start(draft),/保留或在线状态/);
+  draft=await preview();credential.locked=true;
+  await assert.rejects(engine.start(draft),/锁定/);
+  credential.locked=false;
+  draft=await preview();credential.auth_username='newlogin';
+  await assert.rejects(engine.start(draft),/original.*newlogin/);
+  credential.auth_username='original';
+  await engine.start(await preview());
+  for(let i=0;i<20&&(await engine.status()).state!=='done';i++){await engine.tick();await turn();}
+  const result=await engine.status();
+  assert.equal(result.state,'done');assert.equal(result.rows[0].state,'skipped');
+  assert.match(result.rows[0].reason,/original.*newlogin/);assert.equal(f.posts.length,0);
+  assert.equal(f.storage.data[healingKey(1)].uncertain,false);
 });

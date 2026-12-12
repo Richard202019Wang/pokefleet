@@ -36,10 +36,31 @@ export const MANUAL_RENAME_CONFIRMATIONS=[{cid:24902,username:'yaJW42600',before
 export const RENAME_NAMES='pokefleet_rename_names_v1';
 export function createRenameNames(storage){
  let chain=Promise.resolve();
- const transact=fn=>{const task=chain.then(async()=>{const value=(await storage.get(RENAME_NAMES))[RENAME_NAMES]||{prefixes:[],rejected:{}};const result=await fn(value);await storage.set({[RENAME_NAMES]:value});return result;});chain=task.catch(()=>{});return task;};
+ const transact=(fn,{readOnly=false,extra={}}={})=>{
+  const task=chain.then(async()=>{
+   const value=(await storage.get(RENAME_NAMES))[RENAME_NAMES]||{prefixes:[],rejected:{}};
+   const result=await fn(value);
+   if(!readOnly)await storage.set({...extra,[RENAME_NAMES]:value});
+   return result;
+  });
+  chain=task.catch(()=>{});return task;
+ };
  const prefix=renameLetterKey;
+ const known=v=>[...v.prefixes,...Object.keys(v.rejected)].map(prefix);
  return {
-  known:()=>transact(v=>[...v.prefixes,...Object.keys(v.rejected)].map(prefix)),
+  known:()=>transact(known,{readOnly:true}),
+  // Confirm the entire batch and consume its draft in the same storage operation
+  // as the prefix claim. Preview, cancellation and a failed commit consume none.
+  commit:(names,extra,guard)=>transact(async v=>{
+   const used=new Set(known(v));
+   for(const name of names){
+    const key=prefix(name);
+    if(!key||used.has(key))throw Error('候选名字已被使用，请重新预览');
+    used.add(key);
+   }
+   await guard();
+   v.prefixes=[...used];
+  },{extra}),
   reserve:names=>transact(v=>{v.prefixes=[...new Set([...v.prefixes,...names.map(prefix).filter(Boolean)])];}),
   reject:(name,details)=>transact(v=>{v.rejected[name.toLowerCase()]=details;v.prefixes=[...new Set([...v.prefixes,prefix(name)])];}),
  };

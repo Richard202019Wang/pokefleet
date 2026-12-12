@@ -1,3 +1,4 @@
+import {SHEET_LIMITS} from './training_limits.js';
 import {formRule,currentForm} from './training_form.js';
 import {evolutionTargets,evolutionBranches} from './training_plan.js';
 export const isMaxTrainingPokemon=row=>Number(row.dynamax)===1||Number(row.gigantamax)===1;
@@ -43,7 +44,7 @@ export function trainingSelection(input){
  const accountIds=[...new Set(input.accountIds.map(String))];
  if(accountIds.some(id=>!Number.isSafeInteger(Number(id))||Number(id)<=0))throw Error('账号编号无效');
  const speciesId=Number(input.speciesId),perAccount=Number(input.perAccount),form=input.form==null?null:Number(input.form);
- if(!Number.isInteger(speciesId)||speciesId<=0||!Number.isInteger(perAccount)||perAccount<1||perAccount>100||form!==null&&(!Number.isInteger(form)||form<0))throw Error('精灵种类、形态或每号数量无效');
+ if(!Number.isInteger(speciesId)||speciesId<=0||!Number.isInteger(perAccount)||perAccount<1||perAccount>SHEET_LIMITS.perAccount||form!==null&&(!Number.isInteger(form)||form<0))throw Error('精灵种类、形态或每号数量无效');
  if(!['iv','attack','cp','all'].includes(input.policy))throw Error('培养排序无效');
  return {autoEvolve:input.autoEvolve===true,accountIds,speciesId,form,perAccount,policy:input.policy,preferShundo:input.preferShundo===true,preferAdvanced:input.preferAdvanced===true,shinyOnly:input.shinyOnly===true,nonShinyOnly:input.nonShinyOnly===true,maxOnly:input.maxOnly===true,maxPriority:['gigantamax','dynamax'].includes(input.maxPriority)?input.maxPriority:'none',excludedKeys:Array.isArray(input.excludedKeys)?input.excludedKeys.map(String):[]};
 }
