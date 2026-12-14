@@ -79,8 +79,35 @@ export function battleThreshold(total, cfg) {
     : Math.min(total, cfg.thresholdValue); // a short final batch cannot wait for absent accounts
 }
 
+// LPM sometimes leaves status=running while its Max worker is paused. Read
+// independent signals instead of matching a complete English sentence. A
+// shortage alone may still be recoverable by collecting or using a pack.
+function particlePause(message, status) {
+  const words = message.normalize('NFKC').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const shortage = /\b(?:insufficient|not enough|out of|no more|no remaining|lack of) (?:max )?particles?\b/.test(words)
+    || /\bno max particles? (?:left|remaining|available)\b/.test(words)
+    || /\bmax particles? (?:are |is )?(?:insufficient|depleted|exhausted)\b/.test(words);
+  const cap = /\bdaily (?:(?:max )?particles? )?(?:loot |collection )?(?:cap|limit) (?:has been |was |is )?(?:reached|hit|exhausted)\b/.test(words)
+    || /\b(?:reached|hit|exhausted) (?:the )?daily (?:(?:max )?particles? )?(?:loot |collection )?(?:cap|limit)\b/.test(words);
+  if (!shortage && !cap) return null;
+
+  // A historical shortage in a live activity, a user pause, or a negated
+  // statement is not a reason to release a position.
+  if (/\b(?:collecting|gathering|farming|scanning|searching|retrying|resuming|resumed|rejoining|lobby|catching|capture|capturing|encounter|fighting)\b/.test(words)
+    || /\b(?:battle in progress|in battle|using (?:a )?(?:max )?particle pack|trying to collect|paused by|user paused|manually paused|manual pause|paused manually)\b/.test(words)
+    || /\b(?:not|never|no longer) (?:yet )?(?:paused|reached|insufficient|depleted|exhausted)\b/.test(words)) return null;
+
+  const paused = status === 'paused' || /\bpaused\b/.test(words);
+  const reset = /\b(?:until|waiting for|awaiting) (?:the )?(?:next )?(?:daily )?reset\b/.test(words);
+  if (shortage && (paused || cap || reset)) return 'depleted';
+  // A generic daily cap can also refer to other limits. Without an explicit
+  // shortage, require a pause and either particle context or a reset wait.
+  if (cap && paused && (/\bparticles?\b/.test(words) || reset && /\bdaily loot\b/.test(words))) return 'depleted';
+  return shortage ? 'uncertain' : null;
+}
+
 export function classifyBattleTask(task, type) {
-  const status = String(task.status ?? '').toLowerCase();
+  const status = String(task.status ?? '').trim().toLowerCase();
   const message = String(task.progress?.message ?? '').trim();
   const lower = message.toLowerCase().replace(/[–—]/g, '-').replace(/\s+/g, ' ');
   if (['failed', 'error', 'aborted', 'expired'].includes(status)) return { state: 'error', reason: message || status };
@@ -98,13 +125,11 @@ export function classifyBattleTask(task, type) {
       if (counted.state === 'done' && counted.activity === 'settled') return {state:'done',reason:counted.reason};
     }
     const reached = /^max battles reached \((\d+)\/(\d+)\) - paused$/.exec(lower);
-    // Particle shortage has several explanations (not only the daily loot cap).
-    // Require an actual pause or an explicit paused suffix: a running task may
-    // still be collecting particles. Never treat an arbitrary pause as done.
-    const particlesPaused = /^insufficient max particles(?: \([^()\r\n]+\))?(?: - paused)?[.!]?$/.test(lower)
-      && (status === 'paused' || / - paused[.!]?$/.test(lower));
-    if (type === 'max_battler' && (reached && Number(reached[2]) > 0 && Number(reached[1]) >= Number(reached[2])
-      || particlesPaused)) return { state: 'done', reason: message };
+    if (type === 'max_battler') {
+      if (reached && Number(reached[2]) > 0 && Number(reached[1]) >= Number(reached[2])) return { state: 'done', reason: message };
+      const particles = particlePause(message, status);
+      if (particles) return { state: particles === 'depleted' ? 'done' : 'active', reason: message, particles };
+    }
     // New messages, lobbies, cooldowns, Listen mode and scanning all keep waiting.
     return { state: 'active', reason: message || '任务尚未确认结束；暂停不等于完成' };
   }
@@ -152,8 +177,16 @@ export function evaluateBattleBatch(batch, tasks, cfg, now = Date.now(), readErr
   const required = battleThreshold(countedRows.length, cfg);
   const qualifies = required > 0 && done >= required;
   const ready = qualifies && (!(cfg.waitForBattle || counting) || (battling === 0 && catching === 0));
-  const previousDone = new Map((monitor?.summary?.rows ?? []).filter(r => r.state === 'done').map(r => [String(r.cid), String(r.taskId)]));
-  const stableDone = countedRows.filter(r => r.state === 'done' && previousDone.get(String(r.cid)) === String(r.taskId)).length;
+  const previousDone = new Map((monitor?.summary?.rows ?? []).filter(r => r.state === 'done').map(r => [String(r.cid), r]));
+  const stableDone = countedRows.filter(r => {
+    const last = previousDone.get(String(r.cid));
+    if (r.state !== 'done' || !last || String(last.taskId) !== String(r.taskId)) return false;
+    if (r.particles !== 'depleted') return true;
+    // If a battle just finished while the server still reports a shortage,
+    // start confirmation again. The precise message may change between reads.
+    return last.particles === 'depleted' && ['won', 'lost'].every(key =>
+      last.diagnostic?.[key] === r.diagnostic?.[key]);
+  }).length;
   const candidateSince = ready ? (monitor?.candidateSince ?? now) : null;
   const confirmed = ready && stableDone >= required && monitor?.candidateSince != null
     && now - monitor.candidateSince >= cfg.confirmMs;

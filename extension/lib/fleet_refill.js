@@ -72,6 +72,7 @@ export function refillSummary(r) {
     admissionsPaused:!!r.admissionsPaused,
     queue:[...r.pending.map(cid=>({cid,kind:'pending',attempt:(r.attempts[cid]??0)+1})),...r.retry.map(cid=>({cid,kind:'retry',attempt:(r.attempts[cid]??0)+1,reason:r.results[cid]?.reason??''}))],
     recent:results.sort((a,b)=>(b.at??0)-(a.at??0)||b.cid-a.cid).slice(0,20),checkedAt:r.polledAt,rows:jobs.map(j=>({cid:j.cid,stage:j.stage,reason:j.reason||'',
+      particles:j.row?.particles,
       state:j.stage==='paused'?'error':j.stage==='stopping'?'stopping':j.stage==='running'||j.stage==='protect'?(['battle','catching'].includes(j.row?.activity)?j.row.activity:j.row?.state||'unknown'):j.stage==='initializing'?'initializing':j.stage==='connecting'?'connecting':'dispatching',
       timerWindow:j.stage==='running'?r.timerWindow:null,clockUpdatedAt:j.clockUpdatedAt??j.startedAt,online:!!j.online,startedAt:j.startedAt??null,lastProgressAt:j.progressAt??null,deadline:j.stage==='initializing'?j.onboardDeadline:j.protectUntil??j.deadline??null,
       checkedAt:j.checkedAt??null,countProgress:j.row?.countProgress??j.displayCounts??null,attempt:j.attempt,activity:j.row?.activity,protectUntil:j.protectUntil??null,runDeadline:j.deadline??null,retryKind:j.retryKind,cleanupTries:j.cleanupTries??0}))};
@@ -130,6 +131,13 @@ export function observeRefillJob(job,tasks,cfg,now,readError='') {
     const count=Number.isSafeInteger(d.battles_won)&&Number.isSafeInteger(d.battles_lost)?d.battles_won+d.battles_lost:null;
     if(cfg.refill.targetBattles>0&&count!==null&&count>=cfg.refill.targetBattles)job.targetReached=true;
     const safe=activity==='settled'&&!explicitBattle&&!explicitCatch;
+    // Particle exhaustion already requires two consistent reads for this task.
+    // A battle-count target must not bypass that check or add a third wait.
+    if(row.particles==='depleted'){
+      job.independentClear=null;
+      if(monitor.summary.confirmed&&safe)return outcome(job,'done',row.reason,now);
+      return;
+    }
     const done=monitor.summary.confirmed||(job.targetReached&&safe);
     job.independentClear=done&&safe?(job.independentClear??now):null;
     if(job.independentClear!=null&&now-job.independentClear>=cfg.refill.confirmMs)return outcome(job,'done',job.targetReached?'达到场次，已结束战斗与捕捉':row.reason,now);
@@ -233,6 +241,7 @@ export async function tickRefill(fleet,io) {
     }
     if(job.stage==='stopping'&&!readError&&!job.online&&!liveFor(tasks,job.cid).length&&(job.cleanupSent||!job.loginSent&&!job.intent)){
       const result={cid:job.cid,outcome:job.outcome||'failed',retryKind:retryKind(job),reason:job.outcomeReason??job.reason,at:now,attempt:job.attempt,countProgress:job.row?.countProgress??job.displayCounts??null,lastStage:job.stage,lastActivity:job.activity??job.row?.activity,lastProgressAt:job.progressAt,lastReadAt:job.checkedAt,offlineConfirmed:true};
+      if(job.row?.particles==='depleted'&&job.outcome==='done')result.particles='depleted';
       r.results[job.cid]=result;delete r.active[job.cid];
       const kind=retryKind(result);r.retryCounts??={};const used=r.retryCounts[job.cid]??={};
       if(!relayClosed(fleet,now)&&result.outcome!=='done'&&!(r.cancelledRetries??[]).includes(job.cid)&&(used[kind]??0)<retryLimit(cfg.refill,kind)){used[kind]=(used[kind]??0)+1;r.retry.push(job.cid);}

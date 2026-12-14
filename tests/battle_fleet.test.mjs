@@ -93,6 +93,13 @@ try {
   h.pause([1],'Max battles reached (1/1) — paused');h.pause([2],'Insufficient Max Particles (daily loot cap reached) — paused');
   await tick();f=await tick();eq(f.state,'done','Max messages plus percent threshold finish early');
 
+  h=await setup({taskTypes:['max_battler'],battleFinish:{mode:'status',timeoutEnabled:false}});
+  h.pause([1,2],'Insufficient Max Particles (daily loot cap reached) — paused until reset');
+  await tick();f=await tick();eq(f.phase,'soak','particle pauses cannot bypass the original all-account threshold');
+  h.pause([3],'Not enough Max Particles — paused until reset');
+  f=await tick();eq(f.phase,'soak','last capped account requires confirmation');
+  f=await tick();eq(f.state,'done','Max batch advances after the final pause is confirmed');
+
   h=await setup({battleFinish:{mode:'status',timeoutEnabled:true,timeoutMs:20000}});
   h.fail(true);f=await tick();eq(f.batch.battleMonitor.summary.unknown,3,'service failure marks whole group unknown');
   eq(f.batch.battleMonitor.candidateSince,null,'failure cannot confirm');

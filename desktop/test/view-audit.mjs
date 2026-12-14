@@ -267,7 +267,7 @@ try {
             return {
               ready: true,
               version,
-              core: '1.13.100',
+              core: '1.13.101',
               backup: {},
               dataPath: 'PokeFleet',
               spaces: [{ id: 'qa', name: '默认 LPM', ready: true, identity: 'demo' }],

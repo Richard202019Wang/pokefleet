@@ -55,6 +55,26 @@ await test('independent Max rotates on explicit particle pause, not generic paus
  assert.ok(h.calls.some(c=>c[0]==='logout'));
 });
 
+await test('independent Max replaces a particle-limited account after two reads, leaving the other sessions alone',async()=>{
+ const h=harness({ids:[1,2],settings:{independent:true,concurrency:1}});
+ h.fleet.cfg.taskTypes=['max_battler'];
+ h.sessions.set(99,{credential_id:99});
+ for(let i=0;i<9;i++)await h.advance();
+ const t=h.tasks[0];
+ t.progress.message='Insufficient Max Particles (daily loot cap reached) — paused until reset';
+ t.progress.details.battles_won=6;
+ await h.advance();
+ assert.ok(!h.calls.some(c=>c[0]==='logout'));
+ t.progress.message='Insufficient Max Particles — paused';
+ await h.advance();
+ assert.deepEqual(h.calls.filter(c=>c[0]==='logout'),[['logout',1]]);
+ assert.ok(!h.calls.some(c=>c[0]==='login'&&c[1]===2));
+ await h.advance();
+ assert.ok(h.calls.some(c=>c[0]==='login'&&c[1]===2));
+ assert.ok(h.sessions.has(99));
+ assert.equal(h.fleet.refill.results[1].countProgress.won,6);
+});
+
 await test('Nursery uses its own preset and task ID while the primary controls rotation', async () => {
   const { LpmApi, NURSERY_DEFAULT_CONFIG } = await import('../extension/lib/api.js');
   const { parseBundleEntries } = await import('../extension/lib/presets.js');

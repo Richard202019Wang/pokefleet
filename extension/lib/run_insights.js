@@ -13,8 +13,8 @@ export function safeText(value){
 export function refillRuleText(r={}){const min=n=>Math.round(Number(n??0)/6000)/10;return `开启新号初始化时，先独立等待最多 ${min(r.onboardMs??180000)} 分钟并读回确认；已初始化账号跳过。战斗任务启动后，每号最多运行 ${min(r.maxMs)} 分钟；无有效进展 ${min(r.idleMs)} 分钟后复核。仍在战斗、抓奖励或状态未知时，最多再等 ${min(r.protectMs)} 分钟，随后${r.protectAction==='pause'?'暂停该位置等你处理':'强制收队，确认下线后补位'}。启动失败重试 ${r.retryStartup??r.retries??1} 次；运行超时 ${r.retryTimeout??0} 次；无进展 ${r.retryIdle??0} 次；其他失败 ${r.retries??1} 次。`;}
 export const scopeKey=f=>`${f.symbiosis?.outerLoop??0}:${f.symbiosis?.pageIndex??0}:${f.loop??0}`;
 const recordKey=(f,cid)=>`${scopeKey(f)}:${cid}`;
-const resourceReason=s=>/no raid pass|insufficient max particles|没票|没粒子/i.test(s??'');
-function category(f,result){if(result.outcome!=='done')return result.outcome;if(resourceReason(result.reason))return 'resource';return f.cfg.refill?.completion==='task'?'ended':'done';}
+const resourceReason=r=>r.particles==='depleted'||/no raid pass|insufficient max particles|没票|没粒子/i.test(r.reason??'');
+function category(f,result){if(result.outcome!=='done')return result.outcome;if(resourceReason(result))return 'resource';return f.cfg.refill?.completion==='task'?'ended':'done';}
 function label(f,cid){const r=f.accountRefs?.[cid];return safeText(r?.username||r?.label||String(cid));}
 export function captureRunInsights(f,now=Date.now()){
  const d=f.insights??={results:{},events:[],last:{},truncated:false,captureStartedAt:now};
@@ -35,7 +35,7 @@ export function captureRunInsights(f,now=Date.now()){
   if(f.batch?.accounted&&!f.batch.insightsRecorded&&f.batch?.ids?.length)for(const cid of f.batch.ids){
    const r=rows.find(r=>Number(r.cid)===Number(cid));const failure=f.batchFailure;
    const inventory=f.batch.inventoryResults?.[cid];
-   const out=inventory?.outcome??(failure?'failed':r?.state==='done'?(resourceReason(r.reason)?'resource':'done'):r?.state==='unknown'?'unknown':r?.state==='error'?'failed':f.batch.battleMonitor?'processed':f.batch.completionVerified?'done':'processed');
+   const out=inventory?.outcome??(failure?'failed':r?.state==='done'?(resourceReason(r)?'resource':'done'):r?.state==='unknown'?'unknown':r?.state==='error'?'failed':f.batch.battleMonitor?'processed':f.batch.completionVerified?'done':'processed');
    put(cid,{outcome:out,reason:safeText(inventory?.reason??failure?.reason??r?.reason??'批次已处理；未取得单号目标完成证据'),at:now,attempt:f.batchAttempt??1,offlineConfirmed:!!f.batch.cleanupSnapshot&&!f.batch.cleanupSnapshot.ids.includes(Number(cid)),countProgress:r?.countProgress??null});
   }
   if(f.batch?.accounted)f.batch.insightsRecorded=true;
