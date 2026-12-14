@@ -2388,10 +2388,11 @@ const handlers = {
     await log('info', `方案「${r.name}」已${r.replaced ? '更新' : '保存'}`);
     return r;
   },
-  async deleteScheme({ id }) {
-    const r = await schemes.deleteScheme(id);
-    await log('info', `方案已删除${r.removedSchedules ? `，同时清掉 ${r.removedSchedules} 条相关预约` : ''}`);
-    return r;
+  async deleteScheme({id, expectedRevision, removePending = []}) {
+    const result = await reservations.removeScheme(id,removePending,
+      update => schemes.deleteScheme(id,expectedRevision,update));
+    await log('info', '方案已删除'+(removePending.length ? '，同时删除 '+removePending.length+' 条预约' : ''));
+    return {...result,removedReservations:removePending.length};
   },
   async duplicateScheme({ id, name }) { return schemes.duplicateScheme(id, name); },
   async exportSchemes({ ids }) { return schemes.exportSchemes(ids); },

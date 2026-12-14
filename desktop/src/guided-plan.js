@@ -64,9 +64,13 @@ export function installGuidedPlan() {
   $('fleet-preset-rows').classList.add('guided-native-presets');
   const scheme = form.querySelector('.scheme-bar');form.before(scheme);
 
+  const primary=make('div','scheme-actions');
+  $('scheme-select').after(primary);
+  primary.append($('scheme-load'),$('scheme-save'),$('scheme-del'));
   const utilities=make('div','guided-utility-menu');
-  for (const id of ['scheme-export','scheme-import','scheme-file','scheme-default','scheme-del']) utilities.append($(id));
+  for (const id of ['scheme-export','scheme-import','scheme-file','scheme-default']) utilities.append($(id));
   utilities.setAttribute('role','group');utilities.setAttribute('aria-label','方案文件与维护');
+  scheme.querySelector('.spacer')?.remove();
   scheme.append($('btn-schedule'),utilities);
   $('scheme-select').setAttribute('aria-label','已保存的轮换方案');
   $('scheme-load').textContent='载入方案';$('scheme-save').textContent='保存修改';$('btn-schedule').textContent='预约启动';

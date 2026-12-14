@@ -16,7 +16,7 @@ import {smartCandyControls} from '../inventory/smart-candy-controls.js';
 import {inventoryStatusText} from '../ui/inventory-status.js';
 import {installPlanDiagnostics} from './plan_diagnostics_ui.js';
 import {installBulkTimes} from './bulk_times.js';
-import {reviewSchemeSave,openSchemeVersions} from './scheme_versions_ui.js';
+import {reviewSchemeSave,openSchemeVersions,reviewSchemeRemoval} from './scheme_versions_ui.js';
 import {installReservationsUI} from './reservations_ui.js';
 import {openRosterDialog} from '../ui/roster_center.js';
 import {installAccountListUI} from './account_lists.js';
@@ -3842,6 +3842,7 @@ async function refreshSchemeSelect(keepId = null) {
     }
     if (p2) sd.value = p2;
   }
+  renderSchemeStatus();
 }
 
 /**
@@ -3951,6 +3952,8 @@ function renderSchemeStatus() {
   if (!el) return;
   const sc = S.schemes.find((x) => x.id === $('scheme-select').value);
   $('scheme-versions').disabled=!sc;
+  $('scheme-del').disabled=!sc || removingScheme;
+  $('scheme-del').title=sc ? '删除方案「'+sc.name+'」' : '请先选择已保存的方案';
   if (!sc) { el.textContent = ''; el.className = 'muted'; el.title = ''; return; }
   if (sc.cfgError) {
     el.textContent = '⚠ 不能预约';
@@ -4007,17 +4010,33 @@ async function restoreBuiltInDefaults() {
   toast('已恢复内置默认配置；已保存的方案没有删除', 'ok');
 }
 
+let removingScheme = false;
 async function doDeleteScheme() {
   const id = $('scheme-select').value;
-  const sc = S.schemes.find((x) => x.id === id);
-  if (!sc) { toast('请先选一个方案'); return; }
-  showConfirm(`删除方案「${sc.name}」？绑定它的预约也会一并删除。`, async () => {
-    const resp = await send({ cmd: 'deleteScheme', id });
-    if (!resp.ok) { toast(`删除失败：${resp.error}`); return; }
+  const sc = S.schemes.find(x => x.id === id);
+  if (!sc || removingScheme) return;
+  removingScheme = true;
+  renderSchemeStatus();
+  try {
+    const {references} = await versionCall('getSchemeHistory', {id});
+    if ($('scheme-select').value !== id || $('tab-fleet').hidden) return;
+    const choice = await reviewSchemeRemoval(sc.name, references);
+    if (!choice || $('scheme-select').value !== id) return;
+    const result = await versionCall('deleteScheme', {id, expectedRevision: sc.revision || 1, ...choice});
+    if (loadedSchemeVersion?.id === id) {
+      loadedSchemeVersion = null;
+      historicalSchemeDraft = false;
+    }
     await refreshSchemeSelect();
     await refreshScheduleList();
-    toast('已删除', 'ok');
-  });
+    toast('已删除「'+sc.name+'」'+(result.removedReservations ? '及 '+result.removedReservations+' 条预约' : ''), 'ok');
+  } catch (err) {
+    toast(err.message, 'err');
+    await refreshSchemeSelect();
+  } finally {
+    removingScheme = false;
+    renderSchemeStatus();
+  }
 }
 
 function downloadText(filename, text, mime = 'text/plain') {

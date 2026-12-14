@@ -49,9 +49,6 @@ async function readSchemes() {
   return Array.isArray(got[SCHEME_KEY]) ? got[SCHEME_KEY].map(repairSchemeRoleReferences) : [];
 }
 
-async function writeSchemes(list) {
-  await chrome.storage.local.set({ [SCHEME_KEY]: list.slice(0, MAX_SCHEMES) });
-}
 
 export async function listSchemes() {
   // 只回元信息，不回整份快照 —— popup 的下拉列表不需要，省一次大对象序列化
@@ -105,23 +102,28 @@ async function saveUnlocked({ id, name, snapshot, symbiosis, note = '', cfgError
   return { id: rec.id, name: rec.name, replaced: !!old, revision:rec.revision };
 }
 
-export const deleteScheme=id=>mutate(()=>deleteUnlocked(id));
-async function deleteUnlocked(id) {
+export const deleteScheme=(id,expectedRevision,queueUpdate={})=>
+  mutate(()=>deleteUnlocked(id,expectedRevision,queueUpdate));
+async function deleteUnlocked(id,expectedRevision,queueUpdate) {
   const list = await readSchemes();
-  const next = list.filter((s) => s.id !== id);
-  await writeSchemes(next);
+  const current = list.find(s=>s.id===id);
+  if (!current || (expectedRevision!=null && revision(current)!==expectedRevision))
+    throw Error('方案已变更或已删除，请刷新后重新选择。');
+  // Remove legacy schedules as before. Current reservations have their own
+  // snapshots and are only included when explicitly selected in the dialog.
+  const [schedules,pending] = await Promise.all([readSchedules(),listPending()]);
+  const keep = rows => rows.filter(r=>r.schemeId!==id);
+  const update = {
+    ...queueUpdate,
+    [SCHEME_KEY]: list.filter(s=>s.id!==id),
+    [historyKey(id)]: [],
+    [SCHEDULE_KEY]: keep(schedules),
+    [PENDING_KEY]: keep(pending),
+  };
+  await chrome.storage.local.set(update);
   await chrome.storage.local.remove(historyKey(id));
-  // 方案被删了，指向它的预约也要清掉，否则到点会静默失败
-  const schedules = await readSchedules();
-  const orphaned = schedules.filter((s) => s.schemeId === id);
-  if (orphaned.length) {
-    await writeSchedules(schedules.filter((s) => s.schemeId !== id));
-  }
-  // 排队中的也要清 —— 否则那条会一直挂着等轮换结束，
-  // 等到了才发现方案没了，白等一场还推一条失败告警。
-  const removedPending = await clearPending(null, id);
-
-  return { ok: true, removedPending, removedSchedules: orphaned.length };
+  return {ok:true,removedPending:pending.length-update[PENDING_KEY].length,
+    removedSchedules:schedules.length-update[SCHEDULE_KEY].length};
 }
 
 export async function duplicateScheme(id, newName) {

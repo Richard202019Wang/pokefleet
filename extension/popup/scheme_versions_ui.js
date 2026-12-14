@@ -19,6 +19,34 @@ function differences(rows){
   for(const row of rows){const tr=body.insertRow();for(const v of [row.field,row.before,row.after])tr.insertCell().textContent=v;}
   box.append(table);return box;
 }
+export function reviewSchemeRemoval(name, references) {
+  const {dialog,body,actions} = panel('删除轮换方案');
+  dialog.classList.add('scheme-removal');
+  body.append(node('strong',name,'removal-target'),node('p','删除后无法恢复此方案及其历史版本。已启动的任务不受影响。'));
+  const pending = references.filter(r => r.status === 'pending');
+  const check = node('input');
+  check.type = 'checkbox';
+  const cancel = button('取消','btn ghost'), confirm = button('确认删除','btn remove-confirm');
+  if (pending.length) {
+    const list = node('ul','','removal-list');
+    for (const r of pending) list.append(node('li',r.name+' · '+(r.enabled?'待执行':'已停用')));
+    const label = node('label','','removal-option');
+    label.append(check,node('span','同时删除以上 '+pending.length+' 条预约'));
+    body.append(list,label,node('p','不勾选时，预约保留并按原设置执行。','muted'));
+  }
+  actions.append(cancel,confirm);
+  cancel.focus();
+  return new Promise(resolve => {
+    let choice = null;
+    dialog.addEventListener('close',()=>resolve(choice),{once:true});
+    cancel.onclick = () => dialog.close();
+    confirm.onclick = () => {
+      choice = {removePending: check.checked ? pending : []};
+      dialog.close();
+    };
+  });
+}
+
 export function reviewSchemeSave(name,revision,changes){
   const {dialog,body,actions}=panel('保存「'+name+'」');
   body.append(node('p','v'+revision+' → v'+(revision+1)+' · 已建预约继续使用各自的快照'),differences(changes));

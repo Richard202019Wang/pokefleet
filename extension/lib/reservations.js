@@ -7,6 +7,10 @@ const terminal=new Set(['done','failed','cancelled','skipped','interrupted']);
 const copy=v=>structuredClone(v);
 const isActive=r=>['running','launching','preempting'].includes(r.status);
 const expired=(r,now)=>r.mode==='time'&&((r.missed==='skip'&&now-r.at>60000)||(r.missed==='expire'&&now-r.at>r.expiryMs));
+function reference(r) {
+ return {id:r.id, name:r.name, enabled:r.enabled, status:r.status, revision:r.schemeRevision||null,
+  snapshotAt:r.snapshotAt||0, createdAt:r.createdAt||0, at:r.at??null, mode:r.mode, repeat:r.repeat};
+}
 function nextRunnable(items,active,now){
  if(active?.status==='preempting')return active;
  const due=r=>r.enabled&&r.status==='pending'&&(r.mode==='after'||r.at<=now)&&!expired(r,now);
@@ -141,9 +145,26 @@ export class Reservations {
   await this.write(s);return {...rec,queuePaused:s.paused};
  });}
  async references(schemeId){
-  const {items}=await this.read();return items.filter(r=>r.schemeId===schemeId).map(r=>({
-   id:r.id,name:r.name,enabled:r.enabled,status:r.status,revision:r.schemeRevision||null,snapshotAt:r.snapshotAt||0
-  }));
+  const {items}=await this.read();return items.filter(r=>r.schemeId===schemeId).map(reference);
+ }
+ // Keep queue changes serialized with scheduling. Pass only the verified
+ // queue to the storage transaction, never a caller-supplied configuration.
+ async removeScheme(id, targets, remove) {
+  await this.initialize();
+  return this.serial(async()=>{
+   if (!Array.isArray(targets)) throw Error('预约选择无效');
+   if (!targets.length) return remove({});
+   const state = await this.read();
+   const selected = new Map(targets.map(t=>[t.id,t]));
+   const rows = state.items.filter(r=>selected.has(r.id));
+   if (selected.size!==targets.length || rows.length!==targets.length ||
+       rows.some(r=>r.schemeId!==id || r.status!=='pending' ||
+         !Object.entries(reference(r)).every(([k,v])=>selected.get(r.id)[k]===v))) {
+    throw Error('预约已变更，未删除方案。请重新核对。');
+   }
+   state.items = state.items.filter(r=>!selected.has(r.id));
+   return remove({[RESERVATION_KEY]:state});
+  });
  }
  async changeVersion(scheme,targets){return this.serial(async()=>{
   if(!scheme?.snapshot?._resolvedCfg||scheme.cfgError)throw Error('这个版本的配置不完整，无法用于预约');

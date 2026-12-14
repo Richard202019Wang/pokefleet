@@ -15,12 +15,23 @@
 }
 .guided-plan>.scheme-bar select{flex:0 1 235px;min-width:110px;max-width:100%}
 .guided-plan>.scheme-bar #scheme-status:empty{display:none}
-.reference-design .guided-plan .guided-scheme-tools,
-.reference-design .guided-plan .guided-scheme-tools[open]{border:0;padding:0;background:transparent;position:relative}
-.guided-scheme-tools summary,.reservation-tools summary,.reservation-details summary,.version-ref-section summary,.independent-management summary{cursor:pointer;font-weight:600}
-.reference-design .guided-scheme-tools>summary{border:1px solid var(--pw-line);border-radius:8px;color:var(--pw-muted);padding:6px 9px}
-.guided-utility-menu{position:absolute;z-index:8;right:0;top:calc(100% + 4px);display:grid;gap:4px;background:var(--pw-paper);border:1px solid var(--pw-line);border-radius:10px;padding:7px;box-shadow:0 10px 22px #18263b20;min-width:118px}
-.guided-utility-menu .btn{text-align:left}
+.reservation-tools summary,.reservation-details summary,.version-ref-section summary,.independent-management summary{cursor:pointer;font-weight:600}
+.guided-plan>.scheme-bar .scheme-actions,
+.guided-plan>.scheme-bar .guided-utility-menu{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.guided-plan>.scheme-bar .scheme-actions .btn{white-space:nowrap}
+.guided-plan>.scheme-bar #scheme-del:not(:disabled){color:var(--desktop-accent,#ba2635);border-color:color-mix(in srgb,currentColor 35%,transparent)}
+.guided-plan>.scheme-bar #scheme-del:disabled{opacity:.5;cursor:not-allowed}
+.scheme-version-dialog.scheme-removal{width:min(450px,92vw);overflow-wrap:anywhere}
+.scheme-removal .version-head{margin-bottom:10px}
+.scheme-removal p{margin:6px 0;line-height:1.6}
+.scheme-removal .removal-target{display:block;font-size:16px;margin:10px 0}
+.scheme-removal .removal-list{max-height:20vh;overflow:auto;padding:9px 14px;list-style:none;border:1px solid var(--pw-line);border-radius:9px;background:var(--pw-soft);margin:12px 0}
+.scheme-removal .removal-list li+li{margin-top:6px}
+.scheme-removal .removal-option{display:flex;gap:8px;align-items:center;cursor:pointer}
+.scheme-removal .removal-option input[type=checkbox]{flex:none;width:16px;height:16px;min-height:0;padding:0;margin:0}
+.desktop-page[data-pane-size=compact] .guided-plan>.scheme-bar select{flex:1 1 125px;max-width:none}
+.scheme-removal .dialog-actions{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:18px}
+.scheme-removal .dialog-actions .remove-confirm{background:var(--dex-red,#bd2337);color:white;border-color:transparent}
 .reference-design .guided-plan .plan-steps{gap:3px;padding:0;margin:0;border:0;border-bottom:1px solid var(--pw-line)}
 .reference-design .guided-plan .plan-steps button{border-radius:8px 8px 0 0!important;border-bottom:3px solid transparent!important;min-height:37px;gap:6px}
 .reference-design .guided-plan .plan-steps button[aria-selected=true]{border-bottom-color:var(--pw-active)!important;background:var(--pw-tint)!important}

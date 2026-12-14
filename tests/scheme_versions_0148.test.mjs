@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {saveScheme,getSchemeVersion,schemeHistory,importSchemes,getScheme} from '../extension/lib/schemes.js';
+import {deleteScheme,saveScheme,getSchemeVersion,schemeHistory,importSchemes,getScheme} from '../extension/lib/schemes.js';
 import {schemeDifferences,applyVersionToFrozenRoster} from '../extension/lib/scheme_versions.js';
 import {Reservations,RESERVATION_KEY} from '../extension/lib/reservations.js';
 import {bindPresetConfig} from '../extension/lib/preset_binding.js';
@@ -58,4 +58,52 @@ test('historic drafts with the same preset keep the saved parameters after remov
  assert.equal(edited.pinnedPresets.spring.config.max_raids,3);
  const next=await captureSchemeConfig({...base,presetIds:{raider:'fall'}},{readPresetPage:async()=>({presets:{fall:{id:'fall',taskType:'raider',name:'新',config:{max_raids:5}}}})},old);
  assert.equal(next.pinnedPresets.fall.config.max_raids,5);assert.equal(Object.keys(next.pinnedPresets).length,1);
+});
+
+async function deletionFixture(){
+ const local=storage();
+ globalThis.chrome={storage:{local}};
+ const {id}=await saveScheme(plan(3));
+ await saveScheme({...plan(6),id});
+ const other=await saveScheme({...plan(8),name:'其他方案'});
+ const items=['pending','pending','running','done','pending'].map((status,i)=>({
+   id:'r'+i,schemeId:i===4?other.id:id,schemeRevision:1,snapshotAt:100+i,
+   status,enabled:i!==1,name:'预约'+i,mode:'after',cfg:cfg(3)
+ }));
+ await local.set({[RESERVATION_KEY]:{items,paused:true}});
+ const queue=new Reservations({storage:local});
+ const remove=(targets,version=2)=>queue.removeScheme(id,targets,update=>deleteScheme(id,version,update));
+ const refs=await queue.references(id);
+ return {local,id,other,items,queue,remove,refs};
+}
+
+test('deleting only the selected scheme keeps frozen reservations and unrelated schemes',async()=>{
+ const {local,id,other,items,queue,remove}=await deletionFixture();
+ await remove([]);
+ assert.equal(await getScheme(id),null);
+ assert.equal(local.data['pokefleet_scheme_history_'+id],undefined);
+ assert.equal((await getScheme(other.id)).name,'其他方案');
+ assert.deepEqual(await queue.read(),{items,paused:true});
+});
+
+test('explicit removal includes only reviewed pending reservations and retains running jobs and history',async()=>{
+ const {id,items,queue,remove,refs}=await deletionFixture();
+ await remove(refs.filter(r=>r.status==='pending'));
+ assert.equal(await getScheme(id),null);
+ assert.deepEqual(await queue.read(),{items:items.slice(2),paused:true});
+});
+
+test('stale selection, modified reservations, duplicate targets and foreign references abort deletion',async()=>{
+ const {local,id,other,items,queue,remove,refs}=await deletionFixture();
+ const initial=structuredClone(local.data);
+ await assert.rejects(remove([],1),/变更/);
+ await assert.rejects(remove([refs[0],refs[0]]),/变更/);
+ await assert.rejects(remove([refs[2]]),/变更/);
+ await assert.rejects(remove(await queue.references(other.id)),/变更/);
+ assert.deepEqual(local.data,initial);
+ items[1].status='launching';
+ await local.set({[RESERVATION_KEY]:{items,paused:true}});
+ await assert.rejects(remove(refs.slice(0,2)),/变更/);
+ assert.equal((await getScheme(id)).revision,2);
+ assert.deepEqual((await queue.read()).items,items);
 });

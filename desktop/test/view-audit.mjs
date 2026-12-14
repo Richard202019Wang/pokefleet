@@ -184,6 +184,14 @@ try {
               ].includes(cmd)
             )
               data = {};
+            if (cmd === 'listSchemes' && window.testSchemes) data = window.testSchemes;
+            if (cmd === 'getSchemeHistory')
+              data = { versions: [{ revision: 2 }], references: window.testReservations };
+            if (cmd === 'deleteScheme') {
+              window.testDeletions.push(args);
+              window.testSchemes = window.testSchemes.filter(r => r.id !== args.id);
+              data = { removedReservations: args.removePending.length };
+            }
             if (cmd === 'getRunReports') data = { history: [] };
             if (cmd === 'scheduleQueueStatus') data = { items: [], queueState: 'idle' };
             if (cmd === 'inventoryCleanupDefaults') data = {};
@@ -267,7 +275,7 @@ try {
             return {
               ready: true,
               version,
-              core: '1.13.101',
+              core: '1.13.102',
               backup: {},
               dataPath: 'PokeFleet',
               spaces: [{ id: 'qa', name: '默认 LPM', ready: true, identity: 'demo' }],
@@ -467,6 +475,51 @@ try {
       }
     }
   }
+  // Use real pointer clicks. DOM visibility alone did not catch the old
+  // absolute-positioned tools being rendered below the bottom of the window.
+  const remove = page.locator('#scheme-del');
+  assert.ok(await remove.isDisabled());
+  await page.evaluate(() => {
+    window.testSchemes = [{id:'a',name:'周末极巨对战',revision:2},{id:'b',name:'普通轮换',revision:1}];
+    window.testReservations = [
+      {id:'reserve-1',name:'周末早场',status:'pending',enabled:true},
+      {id:'reserve-2',name:'已在执行',status:'running',enabled:true},
+    ];
+    window.testDeletions = [];
+  });
+  await page.locator('#btn-schedule').click();
+  await page.locator('#sd-cancel').click();
+  await page.selectOption('#scheme-select','a');
+  for (const id of ['scheme-save','scheme-del','scheme-import','scheme-export','scheme-default']) {
+    const target=page.locator('#'+id);
+    assert.ok(await target.evaluate(el=>{
+      const r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+      return el.contains(document.elementFromPoint(x,y)) && r.top>=0 && r.bottom<=innerHeight;
+    }), id+' is clipped or covered');
+  }
+  await snap('02-scheme');
+  await remove.click();
+  const modal=page.locator('dialog.scheme-removal[open]');
+  await modal.getByText('周末极巨对战',{exact:true}).waitFor();
+  assert.equal(await modal.getByText('已在执行').count(),0);
+  assert.ok(!(await modal.getByRole('checkbox').isChecked()));
+  assert.ok(await modal.getByRole('checkbox').evaluate(el=>el.offsetWidth<=24 && el.parentElement.offsetHeight<=48));
+  await snap('02-delete');
+  await modal.getByRole('button',{name:'取消'}).click();
+  assert.deepEqual(await page.evaluate(()=>window.testDeletions),[]);
+  await remove.click();
+  await modal.getByRole('button',{name:'确认删除'}).click();
+  await page.locator('#scheme-select option[value=a]').waitFor({state:'detached'});
+  assert.equal(await page.locator('#scheme-select').inputValue(),'');
+  assert.equal(await page.locator('#scheme-status').innerText(),'');
+  assert.ok(await remove.isDisabled());
+  await page.selectOption('#scheme-select','b');
+  await remove.click();
+  await modal.getByRole('checkbox').check();
+  await modal.getByRole('button',{name:'确认删除'}).click();
+  await page.locator('#scheme-select option[value=b]').waitFor({state:'detached'});
+  assert.deepEqual(await page.evaluate(()=>window.testDeletions.map(r=>[r.id,r.expectedRevision,r.removePending.map(p=>p.id)])),
+    [['a',2,[]],['b',1,['reserve-1']]]);
   for (const t of ['formation', 'finish', 'tasks']) {
     await click('[data-plan-step=' + t + ']');
     await snap('03-' + t);
